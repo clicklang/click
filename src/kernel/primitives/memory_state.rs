@@ -7184,6 +7184,44 @@ impl SymbolicMemory {
         self
     }
 
+    /// Writes unspecified values over an object, as a struct assignment does
+    /// to its padding (C11 6.2.6.1p6) before its fields are stored. The write
+    /// is recorded, so a later read of other storage still sees past it.
+    pub(in crate::kernel) fn forget_object_values(
+        mut self,
+        destination: &Address,
+        bytes: u32,
+        context: &PureFactContext,
+    ) -> Self {
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(destination, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        // An unspecified value is still a value: bytes that were initialized
+        // stay so. Only the known bits of a partly written byte are lost.
+        if !self.heap.initialized.partial_map().is_empty() {
+            Arc::make_mut(&mut self.heap)
+                .initialized
+                .forget_masks(destination, bytes);
+        }
+        // The copy may leave any value there, so `calloc`'s zeros end.
+        self.forget_zero_readings_under(std::iter::once(&destination.base));
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer: destination.clone(),
+                bytes,
+            },
+        );
+        self
+    }
+
     /// Copy the named fields of a local bit-field record from one snapshot.
     /// Assignment carries the source members, including unwritten fields.
     /// It does not guarantee that a source padding bit is copied.
@@ -12743,14 +12781,20 @@ impl ExecutionState {
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
     /// it staged none, so each contract call has one. `created` is the block of
-    /// the object the call returns, when the call created it.
-    pub(crate) fn complete_staged_memory_as_call_effect(&mut self, created: Option<&AddressBase>) {
+    /// the object the call returns, when the call created it, and
+    /// `received` the unnamed temporaries of earlier calls' returned objects
+    /// that its arguments point into.
+    pub(crate) fn complete_staged_memory_as_call_effect(
+        &mut self,
+        created: Option<&AddressBase>,
+        received: &[&AddressBase],
+    ) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = self
             .state_at()
             .point
-            .after_call_effect(shared, steps, created);
+            .after_call_effect(shared, steps, created, received);
     }
 
     /// The state at the effect point this state's call reached its exit
