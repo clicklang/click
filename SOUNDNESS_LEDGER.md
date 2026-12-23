@@ -59,6 +59,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
 | 54 | 11 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
 | 55 | 11 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
+| 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
+| 57 | 16 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | size not settled; may change step counts | lane 16, after 56 |
 
 ## Large findings
 
