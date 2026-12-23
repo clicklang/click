@@ -2883,7 +2883,9 @@ any other read through an earlier array
 It also refuses one whose statement both reads two arrays and uses their
 addresses, for example `requires q == r; ensures q[0] == r[0]`, when those two
 arguments name different states: equal addresses hold equal values only in one
-memory (`mdtests/a_theorem_that_compares_two_addresses_needs_one_state.md`).
+memory (`mdtests/a_theorem_that_compares_two_addresses_needs_one_state.md`). A
+binder that reuses a parameter's name counts as that parameter here, so give a
+`let` in such a theorem a name of its own.
 
 **Failure, checking, and tools:**
 
