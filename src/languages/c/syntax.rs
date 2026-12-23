@@ -11816,11 +11816,8 @@ impl Parser {
                     {
                         let source_name = self.expect_ident("function name")?;
                         let arguments = self.parse_call_arguments(Some(&source_name))?;
-                        let call = self.call_assignment_statement(
-                            name.clone(),
-                            self.call_target(&source_name),
-                            arguments,
-                        )?;
+                        let call =
+                            self.call_assignment_statement(name.clone(), &source_name, arguments)?;
                         CStatement::Seq(Box::new(declaration), Box::new(call))
                     } else {
                         let expression = self.parse_expression_allow_direct_aggregate()?;
@@ -12043,11 +12040,8 @@ impl Parser {
                     if !is_kernel_primitive
                         && matches!(self.peek(), Some(Token::Comma | Token::Semicolon))
                     {
-                        let call = self.call_assignment_statement(
-                            name.clone(),
-                            self.call_target(&source_name),
-                            arguments,
-                        )?;
+                        let call =
+                            self.call_assignment_statement(name.clone(), &source_name, arguments)?;
                         CStatement::Seq(Box::new(declaration), Box::new(call))
                     } else {
                         self.position = call_start;
@@ -12712,11 +12706,7 @@ impl Parser {
             {
                 let source_name = self.expect_ident("function name")?;
                 let arguments = self.parse_call_arguments(Some(&source_name))?;
-                return self.call_assignment_statement(
-                    name,
-                    self.call_target(&source_name),
-                    arguments,
-                );
+                return self.call_assignment_statement(name, &source_name, arguments);
             }
             let expression = self.parse_expression_allow_direct_aggregate()?;
             return self.struct_value_copy_statement(&name, expression);
@@ -12741,11 +12731,7 @@ impl Parser {
                         )?
                         .is_some();
                     if !is_kernel_primitive && self.peek() == Some(&Token::Semicolon) {
-                        return self.call_assignment_statement(
-                            name,
-                            self.call_target(&source_name),
-                            arguments,
-                        );
+                        return self.call_assignment_statement(name, &source_name, arguments);
                     }
                     self.position = call_start;
                 }
@@ -13071,9 +13057,11 @@ impl Parser {
     fn call_assignment_statement(
         &mut self,
         target: BindingName,
-        function_name: String,
+        source_name: &str,
         arguments: Vec<CExpression>,
     ) -> Result<CStatement, CSyntaxError> {
+        self.validate_named_callback_argument_order(source_name, &arguments)?;
+        let function_name = self.call_target(source_name);
         if self.call_return_pointee_is_constant(&function_name)
             && self
                 .variable_types
