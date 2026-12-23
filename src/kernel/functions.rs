@@ -23758,6 +23758,9 @@ pub(super) fn contract_exit_outcome(
 /// that population unchanged. A body that created or destroyed members of a
 /// population it held at entry must therefore declare a member of it with
 /// `produces` or `consumes`; the exchange rules check the declared amount.
+///
+/// A contract that returns only memory gives no control back, so a population
+/// whose authority the body still holds has no caller left to misread it.
 fn check_entry_population_changes(
     entry: &ExecutionState,
     exit: &ExecutionState,
@@ -23771,7 +23774,11 @@ fn check_entry_population_changes(
     ) else {
         return Ok(Ok(()));
     };
-    let mut undeclared = after.imports_changed_since(before);
+    let may_return_control = interface
+        .resource_ensures()
+        .iter()
+        .any(|spec| !matches!(spec.term(), ResourceTerm::Memory(_)));
+    let mut undeclared = after.imports_changed_since(before, may_return_control);
     let inputs = interface
         .resource_requires()
         .iter()
@@ -23786,7 +23793,11 @@ fn check_entry_population_changes(
         if undeclared.is_empty() {
             break;
         }
-        let ResourceTerm::Composite { name, .. } = spec.term() else {
+        let term = match spec.term() {
+            ResourceTerm::Instance { resource, .. } => resource.as_ref(),
+            term => term,
+        };
+        let ResourceTerm::Composite { name, .. } = term else {
             continue;
         };
         if !undeclared
@@ -23822,13 +23833,18 @@ fn check_entry_population_changes(
         None => Ok(()),
         Some((population, created)) => {
             let family = population.family();
+            let binder = if population.schema().fields().is_empty() {
+                ""
+            } else {
+                "name: "
+            };
             let (verb, clause) = if *created {
                 ("creates", "produces")
             } else {
                 ("destroys", "consumes")
             };
             Err(RuntimeError::FunctionContract(format!(
-                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {family}(...)`"
+                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {binder}{family}(...)`"
             )))
         }
     })

@@ -1351,20 +1351,26 @@ impl CreationEvents {
     }
 
     /// Populations held at `entry` whose membership has changed since, in total
-    /// or for one exact member, each with whether members were created. Work is
-    /// linear in the imports this proof holds, which its contract bounds, and
-    /// in the members it changed.
+    /// or for one exact member, each with whether members were created. Only
+    /// populations this proof touched are visited. Unless the contract `may_return_control`, a
+    /// population whose authority this proof still holds is left out.
     pub(in crate::kernel) fn imports_changed_since(
         &self,
         entry: &Self,
+        may_return_control: bool,
     ) -> Vec<(ResourceDescription, bool)> {
-        self.0
+        entry
+            .0
             .opaque_imports
-            .iter()
-            .filter(|(description, import)| {
-                !import.retired_authority && entry.0.opaque_imports.contains_key(description)
-            })
-            .filter_map(|(description, import)| {
+            .changed_entries(&self.0.opaque_imports)
+            .filter_map(|(description, held, import)| {
+                held?;
+                let import = import?;
+                if import.retired_authority
+                    || (!may_return_control && import.authority_holder == self.0.opaque_actor)
+                {
+                    return None;
+                }
                 let created = if import.owned_members != import.entry_owned_members {
                     import.owned_members > import.entry_owned_members
                 } else if let Some((created, _)) = &import.symbolic_delta {

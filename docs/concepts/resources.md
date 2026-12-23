@@ -452,6 +452,12 @@ Choose the operation by what happens to membership.
 | `unfold(R(p))` and `fold(R(p))` | Expose and restore an existing member's body without changing the count. |
 | `with(R(p)) { ... }` | Open the member for the block and restore it on exit. |
 
+A caller reads a contract that names no member as leaving the population
+unchanged. A function or tactic whose body leaves the membership of a population
+it held at entry changed must therefore say so with `produces R(p)` or
+`consumes R(p)`; stating the new `count(...)` in an `ensures` is not enough.
+Creating and destroying the same members needs no clause.
+
 Creating or destroying a member requires the matching exposed authority.
 Opening the member needs only the member itself. Establish the authority
 before function exit. While proving a normal return, you can still change
