@@ -48,6 +48,7 @@ finding has a row in the table, don't trace it again.
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
+| 153 | 12; after #7609, before 125 |
 | 151 | 10; after 141 and 143 |
 | 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
@@ -110,7 +111,7 @@ local libc++ copy, which is not included.
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | being sized | lane 3 sizing a version that uses the callee's contract |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | FIXED, PR #7585 merged |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | FIXED, PR #7584 merged |
-| 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | PR #7609 |
+| 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | PR #7609 for single stores; ranges are 153 |
 | 17 | 19, 4, 20 | a program's own function or function-pointer parameter named `free`, `malloc`, `calloc`, `realloc`, `isnan`, `isinf`, `isfinite`, `iszero` or `issubnormal` is replaced by the builtin (`languages/c/syntax.rs` ~11547, ~17130) | small | PR #7600 |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
@@ -247,6 +248,7 @@ local libc++ copy, which is not included.
 | 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | duplicate of 7 |
 | 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | being counted | lane 10, after 141 and 143 |
 | 152 | 3 | the strict-aliasing check skips function-pointer members, so a store through one into a `long` is accepted; a two-function version returns 0 at -O0 and 1 at -O2, no false result proved (`effective_type.rs`, `CAccessClass::may_access`) | about 5 lines | lane 3, after 53, 81 and 6 |
+| 153 | 29 | with #7609 applied, a loop that writes a RANGE (`memset`, `memcpy`, a call) of a local array through a pointer equal to it only by a fact keeps the old value; 0 at run time where 1 is proved (`kernel/loops.rs`, `unabstracted_loop_write`) | expected small | lane 12, after #7609 |
 
 ## Large findings
 
@@ -729,6 +731,8 @@ written and timed.
 
 ## Other notes
 
+- #7609 loses one true claim: a loop that writes `produces`d memory with no
+  `owns` clause. A mutex's protected resource can't hold a borrow (lane 29).
 - Crash (lanes 26 and 3; lane 27 taking it): "unsupported written UInt64
   argument" (`execution_value.rs:619`) on
   `p[3] = (unsigned long)p[i] + k; return p[j] ^ 1;` with `unsigned short *p`.
