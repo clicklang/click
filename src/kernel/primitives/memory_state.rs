@@ -10139,6 +10139,14 @@ impl SymbolicMemory {
             .is_some_and(MemoryBlock::is_read_only)
     }
 
+    /// Whether nothing in the program can write or end `block`: a constant of
+    /// static storage or a string literal. A read-only automatic object is
+    /// not one, since its storage ends with its scope.
+    pub(in crate::kernel) fn is_permanent_constant_block(&self, block: &AddressBase) -> bool {
+        (block.is_static_storage_block() || matches!(block, AddressBase::StringLiteral { .. }))
+            && self.is_read_only_block(block)
+    }
+
     /// The block's byte count with its format; see [`MemoryBlock::allocation_size`].
     pub(in crate::kernel) fn block_allocation_size(
         &self,
@@ -10478,7 +10486,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts: [(&str, bool); 23] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10504,10 +10512,6 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
-            ),
-            (
-                "the loops withholding resources",
-                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",
@@ -12660,6 +12664,8 @@ impl ExecutionState {
         // The path goes on from the producer's, so it carries the mints that
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
+        // The resources come from that path too, with the views it opened.
+        self.opened_resource_views = from.opened_resource_views.clone();
         self.with_resource_context(resources)
     }
 
