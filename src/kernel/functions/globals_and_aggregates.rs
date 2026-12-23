@@ -824,9 +824,7 @@ pub(super) fn aggregate_copy_reads_uninitialized(
     source: &Address,
     layout: &AggregateLayout,
 ) -> bool {
-    // Mirror the carried-field classification in `copy_aggregate_fields`: a
-    // field type this copy cannot carry drops the destination cells instead
-    // of leaving them readable, so it cannot go stale here.
+    // The same element types as `copy_aggregate_fields_from` copies.
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
@@ -1095,6 +1093,35 @@ pub(super) fn copy_aggregate_fields(
     )
 }
 
+/// The bytes of `layout` that belong to no field and no union, as offsets and
+/// lengths in order.
+pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32)> {
+    let Some(size) = layout.size().bytes() else {
+        return Vec::new();
+    };
+    let unions = layout
+        .unions()
+        .iter()
+        .map(|union| (union.offset_bytes(), union.size_bytes()));
+    let mut spans = layout
+        .fields()
+        .iter()
+        .map(|field| (field.offset_bytes(), field.program_type().byte_width()))
+        .chain(unions)
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    spans.push((size, 0));
+    let mut end = 0;
+    let mut gaps = Vec::new();
+    for (start, width) in spans {
+        if start > end {
+            gaps.push((end, start - end));
+        }
+        end = end.max(start + width);
+    }
+    gaps
+}
+
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
 ///
@@ -1116,6 +1143,13 @@ pub(super) fn copy_aggregate_fields_from(
     // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
+    // The copy may leave any value in the padding. One write of the whole
+    // object says so, and the fields are stored over it.
+    if let Some(size) = layout.size().bytes()
+        && !padding_gaps(layout).is_empty()
+    {
+        memory = memory.forget_object_values(destination, size, assumptions);
+    }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
@@ -1155,10 +1189,8 @@ pub(super) fn copy_aggregate_fields_from(
         }
 
         let ty = field.program_type();
-        let Some((element_type, element_count)) = aggregate_copy_elements(ty) else {
-            memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
-            continue;
-        };
+        let (element_type, element_count) = aggregate_copy_elements(ty)
+            .expect("a struct field's type, or its array's element type, has values");
         for index in 0..element_count {
             // A scalar field is at its offset, a symbolic layout's term
             // included; an array's elements are at byte offsets.

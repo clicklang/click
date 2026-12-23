@@ -1134,6 +1134,21 @@ state as its clauses do, `apply(first_cons(x, old(items(container))));`, so
 a caller through `&mut dyn Container<u32>` can apply lemmas about the list
 ([`design/charon-trial/generic-container`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-container/container.click)).
 
+### Unmangled symbols
+
+`#[no_mangle]` and `#[export_name = "..."]` have no effect on verification, but
+an item is refused under a symbol the compiler or `std` uses for the C library's
+or the runtime's own: rustc calls `memcpy` for a large copy, LLVM knows `abs` and
+`remove`, and `std` calls `write` and `malloc`. Such an item would take calls the
+crate does not write. The names are in
+`src/languages/c/syntax/compiler_builtins.rs`. The rule covers every source file
+of the crate, its workspace members and its generated sources, whether the roots
+reach the item or not. It also refuses either attribute where the symbol cannot
+be read: in a macro the crate defines, as `#![no_mangle]` inside a function, or
+with a value other than a plain string, such as `concat!(...)`. Click does not look for such items in
+the code of crates.io dependencies, or in assembly
+(`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
+
 ### `extern` block functions
 
 A `safe fn` declared in an `unsafe extern "C" { ... }` block has no body in

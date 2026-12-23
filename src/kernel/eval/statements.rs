@@ -1573,9 +1573,8 @@ fn execute_program_aggregate_step_paths(
     );
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // The temporary's allocation, the copy into it, and its freezing are
-    // the steps of this one region, installed together. The copy reads at
-    // the point the region begins.
-    let site = state.program_point();
+    // the steps of this one region, installed together. The copy evaluates
+    // its operand and reads at the point the region begins.
     let mut allocated = state.clone();
     allocated.stage_memory(allocated.memory().clone().with_classed_block(
         pointer.base.clone(),
@@ -1592,8 +1591,8 @@ fn execute_program_aggregate_step_paths(
             )));
     let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
+        state,
         &allocated,
-        &site,
         &ProgramExpression::value(result.clone()),
         expression,
         layout,
@@ -1672,11 +1671,152 @@ fn aggregate_copy_operand(
     }
 }
 
-/// `site` is the point the copy reads at: the point the atomic region it
-/// belongs to began at. `state` may have staged steps of that region.
-fn execute_program_aggregate_copy_paths(
+/// The object of `layout` at `address`, padding included, as the one element a
+/// proof spells it as: `memory(*p)`.
+fn whole_object_element(address: &Address, layout: &AggregateLayout) -> MemoryRange {
+    match layout.size().bytes() {
+        Some(size) => MemoryRange::from_bound_operands(
+            address.clone(),
+            0u32.into(),
+            1u32.into(),
+            size,
+            crate::kernel::RangeIndexKind::Int32,
+        ),
+        None => MemoryRange::object(address.clone(), layout.size()),
+    }
+}
+
+/// What an assignment `target = source` owes: C11 6.5.16.1p3 allows the two
+/// objects to be the same or apart, not to overlap in part. `None` when that
+/// already holds.
+fn aggregate_copy_overlap_duty(
     state: &ExecutionState,
-    site: &ProgramPoint,
+    target: &Pointer,
+    source: &Pointer,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Option<Proposition> {
+    let (to, from) = (target.address(), source.address());
+    if to == from || to.blocks_proven_distinct(from) {
+        return None;
+    }
+    let written = whole_object_element(to, layout);
+    // Storage that may be read but not written is held by a live view, and
+    // the write already owes separation from every live view. That settles a
+    // source whose every field is held so; one owned field is not enough.
+    let viewed = |address: Address, bytes: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        state
+            .resources()
+            .memory_write_range(&address, bytes, assumptions)
+            .is_none()
+    };
+    if is_external_memory_pointer(source)
+        && state
+            .borrow_ledger()
+            .and_then(|ledger| ledger.memory_access_requirement(&written))
+            .is_some()
+        && layout.fields().iter().all(|field| {
+            viewed(
+                from.offset_by_layout(field.offset()),
+                field.program_type().byte_width(),
+            )
+        })
+        && layout.unions().iter().all(|union| {
+            viewed(
+                from.offset_by_bytes(union.offset_bytes()),
+                union.size_bytes(),
+            )
+        })
+    {
+        return None;
+    }
+    let left = Resource::Memory(written);
+    let right = Resource::Memory(whole_object_element(from, layout));
+    let apart = layout.size().bytes().is_some_and(|size| {
+        whole_objects_by_position(to, from, size, assumptions)
+            || assumptions.proves_stated_byte_separation(to, size, from, size)
+    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
+    (!apart).then(|| {
+        Proposition::Or(
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::pointer_equal(target, source),
+                true,
+            )),
+            Box::new(Proposition::ResourceSeparate {
+                left: Box::new(left),
+                right: Box::new(right),
+            }),
+        )
+    })
+}
+
+/// Whether the `size` bytes at `to` and at `from` are the same or apart by
+/// where they lie: subobjects of one object at a constant distance, or
+/// elements of one array, or fields of such elements. Known pointer
+/// equalities may relate the two addresses, numeric ones included, since only
+/// the two objects' bytes are compared.
+fn whole_objects_by_position(
+    to: &Address,
+    from: &Address,
+    size: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let size = i64::from(size);
+    let distance = |to: &Address, from: &Address| {
+        assumptions
+            .pointer_at_known_constant_base(to, from)
+            .and_then(|aligned| aligned.offset_from_base(from)?.as_const())
+    };
+    if let Some(distance) = distance(to, from) {
+        return distance == 0 || distance.unsigned_abs() >= size.unsigned_abs();
+    }
+    let (to, to_stride) = address_beside_strides(to, size);
+    let (from, from_stride) = address_beside_strides(from, size);
+    // The indexes move the distance by unknown multiples of `stride`.
+    let stride = greatest_common_divisor(to_stride, from_stride);
+    stride >= size.max(1)
+        && distance(&to, &from).is_some_and(|distance| {
+            let beside = distance.rem_euclid(stride);
+            beside == 0 || (beside >= size && stride - beside >= size)
+        })
+}
+
+/// `address` without its indexes scaled by `size` bytes or more, and the
+/// greatest common divisor of their scales, 0 when there are none.
+fn address_beside_strides(address: &Address, size: i64) -> (Address, i64) {
+    let mut rest = AddressOffset::constant(0);
+    let mut stride = 0;
+    let mut pending = vec![&address.offset];
+    while let Some(offset) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match offset.view() {
+            OffsetView::Add(left, right) => pending.extend([right, left]),
+            OffsetView::Int32Scaled { byte_width, .. }
+            | OffsetView::Int64Scaled { byte_width, .. }
+                if byte_width >= size.max(1) =>
+            {
+                stride = greatest_common_divisor(stride, byte_width);
+            }
+            _ => rest = AddressOffset::add(rest, offset.clone()),
+        }
+    }
+    (address.with_offset(rest), stride)
+}
+
+fn greatest_common_divisor(mut left: i64, mut right: i64) -> i64 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
+}
+
+/// `before` is the state the atomic region the copy belongs to began in: the
+/// copy evaluates its operands and reads there. `state` may have staged steps
+/// of that region, so nothing is evaluated in it.
+fn execute_program_aggregate_copy_paths(
+    before: &ExecutionState,
+    state: &ExecutionState,
     target: &ProgramExpression,
     source: &ProgramExpression,
     layout: &AggregateLayout,
@@ -1684,8 +1824,9 @@ fn execute_program_aggregate_copy_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let site = before.program_point();
     let mut paths = Vec::new();
-    for target_path in evaluate_expression_value_paths(state, target, assumptions, budget)? {
+    for target_path in evaluate_expression_value_paths(before, target, assumptions, budget)? {
         let ExecutionValuePath {
             outcome: target_outcome,
             facts: target_facts,
@@ -1706,7 +1847,7 @@ fn execute_program_aggregate_copy_paths(
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
         for source_path in
-            evaluate_expression_value_paths(state, source, &value_assumptions, budget)?
+            evaluate_expression_value_paths(before, source, &value_assumptions, budget)?
         {
             let ExecutionValuePath {
                 outcome: source_outcome,
@@ -1832,10 +1973,24 @@ fn execute_program_aggregate_copy_paths(
                 ));
                 continue;
             }
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(duty) = aggregate_copy_overlap_duty(
+                    state,
+                    target_pointer,
+                    source_pointer,
+                    layout,
+                    &copy_assumptions,
+                )
+            {
+                obligations.push(
+                    ProofObligation::verification_condition(duty)
+                        .with_context("struct assignment between partially overlapping objects"),
+                );
+            }
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
-                site,
+                &site,
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
@@ -1908,7 +2063,9 @@ fn missing_aggregate_copy_write_resource(
                 .unions()
                 .iter()
                 .map(|union| (union.offset_bytes(), union.size_bytes())),
-        );
+        )
+        // The copy may change the padding, so its writer must own it too.
+        .chain(crate::kernel::functions::padding_gaps(layout));
     for (offset, bytes) in ranges {
         let pointer = target.offset_by_bytes(offset);
         if state
@@ -5108,7 +5265,7 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let mut paths = execute_program_aggregate_copy_paths(
                 state,
-                &state.program_point(),
+                state,
                 target,
                 source,
                 layout,
@@ -6682,6 +6839,7 @@ fn local_declaration_pointer(
     state: &mut ExecutionState,
     name: &BindingName,
 ) -> Result<Address, RuntimeError> {
+    state.locals.hide_ended_scopes_at_declaration(name);
     let previous = state.locals.slot(name).cloned();
     if let Some(previous) = previous
         && previous.base.is_local_block()

@@ -3318,9 +3318,9 @@
         "start_line": 5
       },
       "virtual_methods": [
-        "virtual void push(int value) noexcept = 0",
-        "virtual bool pop(int &out) noexcept = 0",
-        "virtual unsigned long size() const noexcept = 0"
+        "virtual void push(int value) noexcept = 0 // 34425ca3894cb974a35314025a02a27bd00bb74a71a205c3da51a8b6f695ee8d",
+        "virtual bool pop(int &out) noexcept = 0 // 039ad84fdff4806be63e60251b70c3dbc41d96cde6a78a2d2cd045704acd64a2",
+        "virtual unsigned long size() const noexcept = 0 // 330ab713001f77294a2bb70ab00733b2c10db9f709c7592de6f7e83d0c809163"
       ]
     },
     {
@@ -3475,9 +3475,9 @@
         "start_line": 10
       },
       "virtual_methods": [
-        "void push(int value) noexcept override",
-        "bool pop(int &out) noexcept override",
-        "unsigned long size() const noexcept override"
+        "void push(int value) noexcept override // fd2c8fcb8fcdaf4b3a241a88fb08a0445c051867a35bd3e60538196728978366",
+        "bool pop(int &out) noexcept override // da09ab4360e45faca7729a2a70f5afc6bbdea7f22002ecc4c4c5ee07f2ee2130",
+        "unsigned long size() const noexcept override // beb7ecdfd656efc0114b32936bc1c8e4d0d32f0b7bf390776c1c908254f7c82a"
       ]
     },
     {
@@ -3500,9 +3500,9 @@
         "start_line": 5
       },
       "virtual_methods": [
-        "virtual void push(T value) noexcept = 0",
-        "virtual bool pop(T &out) noexcept = 0",
-        "virtual unsigned long size() const noexcept = 0"
+        "virtual void push(T value) noexcept = 0 // 51e07f4092861edfa11e33094195bff5a75a346cb54ea4e4fcced8accd3baeb9",
+        "virtual bool pop(T &out) noexcept = 0 // edde7672c5ceba29e46e671210f4a4fc34c924f774e3f85a41e8a3321fcdeb52",
+        "virtual unsigned long size() const noexcept = 0 // c562a71e5f43414dba4f8a2a2fb05de32e2b52ac86c1220dc43467e979500187"
       ]
     },
     {
@@ -3655,9 +3655,9 @@
         "start_line": 10
       },
       "virtual_methods": [
-        "void push(T value) noexcept override",
-        "bool pop(T &out) noexcept override",
-        "unsigned long size() const noexcept override"
+        "void push(T value) noexcept override // b93beb706e7d801c054be9f9d139b8adb350a00fc6c4f9509423d4b88c2775a6",
+        "bool pop(T &out) noexcept override // c644d84e8a3594c01fc1754c0913a76177c10a1018e190552f2238bda20033bf",
+        "unsigned long size() const noexcept override // 16ee176387cbc7725e02aa79eaf4675100fc6091c4d28261fb167d8e42094672"
       ]
     }
   ],

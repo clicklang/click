@@ -7977,6 +7977,8 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// The same for a pointer to a local whose lifetime has ended.
+    EndedLocalPointerUse,
     /// The value of a pointer into a block passed to a `realloc` whose
     /// result has not been compared with null, so the block may be gone.
     ReallocatedPointerUse,
@@ -8043,6 +8045,9 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::EndedLocalPointerUse => "use of a pointer to a local whose lifetime has ended: \
+                 its value is indeterminate"
                 .to_string(),
             Self::OnePastEndComparison => "comparison of a one-past-the-end pointer with the start \
                  of another object: whether the two objects are adjacent is unspecified"
@@ -9480,7 +9485,7 @@ impl std::hash::Hash for SymbolicMemory {
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
         // An unused record must not reshuffle ordinary state names.
-        if self.forgotten.retired_heap_blocks.len() != 0 {
+        if !self.forgotten.retired_heap_blocks.is_empty() {
             "retired_heap_blocks".hash(state);
             self.forgotten.retired_heap_blocks.hash(state);
         }
