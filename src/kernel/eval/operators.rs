@@ -3206,6 +3206,9 @@ pub(in crate::kernel) fn apply_program_subtract(
             }]
         }
         (ProgramValue::Pointer(pointer), right @ (crate::kernel::int_promoted_c_value!(_))) => {
+            // `0 - INT_MIN` is not the step C takes; no narrower value is
+            // affected.
+            let may_overflow = matches!(right, ProgramValue::Int32(_));
             let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
@@ -3217,22 +3220,45 @@ pub(in crate::kernel) fn apply_program_subtract(
                 )];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
-            pointer_offset_by_elements_paths(
-                state,
-                pointer,
-                &KernelTerm::folded_word(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Subtract,
-                    &KernelTerm::machine_word(MachineIntegerType::Int32, 0),
-                    &right,
+            let zero = int32_literal(0);
+            let guards = may_overflow.then(|| PointerFormationGuard {
+                condition: StoredConditionTerm::signed_subtract_overflows(
+                    MachineOperandView::Shared(&zero),
+                    MachineOperandView::Shared(&right),
                 ),
-                byte_width,
-                false,
-                false,
+                value: false,
+            });
+            let negated = KernelTerm::folded_word(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Subtract,
+                &zero,
+                &right,
+            );
+            apply_pointer_formation_guards(
+                pointer,
+                guards.into_iter().collect(),
                 facts,
                 obligations,
                 assumptions,
             )
+            .into_iter()
+            .flat_map(|path| {
+                let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = path.outcome else {
+                    return vec![path];
+                };
+                pointer_offset_by_elements_paths(
+                    state,
+                    pointer,
+                    &negated,
+                    byte_width,
+                    false,
+                    false,
+                    path.facts,
+                    path.obligations,
+                    assumptions,
+                )
+            })
+            .collect()
         }
         (
             ProgramValue::Pointer(pointer),

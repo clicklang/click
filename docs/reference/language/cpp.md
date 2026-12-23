@@ -1818,7 +1818,9 @@ is refused, with or without `-ffreestanding`: compilers call these functions
 for ordinary object copies, clears and comparisons, so such a body changes
 statements that do not name it. So is a unit that defines an `extern "C"`
 function whose name starts with `__`, as the compiler's runtime does: a 128-bit
-division calls `__divti3`. A global with such a symbol is refused as well, and so
+division calls `__divti3`. Both rules cover a `static` function of an
+`extern "C"` block, whose plain name GCC keeps, unless a system include directory
+holds it. A global with such a symbol is refused as well, and so
 is a `#pragma weak` that aliases a symbol or names no declaration Clang finds:
 GCC reads it as a symbol, and the call may run another function
 (`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).

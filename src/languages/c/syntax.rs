@@ -3189,7 +3189,7 @@ impl ImportedFunction {
                 let mut address = self.static_address_expression(pointer)?;
                 address.pointer = address
                     .pointer
-                    .offset_by_bytes(static_integer_value(offset)?);
+                    .offset_by_bytes(static_element_offset(address.interface_type, offset)?);
                 Some(address)
             }
             CExpression::AggregateAddress {
@@ -8328,8 +8328,9 @@ impl Parser {
             CExpression::PointerOffsetBytes { pointer, .. }
             | CExpression::Subobject { pointer, .. } => self.static_address_expression(pointer),
             CExpression::Add(pointer, offset) => {
-                static_integer_value(offset)?;
-                self.static_address_expression(pointer)
+                let address = self.static_address_expression(pointer)?;
+                static_element_offset(address.0, offset)?;
+                Some(address)
             }
             CExpression::AggregateAddress {
                 pointer,
@@ -9765,7 +9766,8 @@ impl Parser {
             let prototype = function.declaration;
             if definition {
                 return Err(self.error_at_position(header.name_position.clone(), format!(
-                    "definition of the C library function `{name}` is not supported: the name is reserved for the library (C11 7.1.3), GCC and Clang compile a call to `{name}` as a call to the library's `{prototype}` and may evaluate it by the library's specification rather than this body unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is, and Click checks each call against its specification of `{name}`; rename the function, or give it internal linkage with `static`"
+                    "definition of the C library function `{name}` is not supported: the name is reserved for the library (C11 7.1.3), GCC and Clang compile a call to `{name}` as a call to the library's `{prototype}` and may evaluate it by the library's specification rather than this body unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is, and Click checks each call against its specification of `{name}`; rename the function{}",
+                    compiler_builtins::static_advice(name)
                 )));
             }
             if !function.compatible(header) {
@@ -12572,8 +12574,11 @@ impl Parser {
                     }
                 };
                 let interface_type = parsed_type.interface_type.array_with_shape(&shape);
+                // The block's byte size, not only its element count, must fit
+                // the layout width.
                 interface_type
                     .flat_array_parts()
+                    .and_then(|(element, length)| length.checked_mul(element.abi_size_bytes()))
                     .ok_or_else(|| self.error_here("static array size overflows"))?;
                 self.variable_types
                     .insert(kernel_name.clone(), interface_type);
@@ -16744,6 +16749,15 @@ impl Parser {
         let Some(InterfaceType::Struct(tag)) = result_type.and_then(InterfaceType::pointee) else {
             return Ok(constructor(Box::new(pointer), Box::new(offset)));
         };
+        // Only an integer is scaled. `p - q` of two pointers is their distance
+        // in elements, which the kernel computes from the pointers.
+        if self
+            .source_expression_type(&offset)
+            .map(decay_to_pointer)
+            .is_some_and(InterfaceType::is_pointer)
+        {
+            return Ok(constructor(Box::new(pointer), Box::new(offset)));
+        }
         let struct_name = tag.name();
         let pointee_volatile = self.expression_pointee_is_volatile(&pointer);
         let pointee_constant = self.expression_pointee_is_constant(&pointer);
@@ -18903,9 +18917,21 @@ mod type_declarations;
 
 mod global_declarations;
 
+/// The bytes that adding the constant `index` to an array or pointer of type
+/// `base` moves the address. C counts in elements. An array of arrays steps by
+/// a whole row, which the flat element block does not say, so it has no answer.
+fn static_element_offset(base: InterfaceType, index: &CExpression) -> Option<u32> {
+    let element = base.subscript_type()?;
+    if element.array_parts().is_some() {
+        return None;
+    }
+    static_integer_value(index)?.checked_mul(element.abi_size_bytes())
+}
+
+/// The value of a constant expression that is not negative.
 fn static_integer_value(expression: &CExpression) -> Option<u32> {
     match expression {
-        CExpression::Int32Literal(value) => Some(*value),
+        CExpression::Int32Literal(value) => i32::try_from(*value).is_ok().then_some(*value),
         CExpression::UInt8Literal(value) => Some(u32::from(*value)),
         CExpression::UInt32Literal(value) => Some(*value),
         CExpression::Add(left, right) => {

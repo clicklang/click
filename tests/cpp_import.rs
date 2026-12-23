@@ -2348,6 +2348,26 @@ fn opened_header_symlink_target_is_locked() {
     );
 }
 
+/// The compiler opens `link/..` as the parent of the link's target, so another
+/// file of the text's name must not stand for the one it read.
+#[cfg(unix)]
+#[test]
+fn a_header_reached_back_over_a_symlink_is_locked() {
+    let project = Project::new();
+    let at = |name: &str| project.directory.join(name);
+    fs::create_dir_all(at("sub/deep")).unwrap();
+    std::os::unix::fs::symlink(at("sub/deep"), at("link")).unwrap();
+    fs::write(at("prelude.h"), "#define PRELUDE 1\n").unwrap();
+    fs::write(at("sub/prelude.h"), "#define PRELUDE 1\n").unwrap();
+    let include = "#include \"link/../prelude.h\"";
+    fs::write(project.source(), format!("{include}\n{SOURCE}")).unwrap();
+    refresh_import(&project.config()).unwrap();
+    load_import(&project.config()).unwrap();
+    fs::write(at("sub/prelude.h"), "#define PRELUDE 2\n").unwrap();
+    let error = load_import(&project.config()).unwrap_err();
+    assert!(error.contains("differs from its import lock"), "{error}");
+}
+
 #[test]
 fn unit_arguments_are_locked_and_change_the_identity() {
     let project = Project::new();
@@ -7628,6 +7648,15 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
         let error = export(definition).unwrap_err();
         assert!(error.contains("`__divti3` is a name reserved"), "{error}");
     }
+    // GCC keeps the plain name of a `static` function of an `extern "C"` block.
+    for definition in [
+        "extern \"C\" { static __int128 __divti3(__int128, __int128) noexcept { return 5; } }",
+        "extern \"C\" { static void* memcpy(void*, const void*, unsigned long) noexcept; }\n\
+         static void* memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+    ] {
+        let error = export(definition).expect_err(definition);
+        assert!(error.contains("in a verified unit is not"), "{error}");
+    }
     // An object takes the calls too.
     for definition in [
         "int __divti3;",
@@ -7654,6 +7683,9 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
         "static int memcpy; namespace n { int __divti3; }",
         "extern int __divti3;",
+        "static __int128 __divti3(__int128, __int128) noexcept { return 5; }",
+        "extern \"C\" { struct s { static int __divti3() noexcept { return 5; } }; }",
+        "extern \"C\" { static int own() noexcept { return 5; } }",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
         "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
         "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",

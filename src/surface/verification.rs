@@ -1475,6 +1475,7 @@ fn c_imported_headers(
                     &path,
                     source,
                     file.selected_c_target(),
+                    &|_| false,
                 )
                 .map_err(|error| {
                     ClickError::new(format!(
@@ -6473,6 +6474,7 @@ fn check_trait_method_implementations(
                     function.source_name()
                 )
             })
+            .with_kind(ClickErrorKind::Type)
             .at_declaration(function.name()));
         }
         let Some(implementation) = environment.get_function(function.name()) else {

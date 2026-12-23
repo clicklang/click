@@ -489,7 +489,7 @@ pub(super) struct TermClasses {
     casts_of_class: PersistentMap<u64, PersistentMap<machine_relations::CastKey, u64>>,
     class_casts: PersistentMap<u64, PersistentMap<machine_relations::CastKey, u64>>,
     fired_machine_relations: PersistentSet<(u64, u64)>,
-    pending_machine_relations: Vec<(machine_relations::Relation, u64, u64)>,
+    pending_machine_relations: machine_relations::PendingRelations,
     relating_machine_terms: bool,
     // Constant signed int32 bounds belong to a value class, not a spelling.
     // A class union intersects two intervals in constant local work.
@@ -2772,6 +2772,9 @@ impl TermClasses {
                 if !self.pending_machine_relations.is_empty() && !self.relating_machine_terms {
                     self.fire_machine_relation(&mut pending);
                     continue;
+                }
+                if !self.relating_machine_terms {
+                    self.pending_machine_relations.end_closure();
                 }
                 break;
             };
