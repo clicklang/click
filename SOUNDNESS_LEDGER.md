@@ -810,6 +810,13 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lost controls (lane 12): `15/b_true_control` was accepted only through 15;
+  it verifies with no written proof, or with `otherwise { finish(); ... }`.
+  The refusal asks for `0 <= <unnamed A>` instead of saying that the loop
+  leaves at two places (`cursor_execution.rs` ~2888): needs user decision,
+  "clearer loop message". `16/d_true_control` (a write through an address held
+  in an integer) is a real loss from #7609, with no proof today; a follow-up
+  could count addresses held in integer locals (`address_escaped_locals`).
 - Rerun on 34a5f578 (10:22 UTC), with the matching exporter: every row marked
   fixed is refused, except the second route of 88, which had been marked fixed
   by mistake. 113's program is now refused; lane 11 to say whether that closes it.
