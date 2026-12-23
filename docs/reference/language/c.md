@@ -139,6 +139,12 @@ an owner-authorized store to disjoint external memory before its status branch.
 The selector alone does not prove a concurrent parent; the worker and every
 parent path still need proofs.
 
+Another thread may write a global or `static` object at any time. Under this
+runtime a function that reads one needs `owns` or `views` for it in its
+contract, as it would for memory reached through a pointer
+(`mdtests/threaded_global_read_without_authority_is_refused.md`). A constant
+object needs neither (`mdtests/threaded_global_reads_with_authority_verify.md`).
+
 ### One-shot release/acquire publication
 
 Under the modeled-pthread runtime, Click's `<stdatomic.h>` operations model
