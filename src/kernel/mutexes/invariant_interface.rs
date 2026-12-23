@@ -36,6 +36,13 @@ impl MutexInvariantInterface {
         {
             return Err("selected mutex resource does not match its declaration");
         }
+        // The mutex outlives the call that lent the memory, so the lender
+        // could write or free what a later lock still views.
+        if definition.nests_a_view {
+            return Err(
+                "the resource a mutex protects must own everything it describes: a resource inside it has a `views`, and the mutex would keep that borrow after the call that lent the memory",
+            );
+        }
         Ok(Self {
             description: ResourceDescription::from_instance(instance),
             mutex: mutex.clone(),

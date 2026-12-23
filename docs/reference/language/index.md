@@ -434,7 +434,9 @@ by {
 That frontier may be one a `branch` arm or a proof-level `if` arm reached, so a
 loop guarded by a C `if` declares its measure inside that arm. Termination is
 judged from the rule the arm constructed, and an arm that omits `decreases` is
-refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`).
+refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`). So is an
+arm whose loop never exits, although nothing after that loop is left to prove
+(`mdtests/unranked_loop_on_a_refuted_path_is_refused.md`).
 
 Recursive traversal of an inductive resource may instead use its hidden
 structural rank:
@@ -893,6 +895,13 @@ or a contract without one. Such a call is itself what justifies the caller's
 marker, so the unjustified-marker refusal does not then ask for it back; see
 `mdtests/diverges_named_contract_requires_marked_caller.md`.
 
+A contract that returns refines a `diverges` one, and never the reverse: a
+function, trait method or override marked `diverges` cannot stand behind an
+interface without the marker, whether the refinement is automatic or an
+`executes` theorem. See
+`mdtests/a_returning_named_contract_refines_a_diverging_one.md` and
+`mdtests/diverges_named_contract_does_not_refine_a_returning_one.md`.
+
 <!-- verified-example: mdtests/diverges_named_contract_in_marked_caller.md -->
 ```click
 contract int32 Spinner(int32 x) diverges {
@@ -1253,7 +1262,30 @@ Without a written type list, Click first collects types from independent
 arguments. A variable, suffixed literal, cast, resolved call or annotated
 expression supplies a type. A bare numeral or a calculation waiting for a
 domain can use the type fixed by another argument, in either order.
-An enclosing comparison, result type or proof cannot select that domain.
+An enclosing comparison, result type or proof fact cannot select that domain.
+
+A proof variable supplies its declared type like any other variable. In an
+`executes` proof, use the parameter names in the written call. Inside
+`step() by { intro() { ... } }`, a quantified variable gets its type from
+the obligation being introduced. A range supplies its item type from the
+endpoints. When either `intro(n)` or an implicit `intro()` binds a name
+`n` that shadows a parameter, `outer.n` retains the previous type.
+`program::n` always selects the source variable. For example, given
+a C++ parameter `int32& v`, bare `v` reads an `int32`. Inside an
+introduction of `v: uint8`, `first(v + 1, v)` uses byte arithmetic.
+See `mdtests/generic_arithmetic_execution.md`,
+`mdtests/generic_arithmetic_step.md`,
+`mdtests/generic_arithmetic_step_names.md`,
+`mdtests/generic_arithmetic_binders.md` and
+`mdtests/cpp_a_binder_shadows_a_reference_parameter.md`.
+
+A fold can have an `int32` index `k` and an `Integer` accumulator `a`.
+In its body, `first(k + 1, k)` uses `int32` arithmetic and
+`first(k + 1, a)` computes the sum in `Integer`. The second argument
+fixes the type in both calls. Even a declared `Integer` fold result
+leaves `first(k + 1, k + 2)` ambiguous. See
+`mdtests/generic_arithmetic_folds.md` and
+`mdtests/generic_arithmetic_fold_ambiguous.md`.
 
 The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
 
@@ -2401,6 +2433,14 @@ A contract's net transfer of members is checked against the same facts:
 a one-member release, so these clauses cannot mint or drop a member without
 the corresponding counter update.
 
+A loop reads the counts and members of its head on every pass, so a back edge
+must return each population to the head's count with the same members held.
+A body may create a member and destroy it again
+(`mdtests/a_loop_body_may_create_and_destroy_a_member.md`), but may not keep
+one (`mdtests/a_loop_body_cannot_keep_a_member_it_created.md`) or spend the
+one the head holds
+(`mdtests/a_loop_cannot_spend_one_member_on_every_pass.md`).
+
 `create(authority(object_ref(obj)))` establishes an empty population and
 `destroy(authority(object_ref(obj)))` retires one whose count is zero
 (`mdtests/authority_count_after_cleanup.md`; the lifecycle of a heap
@@ -2420,6 +2460,13 @@ population is empty and no member custody remains outstanding. See
 member these operations preserve membership, require no population
 authority, and must restore the same member. An ordinary composite can
 also be folded directly from its body.
+While the body is open, the member itself cannot be lent, given to a worker,
+published, or put inside another resource, under any equal name: whoever took
+it could open the body a second time
+(`mdtests/an_open_member_cannot_be_folded_into_another_resource.md`,
+`mdtests/an_open_member_cannot_be_lent_under_an_equal_name.md`). Pass the
+exposed pieces, or `fold` the member first
+(`mdtests/a_closed_member_may_be_lent_under_an_equal_name.md`).
 `docs/concepts/resources.md` describes populations, controls, and worker and
 mutex custody in more detail.
 
@@ -3107,6 +3154,13 @@ view has the same lowered range. See
 A newly produced composite that contains a view names its source with
 `produces cursor(...) from source;`. The source can be a `views ... as source;`
 requirement or an existing borrowing composite named by `consumes ... as source;`.
+The `views` must be in the produced resource's own body: a call refuses to
+return a resource that owns another one with a `views`, however deep, because
+`from` could not say what that borrow keeps lent
+(`mdtests/a_returned_resource_may_not_hide_a_borrow.md`). When the `views` is
+under an `if` in the body, the caller must have proved that condition true or
+false before the call
+(`mdtests/a_returned_guarded_borrow_needs_its_condition_decided.md`).
 `requires` and `ensures` accept pure propositions
 only.
 
@@ -3212,6 +3266,9 @@ written separately with `*base`. Allocation authority cannot be
 `views`-ed or duplicated, and a verified function may not silently drop it:
 the authority must be returned (possibly inside a composite resource) or
 consumed by an actual `free`.
+A join of proof or C arms cannot drop it either: an arm that still owns an
+allocation must hand it to the joined state, through the `ensuring` interface
+or by leaving it unchanged in every arm.
 
 A callee can consume `allocation(p, bytes)` and produce
 `allocation(result, bytes)` with `ensures result == p`. This returns the same
@@ -3414,7 +3471,9 @@ effect, drops the fact instead
 (`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards.md`).
 A call keeps the fact when the caller owns the guard cells apart from
 everything the call writes
-(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`).
+(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`), or when
+the call writes one guard cell whose slot is open
+(`mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md`).
 The rules follow the cells, not their spelling. A write to a global or another
 object that a guard pointer may point into counts as a write to the guards
 (`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards_as_a_global.md`,

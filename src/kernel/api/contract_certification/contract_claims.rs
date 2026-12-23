@@ -1513,6 +1513,7 @@ fn prepare_closing_path(
         match crate::kernel::functions::check_acquired_control_member_effects(
             &entry_state,
             &post_state,
+            Some(&checked_required_resources),
             function.contract_interface(),
             &assumptions,
             &mut budget,

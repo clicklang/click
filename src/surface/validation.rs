@@ -23,7 +23,9 @@ pub(super) use declaration_expansion::*;
 pub(super) use declaration_table::*;
 pub(super) use definition_validation::*;
 pub(super) use expression_analysis::*;
-pub(super) use function_memory::{argument_names_recorded_state, reads_keep_recorded_arguments};
+pub(super) use function_memory::{
+    argument_names_recorded_state, clause_keeps_recorded_arguments, reads_keep_recorded_arguments,
+};
 pub(super) use type_validation::*;
 
 /// Walk the binary connectives left to right without recursing on deep chains.

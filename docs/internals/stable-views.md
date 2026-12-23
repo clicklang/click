@@ -324,7 +324,12 @@ the new head leaves their backing protected.
 requirement. Its normalized requirement index travels with each emitted child
 occurrence. An `owns` return carries its reserved input occurrence directly.
 The caller checks the emitted pieces against the selected borrow and attaches
-one hold per returned head. Consuming a composite releases its hold unless
+one hold per returned head. A returned head that owns a resource with a
+`views` of its own is refused: its frontier does not show that borrow, so the
+caller would release the hold while the head still views the memory.
+`CompositeResourceDefinition::nests_a_view` records this once per definition.
+A head with a `views` of its own (`has_a_view`) whose guard is undecided at the
+call is refused for the same reason: its body stays folded and shows no view. Consuming a composite releases its hold unless
 the call transfers it to a returned head. Recovery restores the owner after
 the last hold for its borrow ends.
 
@@ -390,6 +395,18 @@ backedge, and the loop's borrow identity, participant, and bindings must match
 at the head. A join requires identical ledger identity, participant, and
 bindings across arms, so a borrow ended on one arm cannot join into
 unconditional ownership. Proof rebases require identical borrow authority.
+
+A loop that declares resources gives its body plain views of what the function
+keeps. No borrow holds those views, and the function owns the memory again
+after the loop. Inside such a loop `fold`, and the close of a `with`, refuse to
+store a view that no tracked borrow backs
+(`mdtests/a_loop_body_may_not_store_a_view_of_memory_the_function_owns.md`).
+The rule does not look for the outside owner, so it holds however deep that
+owner is folded. A view of a function input carries its borrow into the loop
+and can be stored (`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). So
+can a view of memory the body itself owns, and a view that came out of an owned
+resource the body opened (`OpenedResourceViews`,
+`mdtests/a_scope_in_a_loop_may_keep_the_view_it_opened.md`).
 
 ## Certificates, diagnostics, and complexity
 

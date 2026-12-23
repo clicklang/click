@@ -487,9 +487,10 @@ value, `requires Adds(f, { amount: k })`, is met by refinement from the
 lambda's contract fixed to its captured values, as for a Rust closure (see
 [Rust closures](../rust.md#function-pointers-and-named-contracts)). A
 capture by reference is refused, since C++ does not keep the variable from
-changing while the closure lives, and so are captures of non-scalars,
-`std::function` locals, and calls through a `std::function` that is not a
-parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
+changing while the closure lives. So is a `mutable` lambda that captures,
+whose calls could change what the next one reads. Also refused are captures of
+non-scalars, `std::function` locals, and calls through a `std::function` that
+is not a parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
 in `tests/fixtures/libcxx-functional`).
 
 A direct free-function return call accepts one nested call argument, including
@@ -1246,8 +1247,14 @@ In selected runtime function bodies, `__builtin_is_constant_evaluated()`
 returns false. Clang still selects manifestly constant `if constexpr` branches;
 this operation does not replace compile-time evaluation. Supported read-only
 scalar locals retain initialized storage, but their initializers cannot observe
-constant-evaluation context directly or through reachable callees. This checked
-boundary prevents a runtime `false` from standing in for a constant evaluation;
+constant-evaluation context directly or through reachable callees. A `constexpr`
+function trusted by its interface may initialize one only if its body, and those
+of the functions it calls, hold just scalar locals, ordinary control flow,
+scalar operators and direct non-virtual calls to functions that are not builtins
+(`readonly_scalar_initialization_refuses_context_sensitive_interfaces` in
+`tests/cpp_import.rs`). Verify its body instead, or drop the `const`.
+`if consteval` is refused.
+This checked boundary prevents a runtime `false` from standing in for a constant evaluation;
 unrelated runtime observers remain supported.
 `__builtin_unreachable()` becomes a checked false assertion: its execution
 path must be proved unreachable.
@@ -1596,6 +1603,12 @@ int Square::area(int scale) const {
 }
 ```
 
+A definition reads only the object's memory, and the resource its block names
+(below): `this->slot[0]` is refused, since other code could change it while the
+object is lent
+(`mdtests/cpp_class_object_state_reads_only_its_memory.md`,
+`mdtests/cpp_class_object_state_beside_a_pointee.md`).
+
 The object is the sealed abstract resource `Shape::object`, with a field for
 each function. A method of `Shape`, and a function's `Shape&` parameter,
 hold it with no clause written and read `size(this)` or `size(shape)` as its
@@ -1805,6 +1818,17 @@ the count with `step(shorten, { count: old(source.count) });`. The call
 checks the equality on the copied record. The copy's storage is local
 to the callee, and copying pointer fields grants no backing authority.
 
+A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
+is refused, with or without `-ffreestanding`: compilers call these functions
+for ordinary object copies, clears and comparisons, so such a body changes
+statements that do not name it
+(`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
+A verified function that is or calls the unit's own `extern "C"` definition of
+another function Clang or GCC builds in, such as `abs` or `ffs`, is refused
+unless the unit is built with `-ffreestanding`
+(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A function
+of the same name in a namespace or class is the program's own.
+
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a
 non-deleted, non-virtual trivial copy assignment; the record and embedded
@@ -1858,14 +1882,16 @@ whose interface matches it (parameter names may differ), so a call is checked
 against the contract the sidecar proves of that body. Clang's identity of the
 declaration must match too: a source's `static` function does not define one
 another source declares, nor `f(long)` a declared `f(long long)`, and the two
-are refused together. A project function that takes its symbol from an asm
-label, `alias`, `ifunc`, `weakref` or `#pragma redefine_extname` is refused.
-The one-definition rule
-is checked: two sources whose definitions of a function differ, whose
-declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. So are two sources that give a polymorphic class
+are refused together. Click checks the
+one-definition rule only on what the linked captures contain: two sources whose
+definitions of a function differ, whose declarations of it differ, or whose
+layouts of a record differ are refused, naming both sources. It does not notice
+another definition in a function no capture reaches, or in a file the sidecar
+does not verify. Also refused are two sources that give a polymorphic class
 different virtual methods: their names, order, signatures, `override` and
-pure markers, and the bodies written in the class must match
+pure markers and inline bodies must match, and so must what those bodies name:
+constants' values, inline and `static` functions, overloads, default arguments
+and classes
 (`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
 `tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.

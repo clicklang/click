@@ -286,6 +286,39 @@ impl KernelTerm {
         }
     }
 
+    /// Register the load of every indexed read this evaluated value computes
+    /// with, and say whether there was one. An indexed read such as `p[i]`
+    /// stays unregistered until program evaluation consumes it. Only
+    /// evaluation, which performed the read, may call this: proof transport
+    /// relies on an unregistered read being refused.
+    pub(in crate::kernel) fn register_evaluated_reads(&self) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![self];
+        let mut registered = false;
+        while let Some(root) = pending.pop() {
+            if !seen.insert(root.id()) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            match root.node() {
+                KernelTermNode::MachineBinary { arguments, .. } => pending.extend(arguments),
+                KernelTermNode::MachineUnary { operand, .. }
+                | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
+                KernelTermNode::MemoryLoad { .. } if root.owned_integer_read().is_none() => {
+                    let Some((point, address, kind)) = root.written_read_descriptor() else {
+                        continue;
+                    };
+                    if point.read_version_id().is_some() {
+                        KernelMemoryRead::at(point.clone(), &address).written_read(kind);
+                        registered = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        registered
+    }
+
     /// A whole slice cell supplies its own count read. The count must name
     /// the selected version of that cell, independently of memory facts.
     pub(in crate::kernel) fn slice_count_read(&self) -> Option<WrittenMachineRead> {

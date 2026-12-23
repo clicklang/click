@@ -904,7 +904,7 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual int area(int scale) const noexcept = 0"
+        "virtual int area(int scale) const noexcept = 0 // c9d61a090228ec8202529244521bf9e8d52121a05c21989012ddefa52228d245"
       ]
     },
     {
@@ -965,7 +965,7 @@
         "start_line": 4
       },
       "virtual_methods": [
-        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n"
+        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n // c1286ad991d634d094cd4454183a3e7050f7ba00b7e9ccff9e68c1e7e762840a"
       ]
     }
   ],

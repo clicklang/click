@@ -373,7 +373,7 @@ pub(super) fn freed_pointer_return_conversion(
     if return_type == ProgramType::Void
         || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
-        || state.memory().heap_has_no_deallocations()
+        || state.memory().heap_has_no_stale_pointers()
     {
         return None;
     }
@@ -391,7 +391,7 @@ pub(super) fn freed_pointer_argument_conversion(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
     interface
@@ -1094,18 +1094,8 @@ fn bind_program_function_arguments_impl(
     // keeps ordinary call summaries unchanged. A frame is needed only when
     // the function body actually contains an address-taking expression for a
     // parameter.
-    let address_taken = function.address_taken_locals();
     let address_taken_parameters = function
-        .parameters()
-        .iter()
-        // A directly addressed parameter needs storage for its value. This
-        // includes the pointer slot when a caller takes or copies `&p`.
-        // A volatile parameter also needs a slot for the access event.
-        .filter(|parameter| {
-            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
-                && (parameter.program_type().is_thin_pointer()
-                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
-        })
+        .stored_scalar_parameters()
         .map(|parameter| parameter.binding_name())
         .collect::<BTreeSet<_>>();
     let frame = caller_state.next_local_frame();

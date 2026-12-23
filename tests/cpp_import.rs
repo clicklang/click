@@ -77,6 +77,157 @@ fn readonly_scalar_initialization_refuses_context_sensitive_helpers() {
     }
 }
 
+/// A function trusted by its interface is captured without its body, so its
+/// export says when evaluating it during translation may differ from calling
+/// it: the contract proved for the call says nothing about the constant.
+#[test]
+fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
+    let observes = "if (__builtin_is_constant_evaluated()) return 2; return 1;";
+    std::thread::scope(|scope| {
+        for (name, helper, qualifier, refused) in [
+            (
+                "direct",
+                format!("constexpr int g() noexcept {{ {observes} }}"),
+                "const",
+                true,
+            ),
+            (
+                "called at run time",
+                format!("constexpr int g() noexcept {{ {observes} }}"),
+                "",
+                false,
+            ),
+            (
+                "through a helper",
+                format!(
+                    "constexpr int h() noexcept {{ {observes} }} constexpr int g() noexcept {{ return h(); }}"
+                ),
+                "constexpr",
+                true,
+            ),
+            (
+                "through a constructor",
+                format!(
+                    "struct S {{ int v; constexpr S() noexcept : v(h()) {{}} static constexpr int h() noexcept {{ {observes} }} }}; \
+                 constexpr int g() noexcept {{ return S().v; }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a function pointer",
+                format!(
+                    "constexpr int h() noexcept {{ {observes} }} constexpr int (*fp)() noexcept = &h; constexpr int g() noexcept {{ return fp(); }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a virtual call",
+                format!(
+                    "struct S {{ constexpr virtual int m() const noexcept {{ return 1; }} }}; \
+                 struct D : S {{ constexpr int m() const noexcept override {{ {observes} }} }}; \
+                 constexpr int g() noexcept {{ D d; const S& b = d; return b.m(); }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a parameter's destructor",
+                "struct D { int* r; constexpr explicit D(int* p) noexcept : r(p) {} \
+                 constexpr ~D() { if (__builtin_is_constant_evaluated()) *r = 2; } }; \
+                 constexpr void t(D d) noexcept {} \
+                 constexpr int g() noexcept { int r = 1; t(D(&r)); return r; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            (
+                "through another builtin",
+                "constexpr int g() noexcept { int x = 0; for (int i = 0; i < 3; ++i) x += i; \
+                 return __builtin_constant_p(x) ? 2 : 1; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            (
+                "no observation",
+                "constexpr int h(const int& a, int b) noexcept { return a < b ? a : b; } \
+                 constexpr int g() noexcept { int s = 0; for (int i = 0; i < 4; ++i) { if (i == 2) continue; s += h(i, 1); } \
+                 switch (s) { case 2: return 1; default: return h(1, 9); } }"
+                    .into(),
+                "const",
+                false,
+            ),
+            // Never evaluated during translation, so the initializer calls it.
+            (
+                "not constexpr",
+                format!("inline int g() noexcept {{ {observes} }}"),
+                "const",
+                false,
+            ),
+        ] {
+            scope.spawn(move || {
+        let probe = format!("int probe() noexcept {{ {qualifier} int n = g(); return n; }}");
+        // The project's own function, then a system header's.
+                let in_header = matches!(name, "direct" | "no observation").then(|| {
+                    (format!("#include <context.h>\n{probe}"), format!("{helper}\n"))
+                });
+                for (source, header) in
+                    std::iter::once((format!("{helper} {probe}"), String::new())).chain(in_header)
+                {
+        let project = Project::with_fixture("context.cpp", "probe", &source);
+        let directory = &project.directory;
+        fs::create_dir(directory.join("system")).unwrap();
+        fs::write(directory.join("system/context.h"), header).unwrap();
+        for (file, text) in [
+            (
+                "g.interface.click",
+                "int32 g() { ensures result == 1; }\n".to_string(),
+            ),
+            (
+                "probe.click",
+                "import \"g.interface.click\";\nverifying \"context.cpp\";\nint32 probe() { ensures result == 1; }\n".to_string(),
+            ),
+            (
+                click::project::FILE_NAME,
+                serde_json::json!({"units": {"context": {
+                    "language": "c++",
+                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++", "-isystem", "system"],
+                    "sources": {"context.cpp": {"functions": ["probe"]}},
+                }}})
+                .to_string(),
+            ),
+        ] {
+            fs::write(directory.join(file), text).unwrap();
+        }
+        match click::cli::capture_sidecar(&directory.join("probe.click")) {
+            Ok(_) => assert!(!refused, "{name} was accepted"),
+            Err(error) => {
+                assert!(refused, "{name}: {error}");
+                assert!(
+                    error.contains("context-independent callees"),
+                    "{name}: {error}"
+                );
+            }
+        }
+        }
+    });
+        }
+    });
+}
+
+#[test]
+fn consteval_branches_are_refused() {
+    let project = Project::with_fixture(
+        "consteval.cpp",
+        "probe",
+        "int probe() noexcept { if consteval { return 2; } return 1; }",
+    );
+    let error = refresh_import(&project.config()).unwrap_err();
+    assert!(error.contains("`if consteval` is unsupported"), "{error}");
+}
+
 fn check_readonly_scalar_initialization(tools: bool) {
     let project = Project::with_fixture(
         "readonly.cpp",
@@ -7415,6 +7566,106 @@ fn cpp_unit_arguments_cannot_leave_the_pinned_slice() {
     }
 }
 
+/// Hosted compilers compile a call to an `extern "C"` `abs` as the library's, so
+/// the exporter refuses this definition of it. Under `-ffreestanding`, or in a
+/// class or namespace, `abs` is an ordinary function.
+#[test]
+fn definitions_of_compiler_builtins_are_refused() {
+    let hosted = &["-funsigned-char"][..];
+    let library = "extern \"C\" int abs(int x) noexcept { return x + 3; }\nint increment(int x) noexcept { return abs(x); }\n";
+    let own = "namespace n { int abs(int x) noexcept { return x + 3; } }\nstruct S { int d; int abs(int x) const noexcept { return x + d; } };\nint increment(int x) noexcept { S s{3}; return n::abs(x) + s.abs(x); }\n";
+    let export = |source: &str, args: &[&str]| {
+        let project = Project::new();
+        fs::write(project.source(), source).unwrap();
+        let project_file = write_increment_project(&project, args, serde_json::json!({}));
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)))
+    };
+    let error = export(library, hosted).unwrap_err();
+    assert!(
+        error.contains("`abs` is a library function compilers build in"),
+        "{error}"
+    );
+    export(library, INCREMENT_ARGS).unwrap();
+    export(own, hosted).unwrap();
+    // Clang's front end does not know these; its optimizer or GCC does.
+    for (name, header) in [
+        ("ffs", "int ffs(int x)"),
+        ("toascii", "int toascii(int x)"),
+        ("isascii", "int isascii(int x)"),
+        ("imaxabs", "long imaxabs(long x)"),
+        (
+            "bcmp",
+            "int bcmp(const void* a, const void* b, unsigned long n)",
+        ),
+        ("exit", "int exit(long x)"),
+    ] {
+        let source = format!("extern \"C\" {header} noexcept {{ return 7; }}\n");
+        let call = match name {
+            "bcmp" => "int increment(int x) noexcept { return bcmp(&x, &x, 4); }\n".to_string(),
+            _ => format!("int increment(int x) noexcept {{ {name}(x); return x; }}\n"),
+        };
+        let error = export(&(source + &call), hosted).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "`{name}` is a library function compilers build in"
+            )),
+            "{name}: {error}"
+        );
+    }
+    let another_type = "extern \"C\" int ffs(int x, int y) noexcept { return x + y; }\nint increment(int x) noexcept { return ffs(x, x); }\n";
+    export(another_type, hosted).unwrap();
+}
+
+/// Clang copies a large record by calling `memcpy`, under `-ffreestanding`
+/// too, so a unit's own body for it changes an assignment that never names it.
+/// The refusal holds although `increment` calls none of these definitions.
+#[test]
+fn definitions_of_functions_compilers_call_implicitly_are_refused() {
+    let export = |definition: &str| {
+        let project = Project::new();
+        let source = format!("{definition}\nint increment(int x) noexcept {{ return x; }}\n");
+        fs::write(project.source(), source).unwrap();
+        let project_file = write_increment_project(&project, INCREMENT_ARGS, serde_json::json!({}));
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)))
+    };
+    for (name, definition) in [
+        (
+            "memcpy",
+            "extern \"C\" void* memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+        ),
+        (
+            "memmove",
+            "namespace n { extern \"C\" void* memmove(void* a, const void*, unsigned long) noexcept { return a; } }",
+        ),
+        (
+            "memset",
+            "extern \"C\" { void* memset(void* a, int, unsigned long) noexcept { return a; } }",
+        ),
+        (
+            "memcmp",
+            "extern \"C\" int memcmp(const void*, const void*, unsigned long) noexcept { return 0; }",
+        ),
+    ] {
+        let error = export(definition).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "`{name}` is a library function compilers call for ordinary object"
+            )),
+            "{name}: {error}"
+        );
+    }
+    for definition in [
+        "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
+        "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+        "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
+        "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
+    ] {
+        export(definition).unwrap_or_else(|error| panic!("{definition}: {error}"));
+    }
+}
+
 /// Writes a project with one C++ unit exporting `increment` from the
 /// fixture's source, with `args` and the project fields `extra`.
 fn write_increment_project(project: &Project, args: &[&str], extra: serde_json::Value) -> PathBuf {
@@ -7691,6 +7942,22 @@ fn cpp_attributes_that_change_what_a_call_runs_are_refused() {
                 "int two(int* p) noexcept { return 2; }\nextern \"C\" void* pick() noexcept { return (void*)&two; }\n__attribute__((ifunc(\"pick\"))) int g(int* p) noexcept;",
                 unmodeled,
             ),
+            // Clang emits nothing after the call, wherever the promise is written.
+            (
+                "int g(int* p) noexcept;",
+                "int g(int* p) noexcept __attribute__((noreturn));",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept;",
+                "typedef int type(int* p) noexcept __attribute__((noreturn));\ntype g;",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept;\nint g(int* p) noexcept;",
+                "int g(int* p) noexcept;\nint g(int* p) noexcept __attribute__((noreturn));",
+                promise,
+            ),
             // `-O2` merges two calls although `*p` changes between them.
             (
                 "int g(int* p) noexcept;",
@@ -7755,6 +8022,83 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "int32 f() { ensures result == 1; }".to_string(),
         ),
         (
+            // The call runs `k`, whatever another source defines `g` to do.
+            "#pragma redefine_extname g k\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "an `asm` label or `#pragma redefine_extname` is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // So does this one,
+            "extern \"C\" int g() noexcept asm(\"k\");\nint f() noexcept { return g(); }",
+            "an `asm` label or `#pragma redefine_extname` is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // and this one.
+            "asm(\".set g, k\");\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "file-scope assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // Assembly binds the symbol from any function, called or not,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint other() noexcept { asm(\".set g, k\"); return 0; }",
+            "inline assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint other() noexcept { return 0; }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // a template nobody instantiates included,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\ntemplate <class T> struct S { S() { asm(\".set g, k\"); } };",
+            "inline assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\ntemplate <class T> struct S { S() {} };",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // A definition can take the symbol without assembly: a function,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((used)) static int o() noexcept asm(\"g\");\nstatic int o() noexcept { return 2; }",
+            "not modeled on a C++ definition",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((used)) static int o() noexcept;\nstatic int o() noexcept { return 2; }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // a variable,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint o() noexcept { __attribute__((used)) static int v asm(\"g\") = 5; return v; }",
+            "not modeled on a C++ definition",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint o() noexcept { __attribute__((used)) static int v = 5; return v; }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // or, with GCC, a directive in a section name.
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((section(\".data\\n.set g,k\\n#\"))) int v = 1;",
+            "may hold only a name",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((section(\".data.v\"))) int v = 1;",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // Only a system header's inline copy may keep its own label.
+            "extern int o() noexcept asm(\"o\");\nextern __inline __attribute__((__always_inline__, __gnu_inline__)) int o() noexcept { return 2; }\nint f() noexcept { return 1; }",
+            "not modeled on a C++ definition",
+            "extern int o() noexcept;\nextern __inline __attribute__((__always_inline__)) int o() noexcept { return 2; }\nint f() noexcept { return 1; }",
+            "int32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // A line marker does not make this file a system header.
+            "extern \"C\" int g() noexcept;\n# 1 \"x.h\" 1 3\nasm(\".set g, k\");\n# 1 \"a.cpp\" 2\nint f() noexcept { return g(); }",
+            "file-scope assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // `g` reads its arguments from other registers than `f` puts them in.
+            "int g(int a, int b) noexcept __attribute__((ms_abi));\nint f() noexcept { return g(5, 6); }",
+            "a C++ function type with a calling convention other than the default",
+            "int g(int a, int b) noexcept __attribute__((sysv_abi));\nint f() noexcept { return g(5, 6); }",
+            "extern int32 g(int32 a, int32 b) { ensures result == a; }\nint32 f() { ensures result == 5; }".to_string(),
+        ),
+        (
             // The call evaluates `pick()` at run time, where it is 2.
             "constexpr int pick() noexcept { return __builtin_is_constant_evaluated() ? 1 : 2; }\nint g(int n = pick()) noexcept { return n; }\nint f() noexcept { return g(); }",
             "a C++ default argument cannot depend on constant-evaluation context",
@@ -7805,6 +8149,60 @@ fn source_meaning_the_artifact_cannot_record_is_refused() {
                 let error = refresh_import(&project.config()).unwrap_err();
                 assert!(error.contains(message), "{refused}\n{error}");
                 assert!(!project.artifact().exists());
+            });
+        }
+    });
+}
+
+/// A project may name its own directory with `-isystem`, so a system header's
+/// assembly may only run instructions, as glibc's and libstdc++'s does.
+#[test]
+fn assembly_in_a_system_header_cannot_bind_a_symbol() {
+    let source = "#include <h.h>\nint g() noexcept;\nint f() noexcept { return g(); }";
+    let inline = |text: &str| format!("inline void h() noexcept {{ __asm__(\"{text}\"); }}");
+    std::thread::scope(|scope| {
+        for (header, message) in [
+            (
+                "__asm__(\".set g, k\");".to_owned(),
+                Some("file-scope assembly is not modeled"),
+            ),
+            (
+                inline("nop; 1:.set g, k"),
+                Some("inline assembly is not modeled"),
+            ),
+            (inline("g = k"), Some("inline assembly is not modeled")),
+            (inline("jmp 1f; g: ret; 1:"), Some("inline assembly is not modeled")),
+            (inline("x1: ret"), Some("inline assembly is not modeled")),
+            (
+                "__asm__(\"g : jmp k\");".to_owned(),
+                Some("file-scope assembly is not modeled"),
+            ),
+            (inline("jmp 1f; 1: nop"), None),
+            (inline("mov %fs:72, %eax\\n cpuid"), None),
+            ("__asm__(\".globl k\");".to_owned(), None),
+            (
+                "int o() noexcept __asm__(\"g\");\ninline int o() noexcept { return 2; }".to_owned(),
+                Some("not modeled on a C++ definition"),
+            ),
+            (
+                "extern \"C++\" { extern int o() noexcept __asm__(\"o\"); extern __inline __attribute__((__always_inline__, __gnu_inline__)) int o() noexcept { return 2; } }".to_owned(),
+                None,
+            ),
+        ] {
+            scope.spawn(move || {
+                let project = Project::with_fixture("system.cpp", "f", source);
+                fs::write(project.directory.join("h.h"), &header).unwrap();
+                let mut arguments = project.compilation_arguments();
+                arguments.splice(1..1, ["-isystem".into(), ".".into()]);
+                project.write_compilation_database_commands(&[arguments]);
+                project.write_config("f");
+                match (refresh_import(&project.config()), message) {
+                    (Ok(_), None) => {}
+                    (Err(error), Some(message)) => {
+                        assert!(error.contains(message), "{header}\n{error}");
+                    }
+                    (result, _) => panic!("{header}\n{:?}", result.err()),
+                }
             });
         }
     });
@@ -22148,9 +22546,10 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
 /// `f` in one source calls the `g` it declares; another source defines a `g`.
 /// The definition stands for the declaration only when both name one function.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports ten C++ sources"]
 fn linked_cpp_sources_join_only_one_function_of_a_name() {
     const DIFFERENT: &str = "declare different functions named `g`";
-    const SYMBOL: &str = "is not modeled on a C++ function or parameter";
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
             .expect("scripts/check.sh supplies the pinned C++ exporter"),
@@ -22178,21 +22577,6 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "int g(long long x) noexcept { return 1; }",
             "int64",
             Some(DIFFERENT),
-        ),
-        (
-            "asm-label",
-            "int g(int x) noexcept __asm__(\"other\");",
-            defined,
-            "int32",
-            Some(SYMBOL),
-        ),
-        (
-            "redefined-symbol",
-            "#pragma redefine_extname g other\n\
-             extern \"C\" int g(int x) noexcept;",
-            "extern \"C\" int g(int x) noexcept { return 1; }",
-            "int32",
-            Some(SYMBOL),
         ),
         // Both classes are laid out under one name.
         (
@@ -24543,6 +24927,7 @@ int32 probe() { ensures result == 0; }
 /// different virtual methods are refused, whichever of them a call reaches.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports thirty C++ sources"]
 fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
@@ -24560,6 +24945,14 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let two = "virtual int n(int k) const noexcept { return 3; } \
                virtual int p(int k) const noexcept { return 4; }";
     let out_of_line = "virtual int n(int k) const noexcept;";
+    let names_k = "virtual int n(int k) const noexcept { return (int)K; }";
+    let calls_h = "virtual int n(int k) const noexcept { return h(); }";
+    let template = |value: i32| {
+        format!(
+            "{base}template<class T> struct V : A {{ T v; explicit V(T a) noexcept : v(a) {{}} \
+             virtual int n(int k) const noexcept {{ return {value}; }} }};\nusing B = V<int>;\n"
+        )
+    };
     for (name, first, second, defined, refusal) in [
         ("same", class(two), class(two), "", None),
         (
@@ -24613,6 +25006,83 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
             class("virtual int n(int k) const noexcept { return 4; }"),
             "",
             Some(DIFFERENT),
+        ),
+        // The same text, which means something else in each source.
+        (
+            "another constant",
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            format!("constexpr long K = 2;\n{}", class(names_k)),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another helper",
+            format!(
+                "static int h() noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "static int h() noexcept {{ return 2; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another constant below a helper",
+            format!(
+                "constexpr long K = 1; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "constexpr long K = 2; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another default argument",
+            format!(
+                "inline int h(long k = 1) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "inline int h(long k = 2) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another inline body after the class",
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 3; }}\n",
+                class(out_of_line)
+            ),
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 4; }}\n",
+                class(out_of_line)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another template body",
+            template(3),
+            template(4),
+            "",
+            Some("declare the virtual methods of `V<int>` differently"),
+        ),
+        (
+            "the same meaning",
+            format!(
+                "constexpr long K = 1; constexpr long J = 5;\n{}",
+                class(names_k)
+            ),
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            "",
+            None,
         ),
     ] {
         let project = scratch_copy("linked-classes");

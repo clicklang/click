@@ -91,6 +91,14 @@ When a checked call initializes a whole integer local with an unknown value,
 Click and C name a matching typed read by the call's recorded output point.
 An effect that can write the local retires that version.
 
+A block that a call creates to return, the block of an `allocates` result or
+the object holding a struct returned by value, begins at that call's effect
+point. A read of it is named there or later, never at a point before the block
+existed. Every pointer value held at an earlier point excludes the caller's
+later locals, and two blocks created by different calls need not hold equal
+values at one reused address, so an earlier name would claim both
+(`mdtests/a_returned_structs_pointer_field_is_read_after_the_call.md`).
+
 A call whose contract states its result as the entry value of a place a
 parameter points at, `ensures result == old(*o)`, returns the caller's own
 load of `*o` at the call: the result is the value the caller already holds
@@ -462,8 +470,11 @@ addresses add `i * sizeof(struct T)` before applying the field offset. This
 keeps the allocation size and field access aligned with the declared ABI,
 including structs whose size is not a multiple of four.
 
-A pending `realloc` keeps its old live block and resources in place until the
-result is refined. Failure removes only the pending result. Success records a
+A pending `realloc` keeps its old block live until the result is refined, but
+the call takes that block's allocation and memory resources, so nothing can use
+the block in between, and its pointers cannot be compared either (see
+[Undefined behavior](undefined-behavior.md#freed-pointers-are-indeterminate)).
+Failure removes the pending result and gives the old resources back. Success records a
 free edge for the old block, allocates a fresh block, copies the initialized
 cells whose complete byte ranges fit in the new size, and transfers the
 complete allocation and memory resources to the fresh block. The old and new
