@@ -3101,6 +3101,39 @@ fn captured_segment_bound(
     .then_some(bound)
 }
 
+/// `left operator right` between the values of two segment bounds or indices.
+/// A comparison converts its operands as C does, which changes the value of a
+/// negative signed operand compared as unsigned, so each such operand is also
+/// required to be nonnegative: `p[x]` at `x == -2` is outside `p[0u32..n]`
+/// even where `(x as uint32) < n`.
+fn segment_values_in_order(
+    zero: &crate::kernel::ExecutionValue,
+    left: &crate::kernel::ExecutionValue,
+    operator: KernelComparisonOperator,
+    right: &crate::kernel::ExecutionValue,
+) -> Option<Proposition> {
+    // A Bool promotes to `int32`.
+    let format = |value: &crate::kernel::ExecutionValue| {
+        crate::kernel::MachineIntegerType::from_program_type(value.program_type())
+            .unwrap_or(crate::kernel::MachineIntegerType::Int32)
+    };
+    let common = crate::kernel::machine_integer::conversion::usual_arithmetic_format(
+        format(left),
+        format(right),
+    )?;
+    let mut order = left.comparison(operator, right).ok().flatten()?;
+    for operand in [left, right] {
+        if !common.is_signed() && format(operand).is_signed() {
+            let nonnegative = zero
+                .comparison(KernelComparisonOperator::LessEqual, operand)
+                .ok()
+                .flatten()?;
+            order = Proposition::And(Box::new(nonnegative), Box::new(order));
+        }
+    }
+    Some(order)
+}
+
 fn symbolic_segment_covers(
     available_start: &ProgramExpression,
     available_end: &ProgramExpression,
@@ -3139,14 +3172,18 @@ fn symbolic_segment_covers(
         Some(end) => (end, KernelComparisonOperator::LessEqual),
         None => (&required_start, KernelComparisonOperator::LessThan),
     };
-    let Some(lower_bound) = available_start
-        .comparison(KernelComparisonOperator::LessEqual, &required_start)
-        .ok()
-        .flatten()
-    else {
+    let Some(zero) = evaluate(&crate::kernel::program_expression::int32_literal(0)) else {
         return false;
     };
-    let Some(upper_bound) = upper.comparison(relation, &available_end).ok().flatten() else {
+    let (Some(lower_bound), Some(upper_bound)) = (
+        segment_values_in_order(
+            &zero,
+            &available_start,
+            KernelComparisonOperator::LessEqual,
+            &required_start,
+        ),
+        segment_values_in_order(&zero, upper, relation, &available_end),
+    ) else {
         return false;
     };
     crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
