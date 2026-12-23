@@ -7627,31 +7627,34 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that a pointer can
-    /// designate: aggregates, whose names convert to their address, and
-    /// scalars whose address was taken. Other scalars are left out because no
-    /// pointer can reach them. Their bindings outlive the scope, so this does
-    /// not stop a later read of the same source name from finding one.
-    fn scope_objects_with_reachable_storage(&self) -> Vec<BindingName> {
+    /// The automatic objects the innermost scope declared that something can
+    /// still reach after it: aggregates, whose names convert to their address,
+    /// scalars whose address was taken, and any object whose name hides a
+    /// global or an outer local. Left bound, that object would answer for the
+    /// one its name hid.
+    fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
             .last()
             .into_iter()
             .flatten()
             .rev()
-            .map(|binding| {
+            .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
-                &binding.kernel_name
-            })
-            .filter(|name| {
+                let name = &binding.kernel_name;
                 name.local_id().is_some()
-                    && (self.address_taken_variables.contains(name)
+                    && (binding.previous_visible.is_some()
+                        || binding
+                            .source_name
+                            .as_deref()
+                            .is_some_and(|source| self.is_file_scope_object(source))
+                        || self.address_taken_variables.contains(name)
                         || self.local_bit_fields.contains_key(name)
                         || self
                             .variable_types
                             .get(name)
                             .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
-            .cloned()
+            .map(|binding| binding.kernel_name.clone())
             .collect()
     }
 
@@ -7663,7 +7666,7 @@ impl Parser {
         if ends_with_control_transfer(&body) {
             return body;
         }
-        let names = self.scope_objects_with_reachable_storage();
+        let names = self.scope_objects_reachable_after_it();
         if names.is_empty() {
             return body;
         }
@@ -18793,7 +18796,7 @@ impl Parser {
                 let body = self.lower_call_expressions(body)?;
                 let (calls, assigned) = statement_outer_effects(&body);
                 let (body, mut scope_lifetimes) = self.compound_literal_block_storage(body);
-                scope_lifetimes.extend(self.scope_objects_with_reachable_storage());
+                scope_lifetimes.extend(self.scope_objects_reachable_after_it());
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
