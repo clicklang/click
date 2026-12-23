@@ -283,6 +283,7 @@ local libc++ copy, which is not included.
 | 177 | 6, 24 | SEVERE: a store through a pointer returned inside a struct, or read from a block a call created, is ignored when reading the local it points to; `struct h h = mk(&x); *h.p = 2; return x;` proves 1; also ordinary Rust, a `&mut` in a `Box` (`eval`, `loaded_pointer_read_predates_block`) | likely a few lines; probably one cause with 175 | lane 6, first after #7627 |
 | 178 | 6 | SEVERE: memory a call hands back with `produces` keeps the value it had before the call, though the callee promises nothing about it; 9 at run time where 7 is proved, and `produces o[0..1]; ensures *o == old(*o)` verifies (`kernel/functions.rs` ~4115, `with_bounded_call_memory_havoc`) | probably LARGE; the general form of 175 | lane 8 prototyping both: every produced range gets fresh contents |
 | 179 | 11 | SEVERE: structural induction puts the arm's variables into a requirement by text, so one can be captured by the requirement's own `exists`; a false theorem verifies and proves `0 == 1` with no C feature involved (`proof_object/structural_induction.rs`, `rewrite_click_proposition_by_surface_equality`) | expected small | lane 11, one PR with 173; lane 9 checks the other callers |
+| 180 | 17 | a function may read unwritten memory it holds as `uninitialized(p[n..m])` with n above 0, at any cell past the first; Valgrind reports the read (`primitives/memory_state.rs` ~5150, `may_read_uninitialized_object`) | constant offsets small; symbolic ones open | lane 5, with 93 and 167; else lane 17 |
 
 ## Large findings
 
