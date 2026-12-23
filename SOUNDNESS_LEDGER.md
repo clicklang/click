@@ -820,9 +820,15 @@ generated in resource bodies. Speed not measured.
   and the PR none; 51 true claims kept. Not reached: struct pointers at
   `old(p)`, theorems that read a global, `defined`. 212 seems limited to `let`
   and match arms inside a predicate; binders and `forall` are right.
-- With 202's fix, a function that creates a member in only one `if` arm has no
-  way to declare it (`fold` refuses a member held under a condition). To tell
-  the user; a conditional `produces` would be a new feature.
+- With 202's fix, a member created in one `if` arm is declared with
+  `if n > 0 { produces tok(o); }` or `produces result of tok(o)`; both verify,
+  so nothing new is needed (lane 26 corrected itself).
+- Lane 12, 10:47 UTC: 16/d repaired locally, PR after #7662. Negated library
+  theorems: 201 refused, 0 accepted, 59 not testable by copying. Dead proof text
+  after a loop whose exits all return is never run, so `have 0 == 1` passes there
+  silently; claims are still checked at each return.
+- `separation::distinct_elements` holds at 64-bit indices only because no law
+  relates `&p[j]` to a byte offset; whoever adds one must bound the index.
 - C++ (lane 21), not holes: internal error "could not raise the generated
   statement safety obligation" at a signed division by
   `static_cast<unsigned>(b <= c)`; and slow search on `c - c / b` with mixed
