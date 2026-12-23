@@ -428,11 +428,9 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::Call { name, arguments } => {
                 let function = self.definitions.functions.get(name)?;
-                if matches!(function.return_type(), ClickType::Parameter(_)) {
-                    self.call_result_type(function, arguments, typing).ok()
-                } else {
-                    Some(function.return_type().clone())
-                }
+                // Type parameters can occur inside the result as well as
+                // at its root. A match needs the instantiated variant fields.
+                self.call_result_type(function, arguments, typing).ok()
             }
             _ => None,
         }

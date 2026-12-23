@@ -6916,7 +6916,20 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
                     ))
             ) =>
         {
-            describe_contract_expression(operand)
+            // The parser can retain the slot as a surface index as well
+            // as the program index above. Keep the same explicit place.
+            if let SyntaxTerm::Index(base, index) = operand.as_ref()
+                && !rust_spelling()
+                && matches!(base.as_ref(), SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(object))
+                    if matches!(object.as_ref(), ProgramExpression::Variable(_)))
+            {
+                describe_indexed_pointer(
+                    &describe_contract_expression(base),
+                    &describe_contract_expression(index),
+                )
+            } else {
+                describe_contract_expression(operand)
+            }
         }
         // The one element at a reference's carrier is the referenced place,
         // which the source names by the reference.
