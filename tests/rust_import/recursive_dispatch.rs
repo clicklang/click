@@ -51,16 +51,16 @@ fn method(record: &str, trait_name: &str, method: &str) -> String {
     click::languages::rust::names::trait_method_name(&item(record), trait_name, method)
 }
 
-fn verify(functions: Vec<String>) -> Result<(), String> {
+fn verify(sidecar: &str, functions: Vec<String>) -> Result<(), String> {
     use click::surface::{
         ClickModuleSource, ClickProject, ProgramInputs, verify_project_functions,
     };
 
     let p = gate_fixtures::project("recursive-dispatch", SOURCE);
-    fs::write(p.root.join("borrow.click"), DISPATCH).unwrap();
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     let project = ClickProject::new(
         "borrow.click",
-        [ClickModuleSource::new("borrow.click", DISPATCH, [])],
+        [ClickModuleSource::new("borrow.click", sidecar, [])],
     );
     let prepared = p.prepared().unwrap();
     let inputs = ProgramInputs::program(&prepared);
@@ -77,7 +77,7 @@ fn verify(functions: Vec<String>) -> Result<(), String> {
 // prove `0 == 1` by its own contract.
 #[track_caller]
 fn refused(cycle: Vec<String>, call: &str) {
-    let report = verify(cycle).expect_err("recursion no measure ranks must be refused");
+    let report = verify(DISPATCH, cycle).expect_err("recursion no measure ranks must be refused");
     let expected =
         format!("the call to `{call}` can execute a body that makes the same call again");
     assert!(report.contains(&expected), "{report}");
@@ -113,16 +113,34 @@ fn recursion_through_a_pointer_a_generic_function_calls_is_refused() {
     refused(vec![item("handed"), item("relay")], "borrow::relay<i32>");
 }
 
-// The same kinds of call, where the body reached returns.
-#[test]
-fn calls_through_an_interface_and_an_instance_that_return_verify() {
-    verify(vec![
+fn returning() -> Vec<String> {
+    vec![
         method("Seven", &item("Level"), "level"),
         item("seven"),
         item("measure"),
         item("relay"),
         item("given"),
         item("relays"),
-    ])
-    .unwrap_or_else(|report| panic!("{report}"));
+    ]
+}
+
+// The same kinds of call, where the body reached returns.
+#[test]
+fn calls_through_an_interface_and_an_instance_that_return_verify() {
+    verify(DISPATCH, returning()).unwrap_or_else(|report| panic!("{report}"));
+}
+
+// A call through the interface promises to return, so an implementation that
+// need not cannot stand behind it.
+#[test]
+fn a_diverging_implementation_does_not_refine_a_returning_interface() {
+    let head = "impl borrow::Level for borrow::Seven {\n    fn level(&self, scale: i32) -> i32 ";
+    assert!(DISPATCH.contains(head));
+    let marked = DISPATCH.replacen(head, &format!("{head}diverges "), 1);
+    let report = verify(&marked, returning()).expect_err("the marker must be refused");
+    assert!(
+        report.contains("does not refine the trait method interface `borrow::Level::level`")
+            && report.contains("the interface promises that a call returns"),
+        "{report}"
+    );
 }

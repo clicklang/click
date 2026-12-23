@@ -6022,6 +6022,7 @@ pub(in crate::surface) fn build_function_environment(
                         function.with_recursion_peers(function_block.recursion_peers().to_vec());
                 }
                 function = function
+                    .with_divergence(function_block.signature().diverges())
                     .with_recursion_binder(recursion_binder)
                     .with_recursion_resource(recursion_resource);
                 function = function.with_recursion_measure(recursion_measure);
@@ -6521,6 +6522,10 @@ fn check_trait_method_implementations(
                             index + 1
                         ),
                     }
+                }
+                crate::kernel::OverrideRefusal::Diverges => {
+                    "\n  it is declared `diverges`, and the interface promises that a call returns"
+                        .to_string()
                 }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };

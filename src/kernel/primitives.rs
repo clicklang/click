@@ -6656,6 +6656,9 @@ pub struct FunctionContractInterface {
     /// this function's entry model.
     pub(crate) recursion_binder: Option<String>,
     pub(crate) recursion_resource: Option<usize>,
+    /// The signature is marked `diverges`: a call need not return. What it
+    /// implements must be marked too.
+    pub(crate) diverges: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -7306,6 +7309,10 @@ pub struct ExecutionEnvironment {
     /// [`FunctionInstanceBinders`]. It is part of this environment's
     /// identity, since it decides the identity a produced instance takes.
     pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
+    /// The function whose proof steps the body, and whether it is marked
+    /// `diverges`. Without the marker nothing it executes may call through a
+    /// pointer under a contract that has it.
+    pub(super) proved_function: Option<(std::sync::Arc<str>, bool)>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7344,6 +7351,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
             .field("verified_loop_rules", &self.verified_loop_rules)
             .field("recursion_anchor", &self.recursion_anchor)
             .field("function_binders", &self.function_binders)
+            .field("proved_function", &self.proved_function)
             .field(
                 "allow_conditional_resource_cases",
                 &self.allow_conditional_resource_cases,
@@ -7371,6 +7379,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.verified_loop_rules == other.verified_loop_rules
             && self.recursion_anchor == other.recursion_anchor
             && self.function_binders == other.function_binders
+            && self.proved_function == other.proved_function
             && self.allow_conditional_resource_cases == other.allow_conditional_resource_cases
     }
 }

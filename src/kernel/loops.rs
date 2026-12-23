@@ -542,6 +542,31 @@ fn execute_program_indirect_call_paths(
                             ));
                             continue;
                         }
+                        // The contract the proof selected authorizes the call;
+                        // without a selection every established one does.
+                        let selected = &execution_context.environment.selected_call_contract;
+                        let refusal = contracts
+                            .iter()
+                            .filter(|contract| {
+                                selected
+                                    .as_deref()
+                                    .is_none_or(|name| name == contract.name())
+                            })
+                            .find_map(|contract| {
+                                execution_context
+                                    .environment
+                                    .diverging_contract_refusal(function_name, contract)
+                            });
+                        if let Some(refusal) = refusal {
+                            paths.push(FunctionPath::new(
+                                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
+                                    refusal,
+                                )),
+                                facts,
+                                obligations,
+                            ));
+                            continue;
+                        }
                         for mut call_path in execute_program_function_contracts_paths(
                             state,
                             &contracts,
