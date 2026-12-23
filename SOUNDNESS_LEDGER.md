@@ -205,6 +205,19 @@ unwritten unless a body fact says `defined(...)`. Either may stop true proofs
 that pass raw storage in a folded resource, and may need a way to write
 `uninitialized(...)` in a resource body.
 
+### 48. `std::span` byte size
+
+`uint64 bytes(int32* p, uint64 n) { ensures n <= 4611686018427387903u64; }`
+verifies for a function that builds `std::span<int>(p, n)` and returns
+`size_bytes()`. `probe(&x, 1UL << 62)` breaks the caller's claim (g++ 13). That
+call also breaks the standard's own constructor precondition, which the
+contract does not state.
+
+Options: (a) the constructor requires the byte size to fit in a `uint64`
+(affects `tests/libcxx_span.rs:308`); (b) state the products modulo 2^64
+(affects the `as_writable_bytes` tests in `tests/bitcoin_core_money_range.rs`).
+Lane 20 prefers (a).
+
 ## Other notes
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
