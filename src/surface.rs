@@ -11573,6 +11573,12 @@ impl ClickFile {
 
     fn function_is_selected(&self, name: &str) -> bool {
         self.verify_interfaces.contains(name)
+            || (std::env::var("CLICK_REVERIFY")
+                .is_ok_and(|names| names.split(',').any(|n| n == name))
+                && self
+                    .function_blocks
+                    .iter()
+                    .any(|b| b.signature().name() == name && !b.is_external()))
             || self.entry_module.as_ref().is_none_or(|entry| {
                 self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_string()))
                     .or_else(|| {
