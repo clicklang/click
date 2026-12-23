@@ -5563,10 +5563,17 @@ impl SymbolicMemory {
         if mutable_ranges.is_empty() {
             return;
         }
+        // Keeping the zeros needs evidence of separation. A range spelled from
+        // another block, such as a pointer a call returned, can name any part
+        // of the allocation, so only proven distinct blocks are evidence.
         let written = |base: &Address| {
-            mutable_ranges
-                .iter()
-                .any(|range| heap_allocation_may_contain_pointer(base, range.base(), assumptions))
+            mutable_ranges.iter().any(|range| {
+                if base.base == range.base().base {
+                    heap_allocation_may_contain_pointer(base, range.base(), assumptions)
+                } else {
+                    !base.base.proven_distinct(&range.base().base)
+                }
+            })
         };
         // An allocation based in a block proven distinct from every range
         // base contains none of them.
