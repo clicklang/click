@@ -2845,6 +2845,14 @@ impl AddressBase {
         matches!(self, Self::Heap(identity) if identity & POSSIBLY_EMPTY_HEAP != 0)
     }
 
+    /// Whether the two blocks are distinct and neither may be empty, so that
+    /// no address inside one is an address inside the other.
+    pub(in crate::kernel) fn objects_proven_distinct(&self, other: &Self) -> bool {
+        self.proven_distinct(other)
+            && !self.is_possibly_empty_heap()
+            && !other.is_possibly_empty_heap()
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer

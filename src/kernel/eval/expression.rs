@@ -5140,7 +5140,8 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 !pointer.is_wide(),
                 "internal error: a truth test of a slice is refused before it is tested"
             );
-            let is_null = pointer_is_null_condition(pointer.address().clone());
+            let is_null =
+                program_pointer_comparison_condition(pointer.address().clone(), Address::null());
             truthiness_from_zero_test(
                 is_null,
                 facts,

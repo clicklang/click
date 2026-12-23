@@ -6289,7 +6289,7 @@ pub(super) fn apply_program_equality(
             if MachineOperandView::Shared(bits.operand_root()).written_word32() == Some(0) =>
         {
             condition_as_program_int32_paths_valued(
-                pointer_is_null_condition(pointer.into_pointer()),
+                program_pointer_comparison_condition(pointer.into_pointer(), Address::null()),
                 facts,
                 obligations,
                 assumptions,
@@ -6557,8 +6557,9 @@ pub(super) fn evaluate_program_logical_paths(
 /// object layout. Two pointers into distinct objects compare unequal, except
 /// that one past the end of one object may equal the start of another: the
 /// two are equal exactly when the objects are adjacent, which the kernel does
-/// not model. The decision procedure answers a distinct-block
-/// `AddressEqual` false from the blocks alone, so that configuration is
+/// not model. [`program_pointer_comparison_condition`] answers a
+/// distinct-object comparison false from the blocks alone, so that
+/// configuration is
 /// excluded here, before the condition is built: when the facts decide it
 /// the comparison is refused, and when they leave it open a refused path
 /// carrying the configuration is owed beside the comparison, whose own path
@@ -6579,8 +6580,7 @@ fn apply_pointer_adjacency_guard(
     assumptions: &PureFactContext,
     apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    if !left.addresses_proven_distinct(right) || left.is_in_null_block() || right.is_in_null_block()
-    {
+    if !left.objects_proven_distinct(right) || left.is_in_null_block() || right.is_in_null_block() {
         return apply(facts, obligations);
     }
     let mut guards = Vec::new();
@@ -6732,10 +6732,20 @@ pub(in crate::kernel) fn pointer_equality_condition(
 /// pointer equality, and grants no permission from one pointer to the other
 /// (`design/pointer-subobject-bounds.md`, Phase B). Equal pointers still
 /// decide it true. A null operand is a null test, which C makes exact.
+///
+/// Pointers into distinct objects compare unequal. C pointer values stay in
+/// their objects, one-past ends included, and the caller has refused the
+/// comparison of one object's end with another's start
+/// ([`apply_pointer_adjacency_guard`]), so the blocks decide the value here.
+/// The numeric addresses alone would not: see
+/// [`Address::addresses_proven_distinct`].
 pub(in crate::kernel) fn program_pointer_comparison_condition(
     left: Address,
     right: Address,
 ) -> StoredConditionTerm {
+    if left.objects_proven_distinct(&right) {
+        return StoredConditionTerm::constant(false);
+    }
     if left == Address::null() || right == Address::null() {
         return pointer_equality_condition(left, right);
     }

@@ -10,7 +10,11 @@ impl SharedAddress {
         let left = self.atom();
         let right = other.atom();
         if left.proven_distinct(right) {
-            return Some(false);
+            // The blocks alone decide only two objects' starts
+            // (`Address::addresses_proven_distinct`).
+            let at_start = |address: &Self| constant(address.offset()) == Some(0);
+            return (at_start(self) && at_start(other) && left.objects_proven_distinct(right))
+                .then_some(false);
         }
         if left != right {
             return None;

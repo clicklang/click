@@ -979,7 +979,7 @@ impl PureFactContext {
         {
             return Some(value);
         }
-        pointer.blocks_proven_distinct(&null).then_some(false)
+        pointer.addresses_proven_distinct(&null).then_some(false)
     }
 
     /// Two offsets differ when one names a null pointer of some block and
