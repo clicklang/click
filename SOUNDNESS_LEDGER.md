@@ -889,6 +889,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 18:29: #7747 (hang fix) merged. Queue runs of #7702 (second time) and #7753 lost their runner about 5.5 minutes into `prepare`; both rerun
 - Docs correction to make in a small PR: the reference says a comparison without arithmetic has "the same truth either way", wrong for `b == -1` with unsigned `b` (lane 7)
 - #7668 slowdown (lane 23): fix ready locally, ~10 lines, back to 952,937 work units; with 4/8/16 written cells 73,435/249,319/831,269 before, 7,282/8,638/11,254 after; suite running
 - 18:15: queue runs of #7722 (artifact download timeout) and #7702 (runner shutdown) rerun, neither a code failure
