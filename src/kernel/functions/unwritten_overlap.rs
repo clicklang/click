@@ -65,6 +65,7 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
     spellings
 }
 
+/// Whether the facts place all of `range` before `object` or after it.
 fn proven_apart(
     base: &Address,
     range: &MemoryRange,
@@ -73,70 +74,56 @@ fn proven_apart(
     assumptions: &PureFactContext,
 ) -> bool {
     let width = range.element_width();
+    let delta = object.offset_from_base(base);
     if let (Some(object_start), Some(first), Some(last)) = (
-        object
-            .offset_from_base(base)
-            .and_then(|delta| delta.as_const()),
+        delta.and_then(|delta| delta.as_const()),
         range.signed_constant_start(),
         range.signed_constant_end(),
     ) {
         let bytes = |index: i64| index.checked_mul(i64::from(width));
-        return match (bytes(first), bytes(last)) {
-            (Some(first), Some(last)) => {
-                last <= object_start || object_start.saturating_add(i64::from(size)) <= first
-            }
-            _ => false,
-        };
+        return bytes(last).is_some_and(|last| last <= object_start)
+            || bytes(first)
+                .is_some_and(|first| object_start.saturating_add(i64::from(size)) <= first);
+    }
+    let holds = |order: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    };
+    if range.has_wide_bounds() {
+        // Placed only from its own base: no 32-bit reading of a displacement
+        // takes part.
+        let start = object.shared_wide_element_index_from_base(base, width);
+        return start.is_some_and(|start| {
+            let end = range.retained_bounds().1.operand_view();
+            holds(wide_index_comparison(
+                CompareRelation::LessEqual,
+                end,
+                start.operand_view(),
+            ))
+        });
     }
     let root = base.object_base();
-    if range.has_wide_bounds() {
-        // A 64-bit range is placed only from its own base: no 32-bit reading
-        // of a displacement takes part.
-        return object
-            .shared_wide_element_index_from_base(base, width)
-            .is_some_and(|object_start| {
-                assumptions.decide_boolean_operand(
-                    wide_index_comparison(
-                        CompareRelation::LessEqual,
-                        range.retained_bounds().1.operand_view(),
-                        object_start.operand_view(),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-            });
-    }
-    let (Some(base_index), Some(object_start)) = (
-        base.shared_element_index_from_base_with_width(&root, width),
-        object.shared_element_index_from_base_with_width(&root, width),
-    ) else {
+    let index = |at: &Address| at.shared_element_index_from_base_with_width(&root, width);
+    let (Some(base), Some(start)) = (index(base), index(object)) else {
         return false;
     };
-    let at = |index: &SharedMachineIntegerTerm, offset: MachineOperandView<'_>| {
+    let add = |index: &SharedMachineIntegerTerm, offset: MachineOperandView<'_>| {
         index_binary(MachineBinaryOp::Add, index.operand_view(), offset)
     };
     let at_most = |left: &SharedMachineIntegerTerm, right: &SharedMachineIntegerTerm| {
-        assumptions.decide_boolean_operand(
-            index_comparison(
-                CompareRelation::LessEqual,
-                left.operand_view(),
-                right.operand_view(),
-            )
-            .producer_view(),
-        ) == Some(true)
+        let (left, right) = (left.operand_view(), right.operand_view());
+        holds(index_comparison(CompareRelation::LessEqual, left, right))
     };
-    if at_most(&at(&base_index, range.end_operand()), &object_start) {
+    if at_most(&add(&base, range.end_operand()), &start) {
         return true;
     }
     // An object of unknown length runs to the end of its block.
     if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN || width == 0 {
         return false;
     }
-    let length = SharedMachineIntegerTerm::literal(
-        MachineIntegerType::Int32,
-        u128::from(size.div_ceil(width)),
-    );
+    let length = u128::from(size.div_ceil(width));
+    let length = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, length);
     at_most(
-        &at(&object_start, length.operand_view()),
-        &at(&base_index, range.start_operand()),
+        &add(&start, length.operand_view()),
+        &add(&base, range.start_operand()),
     )
 }
