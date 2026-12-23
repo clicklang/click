@@ -350,6 +350,18 @@ fn a_let_that_hides_a_parameter_takes_its_name() {
             "fn second(a: Option<i32>, b: Option<i32>) -> i32 {{\n    requires a == Option<i32>::Some(1);\n    ensures {claim};\n}}\n"
         )
     };
+    // The local and the parameter it hides, each named as an expanded proof
+    // names it.
+    let head = |claim: &str| {
+        let claim = claim
+            .replace("LOCAL", "\"borrow.rs\"::head.local(0)")
+            .replace("PARAMETER", "\"borrow.rs\"::head.parameter(0)");
+        format!(
+            "fn head(bytes: &[u8]) -> u32 {{\n    requires bytes.len() == 8u64;\n    views *bytes;\n    \
+             ensures result == (bytes[1] as u32);\n}} by {{\n    step_until(assignment(val, 0).entry);\n    step();\n    \
+             have {claim} by close();\n    step_until(function.exit);\n    close();\n}}\n"
+        )
+    };
     for (claim, holds) in [
         (rebind("x == 2"), true),
         (rebind("program::x == 2"), true),
@@ -376,6 +388,17 @@ fn a_let_that_hides_a_parameter_takes_its_name() {
             second("result == (match a { Option::Some(v) => v, Option::None => 0 })"),
             false,
         ),
+        (head("LOCAL.len() == 4u64"), true),
+        (head("LOCAL.len() == 8u64"), false),
+        (head("PARAMETER.len() == 8u64"), true),
+        (head("PARAMETER.len() == 4u64"), false),
+        (head("val == (LOCAL[1] as u32)"), true),
+        (head("val == (LOCAL[2] as u32)"), false),
+        (
+            head("val == (load<uint8>((LOCAL.as_ptr() as (uint8 *) + 1u64) as (uint8 *)) as u32)"),
+            true,
+        ),
+        (head("PARAMETER.as_ptr() == LOCAL.as_ptr()"), true),
     ] {
         let sidecar = format!("verifying \"borrow.rs\";\n{claim}");
         let verified = ProgramVerificationSession::new_program_prepared(&sidecar, &prepared);
