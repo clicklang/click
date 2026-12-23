@@ -10083,6 +10083,14 @@ impl SymbolicMemory {
             .is_some_and(MemoryBlock::is_read_only)
     }
 
+    /// Whether nothing in the program can write or end `block`: a constant of
+    /// static storage or a string literal. A read-only automatic object is
+    /// not one, since its storage ends with its scope.
+    pub fn is_permanent_constant_block(&self, block: &AddressBase) -> bool {
+        (block.is_static_storage_block() || matches!(block, AddressBase::StringLiteral { .. }))
+            && self.is_read_only_block(block)
+    }
+
     /// The block's byte count with its format; see [`MemoryBlock::allocation_size`].
     pub(in crate::kernel) fn block_allocation_size(
         &self,
