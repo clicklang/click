@@ -7995,6 +7995,55 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
         ),
         (
+            // Assembly binds the symbol from any function, called or not,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint other() noexcept { asm(\".set g, k\"); return 0; }",
+            "inline assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint other() noexcept { return 0; }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // a template nobody instantiates included,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\ntemplate <class T> struct S { S() { asm(\".set g, k\"); } };",
+            "inline assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\ntemplate <class T> struct S { S() {} };",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // A definition can take the symbol without assembly: a function,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((used)) static int o() noexcept asm(\"g\");\nstatic int o() noexcept { return 2; }",
+            "not modeled on a C++ definition",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((used)) static int o() noexcept;\nstatic int o() noexcept { return 2; }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // a variable,
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint o() noexcept { __attribute__((used)) static int v asm(\"g\") = 5; return v; }",
+            "not modeled on a C++ definition",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\nint o() noexcept { __attribute__((used)) static int v = 5; return v; }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // or, with GCC, a directive in a section name.
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((section(\".data\\n.set g,k\\n#\"))) int v = 1;",
+            "may hold only a name",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }\n__attribute__((section(\".data.v\"))) int v = 1;",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // Only a system header's inline copy may keep its own label.
+            "extern int o() noexcept asm(\"o\");\nextern __inline __attribute__((__always_inline__, __gnu_inline__)) int o() noexcept { return 2; }\nint f() noexcept { return 1; }",
+            "not modeled on a C++ definition",
+            "extern int o() noexcept;\nextern __inline __attribute__((__always_inline__)) int o() noexcept { return 2; }\nint f() noexcept { return 1; }",
+            "int32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // A line marker does not make this file a system header.
+            "extern \"C\" int g() noexcept;\n# 1 \"x.h\" 1 3\nasm(\".set g, k\");\n# 1 \"a.cpp\" 2\nint f() noexcept { return g(); }",
+            "file-scope assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
             // `g` reads its arguments from other registers than `f` puts them in.
             "int g(int a, int b) noexcept __attribute__((ms_abi));\nint f() noexcept { return g(5, 6); }",
             "a C++ function type with a calling convention other than the default",
@@ -8052,6 +8101,53 @@ fn source_meaning_the_artifact_cannot_record_is_refused() {
                 let error = refresh_import(&project.config()).unwrap_err();
                 assert!(error.contains(message), "{refused}\n{error}");
                 assert!(!project.artifact().exists());
+            });
+        }
+    });
+}
+
+/// A project may name its own directory with `-isystem`, so a system header's
+/// assembly may only run instructions, as glibc's and libstdc++'s does.
+#[test]
+fn assembly_in_a_system_header_cannot_bind_a_symbol() {
+    let source = "#include <h.h>\nint g() noexcept;\nint f() noexcept { return g(); }";
+    let inline = |text: &str| format!("inline void h() noexcept {{ __asm__(\"{text}\"); }}");
+    std::thread::scope(|scope| {
+        for (header, message) in [
+            (
+                "__asm__(\".set g, k\");".to_owned(),
+                Some("file-scope assembly is not modeled"),
+            ),
+            (
+                inline("nop; 1:.set g, k"),
+                Some("inline assembly is not modeled"),
+            ),
+            (inline("g = k"), Some("inline assembly is not modeled")),
+            (inline("mov %fs:72, %eax\\n cpuid"), None),
+            ("__asm__(\".globl k\");".to_owned(), None),
+            (
+                "int o() noexcept __asm__(\"g\");\ninline int o() noexcept { return 2; }".to_owned(),
+                Some("not modeled on a C++ definition"),
+            ),
+            (
+                "extern \"C++\" { extern int o() noexcept __asm__(\"o\"); extern __inline __attribute__((__always_inline__, __gnu_inline__)) int o() noexcept { return 2; } }".to_owned(),
+                None,
+            ),
+        ] {
+            scope.spawn(move || {
+                let project = Project::with_fixture("system.cpp", "f", source);
+                fs::write(project.directory.join("h.h"), &header).unwrap();
+                let mut arguments = project.compilation_arguments();
+                arguments.splice(1..1, ["-isystem".into(), ".".into()]);
+                project.write_compilation_database_commands(&[arguments]);
+                project.write_config("f");
+                match (refresh_import(&project.config()), message) {
+                    (Ok(_), None) => {}
+                    (Err(error), Some(message)) => {
+                        assert!(error.contains(message), "{header}\n{error}");
+                    }
+                    (result, _) => panic!("{header}\n{:?}", result.err()),
+                }
             });
         }
     });

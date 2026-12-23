@@ -1281,11 +1281,10 @@ fn instantiate_proof_tactic(
                 algebraic_parameters,
             )?),
             proof: match proof {
-                StepProof::By(body) => StepProof::By(instantiate_proof_tactics(
-                    body,
-                    substitution,
-                    algebraic_parameters,
-                )?),
+                StepProof::By(body) => StepProof::By(StepBody {
+                    tactics: instantiate_proof_tactics(body, substitution, algebraic_parameters)?,
+                    scope: body.scope.clone(),
+                }),
                 StepProof::Requires(entries) => StepProof::Requires(
                     entries
                         .iter()
