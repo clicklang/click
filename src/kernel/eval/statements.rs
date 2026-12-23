@@ -6682,6 +6682,7 @@ fn local_declaration_pointer(
     state: &mut ExecutionState,
     name: &BindingName,
 ) -> Result<Address, RuntimeError> {
+    state.locals.hide_ended_scopes_at_declaration(name);
     let previous = state.locals.slot(name).cloned();
     if let Some(previous) = previous
         && previous.base.is_local_block()
