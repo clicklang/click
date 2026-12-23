@@ -5821,8 +5821,8 @@ fn evaluate_static_integer_comparison(
     right: &CExpression,
     predicate: fn(std::cmp::Ordering) -> bool,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
-    let left = evaluate_static_integer_expression(left)?;
-    let right = evaluate_static_integer_expression(right)?;
+    let left = evaluate_static_integer_operand(left)?;
+    let right = evaluate_static_integer_operand(right)?;
     let (kind, bits) = static_integer_common_kind(left, right);
     let left = convert_static_integer_for_comparison(left, kind, bits)?;
     let right = convert_static_integer_for_comparison(right, kind, bits)?;
@@ -5904,6 +5904,21 @@ fn convert_static_integer_modulo(value: StaticIntegerValue, signed: bool, bits: 
     }
 }
 
+/// An operand of an arithmetic, bitwise, shift or comparison operator, after
+/// the integer promotions: a narrower type becomes `int`, which represents
+/// each of its values (C11 6.3.1.1p2).
+fn evaluate_static_integer_operand(
+    expression: &CExpression,
+) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
+    match evaluate_static_integer_expression(expression)? {
+        StaticIntegerValue::Signed { value, bits } if bits < 32 => checked_static_signed(value, 32),
+        StaticIntegerValue::Unsigned { value, bits } if bits < 32 => {
+            checked_static_signed(value as i128, 32)
+        }
+        value => Ok(value),
+    }
+}
+
 fn evaluate_static_integer_expression(
     expression: &CExpression,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
@@ -5924,7 +5939,7 @@ fn evaluate_static_integer_expression(
             static_integer_boolean(!static_integer_is_true(value))
         }
         CExpression::BitwiseNot(expression) => {
-            let value = evaluate_static_integer_expression(expression)?;
+            let value = evaluate_static_integer_operand(expression)?;
             match value {
                 StaticIntegerValue::Signed { value, bits } => checked_static_signed(!value, bits),
                 StaticIntegerValue::Unsigned { value, bits } => {
@@ -5933,26 +5948,26 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::Add(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_add,
             |left, right| Some(left.wrapping_add(right)),
         ),
         CExpression::Subtract(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_sub,
             |left, right| Some(left.wrapping_sub(right)),
         ),
         CExpression::Multiply(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_mul,
             |left, right| Some(left.wrapping_mul(right)),
         ),
         CExpression::Divide(left, right) | CExpression::Remainder(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
+            let left = evaluate_static_integer_operand(left)?;
+            let right = evaluate_static_integer_operand(right)?;
             if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
                 || matches!(right, StaticIntegerValue::Unsigned { value: 0, .. })
             {
@@ -5965,8 +5980,8 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::ShiftLeft(left, right) | CExpression::ShiftRight(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
+            let left = evaluate_static_integer_operand(left)?;
+            let right = evaluate_static_integer_operand(right)?;
             let shift =
                 match right {
                     StaticIntegerValue::Signed { value, .. } => u32::try_from(value)
@@ -6007,20 +6022,20 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::BitwiseAnd(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left & right),
             |left, right| Some(left & right),
         ),
         CExpression::BitwiseOr(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left | right),
             |left, right| Some(left | right),
         ),
         CExpression::BitwiseXor(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left ^ right),
             |left, right| Some(left ^ right),
         ),
@@ -16632,7 +16647,21 @@ impl Parser {
 
         if self.peek() == Some(&Token::Plus) {
             self.position += 1;
-            return self.parse_unary();
+            // The result has the promoted type (C11 6.5.3.3p2), which
+            // `sizeof` and `typeof` observe.
+            let operand = self.parse_unary()?;
+            let operand_type = self.source_expression_type(&operand);
+            return Ok(match operand_type.and_then(integer_promotion_type) {
+                Some(promoted) if operand_type != Some(promoted) => CExpression::Cast {
+                    expression: Box::new(operand),
+                    interface_type: promoted,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                },
+                _ => operand,
+            });
         }
         if self.peek() == Some(&Token::Minus) {
             self.position += 1;
@@ -16657,6 +16686,11 @@ impl Parser {
             let expression = self.parse_unary()?;
             if let Some(expression) = negate_float_literal(expression.clone()) {
                 return Ok(expression);
+            }
+            // `0 - e` negates an integer but turns a floating `-0.0` or `0.0`
+            // into `0.0`, so the operand's type must be known.
+            if self.source_expression_type(&expression).is_none() {
+                return Err(self.error_here("unary `-` requires an operand with a known C type"));
             }
             if self.expression_is_float(&expression) {
                 return Ok(CExpression::FloatNegate(Box::new(expression)));
@@ -17342,118 +17376,8 @@ impl Parser {
     }
 
     fn expression_is_float(&self, expression: &CExpression) -> bool {
-        match expression {
-            CExpression::VariableArguments(..) => false,
-            CExpression::StepResult { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    Some(InterfaceType::Float32 | InterfaceType::Float64)
-                )
-            }
-            CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::FloatNegate(_) => true,
-            CExpression::Variable(name) => matches!(
-                self.variable_types.get(name),
-                Some(InterfaceType::Float32 | InterfaceType::Float64)
-            ),
-            CExpression::Cast { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Assignment { interface_type, .. }
-            | CExpression::ScalarUpdate { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::StatementExpression { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Field { field_type, .. } | CExpression::UnionField { field_type, .. } => {
-                matches!(field_type, InterfaceType::Float32 | InterfaceType::Float64)
-            }
-            CExpression::Load(pointer, _) => self.expression_pointee_is_float(pointer),
-            CExpression::SequentialRead { interface_type, .. }
-            | CExpression::SequentialWrite { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Index(base, _, _) | CExpression::CheckedArrayIndex { index: base, .. } => {
-                self.expression_pointee_is_float(base)
-            }
-            CExpression::Ternary {
-                then_branch,
-                else_branch,
-                ..
-            } => self.expression_is_float(then_branch) || self.expression_is_float(else_branch),
-            CExpression::Add(left, right)
-            | CExpression::Subtract(left, right)
-            | CExpression::Multiply(left, right)
-            | CExpression::Divide(left, right) => {
-                self.expression_is_float(left) || self.expression_is_float(right)
-            }
-            CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::FloatClassification { .. }
-            | CExpression::AddressOf(_)
-            | CExpression::PointerOffsetBytes { .. }
-            | CExpression::Subobject { .. }
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(..)
-            | CExpression::UInt64Literal(..)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. }
-            | crate::languages::c::syntax::c_comparison!(_, _)
-            | CExpression::Not(_)
-            | CExpression::And(_, _)
-            | CExpression::Or(_, _)
-            | CExpression::Remainder(_, _)
-            | CExpression::ShiftLeft(_, _)
-            | CExpression::ShiftRight(_, _)
-            | CExpression::BitwiseAnd(_, _)
-            | CExpression::BitwiseOr(_, _)
-            | CExpression::BitwiseXor(_, _)
-            | CExpression::BitwiseNot(_)
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. } => false,
-        }
-    }
-
-    fn expression_pointee_is_float(&self, expression: &CExpression) -> bool {
-        let interface_type = match expression {
-            CExpression::Variable(name) => self.variable_types.get(name).copied(),
-            CExpression::Field { field_type, .. } | CExpression::UnionField { field_type, .. } => {
-                Some(*field_type)
-            }
-            CExpression::SequentialRead { interface_type, .. }
-            | CExpression::SequentialWrite { interface_type, .. } => Some(*interface_type),
-            CExpression::Cast { interface_type, .. } => Some(*interface_type),
-            CExpression::Assignment { interface_type, .. }
-            | CExpression::ScalarUpdate { interface_type, .. } => Some(*interface_type),
-            CExpression::StatementExpression { interface_type, .. } => Some(*interface_type),
-            CExpression::Index(base, _, _) => {
-                return self.expression_pointee_is_float(base);
-            }
-            _ => None,
-        };
         matches!(
-            interface_type.and_then(InterfaceType::subscript_type),
+            self.source_expression_type(expression),
             Some(InterfaceType::Float32 | InterfaceType::Float64)
         )
     }

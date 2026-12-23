@@ -822,7 +822,9 @@ Supported C surface includes:
 - named enum constants from supported declarations
 - negative integer literals and unary `-`; leading-zero literals use C's octal
   syntax, and the positive token's C type is retained before negation
-- unary `+` for scalar expressions
+- unary `+` for scalar expressions; the result has the promoted type of its
+  operand, so `sizeof(+c)` is 4 for a `char`
+  (`mdtests/unary_plus_promotes_its_operand.md`)
 - scalar casts `(int8) expression`, `(int16) expression`, `(int32) expression`, `(uint8) expression`,
   `(uint16) expression`, `(uint32) expression`, `(int64) expression`, and
   `(uint64) expression`; supported widening conversions preserve the value,
