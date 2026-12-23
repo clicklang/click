@@ -404,6 +404,12 @@ The same control transfers work inside proof `if` and `match` arms.
 See `mdtests/loop_body_break_in_branch_arm_leaves_join.md` and
 `mdtests/loop_body_break_in_match_arm.md`.
 
+That covers a transfer to the loop being proved. When a loop, `switch` or C++
+handler that the proof has stepped into surrounds the `branch`, its `break`,
+`continue` or caught `throw` goes there instead, and the arm must write
+`finish()` first
+(`mdtests/a_finished_arm_breaks_out_of_the_inner_loop.md`).
+
 A `return` is terminal for the whole function. It owes neither the loop's
 invariant and ranking bundle nor a join with the loop's ordinary successor.
 The returning arm proves the function's contract. The other arms can
@@ -611,6 +617,12 @@ loop {
 The arithmetic invariants prove access bounds. The loop's owned resources
 summarize what memory the loop may write; with no clause of its own it may
 write exactly what the function owns.
+
+The body can read the function's other memory, but it cannot leave a view of
+that memory in a resource: the function could write or free it after the loop.
+Write `owns` for the memory in the resource body, or take it as a `views` input
+of the function
+(`mdtests/a_loop_body_may_not_store_a_view_the_loop_does_not_declare.md`).
 
 A loop that declares a resource havocs all memory the resource owns, so the
 cells such a loop never writes keep their values only through a frame

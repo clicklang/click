@@ -106,14 +106,14 @@ pub(crate) enum SurfaceTerm {
     /// `~operand`, which exists only on machine words.
     BitwiseNot { operand: Box<SurfaceTerm> },
     /// C pointer arithmetic: `pointer` moved by `elements` whole elements of
-    /// `element_width` bytes, backward when `backward` (`p - k`). The width
-    /// is the pointee's size, which elaboration reads from the pointer's
+    /// `element_width` bytes, backward (`p - k`) when `backward` gives `k`'s
+    /// type. The width is the pointee's size, which elaboration reads from the pointer's
     /// type.
     PointerStep {
         pointer: Box<SurfaceTerm>,
         elements: Box<SurfaceTerm>,
         element_width: u32,
-        backward: bool,
+        backward: Option<super::ProgramType>,
     },
     /// `array[index]` for a C name `array`, possibly read at another state:
     /// the element read at the type the name's declaration gives its
@@ -587,12 +587,12 @@ pub(crate) enum SurfaceArrayRefForm {
         selector: super::ProgramPointSelector,
         array: Box<SurfaceArrayRef>,
     },
-    /// `array + offset`, or `array - offset` when `backward`: the array
-    /// moved by whole elements.
+    /// `array + offset`, or `array - offset` when `backward` gives the
+    /// offset's type: the array moved by whole elements.
     Step {
         array: Box<SurfaceArrayRef>,
         offset: SurfaceTerm,
-        backward: bool,
+        backward: Option<super::ProgramType>,
     },
     /// Any other pointer, read in the current state.
     Pointer(SurfaceTerm),
@@ -739,12 +739,12 @@ pub(crate) enum SurfaceArray {
         selector: super::ProgramPointSelector,
         array: Box<SurfaceArray>,
     },
-    /// `array + elements`, or `array - elements` when `backward`: the
-    /// array moved by whole elements, read where `array` is.
+    /// `array + elements`, or `array - elements` when `backward` gives their
+    /// type: the array moved by whole elements, read where `array` is.
     Step {
         array: Box<SurfaceArray>,
         elements: Box<SurfaceTerm>,
-        backward: bool,
+        backward: Option<super::ProgramType>,
     },
     /// A pointer-valued native term, read at the current state.
     Pointer(Box<SurfaceTerm>),
@@ -837,10 +837,8 @@ pub(crate) enum SurfaceProposition {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,
     },
-    /// A user predicate with an algebraic parameter, which lowering inlines:
-    /// its definition instantiated for its arguments, each an algebraic
-    /// value, an array reference or a native value, and its body elaborated
-    /// in the scope of its parameters at their declared types.
+    /// A predicate with an Integer, algebraic or slice parameter. Lowering
+    /// binds the arguments and inlines the body elaborated in that scope.
     InlinedPredicate {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,

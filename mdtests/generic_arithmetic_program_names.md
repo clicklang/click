@@ -3,6 +3,7 @@
 ```c filename=names.c
 uint32 inc(uint32 x) { uint32 count = x; return count + 1; }
 int32 one(uint32 result) { return 1; }
+int32 set_seven(int32* v) { return 7; }
 ```
 
 ```click
@@ -22,6 +23,14 @@ uint32 inc(uint32 x) {
     have type_of(first(count + 1, x)) == type(uint32);
     have type_of(first(x + 1, count)) == type(uint32);
     step();
+}
+
+int32 set_seven(int32* v) {
+    ensures result == 7;
+    ensures tag(pack(let v: uint8 = 7; first(v + 1, v))) == type(uint8);
+    ensures (let v: uint8 = 0; (v - 1 : uint8)) == 255u8;
+    ensures (let v: uint8 = 255; (1 + v : uint8)) == 0u8;
+    ensures type_of(let v: uint8 = 7; program::v + 1) == type(int32*);
 }
 
 int32 one(uint32 result) {

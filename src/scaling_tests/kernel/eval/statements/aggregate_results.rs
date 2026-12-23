@@ -104,6 +104,93 @@ fn opaque_exception_creation_ignores_unrelated_memory_and_types() {
 
 use crate::kernel::borrows::BorrowLedger;
 
+/// The copy forgets one padding run per gap in its own layout. Blocks it does
+/// not touch add no work, and more fields add work in proportion.
+#[test]
+fn aggregate_copy_forgets_padding_without_visiting_unrelated_memory() {
+    let measure = |fields: u32, unrelated: u32| {
+        let _session = VerificationSession::enter();
+        let (state, source, layout) = fixture(fields);
+        let target = SymbolicMemory::local_pointer("destination");
+        let mut memory = state
+            .memory()
+            .clone()
+            .with_block(target.base.clone(), layout.size_bytes());
+        for index in 0..unrelated {
+            let other = SymbolicMemory::local_pointer(format!("unrelated{index}"));
+            memory = memory
+                .with_block(other.base.clone(), 4)
+                .store(other, int32(index));
+        }
+        let mut state = state.with_memory(memory);
+        state.resources = state
+            .resources
+            .clone()
+            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+                target.clone(),
+                layout.size(),
+            )));
+        let target_expression = ProgramExpression::value(ProgramValue::typed_pointer(
+            target,
+            ProgramType::UInt8.ptr(),
+        ));
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            execute_program_aggregate_copy_paths(
+                &state,
+                &state,
+                &target_expression,
+                &source,
+                &layout,
+                AggregateCopyDestination::Assignment,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::for_new_execution(),
+            )
+            .unwrap()
+        });
+        assert_eq!(paths.len(), 1);
+        assert!(matches!(paths[0].outcome, StatementOutcome::Normal(_)));
+        work
+    };
+    let unrelated = [1, 32, 1024].map(|size| measure(2, size));
+    assert!(
+        unrelated.iter().all(|work| *work <= unrelated[0] + 64),
+        "{unrelated:?}"
+    );
+    let fields = [2, 8, 32, 128].map(|size| (size as usize, measure(size, 1)));
+    let base = fields[0].1;
+    assert!(
+        fields.iter().all(|(size, work)| *work <= base * size),
+        "{fields:?}"
+    );
+}
+
+/// An array owned in pieces is checked piece by piece, not element by element:
+/// lending one element of a longer array adds two questions per doubling.
+#[test]
+fn an_object_in_pieces_is_checked_without_visiting_each_element() {
+    let measure = |count: u32| {
+        let lent = 4 * (count / 3);
+        let held = [(0, lent), (lent, lent + 4), (lent + 4, 4 * count)];
+        crate::instrumentation::measure_deterministic_work(|| {
+            let missing = unheld_part((0, 4 * count, 4), &|offset, bytes| {
+                let end = offset + bytes;
+                let covered = held.iter().any(|(from, to)| *from <= offset && end <= *to);
+                (!covered).then_some((offset, bytes))
+            });
+            assert_eq!(missing, None);
+        })
+        .1
+    };
+    let work = [8u32, 64, 512, 4096, 32768].map(|count| (count, measure(count)));
+    for (count, work) in work {
+        assert!(work <= 1 + 4 * count.ilog2() as usize, "{count}: {work}");
+    }
+
+    // Nothing held is refused at the first element.
+    let refuse = |offset, bytes| Some((offset, bytes));
+    assert_eq!(unheld_part((8, 40, 4), &refuse), Some((8, 4)));
+}
+
 #[test]
 fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borrows() {
     let _session = VerificationSession::enter();
@@ -166,7 +253,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
                 let state = state.clone().with_borrow_ledger(Some(ledger.clone()));
                 let mut paths = execute_program_aggregate_copy_paths(
                     &state,
-                    &state.program_point(),
+                    &state,
                     &target_expression,
                     &source,
                     &layout,
@@ -248,7 +335,7 @@ fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
     for (target, source) in [(&pointer, &scalar), (&scalar, &pointer)] {
         let paths = execute_program_aggregate_copy_paths(
             &state,
-            &state.program_point(),
+            &state,
             target,
             source,
             &layout,

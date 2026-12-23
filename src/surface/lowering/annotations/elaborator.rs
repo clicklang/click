@@ -175,14 +175,17 @@ impl Elaborator<'_> {
             .is_some_and(|click_type| click_type == ClickType::Integer)
     }
 
-    fn let_body_typing<'env>(
+    pub(super) fn let_body_typing<'env>(
         &self,
         name: &SurfaceBinder,
-        declared: Option<ClickType>,
+        declared: Option<&ClickType>,
         value: &SyntaxTerm,
         typing: &TypingEnvironment<'env>,
     ) -> TypingEnvironment<'env> {
-        let ty = declared.or_else(|| self.contract_expression_click_type(value, typing));
+        let ty = self
+            .let_binding_type(declared, value, typing)
+            .ok()
+            .flatten();
         typing.with_local_type(name, ty)
     }
 
@@ -311,25 +314,29 @@ impl Elaborator<'_> {
                 // endpoint type only selects the item carrier in the body.
                 let start_type = self.contract_expression_click_type(start, typing);
                 let end_type = self.contract_expression_click_type(end, typing);
-                let integer_index =
-                    start_type == Some(ClickType::Integer) || end_type == Some(ClickType::Integer);
                 let initial_type = self.contract_expression_click_type(initial, typing);
+                let (accumulator_type, item_type) = integer_inference::fold_binders(
+                    start_type,
+                    end_type,
+                    initial_type == Some(ClickType::Integer),
+                );
+                // A literal alone can still take its type from the other
+                // branch of an enclosing conditional.
+                let accumulator_type = if accumulator_type == ClickType::Integer {
+                    Some(ClickType::Integer)
+                } else {
+                    initial_type
+                };
                 let inner = typing
-                    .with_local_type(accumulator, initial_type.clone())
-                    .with_declared(
-                        item,
-                        if integer_index {
-                            ClickType::Integer
-                        } else {
-                            ClickType::Program(InterfaceType::Int32)
-                        },
-                    );
+                    .with_local_type(accumulator, accumulator_type.clone())
+                    .with_declared(item, item_type);
                 let body_type = self.contract_expression_click_type(body, &inner);
-                if initial_type == Some(ClickType::Integer) || body_type == Some(ClickType::Integer)
+                if accumulator_type == Some(ClickType::Integer)
+                    || body_type == Some(ClickType::Integer)
                 {
                     Some(ClickType::Integer)
                 } else {
-                    initial_type.or(body_type)
+                    accumulator_type.or(body_type)
                 }
             }
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -375,7 +382,7 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let inner = self.let_body_typing(name, click_type.clone(), value, typing);
+                let inner = self.let_body_typing(name, click_type.as_ref(), value, typing);
                 self.contract_expression_click_type(body, &inner)
             }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
@@ -548,11 +555,39 @@ impl Elaborator<'_> {
         }
     }
 
+    /// A bare arithmetic operand can be a proof local or a let binding
+    /// hiding a pointer parameter. Once its lexical type is an integer,
+    /// looking for a stride by the same spelling would turn the sum or
+    /// difference into pointer arithmetic. A qualified name instead uses
+    /// the program's declaration, even under such a binder.
+    fn arithmetic_name_type(
+        &self,
+        expression: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<InterfaceType> {
+        match expression {
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => typing
+                .program_binding_click_type(name)?
+                .interface_type()
+                .filter(|ty| ty.is_c_integer()),
+            SyntaxTerm::ProgramBinding(name) => {
+                self.qualified_program_type(name, typing)?.interface_type()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn contract_pointer_element_type(
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
+        if let Some(ty) = self.arithmetic_name_type(expression, typing) {
+            return ty.to_kernel_type().subscript_type();
+        }
         match expression {
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
             // Use the body's pointer rules in the binding's scope. A cast
@@ -564,7 +599,7 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let inner = self.let_body_typing(name, click_type.clone(), value, typing);
+                let inner = self.let_body_typing(name, click_type.as_ref(), value, typing);
                 self.contract_pointer_element_type(body, &inner)
             }
             SyntaxTerm::ResourceField(access) => access
@@ -1065,6 +1100,11 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<u32>, String> {
+        if let Some(ty) = self.arithmetic_name_type(expression, typing) {
+            return self
+                .definitions
+                .element_width_if_pointer(ty.to_kernel_type().subscript_type());
+        }
         match expression {
             SyntaxTerm::RegionResult(region) => {
                 let Some(pointer) = self.retained_states.and_then(|states| {
@@ -1653,8 +1693,18 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> bool {
         [start, end].into_iter().any(|bound| {
+            let bound_type = self.contract_expression_click_type(bound, typing);
+            // The lowering context may not type `n + 1u64`, though it falls
+            // back to the C declaration of `n` below.
+            if bound_type.is_none()
+                && let SyntaxTerm::Add(left, right)
+                | SyntaxTerm::Subtract(left, right)
+                | SyntaxTerm::Multiply(left, right) = bound
+            {
+                return self.range_bounds_are_uint64(left, right, typing);
+            }
             matches!(
-                self.contract_expression_click_type(bound, typing),
+                bound_type,
                 Some(ClickType::Program(InterfaceType::UInt64(_)))
             ) || matches!(bound, SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
                     if self.declarations.c_variable_type(name) == Some(ProgramType::UInt64))
@@ -1830,7 +1880,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
     let referenced = captures
         .into_iter()
         .filter_map(|capture| match capture {
-            QuantifierCapture::Name(name) => Some(name),
+            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => Some(name),
             QuantifierCapture::Variable(_) => None,
         })
         .collect();

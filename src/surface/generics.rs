@@ -204,7 +204,8 @@ pub(super) fn infer_type_substitution<'a>(
             unify_click_type(parameter, &actual, &allowed, &mut substitution).map_err(error)?;
         }
     }
-    let mut defaults = TypeSubstitution::new();
+    // Bare arguments are flexible until every independent occurrence
+    // has contributed. The default has no machine range or width.
     for (binder, term) in literals {
         match substitution.get(binder) {
             Some(ClickType::Integer) => continue,
@@ -220,25 +221,16 @@ pub(super) fn infer_type_substitution<'a>(
                 }
             }
             Some(ty) => {
-                let Some(default) = integer_inference::numeral_default(term) else {
-                    return Err(error(format!(
-                        "an integer literal cannot supply {}",
-                        validation::describe_click_type(ty)
-                    )));
-                };
-                bind_type_argument(binder, default, &mut substitution).map_err(error)?;
+                return Err(error(format!(
+                    "an integer literal cannot supply {}",
+                    validation::describe_click_type(ty)
+                )));
             }
             None => {
-                // Preserve the usual default when no argument gave T a
-                // type. Two defaults still have to agree, in either order.
-                let default = integer_inference::numeral_default(term).ok_or_else(|| {
-                    error("an arbitrary Integer literal requires Integer context".to_owned())
-                })?;
-                bind_type_argument(binder, default, &mut defaults).map_err(error)?;
+                bind_type_argument(binder, ClickType::Integer, &mut substitution).map_err(error)?
             }
         }
     }
-    substitution.extend(defaults);
     let missing = type_parameters
         .iter()
         .filter(|parameter| !substitution.contains_key(*parameter))
@@ -1281,11 +1273,10 @@ fn instantiate_proof_tactic(
                 algebraic_parameters,
             )?),
             proof: match proof {
-                StepProof::By(body) => StepProof::By(instantiate_proof_tactics(
-                    body,
-                    substitution,
-                    algebraic_parameters,
-                )?),
+                StepProof::By(body) => StepProof::By(StepBody {
+                    tactics: instantiate_proof_tactics(body, substitution, algebraic_parameters)?,
+                    scope: body.scope.clone(),
+                }),
                 StepProof::Requires(entries) => StepProof::Requires(
                     entries
                         .iter()

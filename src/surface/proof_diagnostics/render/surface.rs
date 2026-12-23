@@ -4118,6 +4118,15 @@ fn package(
         {
             return Some(atom(typed));
         }
+        Op::Pack(option)
+            if let [key @ AlgebraicValueType::Program(ty)] = option.arguments()
+                && crate::kernel::MachineIntegerType::from_program_type(*ty).is_some()
+                && unsuffixed_decimal(&value.text) =>
+        {
+            let ty = crate::surface::generics::click_type_from_algebraic_value_type(key);
+            let name = crate::surface::diagnostics::describe_let_type(&ty);
+            return Some(atom(format!("pack(({} : {name}))", value.text)));
+        }
         Op::Pack(_) => "pack".to_owned(),
         Op::Tag => "tag".to_owned(),
         Op::Project => {
@@ -4251,11 +4260,15 @@ mod dereference_tests {
     }
 }
 
-/// A numeric literal written in its type; a name or a compound expression
+fn unsuffixed_decimal(text: &str) -> bool {
+    let magnitude = text.strip_prefix('-').unwrap_or(text);
+    !magnitude.is_empty() && magnitude.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// A numeric literal written in its type. A name or a compound expression
 /// keeps its spelling.
 fn typed_literal(text: String, suffix: &str) -> String {
-    let magnitude = text.strip_prefix('-').unwrap_or(&text);
-    if !magnitude.is_empty() && magnitude.chars().all(|c| c.is_ascii_digit()) {
+    if unsuffixed_decimal(&text) {
         format!("{text}{suffix}")
     } else {
         text

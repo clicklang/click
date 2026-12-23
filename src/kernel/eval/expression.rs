@@ -1187,7 +1187,8 @@ fn cast_program_value_to_type_with_integer_origin(
 }
 
 /// The undefined behavior of operating on `value` when it is a pointer into
-/// an allocation the current state has freed.
+/// an allocation the current state has freed, or to a local whose lifetime
+/// has ended.
 ///
 /// C11 6.2.4p2 makes a pointer's value indeterminate when its pointee's
 /// lifetime ends, and Annex J.2 lists using such a value as undefined. Reading
@@ -1217,15 +1218,21 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
     let address = &pointer.node().address;
-    if address.is_null()
-        || address.atom().is_function()
-        || state.memory().heap_has_no_deallocations()
-    {
+    if address.is_null() || address.atom().is_function() {
+        return None;
+    }
+    if state.memory().is_ended_local_block(address.atom()) {
+        return Some(UndefinedBehavior::EndedLocalPointerUse);
+    }
+    if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
+    if state.memory().is_in_reallocating_block(&address) {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
     state
         .memory()
         .deallocated_heap_allocation_holding(&address, assumptions)?;
@@ -1239,7 +1246,7 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
     paths: Vec<ExpressionPath>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().has_no_stale_pointers() {
         return paths;
     }
     paths
@@ -1289,7 +1296,7 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
         let Some(pointer) = value.pointer() else {
             continue;
         };
-        if !state.memory().heap_has_no_deallocations()
+        if !state.memory().has_no_stale_pointers()
             && let Some(error) =
                 retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
         {
@@ -3363,7 +3370,7 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                         LValueOutcome::RuntimeError(RuntimeError::TypeMismatch)
                     }
                     ExpressionOutcome::UndefinedBehavior(error) => {
-                        LValueOutcome::UndefinedBehavior(error)
+                        LValueOutcome::UndefinedBehavior(address_undefined_behavior(error))
                     }
                     ExpressionOutcome::RuntimeError(error) => LValueOutcome::RuntimeError(error),
                 };
@@ -3418,7 +3425,9 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                         obligations: pointer_path.obligations,
                     },
                     ExpressionOutcome::UndefinedBehavior(undefined_behavior) => LValuePath {
-                        outcome: LValueOutcome::UndefinedBehavior(undefined_behavior),
+                        outcome: LValueOutcome::UndefinedBehavior(address_undefined_behavior(
+                            undefined_behavior,
+                        )),
                         facts: pointer_path.facts,
                         obligations: pointer_path.obligations,
                     },
@@ -3439,6 +3448,15 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
     };
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// `p[i]` offsets `p` before it accesses the object. For a pointer to an ended
+/// local, the access is what the reader wrote, so it is what is refused.
+fn address_undefined_behavior(error: UndefinedBehavior) -> UndefinedBehavior {
+    match error {
+        UndefinedBehavior::EndedLocalPointerUse => UndefinedBehavior::InvalidMemory,
+        error => error,
+    }
 }
 
 pub(in crate::kernel) fn read_program_lvalue_expression_paths(
@@ -4174,13 +4192,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 }]
             }
             LValueStorage::Memory { pointer } => {
-                if state
-                    .memory()
-                    .heap
-                    .pending_reallocations
-                    .values()
-                    .any(|pending| pending.old_pointer.base == pointer.base)
-                {
+                if state.memory().is_in_reallocating_block(pointer) {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::RuntimeError(
                             RuntimeError::UnresolvedAllocationOutcome,
@@ -4648,7 +4660,32 @@ pub(in crate::kernel) fn resolve_local_pointer_alias(
                 || pointers_proven_equal_for_memory_resolution(pointer, slot, assumptions)
         })
         .cloned()
+        .or_else(|| resolve_outer_local_alias(state, pointer, assumptions))
         .unwrap_or_else(|| pointer.clone())
+}
+
+/// The address, in a live local object, that `pointer` is known to equal.
+/// An inlined body's frame does not list its callers' locals, so they are
+/// found through the equality graph's index of the pointer's class. Without
+/// this a store through such a pointer would leave the local without a cell,
+/// and the caller could not see a later store to it.
+fn resolve_outer_local_alias(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    if pointer.base.is_local_block() {
+        return None;
+    }
+    let graph = &assumptions.equality_graph;
+    graph
+        .local_slot_alias_blocks(pointer)
+        .into_iter()
+        .map(|block| Address::new(block, AddressOffset::constant(0)))
+        .filter(|object| {
+            state.memory().has_block(&object.base) && !state.memory().is_ended_local_address(object)
+        })
+        .find_map(|object| graph.pointer_at_base(pointer, &object))
 }
 
 pub(in crate::kernel) fn program_expression_pointee_type(
@@ -4895,34 +4932,25 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
         }],
         None => {
             let condition = reading.unwrap_or(condition);
-            let mut true_facts = facts.clone();
-            add_path_fact(
-                &mut true_facts,
-                assumptions,
-                Proposition::condition_is(condition.clone(), true),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            let mut false_facts = facts;
-            add_path_fact(
-                &mut false_facts,
-                assumptions,
-                Proposition::condition_is(condition, false),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            vec![
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(true)),
-                    facts: true_facts,
-                    obligations: obligations.clone(),
-                },
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(false)),
-                    facts: false_facts,
-                    obligations,
-                },
-            ]
+            // `add_path_fact` refuses an outcome only when its opposite is
+            // proved, from the operands' types alone or from the held facts.
+            // That outcome is not reachable.
+            [true, false]
+                .into_iter()
+                .filter_map(|holds| {
+                    let mut facts = facts.clone();
+                    add_path_fact(
+                        &mut facts,
+                        assumptions,
+                        Proposition::condition_is(condition.clone(), holds),
+                    )?;
+                    Some(ExpressionPath {
+                        outcome: ExpressionOutcome::Value(value(holds)),
+                        facts,
+                        obligations: obligations.clone(),
+                    })
+                })
+                .collect()
         }
     }
 }

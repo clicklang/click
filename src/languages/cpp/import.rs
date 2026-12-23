@@ -288,6 +288,8 @@ fn export(
         arguments.extend(["--layout-free-library-record".into(), (*record).into()]);
     }
     arguments.extend([
+        "--compiler-builtins".into(),
+        crate::languages::c::syntax::compiler_builtins::signed_names(),
         "--source".into(),
         source.to_string_lossy().into_owned(),
         "--dependency-root".into(),
