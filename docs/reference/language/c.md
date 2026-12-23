@@ -2778,6 +2778,11 @@ proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
 `allocates` for a pointer it may return twice is a false contract, as a
 false `ensures` is.
 
+A function with a body proves its `allocates`: the pointer it returns must be
+the base of a block that execution created. An allocation the caller handed it,
+or one a call merely `produces`, is refused
+(`mdtests/an_allocates_claim_for_an_allocation_the_function_was_handed_is_refused.md`).
+
 An external allocator or a named allocator callback can put
 `allocates(result, size)` and a matching
 `produces uninitialized(...)` for the entire positive-size block under
