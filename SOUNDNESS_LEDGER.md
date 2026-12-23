@@ -774,6 +774,8 @@ written and timed.
 
 ## Other notes
 
+- The standard-library theorem test is no slower than at the hunt's start:
+  18.6 s of CPU against 18.7 s, measured interleaved (lane 15).
 - Both Clippy failures on master are repaired in #7634 (6e8acd3c). #7631 and
   #7634 merged together pass all mdtests, examples and scaling tests; neither
   is redundant. `star` was a third way into 163 and is closed too (lane 27).
