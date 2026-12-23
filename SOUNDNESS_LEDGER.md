@@ -889,6 +889,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lost true programs, grouped by PR: soundness-repro/lost/REPORT-lane29.md
 - #7713 regression fix: claude/soundness-05-split-local-copy, full local run going; also restores pointers kept in a copied word and the three nightly rb_replace_node tests
 - Latent (lane 8): `direct_constant_element_index` (memory_history.rs:2733) wraps at 32 bits, only diagnostics affected so far, one-line fix; crash: `owns p[0..536870913]` panics, "load interner capacity exhausted" (load.rs:185)
 - 17:57 UTC: the user said yes to #83, #7702 (347 lines) and #7754
