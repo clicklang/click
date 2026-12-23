@@ -6421,9 +6421,12 @@ private:
       if (const auto *record = type->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
           record != nullptr && !record->isLambda()) {
         meaning.names.push_back(record);
-        // Clang declares an implicit one only where it is needed.
-        if (record->hasDefinition() && record->hasUserDeclaredDestructor())
-          meaning.names.push_back(record->getDestructor());
+        // Clang declares an implicit one only where it is needed, and finds
+        // none by name in a template.
+        if (record->hasDefinition())
+          for (const clang::CXXMethodDecl *method : record->getDefinition()->methods())
+            if (llvm::isa<clang::CXXDestructorDecl>(method) && !method->isImplicit())
+              meaning.names.push_back(method);
       }
     }
     bool VisitExpr(clang::Expr *expression) {

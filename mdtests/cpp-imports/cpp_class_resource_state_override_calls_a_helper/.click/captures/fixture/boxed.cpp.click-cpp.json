@@ -742,7 +742,7 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual void set(int v) noexcept = 0"
+        "virtual void set(int v) noexcept = 0 // b9bcd619648f143aa5ac689e57a07d864d1d5110f9fce1afd69c504f7a41dd45"
       ]
     },
     {
@@ -806,7 +806,7 @@
         "start_line": 5
       },
       "virtual_methods": [
-        "void set(int v) noexcept override {\n    this->write(v);\n}\n"
+        "void set(int v) noexcept override {\n    this->write(v);\n}\n // e7e6f2217ab19a5e48f20c40a2aa37ef347818c1e72ad04980de20a3b3cf36c9"
       ]
     }
   ],
