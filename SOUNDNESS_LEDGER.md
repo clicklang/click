@@ -26,7 +26,7 @@ finding has a row in the table, don't trace it again.
 | 44, 88 | 6: byte distance PR, then 88, then element index PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
-| 140, 137 | 28; in that order, after 99 and 105 |
+| 140, then 137, 151 and 160 together | 28 |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
 | 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6, 53 and 81 only |
 | 91 | done, PR #7597 |
@@ -52,7 +52,9 @@ finding has a row in the table, don't trace it again.
 | 158 | 13; before 93 |
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
-| 151, 156 | 10; after 141 and 143 |
+| 156 | 10; after 141 and 143, no PR |
+| 159 | 6; before the element index PR |
+| 161, 162, recursion half of 68 | 11; one PR after #7595 |
 | 149 | 5; own PR after #7621, lane 1 builds 51 on it |
 | 148 | 17; after 73 |
 | 145 | 14; after 64 and 97 |
@@ -234,7 +236,7 @@ local libc++ copy, which is not included.
 | 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | C++ needs `diverges` refused on every verified function, since an unmarked loop in one has the same hole (about 30 lines; also refuses calling an `extern` that never returns, unused here); requiring `-fno-finite-loops` means regenerating 115 captures and a rebuild by users | needs user decision: refuse now (recommended), the flag later if wanted; C built with clang is affected too (c11 and later, loops whose condition is not constant), gcc is not: document `-fno-finite-loops` or refuse, lane 21 counting |
 | 135 | 15 | SEVERE: while a member of an authorized resource is open, its folded form can still be folded into a parent or lent under an equal spelling, so its memory is owned twice; 9 at run time where 7 is proved (`population_access.rs`, `functions.rs` ~7167) | expected small | lane 15, after 116 and 87 |
 | 136 | 20 | comparing a one-past-the-end pointer with another object is refused directly but accepted through a function's parameters; gcc -O2 gives 0 where 1 is proved, because it answers the pointer and integer comparisons differently | LARGE | needs user decision with 8; may be called a gcc deviation from C11 6.5.9p6 |
-| 137 | 28 | SEVERE: a predicate over two pointers reads the second one's fields in the first one's state, so `kept(old(p), p)` with `a->x == b->x` holds after `p->x` changes (`checking/predicates.rs` ~90) | expected small | lane 28, after 99 and 105 |
+| 137 | 28 | SEVERE: a predicate over two pointers reads the second one's fields in the first one's state, so `kept(old(p), p)` with `a->x == b->x` holds after `p->x` changes (`checking/predicates.rs` ~90) | being sized with 151 and 160, one cause | lane 28, after 140 |
 | 138 | 29 | arithmetic inside a `let` in a comparison is read with C's wrapping, so `(let s = n; s + 1) <= cap` verifies where `n + 1 <= cap` is refused (`spec_arithmetic.rs`, `has_result_operation`) | small | lane 7, after checking the user's #7604 |
 | 139 | 20 | SEVERE: `memcpy` or `memset` over a struct can put any byte in a `_Bool` field, which Click still reads as 0 or 1; 255 with gcc, and an array index proved in bounds reads outside; also reached by an ordinary call writing through `unsigned char *` | LARGE | needs user decision; lane 20 prototyping the option where the read owes a 0 or 1 byte |
 | 140 | 28 | SEVERE: a `let` that reuses a pointer parameter's name still reads in that parameter's recorded state; proves `0 == 1` (`comparison_elaboration.rs` ~2634 and other binders clear `array_refs` but not `array_points`) | expected small | lane 28, before 137; same kind as 120 |
@@ -248,7 +250,7 @@ local libc++ copy, which is not included.
 | 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits); also an unjoined thread and an unchecked `malloc` | about 30 lines | lane 17, small PR after 73 if the C++ and Rust fixtures pass unchanged |
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5, own PR after #7621; nothing breaks |
 | 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | duplicate of 7 |
-| 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | refusal looks small | lane 10, after 141 and 143 |
+| 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | a refusal alone leaves 160 open | lane 28, with 137 and 160 |
 | 152 | 3 | the strict-aliasing check skips function-pointer members, so a store through one into a `long` is accepted; a two-function version returns 0 at -O0 and 1 at -O2, no false result proved (`effective_type.rs`, `CAccessClass::may_access`) | about 5 lines | lane 3, after 53, 81 and 6 |
 | 153 | 29 | with #7609 applied, a loop that writes a RANGE (`memset`, `memcpy`, a call) of a local array through a pointer equal to it only by a fact keeps the old value; 0 at run time where 1 is proved (`kernel/loops.rs`, `unabstracted_loop_write`) | expected small | lane 12, after #7609 |
 | 154 | 12 | SEVERE: a loop can write a global that its function's contract never mentions, if the function owns something else; the caller then keeps the old value (1 proved, 7 at run time) | about 15 lines | lane 12, after #7609 |
@@ -256,6 +258,10 @@ local libc++ copy, which is not included.
 | 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`); also with only the shipped `str::u32_start` | LARGE: slices need a recorded point like arrays; refusing breaks documented Rust code | lane 10 prototyping after 141, 143 and 151, no PR |
 | 157 | 16 | SEVERE: a plain call inside `with(R(p)) { ... }` can break the resource's fact and the scope still closes; proves `ensures false`, and hands callers a false resource; the opened resource stays in the context as a second owner, so its cells look untouched after a call, and it can be moved away through an equal pointer or a wrapper; only resources without fields (`functions.rs` ~4138, `call_kept_ownership`) | expected small | lane 16, fixing now |
 | 158 | 17 | a function that returns its block only `if result != 0` is accepted for a named contract that always returns one, so the caller dereferences null (`functions/contract_refinement.rs`) | expected small | lane 13, before 93 |
+| 159 | 6 | SEVERE: a store through one pointer is ignored when reading through another that a fact says is equal (`int *r = *pp; *r = 1; *q = 2; return *r;` with `*pp == q`); a whole program with no written proof proves 1 where 2 is returned, and the true claim is refused | cause being traced | lane 6 |
+| 160 | 10 | SEVERE: a predicate over `int **` or linked structs records only its own block's version, so it stays true after a store to the block it points to; proves `0 == 1` with typed pointers only (`kernel/spec.rs` ~8800, `predicate_array_read_point`) | being sized; list and tree proofs may break | lane 28, with 137 and 151 |
+| 161 | 11 | Rust: a function that passes itself to a generic function that calls it isn't seen as recursion; proves `0 == 1`, still open with #7595 (`kernel/termination/obligations.rs`) | expected small | lane 11, one PR with 162 and the recursion half of 68 |
+| 162 | 11 | C++: a class template method that calls another instance of itself isn't seen as recursion; proves `0 == 1`, still open with #7595 | expected small | lane 11, with 161 |
 
 ## Large findings
 
