@@ -762,6 +762,8 @@ written and timed.
 
 ## Other notes
 
+- Clippy fails on master since #7602 (`assumptions/memory_reasoning.rs:5938`,
+  collapsible_if), which only nightly shows; lane 27 repairs it with 163.
 - Crashes fixed by lane 2, one PR after #7618: `use(&k, 8)` as a first
   statement, and any `owns *s` on a struct holding a two-dimensional array, and
   `views *q` on a struct holding a union.
