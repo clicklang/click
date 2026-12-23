@@ -17,7 +17,7 @@ finding has a row in the table, don't trace it again.
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
-| 54, 55, 63 (termination) | 11; PR #7595 covers 54 and 63 |
+| 54, 55, 63, 111 (termination) | 11; PR #7595 covers 54 and 63 |
 | 40 (stale guard cells after a call) | done, PR #7589 |
 | 44 | 6: byte distance PR, then element index PR; 88 no PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
