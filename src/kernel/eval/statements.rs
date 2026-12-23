@@ -1939,7 +1939,16 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
     if matches!(source.base, AddressBase::Temporary(_))
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && state.memory().access_in_bounds(source, layout.size_bytes())
+        && match layout.size().bytes() {
+            Some(bytes) => state.memory().access_in_bounds(source, bytes),
+            // A generic struct's size is a term: the block must have been
+            // created with that very size, and the copy start at its start.
+            None => {
+                source.offset.as_const() == Some(0)
+                    && state.memory().block_allocation_size(&source.base)
+                        == Some(&AllocationSize::of_layout(layout.size()))
+            }
+        }
     {
         return None;
     }
@@ -5328,7 +5337,8 @@ fn execute_execution_statement_leaf_paths(
                             continue;
                         };
                         let pointer = pointer.address().clone();
-                        let size = result_layout.layout.size_bytes();
+                        // A generic struct's size is a term, not a number.
+                        let size = result_layout.layout.size();
                         // Modular calls finish the temporary as part of their exit.
                         // An inline body still needs this finalization here.
                         let frozen = state.memory().clone().freeze_aggregate_result(
@@ -5338,10 +5348,8 @@ fn execute_execution_statement_leaf_paths(
                         if !frozen.same_storage_roots(state.memory()) {
                             state.set_memory(frozen);
                         }
-                        let owner = ResourceFact::own_memory(MemoryRange::object(
-                            pointer.clone(),
-                            crate::kernel::LayoutSize::Bytes(size),
-                        ));
+                        let owner =
+                            ResourceFact::own_memory(MemoryRange::object(pointer.clone(), size));
                         if state.resources.exact_count(&owner) == 0 {
                             state.resources = state.resources.clone().unchecked_with_fact(owner);
                         }

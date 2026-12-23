@@ -5714,6 +5714,66 @@ fn charon_resource_fact_reads_a_usize_field_of_a_generic_instance() {
         .unwrap_or_else(|error| panic!("{error:?}"));
 }
 
+/// A generic struct's size is a term, not a number of bytes. A call may
+/// return one straight into its caller's result, and a loop may write one
+/// that is a local. The false claim beside each true one is refused.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs the Rust exporter"]
+fn charon_generic_structs_pass_through_calls_and_loops() {
+    let p = Project::isolated(
+        "pub struct W<T> { pub v: T, pub n: u32 }
+pub fn id<T>(w: W<T>) -> W<T> { w }
+pub fn dis<T>(w: W<T>) { let _ = w; }
+pub fn written<T>(a: W<T>) -> W<T> { let mut c = a; c.n = 7; id(c) }
+pub fn second<T, U>(a: W<T>, b: W<U>) -> W<U> { dis(a); id(b) }
+pub fn looped<T: Copy>(a: W<T>, k: u32) -> u32 { let mut c = a; let mut i = 0; while i < k { c.n = 7; i += 1; } c.n = 8; c.n }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::id", "borrow::dis", "borrow::written", "borrow::second", "borrow::looped"],
+                "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ensures result.v == w.v; }
+fn borrow::dis<T>(w: borrow::W<T>) { }
+fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
+fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
+fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+    step_until(loop(0).entry);
+    loop { decreases k - i; invariant i <= k; }
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (truth, lie, function) in [
+        (
+            "result.n == 7u32",
+            "result.n == 9u32",
+            "fn borrow::written<",
+        ),
+        ("result.n == b.n", "result.n == 9u32", "fn borrow::second<"),
+        ("result == 8u32", "result == 7u32", "fn borrow::looped<"),
+    ] {
+        assert_eq!(sidecar.matches(truth).count(), 1, "{truth}");
+        let error = verify_rust_proof_after(&sidecar.replace(truth, lie), &prepared, function)
+            .err()
+            .unwrap_or_else(|| panic!("`{lie}` must fail in {function}"));
+        assert!(
+            error.message().contains("unclosed goal"),
+            "{function}: {}",
+            error.message()
+        );
+    }
+}
+
 /// Dropping a struct local holding a box runs its drop glue, which takes the
 /// list its contract consumes from the caller; a caller that never received
 /// one cannot drop the struct.

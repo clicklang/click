@@ -8771,13 +8771,13 @@ fn loop_written_automatic_objects(
         .iter()
         .filter_map(|name| {
             crate::instrumentation::record_deterministic_work(1);
-            let (slot, bytes) = match state.locals.binding(name)? {
+            let (slot, size) = match state.locals.binding(name)? {
                 LocalBinding::AggregateObject {
                     layout,
                     slot,
                     constant: false,
                     ..
-                } => (slot, layout.size_bytes()),
+                } => (slot, layout.size()),
                 // Use the actual allocation extent. A nominal element has
                 // no layout-independent byte width.
                 LocalBinding::ArrayObject {
@@ -8789,14 +8789,12 @@ fn loop_written_automatic_objects(
                     state
                         .memory()
                         .block_allocation_size(&slot.base)?
-                        .constant_bytes()?,
+                        .constant_bytes()?
+                        .into(),
                 ),
                 _ => return None,
             };
-            Some(MemoryRange::object(
-                slot.clone(),
-                crate::kernel::LayoutSize::Bytes(bytes),
-            ))
+            Some(MemoryRange::object(slot.clone(), size))
         })
         .collect()
 }
