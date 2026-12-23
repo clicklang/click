@@ -1,4 +1,4 @@
-# A float kept only by an external contract is not read beside its call
+# A float kept only by a contract is not read beside its call
 
 This program is correct: `keep` promises `x` its old value. Click does not follow
 a float read across the call to the value stored before it, as it does an integer
