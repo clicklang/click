@@ -3257,7 +3257,16 @@ void probe(struct node *node) {{
         .unwrap();
         let error = entry(["verify".to_string(), sidecar.display().to_string()]).unwrap_err();
         assert!(error.starts_with("incomplete proof:\n"), "{error}");
-        assert!(error.contains("ticket(0)"), "{error}");
+        assert!(
+            error.contains(
+                "could not establish the returned resources through `f.click:4:17 (in f)`"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains("its pre-state condition is not proven"),
+            "{error}"
+        );
     }
 
     #[test]
