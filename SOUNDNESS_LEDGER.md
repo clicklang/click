@@ -383,6 +383,7 @@ local libc++ copy, which is not included.
 | 277 | 20 | C++: a `static` function in an `extern "C"` block keeps its plain name under g++, so `static __divti3` there takes over the compiler's own 128-bit division; 7 proved, g++ -O0 returns 5 (`277`); also `static memcpy` and struct copies | 10 lines | lane 20, with the `static` advice PR, auto-merge |
 | 278 | 4 | a loop invariant `p != 0` holds of a pointer to a dead local at the end of the body, and after the loop the program's own `p != 0` is proved 1; gcc returns 0 (`278`); same root as 265, 271 and maybe 130 | open, one shared rule being measured | lane 4 prototypes "a contract or invariant may not compare a dead pointer", numbers only |
 | 279 | 20 | an `#include` path that steps back over a symbolic link is shortened as text, so Click reads a different header than the compiler: C proves 7, gcc returns 5 (`279`); C++ records the wrong file, so an edit after the capture goes unnoticed | ~35 lines | lane 20, one PR with 277 and the `static` advice, ~60 lines |
+| 280 | 20 | a captured C unit keeps its old proof when a symlinked header is pointed at another file: 7 still proved, gcc returns 5 (`280/run.sh`); editing the header itself is noticed, and C++ already checks this | low, ~40 lines, adds an optional field to the C lock file | lane 20 writes a local commit; needs the user's yes (lock file format) |
 
 ## Large findings
 
