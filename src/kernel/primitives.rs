@@ -2845,6 +2845,17 @@ impl AddressBase {
         matches!(self, Self::Heap(identity) if identity & POSSIBLY_EMPTY_HEAP != 0)
     }
 
+    /// Whether this is the block of the object a call created to return: the
+    /// allocation or aggregate temporary minted under the result's own
+    /// identity, not a block that existed before the call.
+    pub(in crate::kernel) fn is_object_created_as(&self, identity: Variable) -> bool {
+        match self {
+            Self::Heap(block) => block & !POSSIBLY_EMPTY_HEAP == identity.0,
+            Self::Temporary(block) => *block == identity.0,
+            _ => false,
+        }
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
