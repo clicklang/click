@@ -1156,6 +1156,10 @@ compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
 (`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`).
+A literal above the `int64` maximum, negated or not, does not convert a value
+that cannot hold it: `x > -9223372036854775808` on an `int64` reads
+`to_integer(x) > -9223372036854775808`
+(`mdtests/a_signed_value_is_above_the_int64_minimum.md`).
 
 Use a parenthesized type context to choose the operations in a
 subexpression. For `x: uint32` at its maximum, the machine addition
@@ -3976,7 +3980,9 @@ convert to pointers (`mdtests/user_tactic_accepts_null_pointer_arguments.md`).
 A tactic may not take the name of a built-in tactic
 or a C function, may not declare `diverges`, `throws`, or `constructs`, and
 applies only itself and tactics declared before it, in the module that
-declares it. An application runs at an execution frontier before the function
+declares it. A theorem may not rest on itself through a tactic
+(`mdtests/theorem_resting_on_itself_through_a_tactic_is_refused.md`). An
+application runs at an execution frontier before the function
 exits. See [User-defined tactics (design)](../../internals/user-defined-tactics.md)
 for the kernel rule.
 

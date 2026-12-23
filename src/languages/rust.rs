@@ -35,6 +35,7 @@ pub(crate) fn prepare_execution(
         library_contracts: enum_declarations(import.export()) + &contracts,
         library_models,
         record_spellings: Default::default(),
+        cpp_record_paths: Default::default(),
         overload_paths: Default::default(),
         rust_binding_conversions: import
             .export()

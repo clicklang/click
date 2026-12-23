@@ -1642,20 +1642,20 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     )
                 })?
         };
+        // An iteration that returns to the head, or leaves through the head's
+        // own exit, is on no exit's path: the loop rule reads its writes from
+        // this state.
         if let Some(boundary) = &boundary
             && (boundary.back_edge_state().is_some() || boundary.exits_at_head())
-            && let Some(reason) = preservation.unabstracted_write(
+        {
+            if let Some(reason) = preservation.unabstracted_write(
                 boundary.state(),
                 environment.function.composite_resource_definitions(),
                 boundary.prepared_edge().assumptions(),
-            )
-        {
-            return Err(checked.step_error(reason));
-        }
-        // An iteration that returns to the head is on no exit's path: the
-        // loop rule reads its writes from this state.
-        if let Some(state) = boundary.as_ref().and_then(LoopBoundary::back_edge_state) {
-            back_edge_states.push(state.clone());
+            ) {
+                return Err(checked.step_error(reason));
+            }
+            back_edge_states.push(boundary.state().clone());
         }
         exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
         let checked_execution = checked.execution_view()?.execution.clone();
