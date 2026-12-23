@@ -822,6 +822,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 5, 11:41 UTC: lane 17's lost `calloc` program only verified through hole
+  169 (the same route proved a false 0 for `p[1]`); keeping the zeros beside a
+  callee's write needs a new "zero except these bytes" record, about 15 places.
+  Completeness gap, not a regression to repair.
 - Lane 17, 11:37 UTC, 768 attack files on 9e388eed plus #7667: nothing newly
   accepted. One true `calloc`/`id`/`put(q + 1)` program lost, probably to #7660;
   lane 5. Short form of 86: `free(p); q = malloc(4); return q` proves
