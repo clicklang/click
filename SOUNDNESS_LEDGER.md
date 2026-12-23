@@ -67,6 +67,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | lane 21 |
 | 62 | 14 | SEVERE: a resource body may read memory it does not own in a bound, base, argument or quantity; change that cell while folded and ownership appears from nothing | size not settled; depends on shipped examples | lane 14 checking |
 | 63 | 11 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | expected small | lane 11, one PR with 54 |
+| 64 | 14 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | lane 14, one PR with 62 if the corpus allows |
+| 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
 
 ## Large findings
 
