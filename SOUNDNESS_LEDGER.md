@@ -48,6 +48,7 @@ finding has a row in the table, don't trace it again.
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
+| 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
 | 151 | 10; after 141 and 143 |
 | 38 | 26; counting affected proofs, no PR |
@@ -250,6 +251,7 @@ local libc++ copy, which is not included.
 | 152 | 3 | the strict-aliasing check skips function-pointer members, so a store through one into a `long` is accepted; a two-function version returns 0 at -O0 and 1 at -O2, no false result proved (`effective_type.rs`, `CAccessClass::may_access`) | about 5 lines | lane 3, after 53, 81 and 6 |
 | 153 | 29 | with #7609 applied, a loop that writes a RANGE (`memset`, `memcpy`, a call) of a local array through a pointer equal to it only by a fact keeps the old value; 0 at run time where 1 is proved (`kernel/loops.rs`, `unabstracted_loop_write`) | expected small | lane 12, after #7609 |
 | 154 | 12 | SEVERE: a loop can write a global that its function's contract never mentions, if the function owns something else; the caller then keeps the old value (1 proved, 7 at run time) | about 15 lines | lane 12, after #7609 |
+| 155 | 5 | a function given `views *p` may read the struct's padding bytes, which its caller never had to initialize; 0 with clang -O1 and up where 1 is proved (`functions/call_initialization.rs`) | changes a documented rule | lane 5 prototyping, no PR; user decides |
 
 ## Large findings
 
