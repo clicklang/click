@@ -52,6 +52,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 46 | 13 | a folded composite hides uninitialized bytes from the call's initialization check (`functions/call_initialization.rs`) | LARGE | needs user decision; lane 13 to measure option 1 |
 | 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, one PR with 31 and 32 |
 | 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | LARGE | needs user decision; lane 20 prototyping option (a) |
+| 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | expected small | lane 24 fixing |
 
 ## Large findings
 
