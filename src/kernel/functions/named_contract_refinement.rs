@@ -1277,6 +1277,7 @@ pub(super) fn function_refines_named_contract_in_case(
         function_interface,
         &contract_entry,
         &function_entry,
+        &contract_post,
         &function_post,
         &preconditions,
         budget,
