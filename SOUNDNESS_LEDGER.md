@@ -39,7 +39,7 @@ finding has a row in the table, don't trace it again.
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 70, 123, 115, 129 | 21; in that order |
 | 116 | 15; before 87 |
-| 79, 80, 117 | 23 |
+| 79, 80, 117, 131 | 23 |
 | 118 | 10 |
 | 128 | 10; no PR |
 | 84, 120, 127 | 7 |
@@ -209,6 +209,7 @@ local libc++ copy, which is not included.
 | 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | a few lines; five mdtests to rewrite | needs user decision; refusal recommended, lane 10 preparing it |
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
 | 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
+| 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | lane 23, with 79, 80 and 117 |
 
 ## Large findings
 
