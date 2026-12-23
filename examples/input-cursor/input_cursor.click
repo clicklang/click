@@ -313,6 +313,9 @@ int32 input_cursor_shared_pipeline(
     have right->data == data;
     have left->data == data by { close(); }
     have left->len == length by { close(); }
+    unfold(input_cursor(right));
+    have separate(input_cursor(left), memory(*right)) by close();
+    fold(input_cursor(right));
     step();
     have contains(at(statement(5).call(input_cursor_take, 0).entry, input_cursor(left)), statement(5).call(input_cursor_take, 0).footprint) by close();
     have contains(memory(*right), memory(right->pos)) by close();
