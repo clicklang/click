@@ -4251,9 +4251,16 @@ fn execute_verified_function_applications_with_suspension(
                         budget,
                     ) == Some(true)
                 });
+            let may_be_empty =
+                fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = stated
                 .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(interface, result_identity, fresh)
+                    symbolic_contract_result_with_freshness(
+                        interface,
+                        result_identity,
+                        fresh,
+                        may_be_empty,
+                    )
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
@@ -19364,18 +19371,26 @@ pub(super) fn resource_context_definitionally_contains(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
+    resource_context_after_supplying(available, required, definitions, at, assumptions).is_some()
+}
+
+/// What `available` still holds once it has supplied `required`, or `None`
+/// when it does not contain it.
+fn resource_context_after_supplying(
+    available: &ResourceContext,
+    required: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
     let mut remaining = available.clone();
     let mut required = required.facts().to_vec();
     required.sort_by_key(resource_fact_transfer_priority);
     for fact in &required {
-        let Some(next) =
-            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)
-        else {
-            return false;
-        };
-        remaining = next;
+        remaining =
+            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)?;
     }
-    true
+    Some(remaining)
 }
 
 pub(super) fn resource_contexts_definitionally_equivalent_by_consumption(
