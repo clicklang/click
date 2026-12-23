@@ -81,6 +81,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined | small, with 6 | lane 3, PR B |
 | 76 | 5 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | LARGE | needs user decision |
 | 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | LARGE | needs user decision |
+| 78 | 10 | a lambda parameter named like the measure defeats the recursion check and proves `0 == 1` (`surface/validation/expression_analysis.rs`, `RecursionValidator`) | small | PR #7585 |
 
 ## Large findings
 
