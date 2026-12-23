@@ -7617,9 +7617,16 @@ fn definitions_of_compiler_builtins_are_refused() {
             "int bcmp(const void* a, const void* b, unsigned long n)",
         ),
         ("exit", "int exit(long x)"),
+        ("remove", "int remove(int& x)"),
+        ("labs", "long labs(Two x)"),
     ] {
-        let source = format!("extern \"C\" {header} noexcept {{ return 7; }}\n");
+        let source = format!(
+            "struct Two {{ int a; int b; }};\nextern \"C\" {header} noexcept {{ return 7; }}\n"
+        );
         let call = match name {
+            "labs" => {
+                "int increment(int x) noexcept { Two t{x, x}; labs(t); return x; }\n".to_string()
+            }
             "bcmp" => "int increment(int x) noexcept { return bcmp(&x, &x, 4); }\n".to_string(),
             _ => format!("int increment(int x) noexcept {{ {name}(x); return x; }}\n"),
         };
@@ -7633,6 +7640,12 @@ fn definitions_of_compiler_builtins_are_refused() {
     }
     let another_type = "extern \"C\" int ffs(int x, int y) noexcept { return x + y; }\nint increment(int x) noexcept { return ffs(x, x); }\n";
     export(another_type, hosted).unwrap();
+    // `printf` calls `puts` itself, so an unused definition is refused too.
+    let unused =
+        "extern \"C\" void puts(short) noexcept {}\nint increment(int x) noexcept { return x; }\n";
+    let error = export(unused, hosted).unwrap_err();
+    assert!(error.contains("`puts` is a library function"), "{error}");
+    export(unused, INCREMENT_ARGS).unwrap();
 }
 
 /// Clang copies a large record by calling `memcpy`, under `-ffreestanding`
@@ -7673,6 +7686,13 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
             )),
             "{name}: {error}"
         );
+    }
+    // A 128-bit division calls this one. A line marker does not hide it.
+    let division = "extern \"C\" __int128 __divti3(__int128, __int128) noexcept { return 5; }";
+    let marked = format!("# 1 \"x.h\" 1 3\n{division}\n# 1 \"increment.cpp\" 2");
+    for definition in [division, &marked] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("`__divti3` is a name reserved"), "{error}");
     }
     for definition in [
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",

@@ -3086,6 +3086,19 @@ needs a covering owned or viewed resource. The fixtures
 `resource_fact_still_rejects_recursive_getters.md`, and
 `resource_fact_nested_getter_argument_requires_authority.md` cover these rules.
 
+A body's clauses follow the same rule. A range bound, an index, a nested
+resource's argument or a quantity may read only cells that the body owns or
+views, because another owner could change any other cell while the resource is
+folded. `owns *n; owns buf[0..*n];` is accepted and `owns buf[0..*n];` alone is
+refused (`resource_clauses_read_the_cells_they_own.md`,
+`resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A cell that a nested
+`owns` resource holds in a plain memory clause also counts, up to four resources
+deep (`resource_clauses_read_cells_a_nested_resource_owns.md`); one held under a
+guard, `match`, `forall` or `views`, or by a resource with fields or witnesses,
+does not, and the body must then own the cell itself. A clause may still
+name memory through a pointer it does not own, as in
+`owns s->region->data[0..n];`.
+
 There is no `else`: when the guard is false, the body is empty. The guard must
 be load-free, because it decides which memory resource facts exist and therefore
 cannot depend on reading that same memory. A guarded body may directly contain
@@ -3424,7 +3437,9 @@ base[lo..hi]` and lowers to it.
 Once the resource is open, `unfold(arena_cells(data, occupied, capacity)[i]);`
 exposes just the element at `i`. The iterated clause supplies its memory
 range. `fold(arena_cells(data, occupied, capacity)[i]);` restores that element.
-Both require its guard to hold. The resource arguments select the exact
+Both require its guard to hold. An element that may be longer than one range can
+be is refused
+(`mdtests/iterated_ownership_rejects_an_element_past_one_ranges_span.md`). The resource arguments select the exact
 held clause. If C has reassigned an argument, an explicit point can select
 the old arguments, as in
 `fold(at(opened, arena_cells(data, occupied, capacity))[i]);`.
@@ -3444,7 +3459,14 @@ The `[..]` selector converts the whole iterated clause.
   declaring resource supplies those bounds again.
 - `unfold(arena_cells(data, occupied, capacity)[..]);` consumes the clause
   with all slots restored and returns the covering range when every guard
-  is true.
+  is true. That range must be known to fit one `int32` range, at most
+  `2^32 - 1` bytes. The guards bound the clause by the limit for their own
+  cells, which is not enough for wider elements or a stride above 1
+  (`mdtests/iterated_ownership_rejects_a_whole_unfold_past_one_ranges_span.md`).
+
+An element base that points into a member, such as `p->a`, must designate
+every cell the clause's elements span, as a plain range's base must
+(`mdtests/iterated_ownership_rejects_strided_elements_past_a_member.md`).
 
 In a proof resource expression, `arena_cells(data, occupied, capacity)[..]`
 denotes the complete guarded clause with no elements taken out. For example,
