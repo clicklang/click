@@ -771,6 +771,9 @@ written and timed.
 
 ## Other notes
 
+- A true refusal, not a hole: a fresh C++ capture refuses every pure virtual
+  method whose contract is in an interface file, as `cpp.md` describes; from
+  #7498, before the hunt. One condition; lane 22, in its virtual-calls PR.
 - #7613 left a process-wide C++ name table: running all mdtests in one process
   gives wrong class names in messages and 3 failures; CI's shards hide it.
   Lane 22 fixing (found by lane 14).
