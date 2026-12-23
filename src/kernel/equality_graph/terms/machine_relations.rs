@@ -217,6 +217,66 @@ pub(super) enum Relation {
     Sibling,
 }
 
+impl Relation {
+    /// Whether firing makes an operator over new conversions of a class's
+    /// operands. The other relations put a conversion in a class that
+    /// exists or is made once per conversion.
+    fn builds_operator(self) -> bool {
+        match self {
+            Self::Distribute | Self::Promote => true,
+            Self::Compose | Self::Invert | Self::Sibling => false,
+        }
+    }
+}
+
+/// How many relations one closure fires in queue order. The largest closure
+/// measured in the examples fires 52; one that passes this may be going round
+/// a cycle.
+const FIRINGS_IN_QUEUE_ORDER: u32 = 512;
+
+/// The queued relations, latest first. A closure that has fired
+/// `FIRINGS_IN_QUEUE_ORDER` of them delays each one that builds an operator
+/// until no other is queued: a new conversion then first joins the class
+/// R-comp or R0 gives it. In a class that holds an operation on its own
+/// conversion, as `x` does after `x == int64(uint64(x) - q)`, distributing
+/// first converts the new conversion again, without end.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PendingRelations {
+    queued: Vec<(Relation, u64, u64)>,
+    delayed: Vec<(Relation, u64, u64)>,
+    fired: u32,
+}
+
+impl PendingRelations {
+    pub(super) fn is_empty(&self) -> bool {
+        self.queued.is_empty() && self.delayed.is_empty()
+    }
+
+    /// The closure ended: the next one starts its own count.
+    pub(super) fn end_closure(&mut self) {
+        self.fired = 0;
+    }
+
+    fn push(&mut self, relation: (Relation, u64, u64)) {
+        if self.fired >= FIRINGS_IN_QUEUE_ORDER && relation.0.builds_operator() {
+            self.delayed.push(relation);
+        } else {
+            self.queued.push(relation);
+        }
+    }
+
+    fn pop(&mut self) -> Option<(Relation, u64, u64)> {
+        let next = self.queued.pop().or_else(|| self.delayed.pop())?;
+        self.fired = self.fired.saturating_add(1);
+        if self.fired == FIRINGS_IN_QUEUE_ORDER {
+            (self.delayed, self.queued) = std::mem::take(&mut self.queued)
+                .into_iter()
+                .partition(|(relation, _, _)| relation.builds_operator());
+        }
+        Some(next)
+    }
+}
+
 /// A machine application, read structurally: its operand IDs are the ones
 /// it was interned with.
 enum Decoded {

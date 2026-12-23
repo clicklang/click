@@ -2425,6 +2425,9 @@ pub enum CStatement {
     /// checked before the enclosing allocation is accessed.
     Assert {
         condition: CExpression,
+        /// `condition` equates two values by representation; see
+        /// [`crate::kernel::ProgramStatement::Assert`].
+        exact: bool,
         label: String,
         /// Where the source statement was written; see [`CSite`].
         site: CSite,
@@ -3189,7 +3192,7 @@ impl ImportedFunction {
                 let mut address = self.static_address_expression(pointer)?;
                 address.pointer = address
                     .pointer
-                    .offset_by_bytes(static_integer_value(offset)?);
+                    .offset_by_bytes(static_element_offset(address.interface_type, offset)?);
                 Some(address)
             }
             CExpression::AggregateAddress {
@@ -4117,6 +4120,16 @@ impl CStatement {
                 ],
                 label: label.clone(),
             },
+            Self::Assert {
+                condition: CExpression::Equal(left, right),
+                exact: true,
+                label,
+                ..
+            } => crate::kernel::program_labeled_assert_exact_equal(
+                left.to_kernel_expression(),
+                right.to_kernel_expression(),
+                label.clone(),
+            ),
             Self::Assert {
                 condition, label, ..
             } => crate::kernel::program_labeled_assert(
@@ -7627,30 +7640,34 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that a pointer can
-    /// designate: aggregates, whose names convert to their address, and
-    /// scalars whose address was taken. No read can reach any other local
-    /// after the scope ends.
-    fn scope_objects_with_reachable_storage(&self) -> Vec<BindingName> {
+    /// The automatic objects the innermost scope declared that something can
+    /// still reach after it: aggregates, whose names convert to their address,
+    /// scalars whose address was taken, and any object whose name hides a
+    /// global or an outer local. Left bound, that object would answer for the
+    /// one its name hid.
+    fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
             .last()
             .into_iter()
             .flatten()
             .rev()
-            .map(|binding| {
+            .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
-                &binding.kernel_name
-            })
-            .filter(|name| {
+                let name = &binding.kernel_name;
                 name.local_id().is_some()
-                    && (self.address_taken_variables.contains(name)
+                    && (binding.previous_visible.is_some()
+                        || binding
+                            .source_name
+                            .as_deref()
+                            .is_some_and(|source| self.is_file_scope_object(source))
+                        || self.address_taken_variables.contains(name)
                         || self.local_bit_fields.contains_key(name)
                         || self
                             .variable_types
                             .get(name)
                             .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
-            .cloned()
+            .map(|binding| binding.kernel_name.clone())
             .collect()
     }
 
@@ -7662,7 +7679,7 @@ impl Parser {
         if ends_with_control_transfer(&body) {
             return body;
         }
-        let names = self.scope_objects_with_reachable_storage();
+        let names = self.scope_objects_reachable_after_it();
         if names.is_empty() {
             return body;
         }
@@ -8324,8 +8341,9 @@ impl Parser {
             CExpression::PointerOffsetBytes { pointer, .. }
             | CExpression::Subobject { pointer, .. } => self.static_address_expression(pointer),
             CExpression::Add(pointer, offset) => {
-                static_integer_value(offset)?;
-                self.static_address_expression(pointer)
+                let address = self.static_address_expression(pointer)?;
+                static_element_offset(address.0, offset)?;
+                Some(address)
             }
             CExpression::AggregateAddress {
                 pointer,
@@ -9254,6 +9272,7 @@ impl Parser {
             structs: self.structs.clone(),
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
+            cpp_declaration: None,
             cpp_source_signature: None,
             enums: self.enums.clone(),
             unions: self.unions.clone(),
@@ -9760,7 +9779,8 @@ impl Parser {
             let prototype = function.declaration;
             if definition {
                 return Err(self.error_at_position(header.name_position.clone(), format!(
-                    "definition of the C library function `{name}` is not supported: the name is reserved for the library (C11 7.1.3), GCC and Clang compile a call to `{name}` as a call to the library's `{prototype}` and may evaluate it by the library's specification rather than this body unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is, and Click checks each call against its specification of `{name}`; rename the function, or give it internal linkage with `static`"
+                    "definition of the C library function `{name}` is not supported: the name is reserved for the library (C11 7.1.3), GCC and Clang compile a call to `{name}` as a call to the library's `{prototype}` and may evaluate it by the library's specification rather than this body unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is, and Click checks each call against its specification of `{name}`; rename the function{}",
+                    compiler_builtins::static_advice(name)
                 )));
             }
             if !function.compatible(header) {
@@ -9775,7 +9795,8 @@ impl Parser {
         if definition && !header.internal_linkage && compiler_builtins::substituted(header) {
             let name = &header.source_name;
             return Err(self.error_at_position(header.name_position.clone(), format!(
-                "definition of `{name}` with external linkage is not supported: it has the name of a library function that GCC or Clang builds in, and the compiler may treat a call to it as a call to the library's function rather than to this body, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function"
+                "definition of `{name}` with external linkage is not supported: it has the name and type of a library function that GCC or Clang knows, and the compiler may replace a call to it with the library function's effect or assume that function's promises, such as `remove` changing nothing through its pointer, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function{}",
+                if compiler_builtins::safe_when_static(name) { ", or give it internal linkage with `static`" } else { "" }
             )));
         }
         if let Some(previous_source) = self.function_source_names.get(header.linkage_name())
@@ -11884,6 +11905,7 @@ impl Parser {
                             // the check fails on any path that gets here.
                             return Ok(CStatement::Assert {
                                 condition: CExpression::Int32Literal(0),
+                                exact: false,
                                 label: format!(
                                     "call to `{source_name}`, declared with the GNU `error` attribute, is unreachable"
                                 ),
@@ -12566,8 +12588,11 @@ impl Parser {
                     }
                 };
                 let interface_type = parsed_type.interface_type.array_with_shape(&shape);
+                // The block's byte size, not only its element count, must fit
+                // the layout width.
                 interface_type
                     .flat_array_parts()
+                    .and_then(|(element, length)| length.checked_mul(element.abi_size_bytes()))
                     .ok_or_else(|| self.error_here("static array size overflows"))?;
                 self.variable_types
                     .insert(kernel_name.clone(), interface_type);
@@ -12691,22 +12716,18 @@ impl Parser {
         expression: CExpression,
     ) -> Result<CStatement, CSyntaxError> {
         let layout = self.scalar_struct_value_layout(target_struct)?;
-        let is_step_result = matches!(expression, CExpression::StepResult { .. });
         let (source_pointer, source_struct) = self.aggregate_copy_source(expression)?;
         if target_struct != source_struct {
             return Err(self.error_here(format!(
                 "cannot copy `struct {source_struct}` into `struct {target_struct}`"
             )));
         }
-        if is_step_result || !layout.aggregate_unions.is_empty() {
-            return Ok(CStatement::AggregateCopy {
-                target: target_pointer,
-                source: source_pointer,
-                layout: layout.clone(),
-                site: CSite::NONE,
-            });
-        }
-        self.aggregate_field_stores(target_pointer, source_pointer, layout)
+        Ok(CStatement::AggregateCopy {
+            target: target_pointer,
+            source: source_pointer,
+            layout: layout.clone(),
+            site: CSite::NONE,
+        })
     }
 
     /// The pointer an aggregate copy reads from, and the struct it holds.
@@ -12743,66 +12764,6 @@ impl Parser {
                 ));
             }
         })
-    }
-
-    fn aggregate_field_stores(
-        &self,
-        target_pointer: CExpression,
-        source_pointer: CExpression,
-        layout: &RecordLayout,
-    ) -> Result<CStatement, CSyntaxError> {
-        let mut stores = Vec::new();
-        for field in layout.aggregate_fields() {
-            let (element_type, element_count) = match field.interface_type {
-                InterfaceType::Int8 => (field.interface_type, 1),
-                InterfaceType::Bool
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::Char(_)
-                | InterfaceType::UInt8
-                | InterfaceType::UInt16
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_)
-                | InterfaceType::Float32
-                | InterfaceType::Float64 => (field.interface_type, 1),
-                InterfaceType::Array(..) => field
-                    .interface_type
-                    .flat_array_parts()
-                    .expect("validated array extent"),
-                InterfaceType::Pointer(_) => (field.interface_type, 1),
-                _ => unreachable!("validated struct value field shape"),
-            };
-            let element_width = element_type.abi_size_bytes();
-            for index in 0..element_count {
-                let element_offset = field
-                    .offset_bytes()
-                    .checked_add(
-                        index
-                            .checked_mul(element_width)
-                            .expect("validated struct value field offset"),
-                    )
-                    .expect("validated struct value field offset");
-                let target_pointer = offset_field_pointer(target_pointer.clone(), element_offset);
-                let source_pointer = offset_field_pointer(source_pointer.clone(), element_offset);
-                stores.push(CStatement::Store {
-                    pointer: target_pointer,
-                    value: CExpression::Field {
-                        pointer: Box::new(source_pointer),
-                        field_type: element_type,
-                        pointee_constant: field.pointee_constant,
-                        source: None,
-                        access_class: None,
-                    },
-                    value_type: Some(element_type),
-                    lvalue_class: None,
-                    volatile: false,
-                    pointee_constant: field.pointee_constant,
-                    site: CSite::NONE,
-                });
-            }
-        }
-        Ok(statement_sequence(stores))
     }
 
     fn parse_for_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -14251,6 +14212,7 @@ impl Parser {
             statement @ CStatement::AssertSeparate { .. } => Ok(statement),
             CStatement::Assert {
                 condition,
+                exact,
                 label,
                 site,
             } => {
@@ -14259,6 +14221,7 @@ impl Parser {
                     prefix,
                     CStatement::Assert {
                         condition,
+                        exact,
                         label,
                         site,
                     },
@@ -15093,6 +15056,41 @@ impl Parser {
     /// effect and the same value means the same result. Locals the call
     /// cannot reach need no state. `None` keeps the existing refusal.
     fn reread_storage_names(&self, expression: &CExpression) -> Option<Vec<BindingName>> {
+        self.late_address_reads(expression)
+            .or_else(|| self.named_storage_reads(expression))
+    }
+
+    /// The locals `expression` reads whose address the enclosing cycle takes
+    /// later, when nothing else it reads can change. Holding those values,
+    /// the call leaves the whole operand's value as it was, whatever the
+    /// operand computes from them.
+    fn late_address_reads(&self, expression: &CExpression) -> Option<Vec<BindingName>> {
+        if self.late_address_variables.is_empty()
+            || first_assignment_position(expression).is_some()
+            || first_embedded_call_position(expression).is_some()
+            || expression_reads_value(expression, ValueRead::ChangedBesidesLate(self))
+        {
+            return None;
+        }
+        let mut read = BTreeSet::new();
+        super::address_taken::mentioned_names(expression, &mut read);
+        read.retain(|name| self.late_address_variables.contains(name));
+        (!read.is_empty()).then(|| read.into_iter().collect())
+    }
+
+    /// Whether a second read of `name` can check that a call left it
+    /// unchanged. An address already taken may have lost a qualifier.
+    fn is_checkable_late_address(&self, name: &BindingName) -> bool {
+        self.late_address_variables.contains(name)
+            && !self.address_taken_variables.contains(name)
+            && !self.variable_object_volatiles.contains(name)
+            && self
+                .variable_types
+                .get(name)
+                .is_some_and(|ty| ty.is_c_arithmetic() || ty.is_object_pointer())
+    }
+
+    fn named_storage_reads(&self, expression: &CExpression) -> Option<Vec<BindingName>> {
         match expression {
             CExpression::Int32Literal(_)
             | CExpression::UInt8Literal(_)
@@ -15104,10 +15102,7 @@ impl Parser {
                     return None;
                 }
                 let interface_type = self.variable_types.get(name).copied()?;
-                // Integer and object-pointer values compare exactly; a float
-                // can be NaN, which `==` would refuse spuriously.
-                let integer = interface_type.is_c_integer();
-                if !(integer || interface_type.is_object_pointer()) {
+                if !(interface_type.is_c_integer() || interface_type.is_object_pointer()) {
                     return None;
                 }
                 let volatile = if let Some(global) = self
@@ -15128,15 +15123,15 @@ impl Parser {
                 };
                 (!volatile).then(|| vec![name.clone()])
             }
-            CExpression::Cast { expression, .. } => self.reread_storage_names(expression),
+            CExpression::Cast { expression, .. } => self.named_storage_reads(expression),
             CExpression::Add(left, right)
             | CExpression::Subtract(left, right)
             | CExpression::Multiply(left, right)
             | CExpression::BitwiseAnd(left, right)
             | CExpression::BitwiseOr(left, right)
             | CExpression::BitwiseXor(left, right) => {
-                let mut names = self.reread_storage_names(left)?;
-                for name in self.reread_storage_names(right)? {
+                let mut names = self.named_storage_reads(left)?;
+                for name in self.named_storage_reads(right)? {
                     if !names.contains(&name) {
                         names.push(name);
                     }
@@ -15156,16 +15151,37 @@ impl Parser {
     fn sequence_reread_around_call(
         &mut self,
         names: &[BindingName],
-        call_prefix: Vec<CStatement>,
+        mut call_prefix: Vec<CStatement>,
     ) -> Vec<CStatement> {
-        let mut prefix = Vec::new();
+        // The read may also fall between two of the operand's calls, so when
+        // there is more than one effect, each must leave the values unchanged.
+        let mut effects = call_prefix
+            .iter()
+            .filter(|statement| may_have_effect(statement));
+        let only_effect_is_a_call =
+            effects.next().is_some_and(is_call_statement) && effects.next().is_none();
+        if !only_effect_is_a_call {
+            call_prefix = call_prefix
+                .into_iter()
+                .map(|statement| self.check_reread_around_effects(names, statement))
+                .collect();
+        }
+        let (mut prefix, checks) = self.reread_and_checks(names);
+        prefix.extend(call_prefix);
+        prefix.extend(checks);
+        prefix
+    }
+
+    /// Reads of `names`, and the checks that they still hold those values.
+    fn reread_and_checks(&mut self, names: &[BindingName]) -> (Vec<CStatement>, Vec<CStatement>) {
+        let mut reads = Vec::new();
         let mut checks = Vec::new();
         for name in names {
             let interface_type = self.variable_types[name];
             let pointee_constant = self.variable_pointee_constants.contains(name);
             let step = self.next_call_result;
             self.next_call_result = self.next_call_result.saturating_add(1);
-            prefix.push(CStatement::StepValue {
+            reads.push(CStatement::StepValue {
                 aggregate_layout: None,
                 steps: vec![step],
                 expression: CExpression::Variable(name.clone()),
@@ -15183,15 +15199,132 @@ impl Parser {
                         pointee_constant,
                     }),
                 ),
+                exact: interface_type.is_c_arithmetic() && !interface_type.is_c_integer(),
                 label: format!(
                     "the call leaves `{name}`, read in the other operand, unchanged, so the read gives one value in either order"
                 ),
                 site: CSite::NONE,
             });
         }
-        prefix.extend(call_prefix);
-        prefix.extend(checks);
-        prefix
+        (reads, checks)
+    }
+
+    /// `statement`, part of a lowered operand, with a check that each call and
+    /// each write leaves `names` unchanged.
+    fn check_reread_around_effects(
+        &mut self,
+        names: &[BindingName],
+        statement: CStatement,
+    ) -> CStatement {
+        let mut checked = |statement: Box<CStatement>| {
+            Box::new(self.check_reread_around_effects(names, *statement))
+        };
+        match statement {
+            CStatement::Seq(first, second) => CStatement::Seq(checked(first), checked(second)),
+            CStatement::If {
+                condition,
+                then_branch,
+                else_branch,
+                site,
+                operator,
+            } => CStatement::If {
+                condition,
+                then_branch: checked(then_branch),
+                else_branch: checked(else_branch),
+                site,
+                operator,
+            },
+            CStatement::While {
+                test,
+                condition,
+                body,
+                site,
+            } => CStatement::While {
+                test: test.map(&mut checked),
+                condition,
+                body: checked(body),
+                site,
+            },
+            CStatement::DoWhile {
+                test,
+                condition,
+                body,
+                site,
+            } => CStatement::DoWhile {
+                test: test.map(&mut checked),
+                condition,
+                body: checked(body),
+                site,
+            },
+            CStatement::For {
+                test,
+                initializer,
+                condition,
+                step,
+                body,
+                site,
+            } => CStatement::For {
+                test: test.map(&mut checked),
+                initializer: checked(initializer),
+                condition,
+                step: checked(step),
+                body: checked(body),
+                site,
+            },
+            CStatement::Switch {
+                expression,
+                cases,
+                site,
+            } => CStatement::Switch {
+                expression,
+                cases: cases
+                    .into_iter()
+                    .map(|case| CSwitchCase {
+                        body: checked(case.body),
+                        ..case
+                    })
+                    .collect(),
+                site,
+            },
+            // A label governs one statement, so it stays on an empty one
+            // and a jump to it takes the read before the call again.
+            CStatement::Label {
+                name,
+                statement,
+                position,
+                direct_function_body,
+            } => CStatement::Seq(
+                Box::new(CStatement::Label {
+                    name,
+                    statement: Box::new(CStatement::Skip),
+                    position,
+                    direct_function_body,
+                }),
+                checked(statement),
+            ),
+            effect
+                if is_call_statement(&effect)
+                    || matches!(
+                        &effect,
+                        CStatement::Store { .. }
+                            | CStatement::SequentialStore { .. }
+                            | CStatement::AggregateCopy { .. }
+                            | CStatement::Update { .. }
+                    )
+                    || matches!(
+                        &effect,
+                        CStatement::Assign { name, .. }
+                            | CStatement::HeapAllocate { target: name, .. }
+                            if names.contains(name)
+                    ) =>
+            {
+                let (mut statements, checks) = self.reread_and_checks(names);
+                statements.push(effect);
+                statements.extend(checks);
+                balanced_statement_sequence(statements).expect("an effect and its checks")
+            }
+            other => other,
+        }
     }
 
     /// Whether no object `updating` assigns outside its calls' bodies can be
@@ -15926,6 +16059,7 @@ impl Parser {
                 );
                 prefix.push(CStatement::Assert {
                     condition: CExpression::And(Box::new(lower), Box::new(upper)),
+                    exact: false,
                     label: format!(
                         "array subobject index must be at least 0 and less than {length}"
                     ),
@@ -16802,6 +16936,15 @@ impl Parser {
         let Some(InterfaceType::Struct(tag)) = result_type.and_then(InterfaceType::pointee) else {
             return Ok(constructor(Box::new(pointer), Box::new(offset)));
         };
+        // Only an integer is scaled. `p - q` of two pointers is their distance
+        // in elements, which the kernel computes from the pointers.
+        if self
+            .source_expression_type(&offset)
+            .map(decay_to_pointer)
+            .is_some_and(InterfaceType::is_pointer)
+        {
+            return Ok(constructor(Box::new(pointer), Box::new(offset)));
+        }
         let struct_name = tag.name();
         let pointee_volatile = self.expression_pointee_is_volatile(&pointer);
         let pointee_constant = self.expression_pointee_is_constant(&pointer);
@@ -18790,7 +18933,7 @@ impl Parser {
                 let body = self.lower_call_expressions(body)?;
                 let (calls, assigned) = statement_outer_effects(&body);
                 let (body, mut scope_lifetimes) = self.compound_literal_block_storage(body);
-                scope_lifetimes.extend(self.scope_objects_with_reachable_storage());
+                scope_lifetimes.extend(self.scope_objects_reachable_after_it());
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
@@ -18961,9 +19104,21 @@ mod type_declarations;
 
 mod global_declarations;
 
+/// The bytes that adding the constant `index` to an array or pointer of type
+/// `base` moves the address. C counts in elements. An array of arrays steps by
+/// a whole row, which the flat element block does not say, so it has no answer.
+fn static_element_offset(base: InterfaceType, index: &CExpression) -> Option<u32> {
+    let element = base.subscript_type()?;
+    if element.array_parts().is_some() {
+        return None;
+    }
+    static_integer_value(index)?.checked_mul(element.abi_size_bytes())
+}
+
+/// The value of a constant expression that is not negative.
 fn static_integer_value(expression: &CExpression) -> Option<u32> {
     match expression {
-        CExpression::Int32Literal(value) => Some(*value),
+        CExpression::Int32Literal(value) => i32::try_from(*value).is_ok().then_some(*value),
         CExpression::UInt8Literal(value) => Some(u32::from(*value)),
         CExpression::UInt32Literal(value) => Some(*value),
         CExpression::Add(left, right) => {
@@ -19784,6 +19939,24 @@ fn prefix_has_non_assertion(prefix: &[CStatement]) -> bool {
     })
 }
 
+fn is_call_statement(statement: &CStatement) -> bool {
+    matches!(
+        statement,
+        CStatement::CallResult { .. } | CStatement::Call { .. } | CStatement::IndirectCall { .. }
+    )
+}
+
+/// Whether part of a lowered operand may change an object. Reads of values
+/// and proof statements do not.
+fn may_have_effect(statement: &CStatement) -> bool {
+    !matches!(
+        statement,
+        CStatement::StepValue { .. }
+            | CStatement::Assert { .. }
+            | CStatement::AssertSeparate { .. }
+    )
+}
+
 fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePosition> {
     first_effect_position(expression, ExpressionEffect::Call)
 }
@@ -20045,6 +20218,9 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
 enum ValueRead<'a> {
     Runtime,
     PotentiallyChanged(&'a Parser),
+    /// Leaving out the locals a second read can check; see
+    /// `Parser::late_address_reads`.
+    ChangedBesidesLate(&'a Parser),
 }
 
 fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool {
@@ -20068,8 +20244,14 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => false,
         CExpression::Variable(name) => {
-            let ValueRead::PotentiallyChanged(parser) = kind else {
-                return true;
+            let parser = match kind {
+                ValueRead::Runtime => return true,
+                ValueRead::ChangedBesidesLate(parser) if parser.is_checkable_late_address(name) => {
+                    return false;
+                }
+                ValueRead::PotentiallyChanged(parser) | ValueRead::ChangedBesidesLate(parser) => {
+                    parser
+                }
             };
             if parser.variable_is_constant(name) {
                 return false;
@@ -20086,7 +20268,7 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         }
         CExpression::AddressOf(target) => match kind {
             ValueRead::Runtime => true,
-            ValueRead::PotentiallyChanged(parser) => {
+            ValueRead::PotentiallyChanged(parser) | ValueRead::ChangedBesidesLate(parser) => {
                 parser.lvalue_address_reads_potentially_changed_value(target)
             }
         },
@@ -20094,8 +20276,11 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         CExpression::StepResult { .. }
         | CExpression::BuiltinConstantP { .. }
         | CExpression::Call { .. }
-        | CExpression::IndirectCall { .. }
-        | CExpression::StatementExpression { .. } => matches!(kind, ValueRead::Runtime),
+        | CExpression::IndirectCall { .. } => matches!(kind, ValueRead::Runtime),
+        // Its body can read anything.
+        CExpression::StatementExpression { .. } => {
+            !matches!(kind, ValueRead::PotentiallyChanged(_))
+        }
         CExpression::Load(_, _)
         | CExpression::SequentialRead { .. }
         | CExpression::SequentialWrite { .. }

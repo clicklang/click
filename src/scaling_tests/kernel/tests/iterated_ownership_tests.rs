@@ -205,10 +205,13 @@ fn a_guard_store_skips_facts_of_other_declared_objects() {
                 &assumptions,
             )
             .expect("no fact is guarded by the written object");
-            state
-                .resources()
-                .clone()
-                .invalidate_iterated_facts(state.memory(), &after, false, None)
+            state.resources().clone().invalidate_iterated_facts(
+                state.memory(),
+                &after,
+                false,
+                None,
+                None,
+            )
         });
         assert!(kept.has_iterated_facts());
         samples.push((unrelated, work));

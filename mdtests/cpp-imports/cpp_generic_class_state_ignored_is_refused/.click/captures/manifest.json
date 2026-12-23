@@ -56,11 +56,11 @@
         "sources": {
           "containers_refused.cpp": {
             "artifact": {
-              "bytes": 59662,
+              "bytes": 60742,
               "path": ".click/captures/fixture/containers_refused.cpp.click-cpp.json",
-              "sha256": "84469746ced659fda3970954a8d6305f10b831953f0c5ac5a578828356cc9988"
+              "sha256": "47ad88d9dd98a5434df9d5aad959fef7c197bd132facaea006b8bb70897cf6c3"
             },
-            "identity": "df2eaf782629a533dff3420365a54531631a3b896c92b2e6a846c3519ddac63c",
+            "identity": "cd78d3af39245b69e76080fc25e30c9553651d7fcdcd5c096f5d639f9267a9b9",
             "inputs": {
               "$unit/containers_refused.cpp": "2e48f4161619172b898e71c8ba71b4df84ce6597f283c0191c17445880854e29"
             }

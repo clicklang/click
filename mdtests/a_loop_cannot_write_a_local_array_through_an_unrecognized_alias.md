@@ -43,5 +43,5 @@ int32 f(int32* m) {
 ```
 
 ```expect
-fail: the loop body writes a local object through a pointer
+fail: `ensures result == 1` failed for
 ```

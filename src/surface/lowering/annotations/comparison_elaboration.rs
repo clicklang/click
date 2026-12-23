@@ -500,13 +500,9 @@ impl Elaborator<'_> {
             };
             return Some(ContractLetKind::Algebraic(declared));
         }
-        let declared = click_type.cloned().or_else(|| {
-            // A bare numeral remains flexible in a contract alias.
-            if integer_inference::is_bare_numeral(value) {
-                return None;
-            }
-            self.infer_value_type(value, typing).ok().flatten()
-        });
+        let declared = click_type
+            .cloned()
+            .or_else(|| self.infer_value_type(value, typing).ok().flatten());
         Some(ContractLetKind::Native(declared))
     }
 
@@ -838,7 +834,7 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // Inlines a predicate with an algebraic or slice parameter.
+                // Inline a predicate with an Integer, algebraic or slice parameter.
                 SurfaceProposition::InlinedPredicate {
                     definition,
                     arguments,
@@ -866,7 +862,7 @@ impl AnnotationLowerer<'_> {
                     let end =
                         self.lower_program_expression_to_spec(&segment.end, &segment_environment)?;
                     lowered.push(SpecProposition::MemoryLoadable {
-                        point: segment_environment.current_point.clone(),
+                        point: segment_environment.program_read_point(&segment.base)?,
                         base,
                         start,
                         end,
@@ -927,6 +923,7 @@ impl AnnotationLowerer<'_> {
                     })
                 }
                 SurfaceProposition::ResourceViewable { resource } => {
+                    environment.refuse_unplaced_read(None)?;
                     lowered.push(SpecProposition::ResourceViewable {
                         point: environment.current_point.clone(),
                         resource: self.lower_surface_resource(resource, environment)?,
@@ -1055,7 +1052,13 @@ impl AnnotationLowerer<'_> {
                 offset_bytes,
             } => {
                 let pointer = self.lower_surface_native(base, environment)?;
-                self.program_point_field_read(pointer, read, *offset_bytes, environment)
+                self.program_point_field_read(
+                    pointer,
+                    read,
+                    *offset_bytes,
+                    environment.term_read_point(base)?,
+                    environment,
+                )
             }
             // Reads a resolved member offset or
             // subobject of its lowered operand.
@@ -1088,7 +1091,7 @@ impl AnnotationLowerer<'_> {
                 let index = self.lower_surface_native(index, environment)?;
                 Ok(super::indexed_array_read(
                     projection,
-                    environment.current_point.clone(),
+                    environment.term_read_point(base)?,
                     pointer,
                     index,
                     *element,
@@ -1126,7 +1129,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let offset = offset.ok_or_else(|| "array access requires an index".to_string())?;
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.current_point.clone(),
+                    point: environment.term_read_point(base)?,
                     pointer: Box::new(SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
                         elements: Box::new(offset),
@@ -1235,7 +1238,7 @@ impl AnnotationLowerer<'_> {
                 value_type,
                 ..
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1245,7 +1248,7 @@ impl AnnotationLowerer<'_> {
                 pointer,
                 value_type,
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1385,6 +1388,7 @@ impl AnnotationLowerer<'_> {
                     self.native_let_to_spec(
                         name,
                         click_type.as_ref(),
+                        term,
                         value,
                         environment,
                         |lowerer, body_environment| {
@@ -1395,9 +1399,7 @@ impl AnnotationLowerer<'_> {
                 crate::surface::SurfaceLetValue::Integer(value) => {
                     let value = self.lower_surface_integer(value, environment)?;
                     let mut body_environment = environment.under_lexical_binding();
-                    body_environment.values.remove(name);
-                    body_environment.algebraic_values.remove(name);
-                    body_environment.array_refs.remove(name);
+                    body_environment.shadow(name);
                     body_environment.integer_values.insert(name.clone(), value);
                     self.lower_surface_native(body, &body_environment)
                 }
@@ -1474,14 +1476,9 @@ impl AnnotationLowerer<'_> {
                 ))
             }
             // Reads a C name the program binds.
-            SurfaceTerm::ProgramBinding { name, .. } => self.lower_binding_to_spec(
-                name.into(),
-                environment,
-                environment
-                    .program_values
-                    .as_ref()
-                    .unwrap_or(&environment.values),
-            ),
+            SurfaceTerm::ProgramBinding { name, .. } => {
+                self.lower_qualified_program_binding(name, environment)
+            }
             // Reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1532,14 +1529,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 let pointer = Box::new(self.lower_surface_native(pointer, environment)?);
                 let elements = self.lower_surface_native(elements, environment)?;
-                let elements = if *backward {
-                    SpecExpression::Subtract(
-                        Box::new(SpecExpression::int32_literal(0)),
-                        Box::new(elements),
-                    )
-                } else {
-                    elements
-                };
+                let elements = super::step_elements(elements, *backward);
                 Ok(SpecExpression::PointerOffset {
                     pointer,
                     elements: Box::new(elements),
@@ -1624,7 +1614,9 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
+        body_environment.shadow(accumulator);
+        body_environment.shadow(item);
         body_environment.integer_values.insert(
             accumulator.clone(),
             SpecIntegerExpression::Term(
@@ -2392,14 +2384,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 let array = self.lower_surface_array_ref(array, environment)?;
                 let offset = self.lower_surface_native(offset, environment)?;
-                let elements = if *backward {
-                    SpecExpression::Subtract(
-                        Box::new(SpecExpression::int32_literal(0)),
-                        Box::new(offset),
-                    )
-                } else {
-                    offset
-                };
+                let elements = super::step_elements(offset, *backward);
                 Ok(SpecArrayRef {
                     point: array.point,
                     pointer: SpecExpression::PointerOffset {
@@ -2411,7 +2396,7 @@ impl AnnotationLowerer<'_> {
                 })
             }
             Form::Pointer(pointer) => Ok(SpecArrayRef {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: self.lower_surface_native(pointer, environment)?,
                 element_type,
             }),
@@ -2649,10 +2634,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecElaborationContext, String> {
         let mut body_environment = environment.under_lexical_binding();
-        body_environment.values.remove(name);
-        body_environment.integer_values.remove(name);
-        body_environment.algebraic_values.remove(name);
-        body_environment.array_refs.remove(name);
+        body_environment.shadow(name);
         match value {
             crate::surface::SurfaceLetValue::Integer(value) => {
                 let value = self.lower_surface_integer(value, environment)?;
@@ -2669,6 +2651,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(term, environment)?,
                     click_type.as_ref(),
                 );
+                body_environment.bind_pointer_alias(name, term, environment);
                 body_environment.values.insert(name.clone(), value.into());
             }
         }
@@ -2975,20 +2958,11 @@ impl Elaborator<'_> {
                 value,
                 body,
             } if !self.contract_expression_is_integer(&value, typing) => {
-                let declared = click_type
-                    .clone()
-                    .or_else(|| self.contract_expression_click_type(&value, typing));
-                match (declared, self.native_operand(&value, typing)) {
-                    (declared, Some(term)) => SurfaceTerm::IntegerLet {
+                match self.native_operand(&value, typing) {
+                    Some(term) => SurfaceTerm::IntegerLet {
                         body: Box::new(self.integer_surface_term(
                             *body,
-                            &match declared.or_else(|| native_literal_click_type(&term)) {
-                                Some(declared) => typing.with_declared(name.clone(), declared),
-                                // Lowering binds the C value though its type
-                                // is not known here, so the name is not
-                                // unbound.
-                                None => typing.with_bound_value(name.clone()),
-                            },
+                            &self.let_body_typing(&name, click_type.as_ref(), &value, typing),
                         )),
                         value: Box::new(crate::surface::SurfaceLetValue::Native {
                             term,
@@ -2998,12 +2972,12 @@ impl Elaborator<'_> {
                     },
                     // Lowering lowers the value as a C value, which refuses
                     // an algebraic or a sequence value.
-                    (_, None) if let Some(message) = native_value_refusal(&value) => {
+                    None if let Some(message) = native_value_refusal(&value) => {
                         SurfaceTerm::Refused {
                             message: message.to_string(),
                         }
                     }
-                    (_, None) => unelaborated("`let`"),
+                    None => unelaborated("`let`"),
                 }
             }
             // An Integer `match` over a scrutinee of a known algebraic type,
@@ -3357,6 +3331,53 @@ impl Elaborator<'_> {
         })
     }
 
+    /// The type of the count `k` in a backward step `p - k`, which decides
+    /// how the step negates it.
+    pub(super) fn step_count_type(
+        &self,
+        count: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<crate::kernel::ProgramType, String> {
+        let inferred = self.infer_value_type(count, typing)?;
+        // A C fragment's operators are typed from the names it reads.
+        let fragment_type = |expression: &ProgramExpression| {
+            let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+            collect_program_expression_referenced_bindings(expression, &mut names);
+            let variables = (names.into_iter())
+                .filter_map(|name| {
+                    let ty = self.program_name_type(name.clone(), typing)?;
+                    Some((name, InterfaceType::from(ty)))
+                })
+                .collect();
+            crate::surface::validation::infer_program_expression_type(expression, &variables)
+        };
+        inferred
+            .and_then(|ty| ty.interface_type())
+            .or_else(|| match count {
+                SyntaxTerm::ProgramExpression(expression) => fragment_type(expression),
+                _ => None,
+            })
+            .map(InterfaceType::to_kernel_type)
+            .ok_or_else(|| {
+                format!(
+                    "`{}`: a pointer steps back by a C integer, and this count's type is not known",
+                    diagnostics::describe_contract_expression(count)
+                )
+            })
+    }
+
+    /// The count of a backward step, elaborated, with its type.
+    fn backward_step_count(
+        &self,
+        count: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> (SurfaceTerm, Option<crate::kernel::ProgramType>) {
+        match self.step_count_type(&count, typing) {
+            Ok(ty) => (self.native_surface_term(count, typing), Some(ty)),
+            Err(message) => (SurfaceTerm::Refused { message }, None),
+        }
+    }
+
     pub(super) fn native_surface_term(
         &self,
         term: SyntaxTerm,
@@ -3484,17 +3505,9 @@ impl Elaborator<'_> {
             };
             return match self.native_let_value(&value, click_type.as_ref(), typing) {
                 Some((bound, declared)) => SurfaceTerm::NativeLet {
-                    body: Box::new(match declared {
-                        Some(declared) => self.native_surface_term(
-                            *body,
-                            &typing.with_declared(name.clone(), declared),
-                        ),
-                        // Lowering binds the value though its type is not
-                        // known here, so the name is not unbound.
-                        None => {
-                            self.native_surface_term(*body, &typing.with_bound_value(name.clone()))
-                        }
-                    }),
+                    body: Box::new(
+                        self.native_surface_term(*body, &typing.with_local_type(&name, declared)),
+                    ),
                     name,
                     click_type,
                     value: Box::new(bound),
@@ -3846,12 +3859,15 @@ impl Elaborator<'_> {
                     None => None,
                 };
                 match (left_width, right_width) {
-                    (Some(element_width), None) => SurfaceTerm::PointerStep {
-                        pointer: boxed_native(*left),
-                        elements: boxed_native(*right),
-                        element_width,
-                        backward: true,
-                    },
+                    (Some(element_width), None) => {
+                        let (elements, backward) = self.backward_step_count(*right, typing);
+                        SurfaceTerm::PointerStep {
+                            pointer: boxed_native(*left),
+                            elements: Box::new(elements),
+                            element_width,
+                            backward,
+                        }
+                    }
                     _ => binary(Op::Subtract, boxed_native(*left), boxed_native(*right)),
                 }
             }
@@ -4509,11 +4525,16 @@ impl Elaborator<'_> {
             // reads as a pointer at the current state.
             SyntaxTerm::Add(array, elements) | SyntaxTerm::Subtract(array, elements) => {
                 let (array, element) = self.memory_or_pointer_array(array, typing)?;
+                let (elements, backward) = if matches!(base, SyntaxTerm::Subtract(..)) {
+                    self.backward_step_count((**elements).clone(), typing)
+                } else {
+                    (self.native_surface_term((**elements).clone(), typing), None)
+                };
                 Some((
                     SurfaceArray::Step {
                         array: Box::new(array),
-                        elements: Box::new(self.native_surface_term((**elements).clone(), typing)),
-                        backward: matches!(base, SyntaxTerm::Subtract(..)),
+                        elements: Box::new(elements),
+                        backward,
                     },
                     element,
                 ))
@@ -4522,11 +4543,9 @@ impl Elaborator<'_> {
         }
     }
 
-    /// The value a native `let` binds, as lowering decides, and the type
-    /// its body reads the name at where the `let` declares one: an
-    /// algebraic or a native value. An Integer value, which lowering refuses
-    /// in a native operand, has none. The value's own type is not read:
-    /// where it is known depends on the scope elaboration runs in.
+    /// Elaborate a let in a native operand and recover the local type
+    /// used for its body. An Integer binding can occur in an Integer
+    /// subterm of that body.
     fn native_let_value(
         &self,
         value: &SyntaxTerm,
@@ -4562,15 +4581,10 @@ impl Elaborator<'_> {
             ));
         }
         let term = self.native_operand(value, typing)?;
-        // The body sees the name at its stated type, or else at its C
-        // value's, as an algebraic `let`'s body does.
-        let declared = click_type
-            .cloned()
-            .or_else(|| {
-                self.contract_expression_click_type(value, typing)
-                    .filter(|click_type| click_type.interface_type().is_some())
-            })
-            .or_else(|| native_literal_click_type(&term));
+        let declared = self
+            .let_binding_type(click_type, value, typing)
+            .ok()
+            .flatten();
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
@@ -4664,11 +4678,10 @@ impl Elaborator<'_> {
                 integer_mode: crate::kernel::IntegerCastMode::CConversion,
             };
         }
-        // As in a native body, make an inferred local's type available
-        // to the static operand of type_of and the payload of pack.
-        let declared = click_type
-            .cloned()
-            .or_else(|| self.infer_value_type(value, typing).ok().flatten());
+        let declared = self
+            .let_binding_type(click_type, value, typing)
+            .ok()
+            .flatten();
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
@@ -5208,7 +5221,7 @@ impl Elaborator<'_> {
                     form: Form::Step {
                         array: Box::new(array),
                         offset: self.native_surface_term(offset.clone(), typing),
-                        backward: false,
+                        backward: None,
                     },
                 };
                 if let Some(array) = self.surface_array_ref(left, typing) {
@@ -5221,12 +5234,13 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::Subtract(left, right) => {
                 if let Some(array) = self.surface_array_ref(left, typing) {
+                    let (offset, backward) = self.backward_step_count((**right).clone(), typing);
                     return Some(SurfaceArrayRef {
                         element_type: array.element_type,
                         form: Form::Step {
                             array: Box::new(array),
-                            offset: self.native_surface_term((**right).clone(), typing),
-                            backward: true,
+                            offset,
+                            backward,
                         },
                     });
                 }
@@ -5382,11 +5396,13 @@ impl Elaborator<'_> {
         // acquire their array read points here. A deferred value-only
         // predicate would reveal those reads in an empty frame.
         if definition.parameters().iter().any(|parameter| {
-            matches!(parameter.click_type(), ClickType::Algebraic(_))
-                || parameter
-                    .click_type()
-                    .interface_type()
-                    .is_some_and(InterfaceType::is_slice_pointer)
+            matches!(
+                parameter.click_type(),
+                ClickType::Integer | ClickType::Algebraic(_)
+            ) || parameter
+                .click_type()
+                .interface_type()
+                .is_some_and(InterfaceType::is_slice_pointer)
         }) {
             return self.inlined_predicate(definition, arguments, typing);
         }
@@ -5424,11 +5440,8 @@ impl Elaborator<'_> {
         })
     }
 
-    /// A user predicate with an algebraic or slice parameter, as lowering inlines
-    /// it: each argument an algebraic value, an array reference read as
-    /// written, or a native value, and the body elaborated in the scope of
-    /// the parameters alone. A parameter lowering refuses, of any other
-    /// kind, gives `None`.
+    /// An Integer, algebraic value or slice needs the inline path. Elaborate
+    /// the arguments in the caller's scope and the body in its own scope.
     fn inlined_predicate(
         &self,
         definition: PredicateDefinition,
@@ -5440,6 +5453,9 @@ impl Elaborator<'_> {
             .iter()
             .zip(arguments)
             .map(|(parameter, argument)| match parameter.click_type() {
+                ClickType::Integer => Some(crate::surface::SurfaceArgument::Integer(
+                    self.integer_surface_term(argument.clone(), typing),
+                )),
                 ClickType::Algebraic(_) => Some(crate::surface::SurfaceArgument::Algebraic(
                     self.algebraic_surface_term(argument.clone(), typing),
                 )),
@@ -5457,9 +5473,7 @@ impl Elaborator<'_> {
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
-        let scope = predicate_scope::PredicateScope {
-            parameters: definition.parameters(),
-        };
+        let scope = predicate_scope::PredicateScope::new(definition.parameters());
         let body = self.elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
         Some(SurfaceProposition::InlinedPredicate {
             definition: Box::new(definition),
@@ -6296,20 +6310,16 @@ impl Elaborator<'_> {
                 unreachable!("matched above");
             };
             return match self.algebraic_let_value(&value, click_type.as_ref(), typing) {
-                Some((bound, declared)) => SurfaceTerm::AlgebraicLet {
-                    body: Box::new(match declared {
-                        Some(declared) => self.algebraic_surface_term(
+                Some((bound, declared)) => {
+                    SurfaceTerm::AlgebraicLet {
+                        body: Box::new(self.algebraic_surface_term(
                             *body,
-                            &typing.with_declared(name.clone(), declared),
-                        ),
-                        // Lowering binds the value though its type is not
-                        // known here, so the name is not unbound.
-                        None => self
-                            .algebraic_surface_term(*body, &typing.with_bound_value(name.clone())),
-                    }),
-                    name,
-                    value: Box::new(bound),
-                },
+                            &typing.with_local_type(&name, declared),
+                        )),
+                        name,
+                        value: Box::new(bound),
+                    }
+                }
                 // Lowering lowers the value as a C value, which refuses a
                 // sequence value.
                 None => match native_value_refusal(&value) {
@@ -6801,7 +6811,7 @@ impl Elaborator<'_> {
                 pointer: boxed_native(pointer),
                 elements: boxed_native(elements),
                 element_width,
-                backward: false,
+                backward: None,
             };
         }
         // A copied parameter's pointer field steps by the pointee of the
@@ -6818,7 +6828,7 @@ impl Elaborator<'_> {
                     pointer: Box::new(self.native_surface_term(*pointer.clone(), typing)),
                     elements: Box::new(self.native_surface_term(*elements.clone(), typing)),
                     element_width,
-                    backward: false,
+                    backward: None,
                 };
             }
         }
@@ -6837,17 +6847,6 @@ impl Elaborator<'_> {
 /// The refusal of an Integer binder read as a C value, which has none.
 fn integer_binding_as_c_value(name: &str) -> String {
     format!("Integer binding `{name}` is not valid in a C-valued expression")
-}
-
-/// The type C gives a native literal, from its value alone, in any scope.
-fn native_literal_click_type(term: &SurfaceTerm) -> Option<ClickType> {
-    match term {
-        SurfaceTerm::IntegerLiteral {
-            ty: LeafType::Program(ty),
-            ..
-        } => Some(ClickType::Program(InterfaceType::from(*ty))),
-        _ => None,
-    }
 }
 
 /// A field read through the record result of a call, from the program's

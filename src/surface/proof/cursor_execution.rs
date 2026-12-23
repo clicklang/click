@@ -521,6 +521,46 @@ fn describe_step_proof_context(
     description
 }
 
+/// Completes the empty branch arm at `arm_index`: ends the locals of every
+/// scope that finishes with it, then records the exit state of each branch
+/// that completes there. An arm with no statement leaves the same scopes as
+/// one whose last statement falls through.
+pub(in crate::surface::proof) fn leave_empty_branch_arm(
+    execution: &mut ExecutionProofState,
+    proof_context: &ExecutionProofContext<'_>,
+    arm_index: usize,
+) -> Result<(), ClickError> {
+    let layout = &proof_context.constants.source_layout;
+    let state = (*execution.core.state).clone();
+    let state = execution
+        .core
+        .record_automatic_lifetime_end(&state, layout.automatic_exits(arm_index, false))
+        .map_err(|error| {
+            ClickError::new(format!(
+                "{}{}",
+                crate::surface::diagnostics::describe_runtime_error_over_locals(&error, &state),
+                crate::surface::diagnostics::describe_execution_statement_site(),
+            ))
+            .with_kind(runtime_refusal_kind(&error))
+            .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error))
+        })?;
+    execution
+        .presentation
+        .recorded_states
+        .record_effect(execution.core.last_footprint.as_ref());
+    execution.core.state = state.clone().into();
+    for &exited in layout.exited_branch_regions(arm_index) {
+        record_statement_program_state(
+            &mut execution.presentation.recorded_states,
+            proof_context.function_block,
+            exited,
+            ProgramPointKind::Exit,
+            state.clone(),
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn execute_branch_step_from_frontier_position(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
@@ -755,44 +795,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // layout supplies its control successor and statically completed
         // branch regions.
         let skip_index = execution.core.frontier.next_statement_index;
-        let state = (*execution.core.state).clone();
-        let state = execution
-            .core
-            .record_automatic_lifetime_end(
-                &state,
-                proof_context
-                    .constants
-                    .source_layout
-                    .automatic_exits(skip_index, false),
-            )
-            .map_err(|error| {
-                ClickError::new(format!(
-                    "{}{}",
-                    crate::surface::diagnostics::describe_runtime_error_over_locals(&error, &state),
-                    crate::surface::diagnostics::describe_execution_statement_site(),
-                ))
-                .with_kind(runtime_refusal_kind(&error))
-                .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(&error))
-            })?;
-        execution
-            .presentation
-            .recorded_states
-            .record_effect(execution.core.last_footprint.as_ref());
-        execution.core.state = state.clone().into();
-        for exited in proof_context
-            .constants
-            .source_layout
-            .exited_branch_regions(skip_index)
-            .to_vec()
-        {
-            record_statement_program_state(
-                &mut execution.presentation.recorded_states,
-                function_block,
-                exited,
-                ProgramPointKind::Exit,
-                state.clone(),
-            );
-        }
+        leave_empty_branch_arm(execution, proof_context, skip_index)?;
         let successor = proof_context
             .constants
             .source_layout
@@ -2585,16 +2588,6 @@ fn execute_step_from_frontier_position_selecting_path(
     let mut loop_return_transitions = Vec::new();
     if matches!(loop_step_policy, LoopStepPolicy::ApplyVerifiedRule)
         && transitions.len() > 1
-        && transitions
-            .iter()
-            .filter(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. }
-                )
-            })
-            .count()
-            == 1
         && transitions.iter().all(|transition| {
             matches!(
                 transition.outcome,
@@ -2605,15 +2598,39 @@ fn execute_step_from_frontier_position_selecting_path(
             )
         })
     {
-        let (returned, continuing): (Vec<_>, Vec<_>) =
-            transitions.into_iter().partition(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
-                )
-            });
-        transitions = continuing;
-        loop_return_transitions = returned;
+        // A jump is a live continuation too. Facts on the normal exit
+        // (including its iteration count) are not prerequisites at entry.
+        let mut fallthrough = 0;
+        let mut jumps = 0;
+        for transition in &transitions {
+            match transition.outcome {
+                StatementOutcome::Normal(_) => fallthrough += 1,
+                StatementOutcome::Jump { .. } => jumps += 1,
+                _ => {}
+            }
+        }
+        let continuing_count = fallthrough + jumps;
+        if loop_index.is_some() && jumps > 0 && continuing_count > 1 {
+            let guidance = if fallthrough == 1 && jumps == 1 {
+                "Execution can fall through or jump to a label. Use `otherwise { finish(); ... }` to prove the false-guard path separately."
+            } else {
+                "The loop can jump to different labels. Prove the outgoing paths separately."
+            };
+            return Err(ClickError::new(format!(
+                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` has multiple continuing exits. {guidance}"
+            )));
+        }
+        if continuing_count == 1 {
+            let (returned, continuing): (Vec<_>, Vec<_>) =
+                transitions.into_iter().partition(|transition| {
+                    matches!(
+                        transition.outcome,
+                        StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+                    )
+                });
+            transitions = continuing;
+            loop_return_transitions = returned;
+        }
     }
     let multiple_terminal_outcomes = transitions.len() > 1
         && transitions.iter().all(|transition| {

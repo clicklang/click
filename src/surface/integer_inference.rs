@@ -5,6 +5,45 @@
 use super::*;
 use SyntaxTerm as T;
 
+/// The item type of a `.all`/`.any` range: a `uint64` when either endpoint
+/// is one, as for a range fold, and otherwise an `int32`.
+pub(super) fn range_item_type(
+    start: Option<InterfaceType>,
+    end: Option<InterfaceType>,
+) -> InterfaceType {
+    if matches!(start, Some(InterfaceType::UInt64(_)))
+        || matches!(end, Some(InterfaceType::UInt64(_)))
+    {
+        InterfaceType::UInt64(LongRank::Long)
+    } else {
+        InterfaceType::Int32
+    }
+}
+
+/// The types in the body of a valid fold. Mathematical bounds make
+/// both names exact. A wide index also requires an exact accumulator,
+/// whereas int32 bounds allow either kind. Validation checks the
+/// endpoints, the initial value and the body independently.
+pub(super) fn fold_binders(
+    start: Option<ClickType>,
+    end: Option<ClickType>,
+    integer_accumulator: bool,
+) -> (ClickType, ClickType) {
+    if start == Some(ClickType::Integer) || end == Some(ClickType::Integer) {
+        return (ClickType::Integer, ClickType::Integer);
+    }
+    let item = range_item_type(
+        start.and_then(|ty| ty.interface_type()),
+        end.and_then(|ty| ty.interface_type()),
+    );
+    let accumulator = if integer_accumulator || item != InterfaceType::Int32 {
+        ClickType::Integer
+    } else {
+        ClickType::Program(InterfaceType::Int32)
+    };
+    (accumulator, ClickType::Program(item))
+}
+
 /// Independent operands in source order, followed by each operation that
 /// combines them. A scoped result has its own annotation inside the scope.
 pub(super) enum Part<'a> {
@@ -190,7 +229,8 @@ pub(super) enum Context<'a> {
     Binding,
     /// A parameter may leave a numeral for another occurrence of the same T.
     Argument(&'a ClickType),
-    /// Synthesize a type for a standalone value, including type_of and pack.
+    /// Read an already elaborated value or an operand of a native operation.
+    /// Standalone observations select their domain during declaration expansion.
     Value,
 }
 
@@ -208,14 +248,16 @@ pub(super) fn deferred_numeral<'a>(expected: &'a ClickType, term: &SyntaxTerm) -
     }
 }
 
-pub(super) fn numeral_default(expression: &SyntaxTerm) -> Option<ClickType> {
+/// A native operation such as division still needs the machine type
+/// of an unsuffixed operand. Its width never chooses a generic instance.
+pub(super) fn native_numeral_type(expression: &SyntaxTerm) -> Option<ClickType> {
     // A negative numeral has the default width of its magnitude after
     // the int32 minimum. Keep the same default as native lowering.
     if let SyntaxTerm::Negate(inner) = expression
         && let SyntaxTerm::IntegerLiteral(text) = inner.as_ref()
         && text.parse::<u64>().is_ok_and(|n| n > i32::MAX as u64 + 1)
     {
-        return numeral_default(inner);
+        return native_numeral_type(inner);
     }
     let ProgramExpression::Value(value) = contract_expression_as_program_expression(expression)?
     else {
@@ -265,7 +307,7 @@ pub(super) fn infer<E>(
         return if deferred_numeral(expected, expression).is_some() {
             Ok(None)
         } else if is_bare_numeral(expression) {
-            Ok(numeral_default(expression))
+            Ok(native_numeral_type(expression))
         } else {
             resolve(expression)
         };
@@ -276,14 +318,15 @@ pub(super) fn infer<E>(
         _ => {}
     }
     if matches!(context, Context::Binding) {
-        // Keep the existing distinction between a literal and a calculation.
-        if !is_bare_numeral(expression) && is_literal_expression(expression) {
+        // The initializer has no expected domain. Later uses cannot
+        // specialize it, even when it is a single numeral.
+        if literal_across_states(expression) {
             return Ok(Some(ClickType::Integer));
         }
         return resolve(expression);
     }
     let (left, right) = match expression {
-        SyntaxTerm::IntegerLiteral(_) => return Ok(numeral_default(expression)),
+        SyntaxTerm::IntegerLiteral(_) => return Ok(native_numeral_type(expression)),
         SyntaxTerm::Call { name, .. }
             if name == "to_integer" || integer_truncation::is_integer_truncation(name) =>
         {
@@ -297,7 +340,7 @@ pub(super) fn infer<E>(
         SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
             // Keep the signed minimum together with its sign.
             if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_))
-                && let Some(ty) = numeral_default(expression)
+                && let Some(ty) = native_numeral_type(expression)
             {
                 return Ok(Some(ty));
             }

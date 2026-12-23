@@ -10308,24 +10308,21 @@ fn c_synthesized_aggregate_copy_fields_have_no_source_ids() {
         "#,
     )
     .expect("aggregate copy should parse");
-    fn assert_synthesized_fields_are_unidentified(statement: &syntax::CStatement) -> usize {
+    // The copy is one statement. It synthesizes no field read that could
+    // carry the source id of an expression the program never wrote.
+    fn count_copies(statement: &syntax::CStatement) -> usize {
         match statement {
-            syntax::CStatement::Store { value, .. } => {
-                assert!(value.field_source().is_none());
+            syntax::CStatement::AggregateCopy { target, source, .. } => {
+                assert!(target.field_source().is_none());
+                assert!(source.field_source().is_none());
                 1
             }
-            syntax::CStatement::Seq(first, second) => {
-                assert_synthesized_fields_are_unidentified(first)
-                    + assert_synthesized_fields_are_unidentified(second)
-            }
+            syntax::CStatement::Store { .. } => panic!("a field was copied on its own"),
+            syntax::CStatement::Seq(first, second) => count_copies(first) + count_copies(second),
             _ => 0,
         }
     }
-    assert_eq!(
-        assert_synthesized_fields_are_unidentified(function.body()),
-        2,
-        "each scalar aggregate-copy store should carry an explicitly absent source"
-    );
+    assert_eq!(count_copies(function.body()), 1);
 }
 
 #[test]
@@ -15243,6 +15240,57 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
 /// machine type. One at another type, a static one, or a mere declaration is
 /// accepted.
 #[test]
+fn external_objects_named_as_library_functions_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for source in [
+        "int strlen;",
+        "extern int strlen; int strlen = 5;",
+        "int memcpy[4];",
+        "struct s { int a; }; struct s free;",
+        "struct s { int a; }; struct s puts[2];",
+        "int first, stdout;",
+    ] {
+        let error = parse(source).expect_err(source);
+        assert!(
+            error
+                .to_string()
+                .contains("with external linkage is not supported"),
+            "{source}: {error}"
+        );
+    }
+    // The compiler's own calls can reach a `static` one of these names.
+    for (source, advised) in [
+        ("int memcpy;", false),
+        ("int puts;", false),
+        ("int free;", true),
+        (
+            "void *memset(void *p, int c, unsigned long n) { return p; }",
+            false,
+        ),
+        ("void free(void *p) { }", true),
+    ] {
+        let error = parse(source).expect_err(source);
+        assert_eq!(
+            error.contains("with `static`"),
+            advised,
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        "static int strlen;",
+        "extern int strlen;",
+        "int index; int log; int time;",
+        "int f(void) { int strlen; strlen = 7; return strlen; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+#[test]
 fn external_definitions_that_compilers_replace_are_refused() {
     let parse = |source: &str| {
         parse_import_with(source, syntax::PromiseAttributes::Accept)
@@ -15259,6 +15307,31 @@ fn external_definitions_that_compilers_replace_are_refused() {
         ("ffsl", "int ffsl(int x) { return 7; }"),
         ("exit", "int exit(long x) { return 7; }"),
         ("putchar", "int putchar(int c) { return 7; }"),
+        ("puts", "void puts(short a, float b) {}"),
+        ("fwrite", "void fwrite(void) {}"),
+        (
+            "remove",
+            "struct n { int v; }; int remove(struct n *p) { return 7; }",
+        ),
+        ("access", "int access(int *p, int k) { return 7; }"),
+        ("rewind", "void rewind(int *p) {}"),
+        ("floorl", "float floorl(double x) { return 7.0f; }"),
+        (
+            "abs",
+            "struct b { int v; }; int abs(struct b x) { return 7; }",
+        ),
+        (
+            "abs",
+            "struct b { int v; }; struct b abs(int x) { struct b y; y.v = 7; return y; }",
+        ),
+        (
+            "access",
+            "struct b { int *p; int k; }; int access(struct b x) { return 7; }",
+        ),
+        (
+            "perror",
+            "struct b { long x, y, z; }; struct b perror(void) { struct b r; r.x = 7; return r; }",
+        ),
     ] {
         let error = parse(source).expect_err(source);
         let expected = format!("definition of `{name}` with external linkage is not supported");
@@ -15272,6 +15345,12 @@ fn external_definitions_that_compilers_replace_are_refused() {
         "long remainder(long n, long d) { return 7; }",
         "int isnan(float x) { return 7; }",
         "double lgamma(double x) { return 7.0; }",
+        "int remove(int *list, int x) { return 7; }",
+        "void remove(int *p) {}",
+        "static int remove(int *p) { return 7; }",
+        "unsigned char read(const unsigned char *p, unsigned long n, unsigned long i) { return 7; }",
+        "struct b { int v; }; int read(struct b x) { return x.v; }",
+        "int abs(short x) { return 7; }",
     ] {
         parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
     }

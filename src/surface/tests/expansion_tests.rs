@@ -15,6 +15,74 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
+    let sources = [(
+        "cast.c",
+        r"int f(char **out, int *q) {
+    unsigned char *p = alloc();
+    *out = (char *)p;
+    *q = 2;
+    return 1;
+}",
+    )];
+    // The intervening store makes the proof use the pointer equality.
+    // Before return the allocation is named by p. After return it is
+    // named by the allocator call's result. Both need the signed view.
+    let source = r#"verifying "cast.c";
+extern uint8* alloc() {
+    allocates(result, 1);
+    produces result[0..1];
+    ensures result[0] == 65u8;
+}
+int f(char** out, int* q) {
+    owns q[0..1];
+    owns out[0..1];
+    produces allocation(out[0], 1);
+    ensures out[0][0] == 65;
+} by {
+    step_until(statement(1).entry);
+    step();
+    step();
+    have out[0] == (program::p as (int8 *)) by { close(); }
+    step();
+}
+"#;
+    let before_return = source.replace(
+        "    step();\n}",
+        "    have out[0][0] == 65 by { close(); }\n    step();\n}",
+    );
+    for source in [before_return.as_str(), source] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, "have out[0] ==");
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        replay_expanded_claim(source, &expanded, &sources, &claim).unwrap();
+    }
+}
+
+#[test]
+fn expanding_a_package_match_preserves_unsuffixed_payload_types() {
+    let source = r#"
+        function kind(x: any) -> int32 {
+            match x {
+                pack<Integer>(_) => 1,
+                pack<int32>(_) => 2,
+                _ => 3,
+            }
+        }
+        theorem machine() {
+            ensures kind(pack((1 : int32))) == 2;
+        }
+    "#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    assert!(
+        expanded.contains("reveal(kind(pack((1 : int32))))"),
+        "{expanded}"
+    );
+    replay_expanded_theorem(source, &expanded, &claim)
+        .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+}
+
+#[test]
 fn an_exact_increment_after_a_byte_sum_replays_without_search() {
     for sum in [
         "(a + b : uint8)",
@@ -2013,8 +2081,8 @@ fn viewable_requirement_supports_a_narrower_span_without_transport() {
     )
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    // With these endpoints the source spans 2^32 bytes, which wraps to zero.
-    // Prove that empty view locally so it carries no contract extent guards.
+    // A 2^32-byte span would wrap to zero. Omit the contract extent guards
+    // and check that lowering rejects the oversized theorem argument.
     let wrapped = source
         .replace(
             "requires hi >= 0 and viewable(v[lo..hi]);",
@@ -2037,11 +2105,8 @@ fn viewable_requirement_supports_a_narrower_span_without_transport() {
     let report = verify_c_sources(&wrapped, &[]).unwrap_err().report();
     assert!(
         report
-            .contains("theorem `click::separation::viewable_restrict` has an unproved obligation"),
-        "{report}"
-    );
-    assert!(
-        report.contains("goal: to_integer(hi - lo) <= 1073741823"),
+            .contains("could not lower theorem `click::separation::viewable_restrict` requirement")
+            && report.contains("a memory range is too wide to be a 32-bit byte span"),
         "{report}"
     );
 }
@@ -3434,9 +3499,9 @@ verifying "out.c";
 const char *run() {
     ensures result == run.string_literal(0);
 } by {
-    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack(17))) by close();
+    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack((17 : int32)))) by close();
     have stdio::buffer_fields(run.string_literal(0), 0u64, 7,
-        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack(17)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack((17 : int32))), List<VarArg>::Nil),
         List<uint64>::Nil, 0, false, 0u64, 0u64)
         == List<PrintField>::Cons(PrintField::Invalid, List<PrintField>::Nil) by close();
     step_until(function.exit);
@@ -4058,10 +4123,10 @@ fn sequence_equality_children_retain_state_spellings() {
                 proof.push_str(&format!(
                     r#"
                     have contains(memory(dst[0..{length}]), memory(dst[{i}])) by {{
-                        apply(click::separation::contains_element(dst, 0, {length}, {i}));
+                        apply(click::separation::contains_element(dst, (0 : int32), {length}, {i}));
                     }}
                     have contains(memory(src[0..{length}]), memory(src[{j}])) by {{
-                        apply(click::separation::contains_element(src, 0, {length}, {j}));
+                        apply(click::separation::contains_element(src, (0 : int32), {length}, {j}));
                     }}
                     have separate(memory(dst[{i}]), memory(src[{j}])) by {{
                         apply(click::separation::separate_restrict(
@@ -8047,7 +8112,9 @@ theorem unsigned_compound(n: int32) {
     )
     .expect("compound unsigned arithmetic should expand to a source certificate");
     assert!(
-        expanded.contains("apply(click::integer::le_rearrange("),
+        expanded.contains(
+            "apply(click::integer::le_trans(to_integer((n + 1)), 536870911, 1073741823))"
+        ),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -8062,11 +8129,9 @@ theorem unsigned_compound(n: int32) {
         "explicit certificate recheck must not plan: {expanded}"
     );
 
-    if expanded.contains("interval_from_affine_direct") {
-        let tampered = expanded.replacen("interval_from_affine_direct", "interval_from_affine", 1);
-        verify_c_sources(&tampered, &[])
-            .expect_err("removing the direct compound-evidence rule must invalidate the proof");
-    }
+    let tampered = expanded.replacen("536870911, 1073741823", "536870910, 1073741823", 1);
+    without_implicit_solve(|| verify_c_sources(&tampered, &[]))
+        .expect_err("the stronger intermediate bound has no supporting premise");
 }
 
 #[test]
@@ -26272,6 +26337,10 @@ fn ambiguous_view_bucket_search_expands_to_selected_transport() {
     )
     .expect("the selected view should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
+    assert!(
+        expanded.contains("contains_subrange(data, (0 : int32),"),
+        "{expanded}"
+    );
     assert!(expanded.contains("viewable_restrict"), "{expanded}");
     assert!(!expanded.contains("using {"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
@@ -31061,6 +31130,9 @@ fn an_unsigned_long_field_read_raises_at_its_field_after_a_call() {
             } by { step_until(function.exit); close(); }
             void caller(struct node* n) {
                 owns n->word;
+                // The null test can close directly from the address word.
+                // Keep an arithmetic claim that needs the generated field rewrite.
+                ensures n->word + 2u64 == 3u64;
                 ensures ((n->word & ~3) as (struct node *)) == 0;
             } by {
                 step_until(function.exit);
