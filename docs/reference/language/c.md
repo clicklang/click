@@ -233,6 +233,10 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
+The same refusal covers an external definition of `int isinf(double)` or
+`int isnan(double)`, whose calls GCC compiles as its builtins
+(`mdtests/an_external_definition_of_isinf_is_refused.md`,
+`mdtests/an_external_definition_of_isnan_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
@@ -3294,12 +3298,18 @@ A by-value struct parameter or result compared whole, `value` or
 `old(value)`, is its value too. A struct value is written by its fields with a
 compound literal, `(struct pair){ .x = a, .y = b }`, each field named once;
 Click prints a value as `*p` when its fields are `p`'s own and as a literal
-otherwise. An embedded struct field's value is its own struct value. A struct
+otherwise. An embedded struct field's value is its own struct value: `s->t`
+is the fields of `t`, and `&s->t` is its address. It is compared with `==`
+and `!=`; it cannot be an element of a list or tuple or be cast. An array
+field decays to a pointer to its first element, so `s->t == old(s->t)` on an
+array field compares addresses, not contents. A struct
 with an array, union, bit field or `long double` field has no value in a
 contract yet, and `*p` of one is refused.
 
 <!-- verified-example: mdtests/a_struct_equality_compares_every_field.md -->
 <!-- verified-example: mdtests/a_struct_equality_is_not_its_first_field.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_compares_its_fields.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_is_not_its_address.md -->
 
 ## Heap allocation
 
