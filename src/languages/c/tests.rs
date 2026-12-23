@@ -15259,6 +15259,31 @@ fn external_definitions_that_compilers_replace_are_refused() {
         ("ffsl", "int ffsl(int x) { return 7; }"),
         ("exit", "int exit(long x) { return 7; }"),
         ("putchar", "int putchar(int c) { return 7; }"),
+        ("puts", "void puts(short a, float b) {}"),
+        ("fwrite", "void fwrite(void) {}"),
+        (
+            "remove",
+            "struct n { int v; }; int remove(struct n *p) { return 7; }",
+        ),
+        ("access", "int access(int *p, int k) { return 7; }"),
+        ("rewind", "void rewind(int *p) {}"),
+        ("floorl", "float floorl(double x) { return 7.0f; }"),
+        (
+            "abs",
+            "struct b { int v; }; int abs(struct b x) { return 7; }",
+        ),
+        (
+            "abs",
+            "struct b { int v; }; struct b abs(int x) { struct b y; y.v = 7; return y; }",
+        ),
+        (
+            "access",
+            "struct b { int *p; int k; }; int access(struct b x) { return 7; }",
+        ),
+        (
+            "perror",
+            "struct b { long x, y, z; }; struct b perror(void) { struct b r; r.x = 7; return r; }",
+        ),
     ] {
         let error = parse(source).expect_err(source);
         let expected = format!("definition of `{name}` with external linkage is not supported");
@@ -15272,6 +15297,12 @@ fn external_definitions_that_compilers_replace_are_refused() {
         "long remainder(long n, long d) { return 7; }",
         "int isnan(float x) { return 7; }",
         "double lgamma(double x) { return 7.0; }",
+        "int remove(int *list, int x) { return 7; }",
+        "void remove(int *p) {}",
+        "static int remove(int *p) { return 7; }",
+        "unsigned char read(const unsigned char *p, unsigned long n, unsigned long i) { return 7; }",
+        "struct b { int v; }; int read(struct b x) { return x.v; }",
+        "int abs(short x) { return 7; }",
     ] {
         parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
     }

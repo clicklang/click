@@ -1816,13 +1816,19 @@ to the callee, and copying pointer fields grants no backing authority.
 A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
 is refused, with or without `-ffreestanding`: compilers call these functions
 for ordinary object copies, clears and comparisons, so such a body changes
-statements that do not name it
+statements that do not name it. So is a unit that defines an `extern "C"`
+function whose name starts with `__`, as the compiler's runtime does: a 128-bit
+division calls `__divti3`
 (`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
 A verified function that is or calls the unit's own `extern "C"` definition of
-another function Clang or GCC builds in, such as `abs` or `ffs`, is refused
-unless the unit is built with `-ffreestanding`
-(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A function
-of the same name in a namespace or class is the program's own.
+another function Clang or GCC knows by name and lowered type, such as `abs`,
+`ffs` or `remove`, is refused unless the unit is built with `-ffreestanding`: the
+compiler may replace the call, or assume what the library's function does
+(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A class
+passed or returned by value counts as anything it could be passed as. Defining
+one that compilers call themselves, such as `puts`, is refused at any type, even
+when no verified function calls it. A function of the same name in a namespace or
+class is the program's own.
 
 A unit that defines its own global `operator new` or `operator delete`, by name
 or by symbol, is refused too: `new`, `delete` and the standard library would run

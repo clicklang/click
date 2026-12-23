@@ -82,6 +82,7 @@
 - [Separation logic](internals/separation-logic.md)
 - [Stable views](internals/stable-views.md)
 - [Byte representation](internals/byte-representation.md)
+- [Library names compilers know](internals/compiler-library-names.md)
 - [Memory derivation DAG](internals/memory-dag.md)
   - [The resource tracker](internals/resource-tracker.md)
   - [Fold read ranges](internals/fold-read-ranges.md)
