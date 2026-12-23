@@ -453,7 +453,7 @@ fn opaque_population_lookup_and_exchange_ignore_unrelated_imports() {
             assert!(!spent.spent_imported_member_since(&events, &neighbor));
             assert_eq!(
                 spent.imports_changed_since(&events, true),
-                [(selected.clone(), false)]
+                [(selected.clone(), Some(false))]
             );
             assert!(spent.imports_changed_since(&events, false).is_empty());
             assert!(

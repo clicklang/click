@@ -1350,15 +1350,16 @@ impl CreationEvents {
             .collect()
     }
 
-    /// Populations held at `entry` whose membership has changed since, in total
-    /// or for one exact member, each with whether members were created. Only
-    /// populations this proof touched are visited. Unless the contract `may_return_control`, a
+    /// Populations held at `entry` that this proof has touched since. Each says
+    /// whether its membership changed, in total or for one exact member, with
+    /// `Some(true)` when members were created; `None` is no net change. Only
+    /// touched populations are visited. Unless the contract `may_return_control`, a
     /// population whose authority this proof still holds is left out.
     pub(in crate::kernel) fn imports_changed_since(
         &self,
         entry: &Self,
         may_return_control: bool,
-    ) -> Vec<(ResourceDescription, bool)> {
+    ) -> Vec<(ResourceDescription, Option<bool>)> {
         entry
             .0
             .opaque_imports
@@ -1372,19 +1373,60 @@ impl CreationEvents {
                     return None;
                 }
                 let created = if import.owned_members != import.entry_owned_members {
-                    import.owned_members > import.entry_owned_members
+                    Some(import.owned_members > import.entry_owned_members)
                 } else if let Some((created, _)) = &import.symbolic_delta {
-                    *created
+                    Some(*created)
                 } else {
-                    let changed = import
+                    import
                         .named_counts
                         .values()
-                        .find(|change| change.delta != 0)?;
-                    changed.delta > 0
+                        .find(|change| change.delta != 0)
+                        .map(|change| change.delta > 0)
                 };
                 Some((description.clone(), created))
             })
             .collect()
+    }
+
+    /// Whether the named births and deaths recorded for `population` differ
+    /// from the net change `declared` per member, in total or for one exact
+    /// member; `Some(true)` when more members were created than declared.
+    /// Unnamed members keep no per-occurrence record and report `None`: the
+    /// exchange rules check their quantities.
+    pub(in crate::kernel) fn undeclared_named_change(
+        &self,
+        population: &ResourceDescription,
+        declared: &[(ResourceDescription, i32)],
+    ) -> Option<bool> {
+        if population.schema().is_fieldless() {
+            return None;
+        }
+        let import = self.0.opaque_imports.get(population)?;
+        let mut expected = BTreeMap::<ResourceDescription, i64>::new();
+        for (member, change) in declared {
+            *expected.entry(population.clone()).or_default() += i64::from(*change);
+            if population.population_arity().is_some() {
+                *expected.entry(Self::exact_count_key(member)).or_default() += i64::from(*change);
+            }
+        }
+        let recorded = |member: &ResourceDescription| {
+            import
+                .named_counts
+                .get(member)
+                .map_or(0, |change| i64::from(change.delta))
+        };
+        expected
+            .iter()
+            .map(|(member, change)| recorded(member) - change)
+            .chain(
+                import
+                    .named_counts
+                    .iter()
+                    .filter(|(member, _)| !expected.contains_key(member))
+                    .map(|(_, change)| i64::from(change.delta)),
+            )
+            .find(|excess| *excess != 0)
+            .map(|excess| excess > 0)
     }
 
     /// Net checked births and deaths of an exactly imported population,

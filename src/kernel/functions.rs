@@ -23811,7 +23811,9 @@ pub(super) fn contract_exit_outcome(
 /// A caller reads a contract that names no member of a population as leaving
 /// that population unchanged. A body that created or destroyed members of a
 /// population it held at entry must therefore declare a member of it with
-/// `produces` or `consumes`; the exchange rules check the declared amount.
+/// `produces` or `consumes`. The exchange rules check the declared quantity of
+/// unnamed members; named ones are counted here against their recorded births
+/// and deaths.
 ///
 /// A contract that returns only memory gives no control back, so a population
 /// whose authority the body still holds has no caller left to misread it.
@@ -23833,6 +23835,11 @@ fn check_entry_population_changes(
         .iter()
         .any(|spec| !matches!(spec.term(), ResourceTerm::Memory(_)));
     let mut undeclared = after.imports_changed_since(before, may_return_control);
+    // Unnamed members that came and went need no clause. Named ones may still
+    // differ from a declared change that the body cancelled.
+    undeclared
+        .retain(|(population, change)| change.is_some() || !population.schema().is_fieldless());
+    let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
     let inputs = interface
         .resource_requires()
         .iter()
@@ -23880,19 +23887,40 @@ fn check_entry_population_changes(
             _ => continue,
         };
         if let Some(population) = after.governing_authority(&member) {
-            undeclared.retain(|(changed, _)| *changed != population);
+            if member.schema().is_fieldless() {
+                undeclared.retain(|(changed, _)| *changed != population);
+            } else {
+                let change = if spec.role() == ResourceTransferRole::Produce {
+                    1
+                } else {
+                    -1
+                };
+                named.entry(population).or_default().push((member, change));
+            }
         }
     }
+    undeclared.retain_mut(|(population, created)| {
+        let Some(declared) = named.get(population) else {
+            return created.is_some();
+        };
+        match after.undeclared_named_change(population, declared) {
+            Some(more) => {
+                *created = Some(more);
+                true
+            }
+            None => false,
+        }
+    });
     Ok(match undeclared.first() {
         None => Ok(()),
         Some((population, created)) => {
             let family = population.family();
-            let binder = if population.schema().fields().is_empty() {
+            let binder = if population.schema().is_fieldless() {
                 ""
             } else {
                 "name: "
             };
-            let (verb, clause) = if *created {
+            let (verb, clause) = if *created == Some(true) {
                 ("creates", "produces")
             } else {
                 ("destroys", "consumes")
