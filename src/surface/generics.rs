@@ -804,9 +804,14 @@ fn syntactic_leaf_type(
         // instantiated match fields. Looking at a body in the outer scope
         // alone can select a different generic instance for a reveal.
         SyntaxTerm::Let { .. } | SyntaxTerm::AlgebraicMatch { .. } if definitions.is_some() => {
-            validation::validate_query(expression, definitions?, |name| variable(name.written()?))
-                .ok()
-                .flatten()
+            validation::validate_query(
+                expression,
+                definitions?,
+                |name| variable(name.written()?),
+                variable,
+            )
+            .ok()
+            .flatten()
         }
         SyntaxTerm::Let { body, .. } => syntactic_expression_type(body, variable, definitions),
         _ => None,
@@ -820,7 +825,19 @@ pub(super) fn concrete_variable_type(
     values: &ProgramValueBindings,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integers: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Option<ClickType> {
+    // In a return claim the C parameter spelling `result` remains in
+    // `values` for `program::result`. A bare reference selects the return.
+    if name == "result"
+        && let Some(result) = result
+    {
+        let ty = match result {
+            FixedStateResult::Native(value) => value.program_type(),
+            FixedStateResult::Retained(value) => value.program_type(),
+        };
+        return Some(ClickType::Program(InterfaceType::from(ty)));
+    }
     if integers.get(name).is_some() {
         return Some(ClickType::Integer);
     }

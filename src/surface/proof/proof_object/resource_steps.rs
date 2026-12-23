@@ -1853,6 +1853,7 @@ impl<'a> Proof<'a> {
                         &values,
                         &algebraic_values,
                         integer_values,
+                        fixed_state.result,
                     )
                 },
                 Some(spec_definitions),

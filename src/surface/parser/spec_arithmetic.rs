@@ -24,6 +24,8 @@
 //! expression (the inserted `to_integer` is what lowering, expansion and
 //! diagnostics see), and the expected type of each position above is known
 //! from declarations the parser already indexes before it parses bodies.
+//! Declaration expansion handles written Integer contexts, omitted generic
+//! arguments and untyped bindings once imports and fields are resolved.
 
 use super::*;
 
@@ -306,18 +308,7 @@ impl Parser {
         ty: ClickType,
     ) -> Result<SyntaxTerm, ClickError> {
         match ty {
-            ClickType::Integer => {
-                let exact = if self.integer_arithmetic && !self.has_c_only_operand(&expression) {
-                    self.observe_machine_operands_in_scope(
-                        expression,
-                        &mut LocalOperands::new(),
-                        true,
-                    )
-                } else {
-                    expression
-                };
-                Ok(SyntaxTerm::IntegerContext(Box::new(exact)))
-            }
+            ClickType::Integer => Ok(SyntaxTerm::IntegerContext(Box::new(expression))),
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
                 machine_context::annotate_in_scope(ty, expression, &|term| {
                     self.machine_operand_type(term)
@@ -332,34 +323,6 @@ impl Parser {
                 .error("an expression type context requires `Integer` or a machine integer type")
                 .with_kind(ClickErrorKind::Type)),
         }
-    }
-
-    /// Refuses an untyped `let name = value;` whose value does `+`, `-`, `*`
-    /// or negation on a machine value: with no expected type the operation
-    /// has no meaning, so the binding must name one.
-    pub(super) fn refuse_untyped_machine_arithmetic(
-        &self,
-        name: &str,
-        value: &SyntaxTerm,
-    ) -> Result<(), ClickError> {
-        if !self.integer_arithmetic
-            || !has_arithmetic_spine(value)
-            || self.has_c_only_operand(value)
-        {
-            return Ok(());
-        }
-        let Some(operand) = self.machine_spine_operand(value, &mut LocalOperands::new()) else {
-            return Ok(());
-        };
-        let machine = self
-            .machine_operand_type(operand)
-            .map(|interface_type| self.machine_type_spelling(interface_type))
-            .unwrap_or_else(|| "<machine type>".to_string());
-        Err(self.error(format!(
-            "untyped `let {name}` does arithmetic on a machine value; arithmetic takes its \
-             meaning from the type its result is used at, so write `let {name}: Integer = ...;` \
-             for the exact value or `let {name}: {machine} = ...;` for the C operation"
-        )))
     }
 
     /// `interface_type` as the sidecar's language spells it.
@@ -682,17 +645,16 @@ impl Parser {
     /// it produces. Unsuffixed literals take the Integer type from context,
     /// and Integer operands are left as they are.
     pub(super) fn observe_machine_operands(&self, expression: SyntaxTerm) -> SyntaxTerm {
-        self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new(), false)
+        self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new())
     }
 
     fn observe_machine_operands_in_scope(
         &self,
         expression: SyntaxTerm,
         scope: &mut LocalOperands,
-        explicit: bool,
     ) -> SyntaxTerm {
         let observe = |expression: Box<SyntaxTerm>, scope: &mut LocalOperands| {
-            Box::new(self.observe_machine_operands_in_scope(*expression, scope, explicit))
+            Box::new(self.observe_machine_operands_in_scope(*expression, scope))
         };
         match expression {
             SyntaxTerm::Add(left, right) => {
@@ -705,38 +667,18 @@ impl Parser {
                 SyntaxTerm::Multiply(observe(left, scope), observe(right, scope))
             }
             SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(observe(inner, scope)),
-            SyntaxTerm::Old(inner) if explicit || has_arithmetic_spine(&inner) => {
+            SyntaxTerm::Old(inner) if has_arithmetic_spine(&inner) => {
                 SyntaxTerm::Old(observe(inner, scope))
             }
             SyntaxTerm::At {
                 selector,
                 expression,
-            } if explicit
-                || has_arithmetic_spine(&expression)
+            } if has_arithmetic_spine(&expression)
                 || self.integer_operand_in_scope(&expression, scope) =>
             {
                 SyntaxTerm::At {
                     selector,
                     expression: observe(expression, scope),
-                }
-            }
-            // An explicit context selects the operations of the result,
-            // leaving the initializer at its own declared or inferred type.
-            SyntaxTerm::Let {
-                name,
-                click_type,
-                value,
-                body,
-            } if explicit => {
-                let kind = self.let_arithmetic_operand(click_type.as_ref(), &value, scope);
-                let body = with_locals(scope, vec![(name.clone(), kind)], |scope| {
-                    observe(body, scope)
-                });
-                SyntaxTerm::Let {
-                    name,
-                    click_type,
-                    value,
-                    body,
                 }
             }
             // Each branch is in the position the conditional is in; the
@@ -764,7 +706,7 @@ impl Parser {
                             body,
                         } = arm;
                         let body = with_locals(scope, bound, |scope| {
-                            self.observe_machine_operands_in_scope(body, scope, explicit)
+                            self.observe_machine_operands_in_scope(body, scope)
                         });
                         AlgebraicMatchArm {
                             type_name,
@@ -780,9 +722,7 @@ impl Parser {
             | SyntaxTerm::ProgramBinding(ref name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(ref name),
-            )) if !explicit && self.local_operand(scope, name) == Some(LocalOperand::Unknown) => {
-                expression
-            }
+            )) if self.local_operand(scope, name) == Some(LocalOperand::Unknown) => expression,
             // An Integer operand, including one under `old` or `at`, is
             // already exact.
             leaf if self.integer_operand_in_scope(&leaf, scope) => leaf,
@@ -790,53 +730,6 @@ impl Parser {
                 name: "to_integer".to_string(),
                 arguments: vec![leaf].into(),
             },
-        }
-    }
-
-    /// The first operand of `expression`'s arithmetic, through its
-    /// branches, that is a machine value.
-    fn machine_spine_operand<'a>(
-        &self,
-        expression: &'a SyntaxTerm,
-        scope: &mut LocalOperands,
-    ) -> Option<&'a SyntaxTerm> {
-        match expression {
-            SyntaxTerm::Add(left, right)
-            | SyntaxTerm::Subtract(left, right)
-            | SyntaxTerm::Multiply(left, right) => self
-                .machine_spine_operand(left, scope)
-                .or_else(|| self.machine_spine_operand(right, scope)),
-            SyntaxTerm::Negate(inner) => self.machine_spine_operand(inner, scope),
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            } if has_arithmetic_spine(inner) => self.machine_spine_operand(inner, scope),
-            SyntaxTerm::If {
-                then_branch,
-                else_branch,
-                ..
-            } => self
-                .machine_spine_operand(then_branch, scope)
-                .or_else(|| self.machine_spine_operand(else_branch, scope)),
-            SyntaxTerm::AlgebraicMatch { arms, .. } => arms.iter().find_map(|arm| {
-                with_locals(scope, self.arm_operands(arm), |scope| {
-                    self.machine_spine_operand(&arm.body, scope)
-                })
-            }),
-            SyntaxTerm::IntegerLiteral(_) => None,
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramBinding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) if self.local_operand(scope, name).is_some() => (self.local_operand(scope, name)
-                == Some(LocalOperand::Machine))
-            .then_some(expression),
-            leaf if self.integer_operand_in_scope(leaf, scope)
-                || self.has_c_only_operand_in_scope(leaf, scope) =>
-            {
-                None
-            }
-            leaf => Some(leaf),
         }
     }
 
@@ -897,42 +790,7 @@ impl Parser {
                 op: CUnaryOp::Load,
                 operand,
             } => self.machine_operand_type(operand)?.pointee(),
-            SyntaxTerm::CUnary {
-                op:
-                    CUnaryOp::Cast(CastShape {
-                        target_type: value_type,
-                        ..
-                    })
-                    | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }),
-                ..
-            } => Some(InterfaceType::from(*value_type)),
-            SyntaxTerm::CUnary { .. } => None,
-            SyntaxTerm::ProgramExpression(lowered) => {
-                match lowered {
-                    ProgramExpression::Variable(name) if name.named().is_none() => {
-                        name.program_type().map(InterfaceType::from)
-                    }
-                    ProgramExpression::Value(value) => {
-                        Some(InterfaceType::from(value.program_type()))
-                    }
-                    // A Rust slice's length is a `usize`.
-                    ProgramExpression::SliceLength(_) => Some(InterfaceType::UInt64(
-                        crate::languages::c::syntax::LongRank::Long,
-                    )),
-                    ProgramExpression::TypedLoad { value_type, .. }
-                    | ProgramExpression::Cast {
-                        target_type: value_type,
-                        ..
-                    } => Some(InterfaceType::from(*value_type)),
-                    _ => None,
-                }
-            }
-            SyntaxTerm::Field {
-                lowered: ProgramExpression::TypedLoad { value_type, .. },
-                ..
-            }
-            | SyntaxTerm::MemoryLoad { value_type, .. } => Some(InterfaceType::from(*value_type)),
-            _ => None,
+            _ => integer_inference::native_leaf_type(operand),
         }
     }
 }

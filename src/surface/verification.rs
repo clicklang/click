@@ -3971,7 +3971,8 @@ impl parser::FunctionLocals {
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             references: function
                 .local_references()
                 .iter()
