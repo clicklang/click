@@ -5,8 +5,7 @@
 
 Worth restoring:
 1. #7713, 5 programs: `*o = *p` with field-by-field ownership and padding (lane 5 on it).
-2. #7662, 21: after a `do` loop, or a `while` whose test changes a variable, `loop ensuring`
-   no longer has the invariant (`do { i = i + 1; } while (i < 3)`, `ensuring { fact i == 3; }`). No way round found.
+2. #7662, 21: CORRECTED 18:11, nothing lost: all 21 verify with the `otherwise` block (4 also state the fact at a `break`).
 3. #7611, 18: a resource fact over both indexes of a 2-D array. Way round: two nested `forall`s.
 4. #7673, 23: `r = x / 2 + id(2); get(&x);` in a loop. Fix: #7688, reviewed, waits for the user.
 
