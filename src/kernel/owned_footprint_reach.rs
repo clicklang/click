@@ -41,37 +41,74 @@ pub(super) fn propagate_footprint_reads(
     }
 }
 
-// PROTOTYPE: reads are found in the printed form. The finished change takes
-// a structural walk, shared with contract admission.
+/// Whether a program term of a definition is the same in every state. Every
+/// form not listed counts as a read.
+fn state_free_program(expression: &super::ProgramExpression) -> bool {
+    use super::ProgramExpression as E;
+    match expression {
+        E::Value(_) | E::Variable(_) => true,
+        E::Add(a, b) | E::Subtract(a, b) | E::Multiply(a, b) => {
+            state_free_program(a) && state_free_program(b)
+        }
+        E::PointerOffsetBytes { pointer, .. } | E::Subobject { pointer, .. } => {
+            state_free_program(pointer)
+        }
+        E::Cast { expression, .. } => state_free_program(expression),
+        E::AddressOf(place) => match place.as_ref() {
+            E::Index(a, b) => state_free_program(a) && state_free_program(b),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The same for a specification term.
+fn state_free_spec(expression: &super::SpecExpression) -> bool {
+    use super::SpecExpression as E;
+    match expression {
+        E::Value(_) => true,
+        E::ProgramExpression(expression) => state_free_program(expression),
+        E::Add(a, b) | E::Subtract(a, b) | E::Multiply(a, b) => {
+            state_free_spec(a) && state_free_spec(b)
+        }
+        E::Negate(a) | E::Cast(a, _) | E::PointerCoercion(a, _) => state_free_spec(a),
+        _ => false,
+    }
+}
+
+fn state_free_condition(condition: &super::SpecProposition) -> bool {
+    use super::SpecProposition as P;
+    match condition {
+        P::Truth(_) => true,
+        P::Comparison { left, right, .. } => state_free_spec(left) && state_free_spec(right),
+        P::And(a, b) | P::Or(a, b) | P::Implies(a, b) => {
+            state_free_condition(a) && state_free_condition(b)
+        }
+        P::Not(a) => state_free_condition(a),
+        _ => false,
+    }
+}
+
 fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
     use super::ResourceTerm;
-    fn quiet(expression: &super::ProgramExpression) -> bool {
-        use super::ProgramExpression as E;
-        match expression {
-            E::Value(value) => !format!("{value:?}").contains("Load"),
-            E::Variable(_) => true,
-            E::Add(a, b) | E::Subtract(a, b) | E::Multiply(a, b) => quiet(a) && quiet(b),
-            E::PointerOffsetBytes { pointer, .. } | E::Subobject { pointer, .. } => quiet(pointer),
-            E::Cast { expression, .. } => quiet(expression),
-            E::AddressOf(place) => {
-                matches!(place.as_ref(), E::Index(a, b) if quiet(a) && quiet(b))
-            }
-            _ => false,
-        }
-    }
     definition.is_recursive()
         || definition.matched.is_some()
         || !definition.witnesses.is_empty()
-        || format!("{:?}", definition.condition).contains("Load")
+        || definition
+            .condition
+            .as_ref()
+            .is_some_and(|condition| !state_free_condition(condition))
         || definition.contains.iter().any(|spec| match spec.term() {
             ResourceTerm::Memory(segment) => {
-                !(quiet(&segment.base) && quiet(&segment.start) && quiet(&segment.end))
+                segment.guard.is_some()
+                    || !(state_free_program(&segment.base)
+                        && state_free_program(&segment.start)
+                        && state_free_program(&segment.end))
             }
-            ResourceTerm::Iterated(_) => true,
             ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
-                format!("{arguments:?}").contains("Load")
+                !arguments.iter().all(state_free_spec)
             }
-            _ => false,
+            _ => true,
         })
 }
 
