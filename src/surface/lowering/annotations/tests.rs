@@ -649,7 +649,7 @@ fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
         BTreeSet::new(),
     );
     let old_context = context
-        .old_state(&lowerer.entry_values, Some(&state.program_point()))
+        .old_state(&lowerer.entry_values, Some(&state), None)
         .unwrap();
     for (context, lexical) in [(&context, &current), (&old_context, &entry)] {
         for (expression, expected) in [

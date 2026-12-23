@@ -7432,7 +7432,8 @@ impl SpecElaborationContext {
     fn old_state(
         &self,
         entry_values: &ProgramValueBindings,
-        entry: Option<&crate::kernel::ProgramPoint>,
+        entry: Option<&ExecutionState>,
+        current: Option<&ExecutionState>,
     ) -> Result<Self, String> {
         if self.function_contract {
             return Ok(Self {
@@ -7474,7 +7475,11 @@ impl SpecElaborationContext {
         // binding in a proof is that local, not its argument: letting it win
         // here read `old(n)` as the current `n` once the body had reassigned
         // it, while the contract's `old(n)` correctly read the argument.
-        for (name, value) in &self.values {
+        let mut bound_here = self.values.clone();
+        if let Some(current) = current {
+            lowering::drop_locals_naming_another_object(&mut bound_here, entry, current);
+        }
+        for (name, value) in &bound_here {
             if !values.contains_key(&name) {
                 values.insert(name.clone(), value.clone());
             }
@@ -7495,7 +7500,7 @@ impl SpecElaborationContext {
             array_refs: PersistentBinderMap::default(),
             resource_values: self.resource_values.clone(),
             array_points: PersistentBinderMap::default(),
-            current_point: SpecPoint::At(entry.clone()),
+            current_point: SpecPoint::At(entry.program_point()),
             current_loop_entry: None,
             function_contract: false,
             at_function_entry: true,
