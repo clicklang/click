@@ -8945,6 +8945,8 @@ mod core_methods;
 mod early_exits;
 #[path = "rust_import/enumerate.rs"]
 mod enumerate;
+#[path = "rust_import/expression_temporaries.rs"]
+mod expression_temporaries;
 #[path = "rust_import/extern_functions.rs"]
 mod extern_functions;
 #[path = "rust_import/function_pointers.rs"]
