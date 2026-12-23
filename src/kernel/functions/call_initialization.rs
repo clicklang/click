@@ -149,9 +149,19 @@ fn check_range_initialization(
     } else {
         1
     };
+    // `realloc` grows a zeroed block by unwritten bytes, so a range that starts
+    // in the zeroed prefix may still end past it.
+    let heap_width = bytes.unwrap_or_else(|| {
+        let offset = start
+            .offset
+            .as_const()
+            .and_then(|at| u32::try_from(at).ok());
+        u32::MAX - offset.unwrap_or(0)
+    });
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || memory.may_read_uninitialized_object(&start, tracked_width)
-        || memory.is_uninitialized_heap_address(&start, tracked_width, assumptions);
+        || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
+        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions);
     if !tracked {
         return true;
     }
@@ -206,7 +216,8 @@ fn bytes_are_initialized(
 }
 
 /// The initialization record covers the bytes, or a cell cached at exactly
-/// this address does: a cell is evidence its bytes were written.
+/// this address does: a cell is evidence its bytes were written. Bytes an
+/// allocation zeroed count too.
 fn written(
     memory: &SymbolicMemory,
     start: &Address,
@@ -217,6 +228,7 @@ fn written(
         || memory
             .known_value(start)
             .is_some_and(|value| value.byte_width() >= bytes)
+        || memory.is_zeroed_heap_address(start, bytes, assumptions)
 }
 
 /// Each element written, or `defined` by a fact such as a callee's

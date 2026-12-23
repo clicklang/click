@@ -24520,6 +24520,7 @@ mod provisional_ensure_obligation_tests;
 mod reference_binding_holds_tests;
 
 mod call_initialization;
+mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;

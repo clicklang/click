@@ -1,0 +1,126 @@
+//! Whether a range may hold bytes of an object that is still unwritten.
+//!
+//! An unwritten object is recorded at the address its clause named, such as
+//! `p + n` for `uninitialized(p[n..m])`. A range can meet it without starting
+//! in it, and can name it from another index or through an equal pointer. The
+//! two are apart only when their offsets from one root pointer prove it;
+//! anything undecided counts as meeting.
+
+use super::*;
+use crate::kernel::assumptions::{index_binary, index_comparison, wide_index_comparison};
+
+/// Whether some byte of `range` may belong to an unwritten object rooted at
+/// the pointer that names the range, or at one the facts state equal to it.
+/// Objects rooted elsewhere are held by resources of their own.
+pub(super) fn range_may_meet_unwritten_object(
+    memory: &SymbolicMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut objects = memory
+        .unwritten_objects_in_block(&range.base().base)
+        .peekable();
+    if objects.peek().is_none() {
+        return false;
+    }
+    let bases = base_spellings(range.base(), assumptions);
+    objects.any(|(object, size)| {
+        bases.iter().any(|base| {
+            object.base == base.base
+                && object.object_base() == base.object_base()
+                && !proven_apart(base, range, object, size, assumptions)
+        })
+    })
+}
+
+/// `base`, and the same address named from each pointer an exact fact states
+/// equal to the pointer it was computed from.
+fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+    let mut spellings = vec![base.clone()];
+    let root = base.object_base();
+    if let Some(displacement) = base.offset_from_base(&root) {
+        spellings.extend(assumptions.exact_pointer_aliases(&root).map(|alias| {
+            alias.with_offset(AddressOffset::add(
+                alias.offset.clone(),
+                displacement.clone(),
+            ))
+        }));
+    }
+    spellings
+}
+
+fn proven_apart(
+    base: &Address,
+    range: &MemoryRange,
+    object: &Address,
+    size: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = range.element_width();
+    if let (Some(object_start), Some(first), Some(last)) = (
+        object
+            .offset_from_base(base)
+            .and_then(|delta| delta.as_const()),
+        range.signed_constant_start(),
+        range.signed_constant_end(),
+    ) {
+        let bytes = |index: i64| index.checked_mul(i64::from(width));
+        return match (bytes(first), bytes(last)) {
+            (Some(first), Some(last)) => {
+                last <= object_start || object_start.saturating_add(i64::from(size)) <= first
+            }
+            _ => false,
+        };
+    }
+    let root = base.object_base();
+    if range.has_wide_bounds() {
+        // A 64-bit range is placed only from its own base: no 32-bit reading
+        // of a displacement takes part.
+        return object
+            .shared_wide_element_index_from_base(base, width)
+            .is_some_and(|object_start| {
+                assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::LessEqual,
+                        range.retained_bounds().1.operand_view(),
+                        object_start.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
+            });
+    }
+    let (Some(base_index), Some(object_start)) = (
+        base.shared_element_index_from_base_with_width(&root, width),
+        object.shared_element_index_from_base_with_width(&root, width),
+    ) else {
+        return false;
+    };
+    let at = |index: &SharedMachineIntegerTerm, offset: MachineOperandView<'_>| {
+        index_binary(MachineBinaryOp::Add, index.operand_view(), offset)
+    };
+    let at_most = |left: &SharedMachineIntegerTerm, right: &SharedMachineIntegerTerm| {
+        assumptions.decide_boolean_operand(
+            index_comparison(
+                CompareRelation::LessEqual,
+                left.operand_view(),
+                right.operand_view(),
+            )
+            .producer_view(),
+        ) == Some(true)
+    };
+    if at_most(&at(&base_index, range.end_operand()), &object_start) {
+        return true;
+    }
+    // An object of unknown length runs to the end of its block.
+    if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN || width == 0 {
+        return false;
+    }
+    let length = SharedMachineIntegerTerm::literal(
+        MachineIntegerType::Int32,
+        u128::from(size.div_ceil(width)),
+    );
+    at_most(
+        &at(&object_start, length.operand_view()),
+        &at(&base_index, range.start_operand()),
+    )
+}
