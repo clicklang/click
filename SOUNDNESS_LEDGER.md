@@ -1501,3 +1501,5 @@ generated in resource bodies. Speed not measured.
   70a8efd15, 17:56) and `tests/rust_import.rs:2538` (unit value passed to `drop`, reported by lane 17). Small repair to prepare.
 - 20:34: "check callbacks" (142, 211) correction: `diverges` does NOT let a refused nested function-pointer callback through; no way
   out known. The user was asked again at 20:35; no auto-merge until they answer.
+- 20:42: #7781 (lane 22, draft, asked for by the user there): refuses C++ captures made by older exporters (`exporter_version` 2, 141
+  locks regenerated). Clashes with #7738 and any branch adding C++ captures; the later one reruns `scripts/refresh-cpp-imports.sh`.
