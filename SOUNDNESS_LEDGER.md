@@ -190,7 +190,7 @@ local libc++ copy, which is not included.
 | 84 | 7, 9 | SEVERE: an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`); with unsupported 128-bit operations it proves `false` from nothing | small if no proof depends on it | FIXED, PR #7625 merged |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | FIXED, PR #7636 merged |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
-| 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`); also loop bodies that create population members nobody declares, which 202's exit check can't see | about 125 lines | lane 15, done and tested; PR when #7639 merges |
+| 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`); also loop bodies that create population members nobody declares, which 202's exit check can't see | about 125 lines | PR #7690 open; also restores 40/c |
 | 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | half fixed by #7646; the wrapped start is in PR #7685, open |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | FIXED, PR #7630 merged |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | FIXED, PR #7663 merged |
@@ -825,6 +825,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Two true programs refused, not holes (lane 15): `branch` on a C `if` whose arm
+  writes an element taken out of an iterated clause ("the interface split does
+  not start at the parent state"; a proof-level `if` works); after a call writes
+  a guard at a symbolic index, a later store to `data[i]`.
 - REGRESSION on master from our merged #7657 (177, 175): the nightly-only Rust
   test `charon_adler2_small_batch_compute_proves_original_body` fails at
   `small-batch-compute.click:1166` (passes on e85f79cf, fails on 84d3a754; lane
