@@ -2024,6 +2024,9 @@ impl<'a> Proof<'a> {
             PropositionCloseError::ExpectedFiniteUniversal => {
                 self.step_error("`enumerate` requires a universal goal with constant bounds")
             }
+            PropositionCloseError::FiniteInstanceWorkExhausted => {
+                self.step_error("`enumerate()` ran out of work before it formed every instance")
+            }
             PropositionCloseError::MissingFiniteInstance(missing) => self
                 .step_error(format!(
                     "`enumerate()` could not prove `{}`",

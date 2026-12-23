@@ -1680,7 +1680,9 @@ the same bundle linking and conflict checks as objects in function-bearing files
 Definitions without an initializer are tentative definitions and start at zero;
 repeated compatible tentative declarations coalesce, including across
 translation units, and one initialized definition supersedes them. Multiple
-initialized definitions remain rejected. Integer scalar initializers
+initialized definitions remain rejected, and so are declarations that differ in
+`const` or `volatile`, in one file or across files.
+<!-- verified-example: mdtests/a_global_declared_const_in_another_file_is_refused.md --> Integer scalar initializers
 may use bounded constant expressions built from supported integer literals and
 arithmetic, bitwise, shift, comparison, logical, and conditional operators,
 plus checked scalar integer casts, with the same usual arithmetic conversions
@@ -1967,7 +1969,9 @@ omitted fields become zero and the object still uses stable function-qualified
 storage. A static array of structs can use nested positional groups or literal
 element designators, such as `static struct state states[2] = {[1] =
 {.value = 5, .ready = 1}};`, and its indexed fields can be named in
-ownership clauses such as `owns states[1].value[0..1]`. These designated forms apply to
+ownership clauses such as `owns states[1].value[0..1]`. A later initializer for
+the same member or element replaces the earlier one completely
+(`mdtests/c_static_repeated_designator.md`). These designated forms apply to
 static-storage aggregates. Automatic/local aggregate values and fixed-dimensional
 struct arrays also support the designators described in the
 [struct subset](#struct-subset). Scalar static arrays support fixed multidimensional shapes

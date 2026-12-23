@@ -22269,7 +22269,147 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
         stderr.contains("define `counter_add` differently"),
         "{stderr}"
     );
+
+    // Another source's `static` function does not define the
+    // `counter_double` the client declares.
+    fs::write(
+        project.join("internal.cpp"),
+        "static int counter_double(int& counter) noexcept {\n    counter = counter + counter;\n    return counter;\n}\nint internal(int& counter) noexcept { return counter_double(counter); }\n",
+    )
+    .unwrap();
+    config["units"]["counters"]["sources"]["internal.cpp"] =
+        serde_json::json!({"functions": ["internal"]});
+    fs::write(&project_file, config.to_string()).unwrap();
+    click::project::Project::load(&project_file)
+        .and_then(|unit| unit.lock_with_cpp_exporter(Some(&exporter)))
+        .unwrap();
+    let double = "{\n requires 0 <= counter and counter <= 200;\n owns counter;\n ensures counter == old(counter) + old(counter);\n ensures result == counter;\n}\n";
+    let internal = format!(
+        "verifying \"internal.cpp\";\nint counter_double(int& counter) {double}int internal(int& counter) {double}"
+    );
+    let alone = verify("internal.click", &internal);
+    assert!(
+        alone.status.success(),
+        "{}",
+        String::from_utf8_lossy(&alone.stderr)
+    );
+    let bound = verify(
+        "internal.click",
+        &sidecar.replace("verifying \"counter.cpp\";", "verifying \"internal.cpp\";"),
+    );
+    let stderr = String::from_utf8_lossy(&bound.stderr);
+    assert!(!bound.status.success());
+    assert!(
+        stderr.contains("declare different functions named `counter_double`"),
+        "{stderr}"
+    );
     let _ = fs::remove_dir_all(project);
+}
+
+/// `f` in one source calls the `g` it declares; another source defines a `g`.
+/// The definition stands for the declaration only when both name one function.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports ten C++ sources"]
+fn linked_cpp_sources_join_only_one_function_of_a_name() {
+    const DIFFERENT: &str = "declare different functions named `g`";
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    let defined = "int g(int x) noexcept { return 1; }";
+    for (name, declared, defined, parameter, refusal) in [
+        ("same", "int g(int x) noexcept;", defined, "int32", None),
+        (
+            "same-c",
+            "extern \"C\" int g(int x) noexcept;",
+            "extern \"C\" int g(int x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "language",
+            "extern \"C\" int g(int x) noexcept;",
+            defined,
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "long",
+            "int g(long x) noexcept;",
+            "int g(long long x) noexcept { return 1; }",
+            "int64",
+            Some(DIFFERENT),
+        ),
+        // Both classes are laid out under one name.
+        (
+            "record",
+            "struct Outer { struct S { int v; }; };\n\
+             using Mine = Outer::S;\n\
+             int g(const Mine& x) noexcept;",
+            "struct S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept { return 1; }",
+            "const S&",
+            Some(DIFFERENT),
+        ),
+    ] {
+        let call = if name == "record" {
+            "Mine x{1}; return g(x);"
+        } else {
+            "return g(1);"
+        };
+        let project = scratch_copy(&format!("linked-name-{name}"));
+        for (file, source) in [
+            (
+                "a.cpp",
+                format!("{declared}\nint f() noexcept {{ {call} }}\n"),
+            ),
+            (
+                "b.cpp",
+                format!("{defined}\nint h() noexcept {{ {call} }}\n"),
+            ),
+            (
+                "names.click",
+                format!(
+                    "verifying \"a.cpp\";\nverifying \"b.cpp\";\n\
+                     int32 g({parameter} x) {{ ensures result == 1; }}\n\
+                     int32 h() {{ ensures result == 1; }}\n\
+                     int32 f() {{ ensures result == 1; }}\n"
+                ),
+            ),
+            (
+                click::project::FILE_NAME,
+                serde_json::json!({"units": {"names": {
+                    "language": "c++",
+                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                    "sources": {
+                        "a.cpp": {"functions": ["f"]},
+                        "b.cpp": {"functions": ["h"]},
+                    },
+                }}})
+                .to_string(),
+            ),
+        ] {
+            fs::write(project.join(file), source).unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["verify", "names.click"])
+            .current_dir(&project)
+            .env("CLICK_CPP_EXPORTER", &exporter)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            refusal.is_none(),
+            "{name}: {stderr}"
+        );
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+        let _ = fs::remove_dir_all(project);
+    }
 }
 
 /// The importer refuses recursion within one translation unit. A cycle of a
@@ -24543,6 +24683,134 @@ int32 probe() { ensures result == 0; }
         verify_program_prepared_project(&read_click_project(&path, source).unwrap(), &import)
             .is_err()
     );
+}
+
+/// A call one source makes on an object another makes runs the method the
+/// object's class has there. Two sources that declare the class with
+/// different virtual methods are refused, whichever of them a call reaches.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports sixteen C++ sources"]
+fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    const DIFFERENT: &str = "declare the virtual methods of `B` differently";
+    let base = "struct A { virtual int m(int k) const noexcept { return 1; } };\n";
+    let class = |methods: &str| {
+        format!(
+            "{base}struct B : A {{ int v; explicit B(int a) noexcept : v(a) {{}} {methods} }};\n"
+        )
+    };
+    let entry = "int use(const B& b) noexcept";
+    let caller = "int caller() noexcept { B b(1); return use(b); }";
+    let two = "virtual int n(int k) const noexcept { return 3; } \
+               virtual int p(int k) const noexcept { return 4; }";
+    let out_of_line = "virtual int n(int k) const noexcept;";
+    for (name, first, second, defined, refusal) in [
+        ("same", class(two), class(two), "", None),
+        (
+            "commented",
+            class(two),
+            class(&format!("/* n, p */ {two}")),
+            "",
+            None,
+        ),
+        (
+            "defined in one",
+            class(out_of_line),
+            class(out_of_line),
+            "int B::n(int k) const noexcept { return 3; }",
+            None,
+        ),
+        (
+            "override in one",
+            class(""),
+            class("int m(int k) const noexcept override { return 2; }"),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "added",
+            class(""),
+            class("virtual int n(int k) const noexcept { return 3; }"),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "reordered",
+            class(two),
+            class(
+                "virtual int p(int k) const noexcept { return 4; } \
+                 virtual int n(int k) const noexcept { return 3; }",
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another signature",
+            class("virtual int n(int k) const noexcept { return 3; }"),
+            class("virtual int n(long k) const noexcept { return 3; }"),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another body",
+            class("virtual int n(int k) const noexcept { return 3; }"),
+            class("virtual int n(int k) const noexcept { return 4; }"),
+            "",
+            Some(DIFFERENT),
+        ),
+    ] {
+        let project = scratch_copy("linked-classes");
+        for (file, text) in [
+            (
+                "a.cpp",
+                format!("{first}{defined}\n{entry} {{ return b.m(1); }}\n"),
+            ),
+            ("b.cpp", format!("{second}{entry};\n{caller}\n")),
+            (
+                "classes.click",
+                "verifying \"a.cpp\";\nverifying \"b.cpp\";\n\
+                 int A::m(int k) const { ensures result == 1; }\n\
+                 B::B(int a) { owns *this; ensures this->v == a; }\n\
+                 int use(const B& b) { ensures result == 1; }\n\
+                 int caller() { ensures result == 1; }\n"
+                    .to_string(),
+            ),
+            (
+                click::project::FILE_NAME,
+                serde_json::json!({"units": {"classes": {
+                    "language": "c++",
+                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                    "sources": {
+                        "a.cpp": {"functions": ["use"]},
+                        "b.cpp": {"functions": ["caller"]},
+                    },
+                }}})
+                .to_string(),
+            ),
+        ] {
+            fs::write(project.join(file), text).unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["verify", "classes.click"])
+            .current_dir(&project)
+            .env("CLICK_CPP_EXPORTER", &exporter)
+            .output()
+            .unwrap();
+        let _ = fs::remove_dir_all(project);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            refusal.is_none(),
+            "{name}: {stderr}"
+        );
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
 }
 
 /// A project states a pure virtual method's contract in an interface file.
