@@ -15,6 +15,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | lane 25 fixing |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | lane 23 fixing |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | lane 23 fixing |
+| 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 3, PR A |
+| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | small | lane 3, PR B |
 
 ## Large findings
 
