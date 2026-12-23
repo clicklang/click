@@ -65,6 +65,12 @@ and the user's own PRs share them. Run the mdtests, the unit tests for what you
 touched, rustfmt and clippy locally before you push, so one push is enough.
 Don't push only to update from `master`, reword or tidy.
 
+Never share one cargo target directory between two worktrees: cargo can reuse
+the other tree's `click` binary as up to date (lane 22 lost test results to
+this). Give each its own, and confirm that a binary contains your change by
+running a false claim it should now refuse. If you shared one, rerun those
+tests and correct what you reported.
+
 Rows 1 to 72 were each reproduced independently at 0cf8a7f8. The programs are in
 `soundness-repro/NN/` on this branch, labelled false, control or refuse. Use
 them to test your fix: `soundness-repro/run_all.sh <click binary> NN ...`. Row 48 also needs a
