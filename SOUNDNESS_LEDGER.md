@@ -57,6 +57,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 51 | 1 | library axiom `integer::uint8_pointer_distance_of_offset_uint64` is false for k >= 2^63 and proves `false` from `p != 0` (`library/integer.click:107`); related to 35 | size not settled | lane 1 adding a bound on k, checking three cjson proofs and one mdtest |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
+| 54 | 11 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
+| 55 | 11 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 
 ## Large findings
 
