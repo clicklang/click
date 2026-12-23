@@ -55,6 +55,8 @@ expectation. `--changed-since` does not take an mdtest.
 
 For a directory target, Click recursively finds sidecars and groups them by
 project. It skips hidden directories, `target` directories, and symbolic links.
+A file there that owns a claim is still selected when a selected sidecar
+imports it, directly or through other modules, and it lies under the target.
 It prints one progress line per verified sidecar and a final count of
 sidecars and projects.
 

@@ -7,15 +7,19 @@ use crate::kernel::ContractBodyProof;
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct CompletedBodyTermination {
     pub(super) exits: Arc<loop_evidence::ConcreteLoopExits>,
+    /// Every loop the body's proof summarized, on refuted paths too.
+    pub(super) summarized_loops: Arc<[loop_evidence::LoopEvidence]>,
     _descent: Arc<descent_completion::DescentCompletion>,
 }
 
 impl CompletedBodyTermination {
     pub(in crate::kernel) fn from_completed_root(
         exits: Arc<loop_evidence::ConcreteLoopExits>,
+        summarized_loops: Arc<[loop_evidence::LoopEvidence]>,
     ) -> Self {
         Self {
             exits,
+            summarized_loops,
             _descent: descent_completion::DescentCompletion::from_completed_root(),
         }
     }
