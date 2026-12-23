@@ -4465,7 +4465,11 @@ fn execute_verified_function_applications_with_suspension(
         if application.statement_free {
             post_state.complete_staged_memory();
         } else {
-            post_state.complete_staged_memory_as_call_effect();
+            let created = result
+                .pointer()
+                .map(|pointer| &pointer.address().base)
+                .filter(|block| block.is_object_created_as(result_identity));
+            post_state.complete_staged_memory_as_call_effect(created);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -22589,6 +22593,34 @@ fn folded_allocation_owners<'a>(
     )
 }
 
+/// Whether `fact` owns an allocation or, unless its body opens at `state`
+/// without one, a folded resource that can.
+pub(in crate::kernel) fn may_hold_allocation(
+    fact: &ResourceFact,
+    function: &ProgramFunction,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let held = ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(fact.clone());
+    if held.has_owned_allocation_tokens() {
+        return true;
+    }
+    if folded_allocation_owners(&held, function).next().is_none() {
+        return false;
+    }
+    expand_composite_resource_fact(
+        &held,
+        fact,
+        function.composite_resource_definitions(),
+        &state.program_point(),
+        assumptions,
+    )
+    .is_none_or(|opened| {
+        opened.has_owned_allocation_tokens()
+            || folded_allocation_owners(&opened, function).next().is_some()
+    })
+}
+
 /// Skip allocation projection when neither a token nor a folded owner can
 /// supply one. A caller that needs to inspect its declared outputs retains
 /// the resulting partition for the escape check.
@@ -24924,6 +24956,7 @@ mod provisional_ensure_obligation_tests;
 mod reference_binding_holds_tests;
 
 mod call_initialization;
+mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
