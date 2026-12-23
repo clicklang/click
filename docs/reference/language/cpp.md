@@ -1247,8 +1247,13 @@ In selected runtime function bodies, `__builtin_is_constant_evaluated()`
 returns false. Clang still selects manifestly constant `if constexpr` branches;
 this operation does not replace compile-time evaluation. Supported read-only
 scalar locals retain initialized storage, but their initializers cannot observe
-constant-evaluation context directly or through reachable callees, including
-those of a project function trusted by its interface. `if consteval` is refused.
+constant-evaluation context directly or through reachable callees. A `constexpr`
+function trusted by its interface may initialize one only if its body, and those
+of the functions it calls, hold just scalar locals, ordinary control flow,
+scalar operators and direct non-virtual calls to functions that are not builtins
+(`readonly_scalar_initialization_refuses_context_sensitive_interfaces` in
+`tests/cpp_import.rs`). Verify its body instead, or drop the `const`.
+`if consteval` is refused.
 This checked boundary prevents a runtime `false` from standing in for a constant evaluation;
 unrelated runtime observers remain supported.
 `__builtin_unreachable()` becomes a checked false assertion: its execution
