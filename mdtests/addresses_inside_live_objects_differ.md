@@ -55,6 +55,7 @@ int32 element_and_zero() {
 int32 element_and_start() {
     ensures result == 0;
     ensures address(&a[1]) != address(&b[0]);
+    ensures &a[1] != &b[1];
 }
 
 int32 field_and_zero() { ensures result == 0; }

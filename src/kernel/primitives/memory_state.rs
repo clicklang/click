@@ -10198,7 +10198,16 @@ impl SymbolicMemory {
             operand.integer_address()?.written().ok()
         }
         let null = Address::null();
-        let [left, right] = view.written_address_operands().or_else(|| {
+        let written = match view.pointer_equality() {
+            Some(PointerEquality::Address([left, right])) => Some([left, right]),
+            Some(PointerEquality::Pointer([left, right])) => {
+                Some([left, right].map(|pointer| &pointer.node().address))
+            }
+            _ => None,
+        };
+        let written =
+            written.and_then(|[left, right]| Some([left.written().ok()?, right.written().ok()?]));
+        let [left, right] = written.or_else(|| {
             let (_, CompareRelation::Equal, [left, right]) = view.comparison()? else {
                 return None;
             };
