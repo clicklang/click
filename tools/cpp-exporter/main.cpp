@@ -3596,6 +3596,9 @@ private:
       }
     if (callee == nullptr)
       return lower_indirect_call(call, caller);
+    if (is_generic_body(caller) && is_generic_body(callee) &&
+        !check_generic_callee(call, llvm::cast<clang::CXXMethodDecl>(callee)))
+      return std::nullopt;
     if (const auto *operation = llvm::dyn_cast<clang::CXXOperatorCallExpr>(call);
         operation != nullptr && operation->getOperator() == clang::OO_Call &&
         operation->getNumArgs() > 0 &&
@@ -4335,13 +4338,165 @@ private:
           return refuse(expression, "a static member of a template");
         return true;
       }
+      // `pick<T>` and `tag<T>`: another specialization at each type.
+      bool VisitOverloadExpr(clang::OverloadExpr *expression) {
+        for (const clang::TemplateArgumentLoc &argument : expression->template_arguments())
+          if (argument.getArgument().isInstantiationDependent())
+            return refuse(expression, "a template named with a template argument");
+        return true;
+      }
+      bool VisitDeclStmt(clang::DeclStmt *statement) {
+        for (const clang::Decl *declaration : statement->decls())
+          if (const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+              variable != nullptr && !uniform_type(variable->getType()))
+            return refuse(statement, "a local whose type is computed from a template argument");
+        return true;
+      }
+      bool VisitCXXNewExpr(clang::CXXNewExpr *expression) {
+        if (!uniform_type(expression->getAllocatedType()))
+          return refuse(expression, "a `new` type computed from a template argument");
+        return true;
+      }
     } uses;
     uses.TraverseStmt(pattern->getBody());
-    if (uses.found != nullptr) {
-      fail(uses.found->getBeginLoc(),
-           std::string("a template verified for every type argument has ") + uses.reason +
-               ", which may mean something else at each type");
+    if (const auto *constructor = llvm::dyn_cast<clang::CXXConstructorDecl>(pattern))
+      for (const clang::CXXCtorInitializer *initializer : constructor->inits())
+        if (uses.found == nullptr)
+          uses.TraverseStmt(initializer->getInit());
+    if (uses.found != nullptr)
+      return refuse_generic(uses.found->getBeginLoc(), uses.reason);
+    // The signature is read at each type too, and a caller that leaves an
+    // argument out runs its default.
+    if (!uniform_type(pattern->getReturnType()))
+      return refuse_generic(pattern->getLocation(),
+                            "a result type computed from a template argument");
+    for (const clang::ParmVarDecl *parameter : pattern->parameters()) {
+      if (!uniform_type(parameter->getType()))
+        return refuse_generic(parameter->getLocation(),
+                              "a parameter type computed from a template argument");
+      if (parameter->hasDefaultArg() &&
+          (parameter->hasUnparsedDefaultArg() || parameter->hasUninstantiatedDefaultArg() ||
+           parameter->getDefaultArg()->isInstantiationDependent()))
+        return refuse_generic(parameter->getLocation(),
+                              "a default argument that depends on a template argument");
+    }
+    // The constructor an object of a project class is built with is the one
+    // overload resolution picks at every type argument when it is the only
+    // one the class declares.
+    struct Constructions : clang::RecursiveASTVisitor<Constructions> {
+      std::vector<const clang::CXXConstructExpr *> found;
+      bool VisitCXXConstructExpr(clang::CXXConstructExpr *expression) {
+        found.push_back(expression);
+        return true;
+      }
+    } constructions;
+    constructions.TraverseStmt(function->getBody());
+    if (const auto *constructor = llvm::dyn_cast<clang::CXXConstructorDecl>(function))
+      for (const clang::CXXCtorInitializer *initializer : constructor->inits())
+        constructions.TraverseStmt(initializer->getInit());
+    for (const clang::CXXConstructExpr *construction : constructions.found) {
+      const clang::CXXConstructorDecl *selected = construction->getConstructor();
+      if (is_axiom(selected))
+        continue;
+      for (const clang::NamedDecl *other : selected->getParent()->lookup(selected->getDeclName()))
+        if (!other->isImplicit() && other->getCanonicalDecl() != selected->getCanonicalDecl())
+          return refuse_generic(construction->getExprLoc(), "a call of an overloaded constructor");
+    }
+    return true;
+  }
+
+  bool refuse_generic(clang::SourceLocation location, const char *reason) {
+    fail(location, std::string("a template verified for every type argument has ") + reason +
+                       ", which may mean something else at each type");
+    return false;
+  }
+
+  // Whether a type written in a template pattern is the same type at every
+  // type argument, up to the argument itself: `int`, `T`, `Node<T> *`. A type
+  // a specialization or a computation selects, `typename Traits<T>::type` or
+  // `decltype(...)`, is not. `auto` is its initializer's type, which is.
+  static bool uniform_type(clang::QualType type) {
+    type = type.getCanonicalType();
+    if (!type->isInstantiationDependentType() ||
+        llvm::isa<clang::TemplateTypeParmType, clang::InjectedClassNameType, clang::AutoType>(
+            type.getTypePtr()))
+      return true;
+    if (const auto *pointer = llvm::dyn_cast<clang::PointerType>(type.getTypePtr()))
+      return uniform_type(pointer->getPointeeType());
+    if (const auto *reference = llvm::dyn_cast<clang::ReferenceType>(type.getTypePtr()))
+      return uniform_type(reference->getPointeeType());
+    if (const auto *array = llvm::dyn_cast<clang::ConstantArrayType>(type.getTypePtr()))
+      return uniform_type(array->getElementType());
+    const auto *instance = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr());
+    if (instance == nullptr ||
+        !llvm::isa_and_nonnull<clang::ClassTemplateDecl>(
+            instance->getTemplateName().getAsTemplateDecl()))
       return false;
+    for (const clang::TemplateArgument &argument : instance->template_arguments())
+      if (argument.getKind() == clang::TemplateArgument::Type
+              ? !uniform_type(argument.getAsType())
+              : argument.isInstantiationDependent())
+        return false;
+    return true;
+  }
+
+  // The fields and bases a generic body's records have are the same at every
+  // type argument.
+  bool check_uniform_record(const clang::ClassTemplateDecl *declaration) {
+    const clang::CXXRecordDecl *pattern = declaration->getTemplatedDecl()->getDefinition();
+    if (pattern == nullptr)
+      return refuse_generic(declaration->getLocation(), "an incomplete record");
+    const auto depends = [](const clang::Decl *declared) {
+      return llvm::any_of(declared->specific_attrs<clang::AlignedAttr>(),
+                          [](const clang::AlignedAttr *attribute) {
+                            return attribute->isAlignmentDependent();
+                          });
+    };
+    if (depends(pattern))
+      return refuse_generic(pattern->getLocation(), "an alignment of a template argument");
+    for (const clang::CXXBaseSpecifier &base : pattern->bases())
+      if (!uniform_type(base.getType()))
+        return refuse_generic(base.getBeginLoc(),
+                              "a base computed from a template argument");
+    for (const clang::FieldDecl *field : pattern->fields()) {
+      if (!uniform_type(field->getType()))
+        return refuse_generic(field->getLocation(),
+                              "a field type computed from a template argument");
+      if (depends(field))
+        return refuse_generic(field->getLocation(), "an alignment of a template argument");
+      if (field->hasInClassInitializer() &&
+          (field->getInClassInitializer() == nullptr ||
+           field->getInClassInitializer()->isInstantiationDependent()))
+        return refuse_generic(field->getLocation(),
+                              "a default member initializer that depends on a template argument");
+    }
+    return true;
+  }
+
+  // Overload resolution picks the same method of a generic record at every
+  // type argument when the name has one candidate, or two that differ only
+  // in the receiver's constness, neither constrained. A free operator may
+  // compete with a member one, and a member template may be specialized for
+  // one instance.
+  bool check_generic_callee(const clang::CallExpr *call, const clang::CXXMethodDecl *method) {
+    if (method->getPrimaryTemplate() != nullptr)
+      return refuse_generic(call->getExprLoc(), "a call of a member template");
+    if (llvm::isa<clang::CXXOperatorCallExpr>(call) &&
+        method->getOverloadedOperator() != clang::OO_Subscript)
+      return refuse_generic(call->getExprLoc(), "an operator a free function may overload");
+    for (const clang::NamedDecl *named : method->getParent()->lookup(method->getDeclName())) {
+      const auto *other = llvm::dyn_cast<clang::CXXMethodDecl>(named->getUnderlyingDecl());
+      if (other != nullptr && other->getCanonicalDecl() == method->getCanonicalDecl())
+        continue;
+      bool same = other != nullptr && other->isConst() != method->isConst() &&
+                  other->getTrailingRequiresClause() == nullptr &&
+                  method->getTrailingRequiresClause() == nullptr &&
+                  other->getNumParams() == method->getNumParams();
+      for (unsigned index = 0; same && index < method->getNumParams(); ++index)
+        same = context_.hasSameType(other->getParamDecl(index)->getType(),
+                                    method->getParamDecl(index)->getType());
+      if (!same)
+        return refuse_generic(call->getExprLoc(), "a call of an overloaded method");
     }
     return true;
   }
@@ -4375,7 +4530,8 @@ private:
     for (const clang::CXXRecordDecl *record : record_definitions_) {
       const auto *instance = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
       if (instance != nullptr && mentions_archetype(context_.getRecordType(instance)) &&
-          !check_unspecialized(instance->getSpecializedTemplate()->getCanonicalDecl()))
+          (!check_unspecialized(instance->getSpecializedTemplate()->getCanonicalDecl()) ||
+           !check_uniform_record(instance->getSpecializedTemplate())))
         return false;
     }
     return true;

@@ -1933,7 +1933,6 @@ pub(super) fn describe_runtime_error(
             crate::kernel::RuntimeError::internal_refusal_detail(operation, reason)
         ),
         crate::kernel::RuntimeError::UnsupportedPointerSubtractionOffsets
-        | crate::kernel::RuntimeError::UnsupportedPointerComparisonOffsets
         | crate::kernel::RuntimeError::UnsupportedFunctionPointerOffset => error.kernel_summary(),
         crate::kernel::RuntimeError::WrongArity { expected, actual } => {
             format!("wrong argument count: expected {expected}, got {actual}")

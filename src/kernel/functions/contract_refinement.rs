@@ -117,7 +117,8 @@ pub(super) fn check_refinement_interfaces(
 /// the implementation's observation valid.
 ///
 /// `Some(true)` means an owned target requirement was adapted to a viewed
-/// implementation requirement and its entry/recovery evidence was checked.
+/// implementation requirement, its entry/recovery evidence was checked, and
+/// the caller's recovered resources give every resource the target promises.
 /// `Some(false)` is an explicit view-to-own refusal.  `None` means the two
 /// interfaces have no access-mode variance that this adapter handles.
 pub(super) fn checked_access_mode_refinement_adapter(
@@ -125,6 +126,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
     function: &FunctionContractInterface,
     contract_entry: &ExecutionState,
     function_entry: &ExecutionState,
+    contract_post: &ExecutionState,
     function_post: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -238,7 +240,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
     transfer.returned_entry_partition = returned_entry_partition;
     transfer.candidate_output_views = returned_views;
     transfer.produced_borrowing_pieces = produced_borrowing_pieces;
-    if recover_candidate_stable_view_resources(
+    let Ok((recovered, ..)) = recover_candidate_stable_view_resources(
         &caller,
         &callee,
         &transfer,
@@ -247,12 +249,28 @@ pub(super) fn checked_access_mode_refinement_adapter(
         assumptions,
         assumptions,
         &[],
-    )
-    .is_err()
-    {
+    ) else {
         return Ok(Some(false));
-    }
-    Ok(Some(true))
+    };
+    // Recovery settles what this implementation gives back. The target may
+    // promise more, such as a produced cell or token.
+    let Ok(promised) = evaluate_function_resource_context(
+        contract_post,
+        contract.resource_ensures(),
+        contract.composite_resource_definitions(),
+        assumptions,
+        budget,
+    )?
+    else {
+        return Ok(Some(false));
+    };
+    Ok(Some(resource_context_definitionally_contains(
+        &recovered,
+        &promised,
+        &[],
+        &contract_post.program_point(),
+        assumptions,
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]

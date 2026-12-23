@@ -9093,6 +9093,139 @@ fn generic_class_templates_refuse_bodies_that_differ_by_type() {
     }
 }
 
+// Each body here means something else at `int` than at the abstract type: it
+// was verified once there and returned 1, and `Cell<int>` returned 2. The
+// first source is their true control, which exports.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports 13 sources"]
+fn generic_class_templates_refuse_what_a_template_argument_selects() {
+    let pick = "template<class T> int pick(int) noexcept { return 1; } template<> int pick<int>(int) noexcept { return 2; }";
+    let tag = "template<class T> inline constexpr long tag = 1; template<> inline constexpr long tag<int> = 2;";
+    let traits = "template<class T> struct Traits { using type = unsigned int; }; template<> struct Traits<int> { using type = int; };";
+    let overloaded = "template<class T> struct Box { int k; Box(T x) noexcept : k(2) {} Box(long x) noexcept : k(1) {} };";
+    let sized = "template<class T> struct Box { int k; explicit Box(long x) noexcept : k(sizeof(T) == 4) {} };";
+    let built = "int kind() noexcept { Box<T> box(5L); return box.k; }";
+    let cell = |members: &str| format!("template<class T> struct Cell {{ T value; {members} }};");
+    let sources = [
+        (
+            "",
+            cell(
+                "int which(long k = 5) const noexcept { return 1; } int kind() noexcept { return which(); }",
+            ),
+            "",
+            None,
+        ),
+        (
+            pick,
+            cell("int kind() noexcept { return pick<T>(0); }"),
+            "",
+            Some("a template named with a template argument"),
+        ),
+        (
+            tag,
+            cell("long kind() noexcept { return tag<T>; }"),
+            "",
+            Some("a template named with a template argument"),
+        ),
+        (
+            tag,
+            cell(
+                "long inner(long k = tag<T>) const noexcept { return k; } long kind() noexcept { return inner(); }",
+            ),
+            "",
+            Some("a default argument that depends on a template argument"),
+        ),
+        (
+            "",
+            cell(
+                "int which(T) const noexcept { return 2; } int which(long) const noexcept { return 1; } int kind() noexcept { return which(5); }",
+            ),
+            "",
+            Some("a call of an overloaded method"),
+        ),
+        (
+            "",
+            cell(
+                "int k() const noexcept requires (sizeof(T) == 4) { return 2; } int k() noexcept requires (sizeof(T) != 4) { return 1; } int kind() noexcept { return k(); }",
+            ),
+            "",
+            Some("a call of an overloaded method"),
+        ),
+        (
+            "",
+            cell(
+                "template<class U> int pick(int) const noexcept { return 1; } int kind() noexcept { return this->template pick<int>(0); }",
+            ),
+            "template<> template<> int Cell<int>::pick<int>(int) const noexcept { return 2; }",
+            Some("a call of a member template"),
+        ),
+        (
+            "",
+            cell(
+                "int s; void operator+=(const Cell<T>&) noexcept { s = 1; } int kind() noexcept { return s; } void add(Cell<T>& a, Cell<T>& b) noexcept { a += b; }",
+            ),
+            "inline void operator+=(Cell<int>& a, Cell<int>&) noexcept { a.s = 2; } void add(Cell<int>& cell) noexcept { cell.add(cell, cell); }",
+            Some("an operator a free function may overload"),
+        ),
+        (
+            traits,
+            cell(
+                "typename Traits<T>::type x; int kind() noexcept { if (x >= 0) { return 1; } return 2; }",
+            ),
+            "",
+            Some("a field type computed from a template argument"),
+        ),
+        (
+            traits,
+            cell(
+                "int s; int kind() noexcept { typename Traits<T>::type x = s; if (x >= 0) { return 1; } return 2; }",
+            ),
+            "",
+            Some("a local whose type is computed from a template argument"),
+        ),
+        (
+            "",
+            cell("alignas(T) int b; int kind() noexcept { return 1; }"),
+            "",
+            Some("an alignment of a template argument"),
+        ),
+        (
+            overloaded,
+            cell(built),
+            "",
+            Some("a call of an overloaded constructor"),
+        ),
+        (
+            sized,
+            cell(built),
+            "",
+            Some("a size or alignment of a template argument"),
+        ),
+    ];
+    for (before, template, after, diagnostic) in sources {
+        let selected = if after.contains("void add(") {
+            "add"
+        } else {
+            "kind"
+        };
+        let source = format!(
+            "{before} {template} {after} long kind(Cell<int>& cell) noexcept {{ return cell.kind(); }}"
+        );
+        let project = Project::with_fixture("cell.cpp", selected, &source);
+        project.write_config_with_templates(selected, &["Cell<T>"]);
+        let refused = refresh_import(&project.config()).err();
+        match diagnostic {
+            None => assert_eq!(refused, None, "{source}"),
+            Some(diagnostic) => {
+                let error = refused.unwrap_or_else(|| panic!("{source} exported"));
+                assert!(error.contains(diagnostic), "{source}: {error}");
+                assert!(!project.artifact().exists());
+            }
+        }
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
