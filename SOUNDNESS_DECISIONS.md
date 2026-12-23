@@ -13,7 +13,7 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 | check callbacks | 142, 211 | a callback can recurse forever and still be proved to return | about 300 lines; no existing file breaks | patch sent to you, branch `claude/soundness-11-hp` not pushed |
 | fix slices | 156 | a function reading through a slice keeps its value after a store | 307 lines; needs a Rust rerun on the merged head | `claude/soundness-10-slice-points` |
 | mixed comparisons | 256 | a guard mixing signed and unsigned lets a resource speak about memory it doesn't own | 165 lines; C++ and Rust not run | `claude/soundness-13-guard-bounds` |
-| allow read cost | 93, 167, 180 | unwritten memory can be read under another address | 66 lines; a read costs slightly more time, no measured slowdown on tests or examples | `claude/soundness-05-unwritten-reads` |
+| allow read cost | 93, 167, 180 | unwritten memory can be read under another address | 106 lines; a read costs slightly more time, no measured slowdown on tests or examples | `claude/soundness-05-unwritten-reads` |
 | require views | 147 | a thread may read a global another thread writes | 86 lines, one rule for threaded programs; nothing breaks | `claude/soundness-18-concurrency` |
 | refuse counts | 128 | a pure function reading `count(...)` never changes | 18 lines, five tests rewritten | `claude/soundness-10-population-functions` |
 | reused addresses | 8, 34, 86, 166, 175 | a new block is assumed never to reuse a freed address | about 200 lines in the verifier, one manual rule, four tests need a line, two old tests change, six kinds of true claim refused; last full test still running | `claude/soundness-06-reused-after-7702` |
