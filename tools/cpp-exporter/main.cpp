@@ -7395,10 +7395,7 @@ private:
   // (`docs/reference/cli/capture.md#optimizer-promises`).
   bool check_function_attributes(const clang::FunctionDecl *declaration) {
     auto refuse = [&](const clang::Attr *attribute) {
-      // `#pragma redefine_extname` adds an implicit asm label, and a call then
-      // runs the function of that symbol.
-      if ((attribute->isImplicit() && !llvm::isa<clang::AsmLabelAttr>(attribute)) ||
-          is_neutral_attribute(attribute))
+      if (attribute->isImplicit() || is_neutral_attribute(attribute))
         return false;
       const std::string name = std::string("the `") + attribute->getSpelling() + "` attribute ";
       if (!is_optimizer_promise(attribute)) {

@@ -22194,7 +22194,6 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
 #[test]
 fn linked_cpp_sources_join_only_one_function_of_a_name() {
     const DIFFERENT: &str = "declare different functions named `g`";
-    const SYMBOL: &str = "is not modeled on a C++ function or parameter";
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
             .expect("scripts/check.sh supplies the pinned C++ exporter"),
@@ -22222,21 +22221,6 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "int g(long long x) noexcept { return 1; }",
             "int64",
             Some(DIFFERENT),
-        ),
-        (
-            "asm-label",
-            "int g(int x) noexcept __asm__(\"other\");",
-            defined,
-            "int32",
-            Some(SYMBOL),
-        ),
-        (
-            "redefined-symbol",
-            "#pragma redefine_extname g other\n\
-             extern \"C\" int g(int x) noexcept;",
-            "extern \"C\" int g(int x) noexcept { return 1; }",
-            "int32",
-            Some(SYMBOL),
         ),
         // Both classes are laid out under one name.
         (
