@@ -5583,8 +5583,10 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
 
 /// Fold constant byte offsets and preserve a nonconstant offset added to zero.
 fn canonical_offset_sum(left: AddressOffset, right: AddressOffset) -> AddressOffset {
-    if let (OffsetView::Constant(left), OffsetView::Constant(right)) = (left.view(), right.view()) {
-        return AddressOffset::constant(left + right);
+    if let (OffsetView::Constant(left), OffsetView::Constant(right)) = (left.view(), right.view())
+        && let Some(sum) = left.checked_add(right)
+    {
+        return AddressOffset::constant(sum);
     }
     if matches!(left.view(), OffsetView::Constant(0)) {
         return right;
