@@ -218,6 +218,33 @@ fn charon_split_at_retained_pair_reads_and_writes_its_halves() {
     }
 }
 
+#[test]
+fn qualified_slice_projections_keep_the_shadowing_local() {
+    let p = gate_fixtures::project(
+        "shadowed-split",
+        "pub fn head(bytes: &[u8]) -> usize {\n    let (bytes, _rest) = bytes.split_at(2);\n    bytes.len()\n}\n",
+    );
+    let prepared = p.prepared().unwrap();
+    let claim = r#"verifying "borrow.rs";
+fn head(bytes: &[u8]) -> usize {
+    requires bytes.len() == 5u64;
+    ensures result == 2u64;
+} by {
+    step_until(statement(1).entry);
+    have "borrow.rs"::head.local(0).len() == 2u64;
+    have "borrow.rs"::head.local(0).as_ptr() == bytes.as_ptr();
+    step_until(function.exit);
+    close();
+}
+"#;
+    ProgramVerificationSession::new_program_prepared(claim, &prepared).unwrap();
+    let wrong = claim.replace("local(0).len() == 2u64", "local(0).len() == 5u64");
+    let error = ProgramVerificationSession::new_program_prepared(&wrong, &prepared)
+        .err()
+        .expect("the local has length two, only the parameter has length five");
+    assert!(error.report().contains("could not establish"), "{error:?}");
+}
+
 /// A theorem argument names the binding its spelling resolves to where the
 /// theorem is applied, as a goal does: after `let (bytes, _rest) =
 /// bytes.split_at(2)`, `bytes.len()` is the local's length, 2, never the

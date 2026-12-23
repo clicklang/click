@@ -16441,6 +16441,23 @@ impl Parser {
         if !self.has_contract_postfix() {
             return Ok(expression);
         }
+        // Replay names a shadowed slice by its declaration, e.g.
+        // f.local(5).as_ptr(). Keep that exact binding when projecting it.
+        if let SyntaxTerm::ProgramExpression(
+            slice @ ProgramExpression::Variable(binding @ crate::kernel::BindingName::Local(_)),
+        ) = &expression
+            && binding
+                .program_type()
+                .is_some_and(ProgramType::is_slice_pointer)
+            && let Some(length) = self.take_slice_projection()
+        {
+            let slice = Box::new(slice.clone());
+            expression = SyntaxTerm::ProgramExpression(if length {
+                ProgramExpression::SliceLength(slice)
+            } else {
+                ProgramExpression::SliceData(slice)
+            });
+        }
         let mut place_type = self.contract_place_type(&expression);
         let mut box_reference = if let Some(boxed) = self.rust_boxed_record(&expression) {
             place_type = Some(InterfaceType::struct_type(boxed).ptr());
