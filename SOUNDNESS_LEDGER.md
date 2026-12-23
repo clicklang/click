@@ -11,7 +11,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 5 | 3 | unary `+` does not promote | small | lane 3, PR A |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
-| 8 | 17 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision |
+| 8 | 17, 6, 8 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 measuring both fixes |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | lane 25 fixing |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | lane 23 fixing |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | lane 23 fixing |
@@ -37,7 +37,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | lane 17, fix written, tests running |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | lane 17, fix written, tests running |
 | 33 | 16 | a store to a local array or struct field ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16 trying a fix |
-| 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision |
+| 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22 fixing |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22 fixing first |
