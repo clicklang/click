@@ -45,9 +45,11 @@
 #include "clang/Tooling/JSONCompilationDatabase.h"
 #include "clang/Tooling/Tooling.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/SHA256.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -2712,6 +2714,10 @@ private:
       return Json(std::move(result));
     }
     if (const auto *conditional = llvm::dyn_cast<clang::IfStmt>(statement)) {
+      if (conditional->isConsteval()) {
+        fail(conditional->getIfLoc(), "C++ `if consteval` is unsupported");
+        return std::nullopt;
+      }
       if (conditional->getInit() != nullptr ||
           conditional->getConditionVariable() != nullptr) {
         fail(conditional->getIfLoc(),
@@ -6394,9 +6400,152 @@ private:
     return true;
   }
 
-  // Each virtual method `record` declares, in order, as written after
-  // preprocessing. Linked sources that declare the class must agree on them:
-  // a call one makes runs the override another's object carries.
+  // What a declaration means to code naming it: its own text, and the
+  // declarations that text names.
+  struct Meaning {
+    std::string text;
+    std::vector<const clang::Decl *> names;
+  };
+
+  // The declarations and types a body, initializer or class refers to, and the
+  // values its text leaves out.
+  struct Names : clang::RecursiveASTVisitor<Names> {
+    explicit Names(const clang::ASTContext &context, Meaning &meaning)
+        : context(context), meaning(meaning) {}
+    const clang::ASTContext &context;
+    Meaning &meaning;
+    bool shouldVisitImplicitCode() const { return true; }
+    void type(clang::QualType type) {
+      if (type.isNull()) return;
+      while (!type->getPointeeType().isNull()) type = type->getPointeeType();
+      if (const auto *record = type->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+          record != nullptr && !record->isLambda()) {
+        meaning.names.push_back(record);
+        // Clang declares an implicit one only where it is needed, and finds
+        // none by name in a template.
+        if (record->hasDefinition())
+          for (const clang::CXXMethodDecl *method : record->getDefinition()->methods())
+            if (llvm::isa<clang::CXXDestructorDecl>(method) && !method->isImplicit())
+              meaning.names.push_back(method);
+      }
+    }
+    bool VisitExpr(clang::Expr *expression) {
+      type(expression->getType());
+      return true;
+    }
+    bool VisitDeclRefExpr(clang::DeclRefExpr *reference) {
+      meaning.names.push_back(reference->getDecl());
+      return true;
+    }
+    bool VisitMemberExpr(clang::MemberExpr *member) {
+      meaning.names.push_back(member->getMemberDecl());
+      return true;
+    }
+    bool VisitCXXConstructExpr(clang::CXXConstructExpr *construction) {
+      meaning.names.push_back(construction->getConstructor());
+      return true;
+    }
+    bool VisitOverloadExpr(clang::OverloadExpr *overloads) {
+      for (const clang::NamedDecl *candidate : overloads->decls())
+        meaning.names.push_back(candidate->getUnderlyingDecl());
+      return true;
+    }
+    bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr *trait) {
+      clang::Expr::EvalResult value;
+      if (!trait->isValueDependent() && trait->EvaluateAsInt(value, context))
+        meaning.text += " " + llvm::toString(value.Val.getInt(), 10);
+      return true;
+    }
+    bool VisitCXXDefaultArgExpr(clang::CXXDefaultArgExpr *defaulted) {
+      return TraverseStmt(defaulted->getExpr());
+    }
+    bool VisitCXXDefaultInitExpr(clang::CXXDefaultInitExpr *defaulted) {
+      return TraverseStmt(defaulted->getExpr());
+    }
+    // The object is a different one in each source that declares it.
+    bool VisitVarDecl(clang::VarDecl *variable) {
+      type(variable->getType());
+      const auto *function =
+          llvm::dyn_cast<clang::FunctionDecl>(variable->getDeclContext());
+      if (variable->isStaticLocal() && function != nullptr &&
+          !function->isExternallyVisible())
+        meaning.names.push_back(variable);
+      return true;
+    }
+  };
+
+  const Meaning &meaning(const clang::Decl *declaration) {
+    const auto [entry, inserted] = meanings_.try_emplace(declaration);
+    Meaning &result = entry->second;
+    if (!inserted) return result;
+    clang::PrintingPolicy policy = context_.getPrintingPolicy();
+    policy.PrintCanonicalTypes = true;
+    policy.AnonymousTagLocations = false; // A location names the checkout.
+    llvm::raw_string_ostream text(result.text);
+    if (const auto *named = llvm::dyn_cast<clang::NamedDecl>(declaration))
+      named->getNameForDiagnostic(text, policy, true);
+    // A system header is the same in every source.
+    if (declaration->getLocation().isInvalid() || in_system_directory(declaration->getLocation()))
+      return result;
+    Names names(context_, result);
+    auto print = [&](const clang::Decl *part) {
+      text << '\n';
+      part->print(text, policy);
+    };
+    if (const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration)) {
+      const clang::FunctionDecl *pattern = function->getTemplateInstantiationPattern();
+      const clang::FunctionDecl *definition = nullptr;
+      const clang::FunctionDecl *written = pattern != nullptr ? pattern : function;
+      text << ' ' << function->getType().getAsString(policy);
+      // Another source need not hold the body of an ordinary external function.
+      if (written->hasBody(definition) &&
+          (pattern != nullptr || definition->isInlined() || !definition->isExternallyVisible() ||
+           definition->isTemplated())) {
+        print(definition);
+        names.TraverseDecl(const_cast<clang::FunctionDecl *>(definition));
+      }
+    } else if (const auto *generic = llvm::dyn_cast<clang::FunctionTemplateDecl>(declaration)) {
+      result.names.push_back(generic->getTemplatedDecl());
+      for (const clang::FunctionDecl *instance : generic->specializations())
+        if (instance->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization)
+          result.names.push_back(instance);
+    } else if (const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration)) {
+      if (variable->isLocalVarDeclOrParm() && !variable->isStaticLocal()) return result;
+      text << ' ' << variable->getType().getAsString(policy);
+      const clang::Expr *initializer = variable->getAnyInitializer();
+      const bool constant = variable->getType().isConstQualified() && initializer != nullptr &&
+                            !initializer->isValueDependent();
+      const clang::APValue *value = constant ? variable->evaluateValue() : nullptr;
+      if (value != nullptr)
+        text << " = " << value->getAsString(context_, variable->getType());
+      else if (!variable->isExternallyVisible())
+        text << " of " << logical_source_;
+      if (constant)
+        names.TraverseStmt(const_cast<clang::Expr *>(initializer));
+    } else if (const auto *constant = llvm::dyn_cast<clang::EnumConstantDecl>(declaration)) {
+      text << " = " << llvm::toString(constant->getInitVal(), 10);
+    } else if (const auto *field = llvm::dyn_cast<clang::FieldDecl>(declaration)) {
+      result.names.push_back(field->getParent());
+    } else if (const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(declaration)) {
+      const clang::CXXRecordDecl *pattern = record->getTemplateInstantiationPattern();
+      const clang::CXXRecordDecl *written = pattern != nullptr ? pattern : record;
+      if (const clang::CXXRecordDecl *definition = written->getDefinition()) {
+        print(definition);
+        for (const clang::CXXBaseSpecifier &base : definition->bases()) names.type(base.getType());
+        for (const clang::FieldDecl *field : definition->fields()) names.type(field->getType());
+      }
+      if (const auto *instance = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record))
+        for (const clang::TemplateArgument &argument : instance->getTemplateArgs().asArray())
+          if (argument.getKind() == clang::TemplateArgument::Type) names.type(argument.getAsType());
+    }
+    return result;
+  }
+
+  // Each virtual method `record` declares, in order: as written after
+  // preprocessing, and a digest of what its body means, down through the
+  // constants, inline functions and classes it names, whose text alone may
+  // read the same in two sources. Linked sources that declare the class must
+  // agree on them: a call one makes runs the override another's object carries.
   llvm::json::Array virtual_methods(const clang::CXXRecordDecl *record) {
     llvm::json::Array methods;
     for (const clang::CXXMethodDecl *method : record->methods()) {
@@ -6407,7 +6556,19 @@ private:
       std::string text;
       llvm::raw_string_ostream stream(text);
       method->getCanonicalDecl()->print(stream, policy);
-      methods.push_back(without_archetypes(stream.str()));
+      llvm::SHA256 digest;
+      std::vector<const clang::Decl *> pending{method->getCanonicalDecl()};
+      std::set<const clang::Decl *> reached{pending.front()};
+      while (!pending.empty()) {
+        const Meaning &next = meaning(pending.back());
+        pending.pop_back();
+        digest.update(without_archetypes(next.text) + '\n');
+        for (const clang::Decl *name : next.names)
+          if (reached.insert(name->getCanonicalDecl()).second)
+            pending.push_back(name->getCanonicalDecl());
+      }
+      methods.push_back(without_archetypes(stream.str()) + " // " +
+                        llvm::toHex(digest.final(), true));
     }
     return methods;
   }
@@ -7569,8 +7730,9 @@ private:
 
   // Whether assembly is a system header's and only runs instructions, as
   // `cpuid` does. A project can name its own directory with `-isystem`, so a
-  // directive or an assignment, either of which can define a symbol, is
-  // refused there too. `.globl` only exports one: libstdc++'s `<iostream>` does.
+  // directive, an assignment or a named label, any of which can define a
+  // symbol, is refused there too. `.globl` only exports one: libstdc++'s
+  // `<iostream>` does.
   bool is_system_instructions(clang::SourceLocation location,
                               const clang::StringLiteral *assembly) const {
     if (assembly == nullptr || !in_system_directory(location))
@@ -7579,6 +7741,15 @@ private:
     if (text.contains('='))
       return false;
     for (std::size_t at = 0; at < text.size(); ++at) {
+      if (text[at] == ':') {
+        // `1:` is a local label and `%fs:` a segment. Any other label is a symbol.
+        const llvm::StringRef before = text.take_front(at).rtrim();
+        const llvm::StringRef word = before.substr(before.find_last_of(" \t\n;,(") + 1);
+        const bool local = !word.empty() && llvm::all_of(word, llvm::isDigit);
+        const bool segment = word == "%fs" || word == "%%fs" || word == "%gs" || word == "%%gs";
+        if (!local && !segment)
+          return false;
+      }
       const bool within_word =
           at > 0 && (llvm::isAlnum(text[at - 1]) || llvm::StringRef("_.$%").contains(text[at - 1]));
       if (text[at] == '.' && !within_word && at + 1 < text.size() && !llvm::isDigit(text[at + 1]) &&
@@ -7611,6 +7782,77 @@ private:
            function->isExternallyVisible() &&
            executable_source(source_manager_.getSpellingLoc(
                function->getLocation())).has_value();
+  }
+
+  // Whether evaluating `declaration` during translation may differ from
+  // calling it at run time, because it or a function it names asks which is
+  // happening. Its interface has no body to show that. Only a constexpr
+  // function whose definition is visible can be evaluated during translation.
+  static bool may_observe_constant_evaluation(
+      const clang::FunctionDecl *declaration) {
+    struct Finder : clang::RecursiveASTVisitor<Finder> {
+      std::vector<const clang::FunctionDecl *> pending;
+      std::set<const clang::FunctionDecl *> reached;
+      bool observes = false;
+      bool shouldVisitImplicitCode() const { return true; }
+      bool shouldVisitTemplateInstantiations() const { return true; }
+      void reach(const clang::FunctionDecl *function) {
+        const clang::FunctionDecl *definition = nullptr;
+        if (function != nullptr && function->hasBody(definition) &&
+            definition->isConstexpr() && reached.insert(definition).second)
+          pending.push_back(definition);
+      }
+      void destroy(clang::QualType type) {
+        const auto *record = type->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+        // A destructor also runs its members' and bases', which it does not
+        // name, so any constexpr one that does work may observe.
+        if (record != nullptr && record->hasDefinition() &&
+            !record->hasTrivialDestructor() && record->hasConstexprDestructor())
+          observes = true;
+      }
+      bool VisitDeclRefExpr(clang::DeclRefExpr *reference) {
+        const auto *function =
+            llvm::dyn_cast<clang::FunctionDecl>(reference->getDecl());
+        if (function != nullptr && function->getBuiltinID() ==
+                                       clang::Builtin::BI__builtin_is_constant_evaluated)
+          observes = true;
+        reach(function);
+        return !observes;
+      }
+      bool VisitMemberExpr(clang::MemberExpr *member) {
+        reach(llvm::dyn_cast<clang::FunctionDecl>(member->getMemberDecl()));
+        return true;
+      }
+      bool VisitCXXConstructExpr(clang::CXXConstructExpr *construction) {
+        reach(construction->getConstructor());
+        return true;
+      }
+      bool VisitCXXDefaultArgExpr(clang::CXXDefaultArgExpr *defaulted) {
+        return TraverseStmt(defaulted->getExpr());
+      }
+      bool VisitCXXDefaultInitExpr(clang::CXXDefaultInitExpr *defaulted) {
+        return TraverseStmt(defaulted->getExpr());
+      }
+      bool VisitVarDecl(clang::VarDecl *variable) {
+        destroy(variable->getType());
+        return !observes;
+      }
+      bool VisitCXXBindTemporaryExpr(clang::CXXBindTemporaryExpr *bound) {
+        destroy(bound->getType());
+        return !observes;
+      }
+      bool VisitIfStmt(clang::IfStmt *statement) {
+        observes |= statement->isConsteval();
+        return !observes;
+      }
+    } finder;
+    finder.reach(declaration);
+    while (!finder.observes && !finder.pending.empty()) {
+      const clang::FunctionDecl *next = finder.pending.back();
+      finder.pending.pop_back();
+      finder.TraverseDecl(const_cast<clang::FunctionDecl *>(next));
+    }
+    return finder.observes;
   }
 
   // The interface of a system-header function, or of an external project
@@ -7751,10 +7993,13 @@ private:
     result["declared_noexcept"] = prototype->isNothrow();
     result["span"] = span(declaration->getSourceRange());
     result["body"] = llvm::json::Array();
-    if (external)
+    if (external) {
       result["external"] = true;
-    else
+      if (may_observe_constant_evaluation(declaration))
+        result["observes_constant_evaluation"] = true;
+    } else {
       result["axiom"] = std::move(axiom);
+    }
     if (!state_.error.empty())
       return std::nullopt;
     return Json(std::move(result));
@@ -7927,6 +8172,7 @@ private:
   // every type argument.
   std::set<const clang::FunctionDecl *> checked_generic_patterns_;
   bool system_spans_ = false;
+  std::map<const clang::Decl *, Meaning> meanings_;
   std::unordered_map<const clang::FunctionDecl *, unsigned> local_declaration_counts_;
   const clang::VarDecl *active_catch_binding_ = nullptr;
   ExportState &state_;

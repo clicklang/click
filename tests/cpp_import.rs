@@ -77,6 +77,109 @@ fn readonly_scalar_initialization_refuses_context_sensitive_helpers() {
     }
 }
 
+/// A function trusted by its interface is captured without its body, so its
+/// export says when evaluating it during translation may differ from calling
+/// it: the contract proved for the call says nothing about the constant.
+#[test]
+fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
+    let observes = "if (__builtin_is_constant_evaluated()) return 2; return 1;";
+    std::thread::scope(|scope| {
+        for (name, helper, qualifier, refused) in [
+            (
+                "direct",
+                format!("constexpr int g() noexcept {{ {observes} }}"),
+                "const",
+                true,
+            ),
+            (
+                "called at run time",
+                format!("constexpr int g() noexcept {{ {observes} }}"),
+                "",
+                false,
+            ),
+            (
+                "through a helper",
+                format!(
+                    "constexpr int h() noexcept {{ {observes} }} constexpr int g() noexcept {{ return h(); }}"
+                ),
+                "constexpr",
+                true,
+            ),
+            (
+                "through a constructor",
+                format!(
+                    "struct S {{ int v; constexpr S() noexcept : v(h()) {{}} static constexpr int h() noexcept {{ {observes} }} }}; \
+                 constexpr int g() noexcept {{ return S().v; }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "no observation",
+                "constexpr int g() noexcept { return 1; }".into(),
+                "const",
+                false,
+            ),
+            // Never evaluated during translation, so the initializer calls it.
+            (
+                "not constexpr",
+                format!("inline int g() noexcept {{ {observes} }}"),
+                "const",
+                false,
+            ),
+        ] {
+            scope.spawn(move || {
+        let source =
+            format!("{helper} int probe() noexcept {{ {qualifier} int n = g(); return n; }}");
+        let project = Project::with_fixture("context.cpp", "probe", &source);
+        let directory = &project.directory;
+        for (file, text) in [
+            (
+                "g.interface.click",
+                "int32 g() { ensures result == 1; }\n".to_string(),
+            ),
+            (
+                "probe.click",
+                "import \"g.interface.click\";\nverifying \"context.cpp\";\nint32 probe() { ensures result == 1; }\n".to_string(),
+            ),
+            (
+                click::project::FILE_NAME,
+                serde_json::json!({"units": {"context": {
+                    "language": "c++",
+                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                    "sources": {"context.cpp": {"functions": ["probe"]}},
+                }}})
+                .to_string(),
+            ),
+        ] {
+            fs::write(directory.join(file), text).unwrap();
+        }
+        match click::cli::capture_sidecar(&directory.join("probe.click")) {
+            Ok(_) => assert!(!refused, "{name} was accepted"),
+            Err(error) => {
+                assert!(refused, "{name}: {error}");
+                assert!(
+                    error.contains("context-independent callees"),
+                    "{name}: {error}"
+                );
+            }
+        }
+    });
+        }
+    });
+}
+
+#[test]
+fn consteval_branches_are_refused() {
+    let project = Project::with_fixture(
+        "consteval.cpp",
+        "probe",
+        "int probe() noexcept { if consteval { return 2; } return 1; }",
+    );
+    let error = refresh_import(&project.config()).unwrap_err();
+    assert!(error.contains("`if consteval` is unsupported"), "{error}");
+}
+
 fn check_readonly_scalar_initialization(tools: bool) {
     let project = Project::with_fixture(
         "readonly.cpp",
@@ -8020,6 +8123,13 @@ fn assembly_in_a_system_header_cannot_bind_a_symbol() {
                 Some("inline assembly is not modeled"),
             ),
             (inline("g = k"), Some("inline assembly is not modeled")),
+            (inline("jmp 1f; g: ret; 1:"), Some("inline assembly is not modeled")),
+            (inline("x1: ret"), Some("inline assembly is not modeled")),
+            (
+                "__asm__(\"g : jmp k\");".to_owned(),
+                Some("file-scope assembly is not modeled"),
+            ),
+            (inline("jmp 1f; 1: nop"), None),
             (inline("mov %fs:72, %eax\\n cpuid"), None),
             ("__asm__(\".globl k\");".to_owned(), None),
             (
@@ -24769,7 +24879,7 @@ int32 probe() { ensures result == 0; }
 /// different virtual methods are refused, whichever of them a call reaches.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports sixteen C++ sources"]
+#[ignore = "nightly: exports thirty C++ sources"]
 fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
@@ -24787,6 +24897,14 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let two = "virtual int n(int k) const noexcept { return 3; } \
                virtual int p(int k) const noexcept { return 4; }";
     let out_of_line = "virtual int n(int k) const noexcept;";
+    let names_k = "virtual int n(int k) const noexcept { return (int)K; }";
+    let calls_h = "virtual int n(int k) const noexcept { return h(); }";
+    let template = |value: i32| {
+        format!(
+            "{base}template<class T> struct V : A {{ T v; explicit V(T a) noexcept : v(a) {{}} \
+             virtual int n(int k) const noexcept {{ return {value}; }} }};\nusing B = V<int>;\n"
+        )
+    };
     for (name, first, second, defined, refusal) in [
         ("same", class(two), class(two), "", None),
         (
@@ -24840,6 +24958,83 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
             class("virtual int n(int k) const noexcept { return 4; }"),
             "",
             Some(DIFFERENT),
+        ),
+        // The same text, which means something else in each source.
+        (
+            "another constant",
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            format!("constexpr long K = 2;\n{}", class(names_k)),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another helper",
+            format!(
+                "static int h() noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "static int h() noexcept {{ return 2; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another constant below a helper",
+            format!(
+                "constexpr long K = 1; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "constexpr long K = 2; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another default argument",
+            format!(
+                "inline int h(long k = 1) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "inline int h(long k = 2) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another inline body after the class",
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 3; }}\n",
+                class(out_of_line)
+            ),
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 4; }}\n",
+                class(out_of_line)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another template body",
+            template(3),
+            template(4),
+            "",
+            Some("declare the virtual methods of `V<int>` differently"),
+        ),
+        (
+            "the same meaning",
+            format!(
+                "constexpr long K = 1; constexpr long J = 5;\n{}",
+                class(names_k)
+            ),
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            "",
+            None,
         ),
     ] {
         let project = scratch_copy("linked-classes");

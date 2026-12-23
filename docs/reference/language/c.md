@@ -1899,7 +1899,8 @@ The helper, and for `rcu_assign_pointer` the `WRITE_ONCE` it calls, must have
 the recognized definition where the macro is used. The body is the evidence
 that the checked operation is the macro's meaning, so a macro with one of
 these names and any other body is expanded as written, like any macro: a
-`likely(x)` defined as `(x)` is its argument. A call spelled with one of these
+`likely(x)` defined as `(x)` is its argument. So is a use whose argument names
+`__value`: the body's own `__value` hides the caller's. A call spelled with one of these
 names that no definition expands is refused, including a call to a C function
 with that name. Units imported from a compiler's preprocessed output do not
 use this projection; their macros arrive already expanded.
@@ -1907,6 +1908,8 @@ use this projection; their macros arrive already expanded.
 <!-- verified-example: mdtests/a_write_once_macro_with_another_body_keeps_its_own_meaning.md -->
 <!-- verified-example: mdtests/a_write_once_helper_with_another_body_keeps_its_own_meaning.md -->
 <!-- verified-example: mdtests/a_function_named_write_once_is_refused.md -->
+<!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument.md -->
+<!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument_rejected.md -->
 
 `READ_ONCE(x)` reads one supported scalar or object-pointer lvalue and
 `WRITE_ONCE(x, value)` writes one such cell. Both evaluate their lvalue and
@@ -3003,7 +3006,8 @@ refer to the source name at the current proof state.
 
 A nested block, and the body of a GNU statement expression, ends the lifetimes
 of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
-pointer into one is an invalid access after the block.
+pointer into one is an invalid access after the block. Comparing,
+offsetting, testing or converting such a pointer is refused like a freed one.
 
 <!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
 <!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
