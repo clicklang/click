@@ -49,6 +49,7 @@ finding has a row in the table, don't trace it again.
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
 | 157 | 16; first |
+| 158 | 13; before 93 |
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
 | 151, 156 | 10; after 141 and 143 |
@@ -184,7 +185,7 @@ local libc++ copy, which is not included.
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9, committed locally, after #7610 |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | about 125 lines | lane 15, fix written, PR after 116 |
-| 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | being sized | lane 6, after the first 44 PR |
+| 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | lane 6, two PRs, both written |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | PR #7597 |
@@ -254,6 +255,7 @@ local libc++ copy, which is not included.
 | 155 | 5 | a function given `views *p` may read the struct's padding bytes, which its caller never had to initialize; 0 with clang -O1 and up where 1 is proved (`functions/call_initialization.rs`) | changes a documented rule | lane 5 prototyping, no PR; user decides |
 | 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`); also with only the shipped `str::u32_start` | LARGE: slices need a recorded point like arrays; refusing breaks documented Rust code | lane 10 prototyping after 141, 143 and 151, no PR |
 | 157 | 16 | SEVERE: a plain call inside `with(R(p)) { ... }` can break the resource's fact and the scope still closes; proves `ensures false`, and hands callers a false resource; the opened resource stays in the context as a second owner, so its cells look untouched after a call, and it can be moved away through an equal pointer or a wrapper; only resources without fields (`functions.rs` ~4138, `call_kept_ownership`) | expected small | lane 16, fixing now |
+| 158 | 17 | a function that returns its block only `if result != 0` is accepted for a named contract that always returns one, so the caller dereferences null (`functions/contract_refinement.rs`) | expected small | lane 13, before 93 |
 
 ## Large findings
 
