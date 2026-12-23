@@ -21691,6 +21691,40 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
         stderr.contains("define `counter_add` differently"),
         "{stderr}"
     );
+
+    // Another source's `static` function does not define the
+    // `counter_double` the client declares.
+    fs::write(
+        project.join("internal.cpp"),
+        "static int counter_double(int& counter) noexcept {\n    counter = counter + counter;\n    return counter;\n}\nint internal(int& counter) noexcept { return counter_double(counter); }\n",
+    )
+    .unwrap();
+    config["units"]["counters"]["sources"]["internal.cpp"] =
+        serde_json::json!({"functions": ["internal"]});
+    fs::write(&project_file, config.to_string()).unwrap();
+    click::project::Project::load(&project_file)
+        .and_then(|unit| unit.lock_with_cpp_exporter(Some(&exporter)))
+        .unwrap();
+    let double = "{\n requires 0 <= counter and counter <= 200;\n owns counter;\n ensures counter == old(counter) + old(counter);\n ensures result == counter;\n}\n";
+    let internal = format!(
+        "verifying \"internal.cpp\";\nint counter_double(int& counter) {double}int internal(int& counter) {double}"
+    );
+    let alone = verify("internal.click", &internal);
+    assert!(
+        alone.status.success(),
+        "{}",
+        String::from_utf8_lossy(&alone.stderr)
+    );
+    let bound = verify(
+        "internal.click",
+        &sidecar.replace("verifying \"counter.cpp\";", "verifying \"internal.cpp\";"),
+    );
+    let stderr = String::from_utf8_lossy(&bound.stderr);
+    assert!(!bound.status.success());
+    assert!(
+        stderr.contains("declare different functions named `counter_double`"),
+        "{stderr}"
+    );
     let _ = fs::remove_dir_all(project);
 }
 
