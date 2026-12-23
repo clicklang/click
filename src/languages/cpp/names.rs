@@ -272,6 +272,10 @@ fn write_record_paths<'a>(
         |rest| rest.find(|c: char| c.is_ascii_alphabetic() || c == '_'),
         || crate::instrumentation::record_deterministic_work(1),
         |output, id| {
+            // `Outer::Square` is already written by its path.
+            if output.ends_with("::") {
+                return None;
+            }
             let path = table.get(id)?;
             // C++ writes the record by its path alone.
             if output.ends_with("struct ") {
@@ -321,6 +325,8 @@ mod path_tests {
         assert_eq!(display_cpp_names(text), text);
         print_records_of(&nested);
         assert_eq!(display_cpp_names(text), "Outer<Shape>::Square and Square2");
+        let method = path_name(&["Outer<Shape>", "Square", "area"]);
+        assert_eq!(display_cpp_names(&method), "Outer<Shape>::Square::area");
         print_records_of(&plain);
         assert_eq!(display_cpp_names(text), text);
         // Rust item names are compared by their own spelling, which no C++
