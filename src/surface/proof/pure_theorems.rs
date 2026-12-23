@@ -119,16 +119,7 @@ pub(in crate::surface) fn verify_theorem_definition(
             function_environment,
         );
     }
-    let pointer_elements = theorem
-        .parameters()
-        .iter()
-        .filter_map(|parameter| match parameter.click_type() {
-            ClickType::Program(InterfaceType::Pointer(
-                interned!(InterfaceType::Parameter(element)),
-            )) => Some(element.name()),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+    let pointer_elements = element_size_use::pointer_element_parameters(theorem);
     let substitution = theorem
         .type_parameters()
         .iter()
@@ -157,6 +148,7 @@ pub(in crate::surface) fn verify_theorem_definition(
             &symbolic,
             SpecDefinitions {
                 packable_parameters: &theorem.packable_parameters,
+                stand_in_element_width: true,
                 ..spec_definitions
             },
             theorem_environment,

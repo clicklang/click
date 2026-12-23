@@ -7683,7 +7683,12 @@ impl ContractSegment {
                 fields.first().map(|(_, ty)| ty.byte_width())
             }
             ContractSegmentSurface::RecordRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            // A type parameter's size is not the range's to give: the
+            // definitions in scope say whether its pointers step.
+            ContractSegmentSurface::Range { .. } => self
+                .element_type
+                .filter(|ty| !matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size()))
+                .map(ProgramType::byte_width),
             ContractSegmentSurface::Object(layout)
             | ContractSegmentSurface::ObjectPlace { layout, .. } => {
                 // The parser represents a zero-sized object as 0..0 in bytes.
@@ -10201,6 +10206,10 @@ struct SpecDefinitions<'a> {
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     packable_parameters: &'a BTreeSet<String>,
+    /// Whether a `T*` steps by the stand-in width, in the check of a generic
+    /// theorem. Its uses at another width are restricted
+    /// ([`proof::element_size_use`]), so elsewhere a `T*` has no stride.
+    stand_in_element_width: bool,
     resources: Option<&'a ResourceEnvironment>,
     record_sizes: &'a BTreeMap<ProgramType, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
@@ -10241,6 +10250,7 @@ impl<'a> SpecDefinitions<'a> {
     ) -> Self {
         Self {
             packable_parameters: &NO_PACKABLE_PARAMETERS,
+            stand_in_element_width: false,
             predicates,
             functions,
             record_sizes,
@@ -10264,6 +10274,7 @@ impl<'a> SpecDefinitions<'a> {
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             packable_parameters: &NO_PACKABLE_PARAMETERS,
+            stand_in_element_width: false,
             predicates,
             functions,
             record_sizes: &NO_RECORD_SIZES,
@@ -10336,6 +10347,14 @@ impl<'a> SpecDefinitions<'a> {
                         tag.name()
                     )
                 })?
+            }
+            ProgramType::Parameter(parameter)
+                if parameter.has_abstract_size() && !self.stand_in_element_width =>
+            {
+                return Err(format!(
+                    "a pointer to the type parameter `{}` has no known step: the size of `{0}` differs between its instances",
+                    parameter.name()
+                ));
             }
             _ => ty.byte_width(),
         };

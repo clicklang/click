@@ -5758,6 +5758,43 @@ fn charon_resource_fact_reads_a_usize_field_of_a_generic_instance() {
         .unwrap_or_else(|error| panic!("{error:?}"));
 }
 
+/// A generic function is verified once, and `p + 1` moves by `size_of::<T>()`,
+/// which its contract does not know. Taking `T` as 8 bytes would prove 8 for
+/// the `u32` of `caller`, whose own step is 4.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs the Rust exporter"]
+fn charon_a_generic_contract_cannot_step_over_its_type_parameter() {
+    let p = Project::isolated(
+        "pub fn unit<T>(p: &T) -> i32 { 1 }
+pub fn caller(p: &u32) -> i32 { unit(p) }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::caller"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+fn borrow::unit<T>(p: &T) -> i32 { views *p; ensures result == 1; }
+fn borrow::caller(p: &u32) -> i32 { views *p; ensures address(p + 1) == address(p) + 4u64; }
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let stepping = sidecar
+        .replace("result == 1", "address(p + 1) == address(p) + 8u64")
+        .replace("4u64", "8u64");
+    let error = ProgramVerificationSession::new_program_prepared(&stepping, &prepared)
+        .err()
+        .expect("a step over `T` must be refused");
+    assert!(error.message().contains("no known step"), "{error:?}");
+}
+
 /// A generic struct's size is a term, not a number of bytes. A call may
 /// return one straight into its caller's result, and a loop may write one
 /// that is a local. The false claim beside each true one is refused.
