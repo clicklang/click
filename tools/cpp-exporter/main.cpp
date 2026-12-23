@@ -379,6 +379,22 @@ public:
         return true;
       }
     }
+    // `new`, `delete` and the standard library run a program's replacement of
+    // the global allocation functions, by its C++ name or by its symbol.
+    if (declaration->isThisDeclarationADefinition() &&
+        (declaration->isReplaceableGlobalAllocationFunction() ||
+         (declaration->isExternC() && declaration->getIdentifier() != nullptr &&
+          llvm::any_of(std::initializer_list<llvm::StringRef>{"_Znw", "_Zna", "_Zdl", "_Zda"},
+                       [&](llvm::StringRef symbol) {
+                         return declaration->getName().starts_with(symbol);
+                       })))) {
+      fail(declaration->getLocation(),
+           "`" + declaration->getNameAsString() +
+               "` replaces a global allocation function: `new`, `delete` and the standard "
+               "library would run its body, which no proof checks; a definition of it in a "
+               "verified unit is not supported");
+      return true;
+    }
     if (declaration->isThisDeclarationADefinition() &&
         is_in_logical_source(declaration->getLocation())) {
       const std::string name = declaration->getQualifiedNameAsString();

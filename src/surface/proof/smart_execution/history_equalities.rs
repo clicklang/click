@@ -190,9 +190,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             )?;
             let separated = match separated {
                 Some(separated) => Some(separated),
-                None if outcome || derive_separation || Some(selector) == named.as_ref() => {
-                    // A struct copy writes several members; only the indexed
-                    // attempt is about one written element.
+                // A struct copy stores several members itself. A call's several
+                // members are its whole write range, and proving each separate
+                // would cost a search per member at every recent call.
+                None if (outcome || derive_separation || Some(selector) == named.as_ref())
+                    && (footprint.members.len() == 1 || footprint.writes_only_own_stores) =>
+                {
+                    // Only the indexed attempt is about one written element.
                     if !loop_exit
                         && footprint.members.len() == 1
                         && let Some(written) = footprint.members.front()

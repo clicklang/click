@@ -433,6 +433,8 @@ fn release_store(
             Some((&state.resources, assumptions)),
         );
         next.set_memory_directly(memory);
+        let kept = next.resources().clone();
+        super::functions::refresh_locals_after_forgetting(&mut next, &ranges, &kept, assumptions);
     }
     Ok(Ok(next))
 }
