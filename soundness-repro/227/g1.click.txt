@@ -1,0 +1,2 @@
+extern void release(struct Node* p) { consumes allocation(p, 16); consumes *p; }
+int f(int v) { ensures true; }
