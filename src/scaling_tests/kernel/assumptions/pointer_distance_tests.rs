@@ -122,3 +122,50 @@ fn offsets_that_fit_separately_do_not_bound_their_distance() {
     assert!(fits(1 << 61));
     assert!(!fits(1 << 62));
 }
+
+/// The remainder of a distance is read from the one statement about its pair.
+#[test]
+fn whole_element_reading_ignores_other_distances() {
+    let wide = |variable: u64| {
+        Pointer::new(
+            Address::symbolic(Variable(variable)),
+            ProgramType::Int32.ptr(),
+        )
+    };
+    let stated = |left: u64, right: u64| {
+        crate::kernel::eval::pointer_distance_proposition(&wide(left), &wide(right))
+    };
+    let whole = |left: u64, right: u64, width: u32| {
+        Proposition::condition_is(
+            crate::kernel::eval::whole_element_distance(
+                wide(left).address(),
+                wide(right).address(),
+                width,
+            ),
+            true,
+        )
+    };
+    let costs = SIZES.map(|size| {
+        let mut context = PureFactContext::new();
+        for index in 0..size {
+            context = context.assume_proposition(stated(90_000, 91_000 + index));
+        }
+        // Another pair, another width and a byte distance do not give it.
+        for (goal, context) in [
+            (whole(91_000, 91_001, 4), context.clone()),
+            (whole(90_000, 91_000, 8), context.clone()),
+            (
+                whole(90_000, 90_001, 4),
+                context.clone().assume_proposition(distance(90_000, 90_001)),
+            ),
+        ] {
+            assert!(!context.contains_known(&goal));
+        }
+        let Proposition::ConditionIs(remainder, true) = whole(90_000, 91_000, 4) else {
+            unreachable!("a whole distance is a condition")
+        };
+        assert_eq!(context.decide(&remainder), Some(true));
+        measure(&context, &whole(90_000, 91_000, 4), true)
+    });
+    assert_flat(&costs);
+}

@@ -11347,6 +11347,7 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires same_allocation(p, q);
     requires q == p + k;
     requires k <= 9223372036854775807u64;
+    ensures defined(q - p);
     ensures to_integer(q - p) == to_integer(k);
 }
 ```
@@ -11355,8 +11356,8 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
 formed from the other by an offset, are that offset apart (C11 6.5.6p9). The
 offset must fit in `ptrdiff_t`, since the signed difference never equals a
 larger one.
-Pointer equality relates addresses, not the element coordinates a
-subtraction reads, so `e == p + 6u64` alone does not give `e - p == 6`.
+It also gives `defined(q - p)`: a later subtraction of the pair needs no
+other bound on the distance.
 
 ### `integer::int8_pointer_add_address_int32`
 
@@ -12945,6 +12946,86 @@ theorem uint64_shift_left_exact(x: uint64, k: int32) {
 ```
 
 **Proved:** from `integer::uint64_shift_left_bits`. When x * 2^k fits in 64 bits, `x << k` is exactly x * 2^k.
+
+### `integer::uint64_large_is_negative`
+
+```click
+theorem uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { close(); }
+}
+```
+
+**Proved:** automatically. A word above the signed maximum reads as a negative `int64`.
+
+### `integer::uint64_nonnegative_signed_bound`
+
+```click
+theorem uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by {
+        if d <= 9223372036854775807u64 {
+            close();
+        } else {
+            have d > 9223372036854775807u64 by { close(); }
+            apply(integer::uint64_large_is_negative(d));
+            have false by { deduce((d as int64) < 0i64, 0i64 <= (d as int64)); }
+            close();
+        }
+    }
+}
+```
+
+**Proved:** from `integer::uint64_large_is_negative`. A word whose signed reading is nonnegative is at most the signed maximum.
+
+### `integer::uint64_signed_step`
+
+```click
+theorem uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by {
+        have to_integer((d - k) as uint64) == to_integer(d) - to_integer(k) by { close(); }
+        have to_integer(((d - k) as uint64) as int64) == to_integer((d - k) as uint64) by { close(); }
+        have to_integer(d as int64) == to_integer(d) by { close(); }
+        close();
+    }
+}
+```
+
+**Proved:** automatically. Subtracting `k <= d` from a word that fits `int64` subtracts `k` from its signed reading.
+
+### `integer::uint64_subtract_sum`
+
+```click
+theorem uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { close(); }
+}
+```
+
+**Proved:** automatically. Subtracting `b + k` is subtracting `b` and then `k`, modulo 2^64.
+
+### `integer::uint8_pointer_distance_after_step`
+
+```click
+theorem uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by {
+        apply(integer::uint8_pointer_add_address_uint64(p, k));
+        apply(integer::uint64_nonnegative_signed_bound((address(e) - address(p)) as uint64));
+        have to_integer(((address(e) - address(p)) as uint64) as int64)
+            == to_integer((address(e) - address(p)) as uint64) by { close(); }
+        apply(integer::uint64_signed_step((address(e) - address(p)) as uint64, k));
+        apply(integer::uint64_subtract_sum(address(e), address(p), address(p + k), k));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint64_signed_step` and `integer::uint64_subtract_sum`. Moving the lower pointer up by `k` bytes shortens the distance by `k`. Use it after `p += k` in a loop bounded by `e - p`.
 
 ## Floating-point order
 

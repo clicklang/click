@@ -3360,10 +3360,6 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
             crate::kernel::program_expression::variable("left"),
             crate::kernel::program_expression::variable("right"),
         ),
-        crate::kernel::program_expression::subtract(
-            crate::kernel::program_expression::variable("left"),
-            crate::kernel::program_expression::variable("right"),
-        ),
     ] {
         let mut budget = ExecutionBudget::for_program_expression(&expression);
         let paths = evaluate_program_expression_paths(
@@ -3383,6 +3379,28 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
             ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
         )));
     }
+
+    // A subtraction owes `defined(left - right)`, which the pair alone does
+    // not give.
+    let expression = crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::variable("left"),
+        crate::kernel::program_expression::variable("right"),
+    );
+    let mut budget = ExecutionBudget::for_program_expression(&expression);
+    let paths = evaluate_program_expression_paths(
+        &state,
+        &expression,
+        &PureFactContext::new(),
+        &mut budget,
+    )
+    .expect("external pointer subtraction should stay within its execution budget");
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|path| {
+        path.obligations.iter().any(|obligation| {
+            crate::kernel::assumptions::pointer_distance_pointers(obligation.proposition())
+                .is_some()
+        })
+    }));
 
     for expression in [
         crate::kernel::program_expression::equal(

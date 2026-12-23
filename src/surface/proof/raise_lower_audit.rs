@@ -980,7 +980,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
         assert!(
             distance
                 .iter()
-                .all(|row| row[0] == "same" && row[7].contains("e - p")),
+                .all(|row| row[0] == "same" && row[7].contains("address(e) - address(p)")),
             "{distance:#?}"
         );
     }

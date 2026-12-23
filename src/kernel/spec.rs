@@ -1289,7 +1289,8 @@ fn path_conjuncts(path: &SpecPropositionPath) -> usize {
 /// The path facts of a side read only where `guard` holds. Its logical read
 /// equations stay facts, being consequences of the values read; every other
 /// condition its evaluation selected is owed where the guard holds, as its
-/// obligations are.
+/// obligations are. A certified consequence of those conditions is neither
+/// owed nor kept, since it holds only where they do.
 fn guard_right_facts(
     guard: &Proposition,
     facts: &ExecutionFacts,
@@ -1301,7 +1302,7 @@ fn guard_right_facts(
     obligations.extend(
         facts
             .iter()
-            .filter(|fact| !fact.is_logical_read_equation())
+            .filter(|fact| !fact.is_logical_read_equation() && !fact.is_certified())
             .map(|fact| {
                 ProofObligation::evaluation_domain(Proposition::Implies(
                     Box::new(guard.clone()),

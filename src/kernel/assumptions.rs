@@ -7523,6 +7523,17 @@ impl PureFactContext {
             .knows_overflow(format, operation, operands, value)
     }
 
+    /// Whether `condition` says that a distance stated for its two pointers,
+    /// at its width, is a whole number of elements. Its shape names the pair,
+    /// so this is one indexed lookup.
+    fn states_whole_distance(&self, condition: crate::kernel::BooleanOperandView<'_>) -> bool {
+        crate::kernel::eval::whole_distance_parts(condition).is_some_and(|(left, right, width)| {
+            self.equality_graph
+                .stated_pointer_distance(&left, &right, Some(width))
+                .is_some()
+        })
+    }
+
     fn knows_condition_or_stated_separation(
         &self,
         field: &StoredConditionTerm,
@@ -7534,6 +7545,9 @@ impl PureFactContext {
         let view = field.producer_view();
         if let Some((format, operation, operands)) = view.overflow() {
             return self.knows_overflow_in_equality_graph(format, operation, operands, value);
+        }
+        if value && self.states_whole_distance(view) {
+            return true;
         }
         let sign_bit_known = |equivalents: Vec<StoredConditionTerm>| {
             equivalents.into_iter().any(|equivalent| {

@@ -2093,13 +2093,18 @@ variable or a literal, is defined.
 
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
-one past its end, and their element distance fits in `ptrdiff_t`,
-which is `int64` on this target. The model's pointer coordinates are signed 32-bit,
-so on this target shared provenance implies the distance fits
-(`mdtests/c_pointer_distance_widens_coordinates.md`). It implies
-`same_allocation(right, left)`. A modular pointer-distance helper can use that
-single requirement; a concrete same-array caller, including one using its
-one-past endpoint, discharges it from the pointer objects and their offsets.
+one past its end, their distance in bytes fits in `ptrdiff_t`,
+which is `int64` on this target, and that distance is a whole number of
+elements
+(`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+It implies `same_allocation(right, left)`,
+but shared provenance does not imply it: a function that subtracts two
+independently supplied pointers requires `defined(right - left)`
+(`mdtests/c_pointer_distance_widens_coordinates.md`). The claim has a
+direction, since the opposite of a distance of -2^63 does not fit. A concrete
+same-array caller, including one using its one-past endpoint, discharges it
+from the pointer objects and their offsets. A pointer displaced from one of a
+stated pair needs bounds that keep the new distance in range.
 
 `same_allocation(left, right)` states that two object pointers were derived
 from the same allocation: the same variable instance, heap allocation, or

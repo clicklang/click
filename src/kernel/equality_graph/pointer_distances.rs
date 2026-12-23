@@ -46,23 +46,28 @@ impl EqualityGraph {
             let node = state
                 .terms
                 .machine_comparison_node(format, relation, operands);
-            state.terms.adjust_pointer_fact(
-                node,
-                terms::PointerFactKey::PointerDistance,
-                (false, order),
-                source,
-                insert,
-            );
+            let width = left.program_type().pointee_width();
+            for width in std::iter::once(None).chain(width.map(Some)) {
+                state.terms.adjust_pointer_fact(
+                    node,
+                    terms::PointerFactKey::PointerDistance(width),
+                    (false, order),
+                    source,
+                    insert,
+                );
+            }
         }
         true
     }
 
     /// The first statement `defined(p - q)` whose pointers equal these, in
-    /// this order, with the spellings it was stated in.
+    /// this order, with the spellings it was stated in. `width` asks for a
+    /// statement about elements of that many bytes; `None` takes any.
     pub(in crate::kernel) fn stated_pointer_distance(
         &self,
         left: &Address,
         right: &Address,
+        width: Option<u32>,
     ) -> Option<(Address, Address)> {
         let key = pair_key(left, right);
         let (format, relation, operands) = key.producer_view().comparison()?;
@@ -73,7 +78,7 @@ impl EqualityGraph {
             .machine_comparison_node(format, relation, operands);
         let bucket = state
             .terms
-            .pointer_facts(node, &terms::PointerFactKey::PointerDistance);
+            .pointer_facts(node, &terms::PointerFactKey::PointerDistance(width));
         let (_, source) = bucket.get(&String::new())?.iter().next()?;
         let (left, right) =
             crate::kernel::assumptions::pointer_distance_pointers(source.proposition())?;

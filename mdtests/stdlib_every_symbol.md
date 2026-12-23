@@ -2870,6 +2870,34 @@ theorem check_uint64_to_float64_le(a: uint64, b: uint64) {
     requires to_integer(a) <= to_integer(b);
     ensures (a as double) <= (b as double) by { apply(click::float_order::uint64_to_float64_le(a, b)); }
 }
+
+theorem check_uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { apply(integer::uint64_large_is_negative(d)); }
+}
+
+theorem check_uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by { apply(integer::uint64_nonnegative_signed_bound(d)); }
+}
+
+theorem check_uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by { apply(integer::uint64_signed_step(d, k)); }
+}
+
+theorem check_uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { apply(integer::uint64_subtract_sum(a, b, c, k)); }
+}
+
+theorem check_uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by { apply(integer::uint8_pointer_distance_after_step(p, e, k)); }
+}
 ```
 
 ```expect

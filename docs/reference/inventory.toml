@@ -6050,6 +6050,26 @@ id = "library.theorem.integer::uint64_shift_left_exact"
 path = "reference/library/index.md#integeruint64_shift_left_exact"
 
 [[item]]
+id = "library.theorem.integer::uint64_large_is_negative"
+path = "reference/library/index.md#integeruint64_large_is_negative"
+
+[[item]]
+id = "library.theorem.integer::uint64_nonnegative_signed_bound"
+path = "reference/library/index.md#integeruint64_nonnegative_signed_bound"
+
+[[item]]
+id = "library.theorem.integer::uint64_signed_step"
+path = "reference/library/index.md#integeruint64_signed_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_subtract_sum"
+path = "reference/library/index.md#integeruint64_subtract_sum"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_distance_after_step"
+path = "reference/library/index.md#integeruint8_pointer_distance_after_step"
+
+[[item]]
 id = "library.type.CArgType"
 path = "reference/library/index.md#cargtype"
 

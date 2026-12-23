@@ -6594,7 +6594,7 @@ fn describe_machine_word(
     format: crate::kernel::MachineIntegerType,
     names: ParameterBinding<'_>,
 ) -> String {
-    use crate::kernel::MachineOperandView;
+    use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as T, MachineOperandView};
     let written = word.written_input_view();
     if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) = written.written_leaf() {
         return describe_written_machine_literal(format, bits);
@@ -6643,12 +6643,33 @@ fn describe_machine_word(
         {
             return difference;
         }
-        return format!(
+        if binary_format == T::Int64
+            && operator == Op::Divide
+            && let Some((_, width)) = right.written_literal_bits()
+            && width > 1
+            && let Some(difference) = describe_parameter_byte_distance(left, width, names)
+        {
+            return difference;
+        }
+        if let Some(difference) = describe_parameter_byte_distance(word, 1, names) {
+            return if format == T::Int64 {
+                difference
+            } else {
+                format!("({})", click_cast(&difference, format.name()))
+            };
+        }
+        let operation = format!(
             "({} {} {})",
             describe(left),
             operator.program_symbol(),
             describe(right)
         );
+        // The signed reading of an unsigned operation names another value.
+        return if (binary_format, format) == (T::UInt64, T::Int64) {
+            format!("({})", click_cast(&operation, format.name()))
+        } else {
+            operation
+        };
     }
     if let Some((_, _, child)) = word.unary() {
         return format!("~{}", describe(child));
@@ -6687,6 +6708,36 @@ fn describe_parameter_pointer_difference(
     let (left, left_width) = parameter(left)?;
     let (right, right_width) = parameter(right)?;
     (left_width == right_width).then(|| format!("({left} - {right})"))
+}
+
+/// `(e - p)` for two pointer parameters whose elements are `width` bytes wide,
+/// given the byte distance of their addresses.
+fn describe_parameter_byte_distance(
+    distance: MachineOperandView<'_>,
+    width: u128,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    use crate::kernel::{MachineBinaryOp, MachineIntegerType, OffsetTree, OffsetView};
+    let (MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [left, right]) =
+        distance.binary()?
+    else {
+        return None;
+    };
+    let parameter = |view: MachineOperandView<'_>| {
+        let address = view.integer_address()?.export().ok()?;
+        let OffsetView::Int32Scaled { index, byte_width } = OffsetTree::view(&address.offset)
+        else {
+            return None;
+        };
+        if u128::try_from(byte_width) != Ok(width) {
+            return None;
+        }
+        let (name, named) =
+            parameter_pointer_with_coordinate(*index.operand_view().variable()?, names)?;
+        (*named == address).then_some(name)
+    };
+    let (left, right) = (parameter(left)?, parameter(right)?);
+    Some(format!("({left} - {right})"))
 }
 
 /// The pointer parameter whose argument address has `variable` as its

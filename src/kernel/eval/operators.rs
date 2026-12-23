@@ -2301,7 +2301,11 @@ fn splits_an_element(left: &Address, right: &Address, byte_width: u32) -> bool {
 /// The condition that two pointers into one array are a whole number of
 /// `byte_width`-byte elements apart (C11 6.5.6p9). Compilers round an inexact
 /// distance down, or multiply by an inverse, so no quotient is right then.
-fn whole_element_distance(left: &Address, right: &Address, byte_width: u32) -> StoredConditionTerm {
+pub(in crate::kernel) fn whole_element_distance(
+    left: &Address,
+    right: &Address,
+    byte_width: u32,
+) -> StoredConditionTerm {
     let remainder = KernelTerm::folded_word(
         MachineIntegerType::Int64,
         MachineBinaryOp::Remainder,
@@ -2312,6 +2316,32 @@ fn whole_element_distance(left: &Address, right: &Address, byte_width: u32) -> S
         MachineOperandView::Shared(&remainder),
         MachineOperandView::Shared(&int64_literal(0)),
     ])
+}
+
+/// The addresses and width of a [`whole_element_distance`] condition.
+pub(in crate::kernel) fn whole_distance_parts(
+    condition: BooleanOperandView<'_>,
+) -> Option<(Address, Address, u32)> {
+    let (_, CompareRelation::Equal, operands) = condition.comparison()? else {
+        return None;
+    };
+    let remainder = match operands {
+        [remainder, zero] | [zero, remainder] if zero.int64_constant() == Some(0) => remainder,
+        _ => return None,
+    };
+    let (MachineIntegerType::Int64, MachineBinaryOp::Remainder, [distance, width]) =
+        remainder.binary()?
+    else {
+        return None;
+    };
+    let width = u32::try_from(width.int64_constant()?).ok()?;
+    let (MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [left, right]) =
+        distance.binary()?
+    else {
+        return None;
+    };
+    let address = |word: MachineOperandView<'_>| word.integer_address()?.export().ok();
+    Some((address(left)?, address(right)?, width))
 }
 
 const INDEX_NOT_ADMITTED: &str = "an element index is not built from recorded program reads";
@@ -2989,7 +3019,9 @@ pub(in crate::kernel) fn pointer_object_is_null_condition(
 /// origins and explicit offsets whose difference is in range, or displaces two
 /// origins whose distance is stated in the same direction. The opposite
 /// direction is a different claim, since the opposite of a distance of
-/// `PTRDIFF_MIN` does not fit.
+/// `PTRDIFF_MIN` does not fit. The distance must also be a whole number of
+/// elements: by a statement at this width, by offsets that are, or by a known
+/// zero remainder.
 ///
 /// Reads the two written addresses and the one spelling the equality graph
 /// retains for each address class, so at most four pairs, and looks each
@@ -3003,12 +3035,40 @@ pub(in crate::kernel) fn pointer_distance_follows(
         return false;
     }
     let graph = &assumptions.equality_graph;
+    let elements = distance_element_width(left);
     if graph
-        .stated_pointer_distance(left.address(), right.address())
+        .stated_pointer_distance(left.address(), right.address(), elements)
         .is_some()
     {
         return true;
     }
+    let whole = elements.is_none_or(|width| {
+        assumptions.decide(&whole_element_distance(
+            left.address(),
+            right.address(),
+            width,
+        )) == Some(true)
+    });
+    if whole
+        && graph
+            .stated_pointer_distance(left.address(), right.address(), None)
+            .is_some()
+    {
+        return true;
+    }
+    // Two offsets that are each a whole number of elements.
+    let whole_offsets = |a: &AddressOffset, b: &AddressOffset| {
+        whole
+            || elements.is_none_or(|width| {
+                [a, b].into_iter().all(|offset| {
+                    let mut guards = Vec::new();
+                    exact_pointer_index_i64_with_guards(offset, Some(width), &mut guards).is_some()
+                        && guards
+                            .iter()
+                            .all(|guard| assumptions.decide(&guard.condition) == Some(guard.value))
+                })
+            })
+    };
     let holds = |guards: Vec<PointerFormationGuard>| {
         guards
             .iter()
@@ -3019,14 +3079,18 @@ pub(in crate::kernel) fn pointer_distance_follows(
     let follows = |a: &Address, b: &Address| {
         let (from, to) = (a.object_base(), b.object_base());
         if from == to {
-            return pointer_difference_offsets(a, b)
-                .and_then(|(a, b)| common_origin_distance_guards(a, b))
-                .is_some_and(&holds);
+            return pointer_difference_offsets(a, b).is_some_and(|(a, b)| {
+                (a.iter()
+                    .chain(&b)
+                    .all(|offset| whole_offsets(offset, offset)))
+                    && common_origin_distance_guards(a, b).is_some_and(&holds)
+            });
         }
         if graph.numeric_pointer_words_equal(&from, &to) {
             return a
                 .offset_from_base(&from)
                 .zip(b.offset_from_base(&to))
+                .filter(|(a, b)| whole_offsets(a, b))
                 .and_then(|(a, b)| common_origin_distance_guards([&a], [&b]))
                 .is_some_and(&holds);
         }
@@ -3035,13 +3099,17 @@ pub(in crate::kernel) fn pointer_distance_follows(
         }
         // Bounds on the origins' distance may be written over these origins or
         // over the pointers the statement names.
-        let Some(stated) = graph.stated_pointer_distance(&from, &to) else {
+        let stated_width = if whole { None } else { elements };
+        let Some(stated) = graph.stated_pointer_distance(&from, &to, stated_width) else {
             return false;
         };
         let offsets = a.offset_from_base(&from).zip(b.offset_from_base(&to));
         let Some((width, (a, b))) = width.zip(offsets) else {
             return false;
         };
+        if !whole_offsets(&a, &b) {
+            return false;
+        }
         let fits = |from: &Address, to: &Address| {
             displaced_distance_guards([from, to], [&a, &b], width).is_some_and(&holds)
         };
@@ -3060,8 +3128,8 @@ pub(in crate::kernel) fn pointer_distance_follows(
 
 /// The bounds that keep the byte distance of two addresses of one origin in
 /// `ptrdiff_t`, given their offsets from it: each offset is an exact signed
-/// index, and so is every partial sum of `left`'s offsets less `right`'s. Offsets that fit separately can be
-/// farther apart than `ptrdiff_t` holds.
+/// index, and so is every partial sum of `left`'s offsets less `right`'s.
+/// Offsets that fit separately can be farther apart than `ptrdiff_t` holds.
 fn common_origin_distance_guards<'a>(
     left: impl IntoIterator<Item = &'a AddressOffset>,
     right: impl IntoIterator<Item = &'a AddressOffset>,
@@ -3121,7 +3189,15 @@ fn apply_pointer_distance_guard(
     let fact = pointer_distance_proposition(left, right);
     let written = retains_written_statement_domains(assumptions);
     // Consequences of the fact, not further conditions of the subtraction.
-    let keep_nonnull = |facts: &mut ExecutionFacts| {
+    let whole = distance_element_width(left)
+        .map(|width| whole_element_distance(left.address(), right.address(), width));
+    let keep_consequences = |facts: &mut ExecutionFacts| {
+        if let Some(whole) = &whole {
+            facts.push(ExecutionPureFact::certified(Proposition::condition_is(
+                whole.clone(),
+                true,
+            )));
+        }
         for pointer in [left, right] {
             facts.push(ExecutionPureFact::certified(Proposition::condition_is(
                 pointer_object_is_null_condition(pointer.address()),
@@ -3130,7 +3206,7 @@ fn apply_pointer_distance_guard(
         }
     };
     if !written && (assumptions.contains_known(&fact) || facts.contains_proposition(&fact)) {
-        keep_nonnull(&mut facts);
+        keep_consequences(&mut facts);
         return apply(facts, obligations);
     }
     obligations.push(
@@ -3143,12 +3219,23 @@ fn apply_pointer_distance_guard(
     if add_path_fact(&mut facts, assumptions, fact).is_none() {
         return Vec::new();
     }
-    keep_nonnull(&mut facts);
+    keep_consequences(&mut facts);
     apply(facts, obligations)
 }
 
+/// The element width a retained distance speaks about, when it is over one
+/// byte. A pointee without a width, such as a structure, states no
+/// divisibility, and its subtraction owes the remainder on its own.
+fn distance_element_width(pointer: &Pointer) -> Option<u32> {
+    pointer
+        .program_type()
+        .pointee_width()
+        .filter(|width| *width > 1)
+}
+
 /// The retained fact `defined(left - right)` of two pointers whose origins
-/// differ: one allocation, and a byte distance that fits `ptrdiff_t`.
+/// differ: one allocation, and a byte distance that fits `ptrdiff_t` and is a
+/// whole number of elements of the pointers' type.
 pub(in crate::kernel) fn pointer_distance_proposition(
     left: &Pointer,
     right: &Pointer,
