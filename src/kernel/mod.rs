@@ -65,6 +65,7 @@ pub use functions::memory_range_is_initialized;
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
 pub use functions::unfold_resource_instance_naming_cells;
+pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_resource_contained_value_domains, instance_body_memory_children,
