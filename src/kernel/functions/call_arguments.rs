@@ -404,6 +404,40 @@ pub(super) fn freed_pointer_argument_conversion(
         .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
 }
 
+/// The undefined behavior of passing a pointer whose object is gone, itself or
+/// in a field of a struct passed by value, to a function applied by its
+/// contract. The callee was proved for arguments with a value, so its contract
+/// may say something about the pointer that no compiled program keeps; see
+/// [`freed_pointer_use`]. An executed body checks its own uses instead.
+pub(super) fn stale_pointer_contract_argument(
+    state: &ExecutionState,
+    parameters: &[ProgramParameter],
+    values: &[ProgramValue],
+    assumptions: &PureFactContext,
+) -> Option<UndefinedBehavior> {
+    if state.memory().has_no_stale_pointers() {
+        return None;
+    }
+    parameters
+        .iter()
+        .zip(values)
+        .find_map(|(parameter, value)| {
+            let (Some(layout), ProgramValue::Pointer(source)) =
+                (parameter.aggregate_layout(), value)
+            else {
+                return freed_pointer_use(state, value, assumptions);
+            };
+            layout
+                .fields()
+                .iter()
+                .filter(|field| field.program_type().is_thin_pointer())
+                .find_map(|field| {
+                    let cell = source.address().offset_by_layout(field.offset());
+                    freed_pointer_use(state, &state.memory().known_value(&cell)?, assumptions)
+                })
+        })
+}
+
 /// The refusal of a call that passes a pointer to an object whose known
 /// type the parameter's pointee type cannot designate
 /// (`design/effective-types.md`). The callee is verified accessing the
