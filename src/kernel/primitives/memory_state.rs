@@ -3923,6 +3923,9 @@ pub(in crate::kernel) struct CallKeptOwnership {
     residual: ResourceContext,
     opened: CallKeptRanges,
     placement: Option<PureFactContext>,
+    /// Whether a cell a member holds stays cached, not only readable across
+    /// the call's edge.
+    keeps_cells: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -4417,6 +4420,13 @@ impl CallKeptRanges {
 }
 
 impl CallKeptOwnership {
+    /// Keep the cells these members hold cached. For memory a call hands
+    /// back, whose separation from them no fact states yet.
+    pub(in crate::kernel) fn keeping_cells(mut self) -> Self {
+        self.keeps_cells = true;
+        self
+    }
+
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -4444,6 +4454,7 @@ impl CallKeptOwnership {
             residual,
             opened,
             placement,
+            keeps_cells: false,
         }
     }
 
@@ -6836,6 +6847,9 @@ impl SymbolicMemory {
                 // The cached value is dropped as before; the edge records
                 // the member that holds it, and a load after the call is
                 // named across the edge at its pre-call value.
+                CallHavocCellRule::KeptByCaller if kept.is_some_and(|kept| kept.keeps_cells) => {
+                    CachedValueFate::Kept
+                }
                 CallHavocCellRule::KeptByCaller => CachedValueFate::Forgotten,
                 CallHavocCellRule::Dropped => CachedValueFate::Forgotten,
             },

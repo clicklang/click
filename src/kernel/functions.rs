@@ -4453,6 +4453,23 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
+        let mut at_effect = post_state.clone();
+        at_effect.complete_staged_memory();
+        let (memory, produced_effects) = forget_produced_memory(
+            &at_effect,
+            caller_state,
+            &entry_contract_state,
+            interface,
+            &transfer,
+            result_identity,
+            &effective_assumptions,
+            &mut variables,
+            budget,
+        )?;
+        if !produced_effects.is_empty() {
+            post_state.stage_memory(memory);
+            worker_effects.extend(produced_effects.iter().cloned());
+        }
         // Every value the call writes is in place: the call's effect point,
         // at which everything it reads before its exit is read.
         if application.statement_free {
@@ -5729,7 +5746,7 @@ fn execute_verified_function_applications_with_suspension(
         );
         refresh_call_written_locals(
             &mut return_state,
-            &transfer.memory_effects,
+            transfer.memory_effects.iter().chain(&produced_effects),
             &effective_assumptions,
         );
         return_state.borrow_ledger = return_ledger;
@@ -6120,9 +6137,9 @@ fn call_borrow_requirement(
         .with_context(context)
 }
 
-fn refresh_call_written_locals(
+fn refresh_call_written_locals<'a>(
     state: &mut ExecutionState,
-    effects: &[MemoryRange],
+    effects: impl IntoIterator<Item = &'a MemoryRange>,
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
@@ -6130,6 +6147,21 @@ fn refresh_call_written_locals(
     // class, never the caller's unrelated local environment.
     let mut refreshed_blocks = BTreeSet::new();
     for range in effects {
+        // Unnamed memory can hold any local the caller folded away. The call
+        // dropped the cached cell of each one it may have written.
+        if range.is_unnamed_footprint() {
+            let forgotten = state
+                .locals
+                .automatic_slots()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .filter(|slot| state.memory().known_value(slot).is_none())
+                .cloned()
+                .collect::<Vec<_>>();
+            for slot in forgotten {
+                crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
+            }
+            continue;
+        }
         for block in std::iter::once(range.base().base.clone()).chain(
             assumptions
                 .equality_graph
@@ -9301,6 +9333,132 @@ pub(super) fn assumed_mutex_input_reservations(
 
 /// Retain the checked residual and share the definition table. An access
 /// chooses a folded owner by address before its argument-direct body opens.
+/// The memory of `at_effect`, a call's state before its return is
+/// published, with nothing known of what the callee hands back, and the
+/// ranges forgotten. The callee chose the contents of memory it did not take
+/// from the caller, so no earlier value of it stands. Consumed memory is
+/// forgotten already, and a block the call created has no earlier value.
+#[allow(clippy::too_many_arguments)]
+fn forget_produced_memory(
+    at_effect: &ExecutionState,
+    caller_state: &ExecutionState,
+    entry: &ExecutionState,
+    interface: &FunctionContractInterface,
+    transfer: &FunctionResourceTransfer,
+    result_identity: Variable,
+    assumptions: &PureFactContext,
+    variables: &mut KernelVariableGenerator,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<(SymbolicMemory, Vec<MemoryRange>)> {
+    let memory = at_effect.memory().clone();
+    if transfer
+        .memory_effects
+        .iter()
+        .any(MemoryRange::is_unnamed_footprint)
+    {
+        return Ok((memory, Vec::new()));
+    }
+    let mut produced = produced_memory_ranges(entry, at_effect, interface, assumptions, budget)?;
+    produced.retain(|range| {
+        !range.base().base.is_object_created_as(result_identity)
+            && !transfer
+                .memory_effects
+                .iter()
+                .any(|consumed| memory_range_covers(consumed, range, assumptions))
+    });
+    if produced.is_empty() {
+        return Ok((memory, produced));
+    }
+    let caller_frame = transfer
+        .caller_resources_after_requirements
+        .clone()
+        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+    let kept = call_kept_ownership(
+        &caller_frame,
+        &interface.composite_resource_definitions,
+        assumptions,
+    )
+    .with_caller_before_transfer(caller_state.resources())
+    .keeping_cells();
+    let memory = memory.with_bounded_call_memory_havoc(
+        variables.next_in(budget)?,
+        &produced,
+        assumptions,
+        Some(&kept),
+        None,
+        None,
+    );
+    Ok((memory, produced))
+}
+
+/// The memory `interface` hands its caller through `produces` clauses, with
+/// the clauses' current arguments read at `state`: each plain range, and the
+/// footprint of each named resource. A clause whose place is itself read from
+/// memory, or that has no footprint here, may hand back any memory. Null and
+/// string literals are left out, since nothing ever changes there.
+pub(in crate::kernel) fn produced_memory_ranges(
+    entry: &ExecutionState,
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<MemoryRange>> {
+    let mut ranges = BTreeSet::new();
+    for clause in interface.resource_ensures() {
+        crate::instrumentation::record_deterministic_work(1);
+        if clause.role() != ResourceTransferRole::Produce
+            || !matches!(
+                clause.term(),
+                ResourceTerm::Memory(_)
+                    | ResourceTerm::Composite { .. }
+                    | ResourceTerm::Instance { .. }
+                    | ResourceTerm::Iterated(_)
+            )
+        {
+            continue;
+        }
+        let instance = clause
+            .instance_resource_spec()
+            .map(|spec| spec.with_resource_arguments(Vec::new()));
+        let footprint = evaluate_function_resource_spec_with_entry(
+            entry,
+            state,
+            instance.as_ref().unwrap_or(clause),
+            assumptions,
+            budget,
+        )?
+        .ok()
+        .and_then(|fact| {
+            let derivation = OwnedFootprintDerivation::new(
+                interface.composite_resource_definitions(),
+                state,
+                assumptions,
+            );
+            match fact.resource() {
+                Resource::Composite { name, arguments } if instance.is_some() => {
+                    derivation.derive_undecided_instance(name, arguments.native_values().to_vec())
+                }
+                _ => derivation.derive(&fact),
+            }
+        });
+        let Some(footprint) = footprint.filter(|footprint| {
+            !footprint.iter().any(|range| {
+                matches!(
+                    range.base().base,
+                    AddressBase::Load(_) | AddressBase::SliceData(_)
+                )
+            })
+        }) else {
+            return Ok(vec![MemoryRange::unnamed_footprint()]);
+        };
+        ranges.extend(footprint.into_iter().filter(|range| {
+            !range.base().is_in_null_block()
+                && !matches!(range.base().base, AddressBase::StringLiteral { .. })
+        }));
+    }
+    Ok(ranges.into_iter().collect())
+}
+
 pub(super) fn call_kept_ownership(
     residual: &ResourceContext,
     definitions: &Arc<[CompositeResourceDefinition]>,
@@ -9777,6 +9935,26 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// and the transition that needs the footprint is refused.
     fn derive(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
         self.pending.push(OwnedFootprintTask::Fact(fact.clone()));
+        self.finish()
+    }
+
+    /// The footprint of an instance of `name` whose fields are not known.
+    fn derive_undecided_instance(
+        mut self,
+        name: &str,
+        arguments: Vec<AlgebraicValue>,
+    ) -> Option<Vec<MemoryRange>> {
+        let definition = self.definition(name)?;
+        let fields = definition.instance_schema.as_ref()?.fields().len();
+        self.pending.push(OwnedFootprintTask::Instance {
+            definition,
+            arguments,
+            fields: vec![None; fields],
+        });
+        self.finish()
+    }
+
+    fn finish(mut self) -> Option<Vec<MemoryRange>> {
         while let Some(task) = self.pending.pop() {
             // Past the bound the footprint is unnamed memory, which covers
             // everything the rest could have named.
