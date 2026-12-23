@@ -262,7 +262,7 @@ local libc++ copy, which is not included.
 | 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`); also with only the shipped `str::u32_start` | about 35 lines in a prototype that closes every variant and breaks no slice test or Rust example; the frame rule, printing and scaling are still to do | lane 10, PR after #7628 if the frame rule is cheap |
 | 157 | 16 | SEVERE: a plain call inside `with(R(p)) { ... }` can break the resource's fact and the scope still closes; proves `ensures false`, and hands callers a false resource; the opened resource stays in the context as a second owner, so its cells look untouched after a call, and it can be moved away through an equal pointer or a wrapper; only resources without fields (`functions.rs` ~4138, `call_kept_ownership`) | expected small | PR #7624 (first half), PR #7639 (second half) |
 | 158 | 17 | a function that returns its block only `if result != 0` is accepted for a named contract that always returns one, so the caller dereferences null (`functions/contract_refinement.rs`) | expected small | lane 13, before 93 |
-| 159 | 6, 24 | SEVERE: a store through one pointer is ignored when reading through another that a fact says is equal (`int *r = *pp; *r = 1; *q = 2; return *r;` with `*pp == q`); a whole program with no written proof proves 1 where 2 is returned, and the true claim is refused; also ordinary Rust, where a write through a `&mut` stored in a `Box` is missed | 7 lines: a store through a parameter never rechecks cells written through loaded pointers (`primitives/cell_store.rs`, `parameter_store_candidates`); the Rust and `Box` form may be a second cause | PR #7627; the Rust and `box` forms look like 177 |
+| 159 | 6, 24 | SEVERE: a store through one pointer is ignored when reading through another that a fact says is equal (`int *r = *pp; *r = 1; *q = 2; return *r;` with `*pp == q`); a whole program with no written proof proves 1 where 2 is returned, and the true claim is refused; also ordinary Rust, where a write through a `&mut` stored in a `Box` is missed | 7 lines: a store through a parameter never rechecks cells written through loaded pointers (`primitives/cell_store.rs`, `parameter_store_candidates`); the Rust and `Box` form may be a second cause | PR #7627, which doesn't close the Rust and `box` forms: those are 177 |
 | 160 | 10 | SEVERE: a predicate over `int **` or linked structs records only its own block's version, so it stays true after a store to the block it points to; proves `0 == 1` with typed pointers only (`kernel/spec.rs` ~8800, `predicate_array_read_point`) | only 5 of 201 predicates read beyond their parameters, none of them lists or trees; record the whole state for those | lane 28, with 137 and 151 |
 | 161 | 11 | Rust: a function that passes itself to a generic function that calls it isn't seen as recursion; proves `0 == 1`, still open with #7595 (`kernel/termination/obligations.rs`) | expected small | PR #7623 |
 | 162 | 11 | C++: a class template method that calls another instance of itself isn't seen as recursion; proves `0 == 1`, still open with #7595 | expected small | PR #7623 |
@@ -771,6 +771,10 @@ written and timed.
 
 ## Other notes
 
+- Negated each of 859 `ensures` clauses in the Rust fixtures, one at a time:
+  every negation refused (lane 24).
+- 177 in Rust: with `impl Drop` writing through the reference in a `Box`,
+  `result == 5` and `result == 0` both verify for one function (lane 24).
 - A true refusal, not a hole: a fresh C++ capture refuses every pure virtual
   method whose contract is in an interface file, as `cpp.md` describes; from
   #7498, before the hunt. One condition; lane 22, in its virtual-calls PR.
