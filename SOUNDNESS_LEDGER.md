@@ -845,6 +845,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- PR #7709 (lane 26) repairs #7680's nightly damage: three shared-heap proofs were a
+  regression; three fixtures had contracts from which a caller proves 0 == 1, and
+  now declare the members they create. Lane 19 runs all nine on its head.
 - Merged #7680 breaks nine nightly mdtests (lane 19, all 1,208 nightly-only run on
   50b6018b): the four known, plus population_symbolic_increment_bounded,
   solve_defined_count_after_a_zero_summand, shared_heap_two_parent_caller,
