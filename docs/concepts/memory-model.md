@@ -341,7 +341,9 @@ its end.
 This holds for C pointer values, which stay in their objects. An integer
 address or a pointer term in a specification carries no such bound: `bytes + k`
 for any `k` can name another object's address, or zero. There, distinct objects
-decide only that their starts differ from each other and from null
+decide only that their starts differ from each other and from null. This
+decision goes by block identity and does not check that both objects are alive
+at once
 (`mdtests/an_address_displaced_from_its_object_may_be_zero.md`,
 `mdtests/a_one_past_address_may_be_another_objects_address.md`).
 
