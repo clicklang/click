@@ -2498,6 +2498,50 @@ fn assert_native_boundary_proof(source: &str, sidecar: &str) {
 }
 
 #[test]
+fn rust_items_linked_under_library_symbols_are_refused() {
+    let function = |attribute: &str, name: &str| {
+        format!("#[unsafe({attribute})]\npub fn {name}(x: i32) -> i32 {{ x }}")
+    };
+    // LLVM knows both. rustc itself refuses some others, such as `write` here.
+    for (attribute, name, symbol) in [
+        ("no_mangle", "remove", "remove"),
+        ("export_name = \"abs\"", "own", "abs"),
+    ] {
+        let p = Project::new(&function(attribute, name));
+        let error = p.refresh().unwrap_err();
+        let expected = format!("an item linked as `{symbol}` is not supported");
+        assert!(error.contains(&expected), "{attribute}: {error}");
+    }
+    let p = Project::new(&function("no_mangle", "checked_step"));
+    p.refresh().unwrap();
+    // A crate import extracts only what its roots reach.
+    for (unreached, expected) in [
+        (
+            "#[no_mangle] pub fn abs(x: i32) -> i32 { x }",
+            Some("an item linked as `abs`"),
+        ),
+        (
+            "#[no_mangle] pub fn checked_step(x: i32) -> i32 { x }",
+            None,
+        ),
+    ] {
+        let p = Project::isolated(&format!("pub fn root(x: i32) -> i32 {{ x }}\n{unreached}"));
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::root"], "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        match (p.refresh(), expected) {
+            (Err(error), Some(expected)) => assert!(error.contains(expected), "{error}"),
+            (result, None) => drop(result.unwrap()),
+            (Ok(_), Some(_)) => panic!("accepted: {unreached}"),
+        }
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live compiler/extraction checks measured at 10–20 s"]
 fn rust_compiler_and_subset_rejections_are_distinct() {
@@ -10053,4 +10097,81 @@ fn rust_slice_value_refusals(
             "no internal binder is printed: {error}"
         );
     }
+}
+
+/// A reference to a struct with a slice or string field is a parameter like
+/// any other: its contract covers the fields beside the slice. Storing the
+/// slice itself is refused when the program is captured.
+#[test]
+fn a_struct_with_a_slice_field_verifies_beside_the_slice() {
+    let source = "pub struct Head<'a> { pub rest: &'a [u32], pub name: &'a str, pub count: u32 }
+pub fn count(head: &Head) -> u32 { head.count }
+pub fn reset(head: &mut Head) { head.count = 4; }
+";
+    let p = Project::new(source);
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let sidecar = |count: &str, reset: &str| {
+        format!(
+            "verifying \"borrow.rs\";
+fn count(head: &Head) -> u32 {{ ensures {count}; }}
+fn reset(head: &mut Head) {{ ensures {reset}; }}
+"
+        )
+    };
+    let verify =
+        |sidecar: String| ProgramVerificationSession::new_program_prepared(&sidecar, &prepared);
+    verify(sidecar("result == head.count", "head.count == 4")).unwrap();
+    assert!(verify(sidecar("result == 4", "head.count == 4")).is_err());
+    assert!(
+        verify(sidecar(
+            "result == head.count",
+            "head.count == old(head.count)"
+        ))
+        .is_err()
+    );
+
+    let p = Project::new(
+        "pub struct Head<'a> { pub rest: &'a [u32] }
+pub fn put<'a>(head: &mut Head<'a>, rest: &'a [u32]) { head.rest = rest; }
+",
+    );
+    let error = p.refresh().unwrap_err();
+    assert!(
+        error.contains("storing a slice or string reference in memory is unsupported"),
+        "{error}"
+    );
+}
+
+/// A borrow stored in a boxed struct still reaches the local it was taken
+/// from: each write through `d.p` changes `x`, not only the first, and `y`,
+/// which is not borrowed there, keeps its value.
+#[test]
+fn writes_through_a_borrow_in_a_box_update_the_borrowed_local() {
+    let p = Project::new(
+        "pub struct Bx<'a> { p: &'a mut i32, v: i32 }
+pub fn s7(a: &mut i32) { *a = 7; }
+pub fn s5(a: &mut i32) { *a = 5; }
+pub fn borrowed() -> i32 { let mut x = 2; { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } x }
+pub fn beside() -> i32 { let mut x = 2; let mut y = 1; s7(&mut y); { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } y }
+",
+    );
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let verify = |borrowed: &str, beside: &str| {
+        ProgramVerificationSession::new_program_prepared(
+            &format!(
+                "verifying \"borrow.rs\";
+fn s7(a: &mut i32) {{ owns *a; ensures *a == 7; }}
+fn s5(a: &mut i32) {{ owns *a; ensures *a == 5; }}
+fn borrowed() -> i32 {{ ensures {borrowed}; }}
+fn beside() -> i32 {{ ensures {beside}; }}
+"
+            ),
+            &prepared,
+        )
+    };
+    verify("result == 5", "result == 7").unwrap();
+    assert!(verify("result == 7", "result == 7").is_err());
+    assert!(verify("result == 5", "result == 5").is_err());
 }

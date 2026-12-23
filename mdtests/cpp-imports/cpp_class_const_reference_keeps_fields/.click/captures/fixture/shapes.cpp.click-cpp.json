@@ -1130,8 +1130,8 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual ~Shape() noexcept = default",
-        "virtual int area(int scale) const noexcept = 0"
+        "virtual ~Shape() noexcept = default // 35b4e984bd6b312bb88998e9d9164a3b17736b077f4877a605f421e436a30357",
+        "virtual int area(int scale) const noexcept = 0 // c9d61a090228ec8202529244521bf9e8d52121a05c21989012ddefa52228d245"
       ]
     },
     {
@@ -1225,8 +1225,8 @@
         "start_line": 5
       },
       "virtual_methods": [
-        "~Square() noexcept override {\n    *this->log = this->side;\n}\n",
-        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n"
+        "~Square() noexcept override {\n    *this->log = this->side;\n}\n // da6c9139e75a67b50c55407e3d72d77b9e2e008766e9861494d05af92ddfc387",
+        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n // 6fe6afedae2f3d157ff31d4b6dd317db0f7796a69ea73edf04d9c468e64da478"
       ]
     }
   ],

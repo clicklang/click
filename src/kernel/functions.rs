@@ -4467,7 +4467,16 @@ fn execute_verified_function_applications_with_suspension(
                 .pointer()
                 .map(|pointer| &pointer.address().base)
                 .filter(|block| block.is_object_created_as(result_identity));
-            post_state.complete_staged_memory_as_call_effect(created);
+            // The callee can hand back an address it was given.
+            let received = interface
+                .parameters()
+                .iter()
+                .zip(argument_values.native_values().unwrap_or_default())
+                .filter(|(parameter, _)| parameter.aggregate_layout().is_none())
+                .filter_map(|(_, value)| Some(&value.pointer()?.address().base))
+                .filter(|block| matches!(block, AddressBase::Temporary(_)))
+                .collect::<Vec<_>>();
+            post_state.complete_staged_memory_as_call_effect(created, &received);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5735,6 +5744,7 @@ fn execute_verified_function_applications_with_suspension(
         refresh_call_written_locals(
             &mut return_state,
             &transfer.memory_effects,
+            &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
         return_state.borrow_ledger = return_ledger;
@@ -6171,11 +6181,14 @@ pub(super) fn record_writes_through_local_aliases(
 fn refresh_call_written_locals(
     state: &mut ExecutionState,
     effects: &[MemoryRange],
+    kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
     // memory. Visit only the local this effect names, or those its pointer
-    // may reach, never the caller's unrelated local environment.
+    // may reach, never the caller's unrelated local environment. The callee
+    // writes only what it was given, so a local whose cell the caller `kept`
+    // is not one of them.
     let mut refreshed = BTreeSet::new();
     for range in effects {
         let base = range.base();
@@ -6185,7 +6198,7 @@ fn refresh_call_written_locals(
                 crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
         } else if refreshed.insert(base.base.clone()) {
-            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, assumptions);
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, kept, assumptions);
         }
     }
 }
@@ -6313,6 +6326,7 @@ fn exceptional_direct_function_path(
     refresh_call_written_locals(
         &mut throw_state,
         &transfer.memory_effects,
+        &transfer.caller_resources_after_requirements,
         &post_assumptions,
     );
     throw_state.borrow_ledger = ledger;
@@ -11470,9 +11484,18 @@ fn apply_verified_heap_allocation_delta(
             continue;
         };
         let base = pointer.address();
-        if input.satisfies_fact(fact, &allocation_assumptions)
-            || memory.live_heap_block_size(base).is_some()
-        {
+        if input.satisfies_fact(fact, &allocation_assumptions) {
+            continue;
+        }
+        if memory.live_heap_block_size(base).is_some() {
+            // The block this call claimed with its value effects
+            // (`fresh_result_claim`) states its size at that point. The
+            // caller holds the returned token, so the block takes its form.
+            if matches!(base.base, AddressBase::Heap(identity)
+                if !entry_state.memory().heap_identity_allocated(identity))
+            {
+                memory = memory.with_restated_heap_allocation_claim(base, bytes);
+            }
             continue;
         }
         memory = memory
@@ -21991,6 +22014,26 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    // The segment above spans the clause's indices. The pointer has to
+    // designate the cells those indices scale to, and only the pointer value
+    // itself keeps the subobject it designates.
+    let element_base = match evaluate_loop_effect_segment_value(
+        state,
+        &spec.element.base,
+        assumptions,
+        "iterated element base",
+        budget,
+    )? {
+        Ok(ProgramValue::Pointer(pointer)) => pointer,
+        _ => return failure("element base"),
+    };
+    if let Some(refusal) = crate::kernel::memory_range_bounds_refusal(
+        &element_base,
+        &iterated.spanning_range(),
+        assumptions,
+    ) {
+        return failure(&format!("element range ({refusal})"));
+    }
     let resource = Resource::iterated(iterated);
     Ok(Ok(if view {
         ResourceFact::View(resource)
@@ -23220,6 +23263,13 @@ fn fresh_result_claim(
     }) else {
         return Ok(None);
     };
+    // The size may be one the call writes, `allocates(result, *n)`. Read it
+    // where those writes are complete: the claim itself is still to come, and
+    // changes no content. A new heap block dates every read through a pointer
+    // of unknown provenance here, so a temporary the call received, which is
+    // older, would add nothing.
+    let mut written = effect.clone();
+    written.complete_staged_memory_as_call_effect(Some(&base.base), &[]);
     for resource in interface.resource_ensures() {
         if resource.role() != ResourceTransferRole::Produce
             || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
@@ -23228,7 +23278,7 @@ fn fresh_result_claim(
         }
         if let Ok(allocation) = evaluate_function_resource_spec_with_entry(
             entry,
-            effect,
+            &written,
             resource,
             assumptions,
             budget,

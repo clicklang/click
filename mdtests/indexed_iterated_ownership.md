@@ -49,6 +49,7 @@ void update_slot(int32* data, int32* free_slots, int32 capacity, int32 i) {
 
 int32 whole_after_return(int32* data, int32* free_slots, int32 capacity) {
     requires 0 < capacity;
+    requires capacity <= 536870911;
     owns r: wrapper(data, free_slots, capacity);
     requires forall (k: int32) { 0 <= k and k < capacity implies free_slots[k] == 1 };
     ensures result == 0;
