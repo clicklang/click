@@ -22119,6 +22119,27 @@ fn new_and_delete_admit_one_simple_record() {
             "int probe(Node* n) noexcept { delete[] n; return 0; }",
             "a supported C++ `delete` ends one simple record",
         ),
+        // The proof would not see `x` change.
+        (
+            "own_delete",
+            "static int* seen = nullptr;\n\
+             void operator delete(void* p, unsigned long) noexcept { if (seen) *seen = 2; }\n\
+             int probe(int& x, Node* n) noexcept { x = 1; delete n; return x; }",
+            "replaces a global allocation function",
+        ),
+        (
+            "own_new",
+            "alignas(16) static char room[64];\n\
+             void* operator new(unsigned long n) { return room; }\n\
+             int probe() noexcept { return 0; }",
+            "replaces a global allocation function",
+        ),
+        (
+            "own_delete_by_symbol",
+            "extern \"C\" void _ZdlPvm(void* p, unsigned long) noexcept {}\n\
+             int probe(Node* n) noexcept { delete n; return 0; }",
+            "replaces a global allocation function",
+        ),
     ] {
         let source = format!("{node}{body}\n");
         let project = Project::with_fixture("list.cpp", "probe", &source);
