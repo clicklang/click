@@ -1697,13 +1697,22 @@ fn mentions_identifier(text: &str, name: &str) -> bool {
     let mut index = 0;
     let mut member = false;
     while index < chars.len() {
-        let (end, identifier) = macro_token(&chars, index);
+        let (mut end, identifier) = macro_token(&chars, index);
         if !member && identifier.as_deref() == Some(name) {
             return true;
         }
+        // The longest operator is one token: `n-->m` compares `n--` with `m`.
+        if let Some(operator) = ["...", "--", "->"].into_iter().find(|operator| {
+            chars[index..]
+                .iter()
+                .copied()
+                .take(operator.len())
+                .eq(operator.chars())
+        }) {
+            end = index + operator.len();
+        }
         if !chars[index].is_whitespace() {
-            member = chars[index] == '.'
-                || (chars[index] == '>' && index > 0 && chars[index - 1] == '-');
+            member = matches!(chars[index..end], ['.'] | ['-', '>']);
         }
         index = end;
     }
@@ -2783,6 +2792,25 @@ int32 run(int32 value) {
                 "({ typeof(p[__value]) __value; __value = p[__value]; __value; })"
             ]
         );
+    }
+
+    #[test]
+    fn a_member_name_is_recognized_after_whole_operators() {
+        for (text, mentioned) in [
+            ("q->v", false),
+            ("q -> v", false),
+            ("q.v", false),
+            ("n-- ->v", false),
+            ("n-->v", true),
+            ("n-- >v", true),
+            ("n- >v", true),
+            ("n--->v", false),
+            ("n>-v", true),
+            ("n...v", true),
+            ("1. ?0:v", true),
+        ] {
+            assert_eq!(mentions_identifier(text, "v"), mentioned, "{text}");
+        }
     }
 
     #[test]
