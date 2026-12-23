@@ -218,8 +218,8 @@ fn literal(after: &[TokenTree]) -> Option<String> {
 fn unreadable(word: &str) -> String {
     format!(
         "`{word}` in a macro of this crate is not supported: the symbol it gives an item cannot be \
-         read here, and one the compiler or the standard library uses is refused; write the \
-         attribute on the item itself"
+         read here, and one the compiler or the standard library uses is refused; outside the \
+         macro, write the function with its name and `{word}`, and let its body use the macro"
     )
 }
 
