@@ -6477,6 +6477,7 @@ private:
     if (!inserted) return result;
     clang::PrintingPolicy policy = context_.getPrintingPolicy();
     policy.PrintCanonicalTypes = true;
+    policy.AnonymousTagLocations = false; // A location names the checkout.
     llvm::raw_string_ostream text(result.text);
     if (const auto *named = llvm::dyn_cast<clang::NamedDecl>(declaration))
       named->getNameForDiagnostic(text, policy, true);
