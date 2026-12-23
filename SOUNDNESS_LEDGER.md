@@ -41,7 +41,7 @@ finding has a row in the table, don't trace it again.
 | 116 | 15; before 87 |
 | 79, 80, 117 | 23 |
 | 118 | 10 |
-| 84, 120 | 7 |
+| 84, 120, 127 | 7 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 126, 110, 85 | 9; in that order |
 | 105 | 28 |
@@ -204,6 +204,7 @@ local libc++ copy, which is not included.
 | 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
 | 125 | 12 | a loop can join the same thread on every pass, because the loop check never compares thread rights (`kernel/loops.rs` ~1023); undefined behavior, ThreadSanitizer aborts | expected small | lane 12, own PR after 16, 45, 107 and 108 |
 | 126 | 9 | SEVERE: opening a quantifier over any type leaves its variable inside a pointer read or conditional pointer, so `exists i, pp[i] == 0` proves `forall i, pp[i] == 0` (`term_rewrite.rs`, `pointer_with_read_point`); still open with #7586 applied | expected small | lane 9, first, with 110 if one fix covers both |
+| 127 | 7 | in an `ensures`, a bound variable named `result` is read as the function's return value, so `forall (result: int32) { result == k }` verifies (`surface/lowering/annotations.rs` ~7695) | small if local | lane 7, after 120 |
 
 ## Large findings
 
