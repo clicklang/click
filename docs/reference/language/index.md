@@ -3394,6 +3394,12 @@ effect, drops the fact instead
 A call keeps the fact when the caller owns the guard cells apart from
 everything the call writes
 (`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`).
+The rules follow the cells, not their spelling. A write to a global or another
+object that a guard pointer may point into counts as a write to the guards
+(`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards_as_a_global.md`,
+`mdtests/iterated_ownership_rejects_a_store_to_its_guards_as_a_global.md`),
+unless the context owns the written cells beside them
+(`mdtests/iterated_ownership_survives_writes_to_a_separate_global.md`).
 
 The fact itself grants no access: a store to `data[j]` needs the element
 taken out first (`mdtests/iterated_ownership_rejects_store_with_closed_slot.md`).
