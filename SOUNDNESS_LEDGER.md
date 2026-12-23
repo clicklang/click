@@ -859,6 +859,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- For the user, "document quiet bytes" (lane 5; not counted as a hole): Click
+  assumes that storing a struct field leaves the padding alone and that storing
+  a small union member leaves the bytes beside it alone. C11 6.2.6.1p6-7 lets
+  both change. gcc and clang keep them at every level tried. Choice: document
+  the assumption (recommended), or forget those bytes at every such store
+  (cost and breakage not measured).
 - Correct program refused, before the hunt too (0cf8a7f8): an undecided `break` or
   `continue` in a loop run pass by pass (`for (int i = 0; i < 2; i++) { if (p) break; }`,
   no invariant) stops with "recorded statement evidence the proof object rejected / loop
