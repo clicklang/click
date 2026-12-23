@@ -2884,7 +2884,7 @@ impl AddressBase {
                 crate::kernel::is_load_variable(variable)
                     && crate::kernel::eval::loaded_pointer_predates_block(variable, object)
             }
-            Self::Load(load) => {
+            Self::Load(load) | Self::SliceData(load) => {
                 crate::kernel::eval::loaded_pointer_read_predates_block(load, object)
             }
             _ => false,
@@ -2911,10 +2911,16 @@ impl AddressBase {
         // explicit disequality in the assumptions can separate it.
         if matches!(
             self,
-            Self::Symbolic(_) | Self::Load(_) | Self::PureFunctionApplication(_)
+            Self::Symbolic(_)
+                | Self::Load(_)
+                | Self::SliceData(_)
+                | Self::PureFunctionApplication(_)
         ) || matches!(
             other,
-            Self::Symbolic(_) | Self::Load(_) | Self::PureFunctionApplication(_)
+            Self::Symbolic(_)
+                | Self::Load(_)
+                | Self::SliceData(_)
+                | Self::PureFunctionApplication(_)
         ) {
             return false;
         }
