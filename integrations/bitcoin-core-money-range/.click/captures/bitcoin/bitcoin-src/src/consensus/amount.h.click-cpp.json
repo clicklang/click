@@ -415,6 +415,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10MoneyRangeRKl",
       "name": "MoneyRange",
       "parameter_type_spellings": [
         "const long &"

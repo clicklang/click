@@ -183,6 +183,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5storeR6HolderIiEi",
       "name": "store",
       "parameter_type_spellings": [
         "Holder<int> &",
@@ -405,6 +406,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7throughR4WrapIiEi",
       "name": "through",
       "parameter_type_spellings": [
         "Wrap<int> &",
@@ -580,6 +582,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4peekRK6HolderIjE",
       "name": "peek",
       "parameter_type_spellings": [
         "const Holder<unsigned int> &"
@@ -753,6 +756,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z12through_peekRK4WrapIjE",
       "name": "through_peek",
       "parameter_type_spellings": [
         "const Wrap<unsigned int> &"
@@ -857,6 +861,7 @@
           "start_line": 2
         }
       },
+      "link_symbol": "_ZN6HolderIiE3putEi",
       "name": "Holder__int_put",
       "parameter_type_spellings": [
         "int"
@@ -954,6 +959,7 @@
           "start_line": 3
         }
       },
+      "link_symbol": "_ZNK6HolderIiE3getEv",
       "name": "Holder__int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1035,6 +1041,7 @@
           "start_line": 3
         }
       },
+      "link_symbol": "_ZNK6HolderIjE3getEv",
       "name": "Holder__unsigned_int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1105,6 +1112,7 @@
         "record_declaration_id": "c:@S@Holder>#$@S@__click_T",
         "record_name": "Holder__param_T"
       },
+      "link_symbol": "_ZN6HolderI9__click_TE3putES0_",
       "name": "Holder__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -1200,6 +1208,7 @@
           "start_line": 8
         }
       },
+      "link_symbol": "_ZN4WrapIiE3putEi",
       "name": "Wrap__int_put",
       "parameter_type_spellings": [
         "int"
@@ -1286,6 +1295,7 @@
         "record_declaration_id": "c:@S@Holder>#$@S@__click_T",
         "record_name": "Holder__param_T"
       },
+      "link_symbol": "_ZNK6HolderI9__click_TE3getEv",
       "name": "Holder__param_T_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1365,6 +1375,7 @@
           "start_line": 9
         }
       },
+      "link_symbol": "_ZNK4WrapIiE3getEv",
       "name": "Wrap__int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1446,6 +1457,7 @@
           "start_line": 9
         }
       },
+      "link_symbol": "_ZNK4WrapIjE3getEv",
       "name": "Wrap__unsigned_int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1576,6 +1588,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZN4WrapI9__click_TE3putES0_",
       "name": "Wrap__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -1710,6 +1723,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZNK4WrapI9__click_TE3getEv",
       "name": "Wrap__param_T_get",
       "parameter_type_spellings": [],
       "parameters": [

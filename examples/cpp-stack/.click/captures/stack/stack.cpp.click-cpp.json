@@ -386,6 +386,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10round_tripi",
       "name": "round_trip",
       "parameter_type_spellings": [
         "int"
@@ -785,6 +786,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11pushed_sizei",
       "name": "pushed_size",
       "parameter_type_spellings": [
         "int"
@@ -1155,6 +1157,7 @@
         "record_declaration_id": "c:@S@Stack>#I",
         "record_name": "Stack__int"
       },
+      "link_symbol": "_ZN5StackIiED1Ev",
       "name": "Stack__int_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1486,6 +1489,7 @@
         "record_declaration_id": "c:@S@Stack>#I",
         "record_name": "Stack__int"
       },
+      "link_symbol": "_ZN5StackIiE4pushEi",
       "name": "Stack__int_push",
       "parameter_type_spellings": [
         "int"
@@ -2111,6 +2115,7 @@
         "record_declaration_id": "c:@S@Stack>#I",
         "record_name": "Stack__int"
       },
+      "link_symbol": "_ZN5StackIiE3popERi",
       "name": "Stack__int_pop",
       "parameter_type_spellings": [
         "int &"
@@ -2237,6 +2242,7 @@
         "record_declaration_id": "c:@S@Stack>#I",
         "record_name": "Stack__int"
       },
+      "link_symbol": "_ZNK5StackIiE4sizeEv",
       "name": "Stack__int_size",
       "parameter_type_spellings": [],
       "parameters": [

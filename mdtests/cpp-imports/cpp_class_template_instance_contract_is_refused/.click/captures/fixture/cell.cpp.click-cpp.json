@@ -79,6 +79,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5storeR4CellIiEi",
       "name": "store",
       "parameter_type_spellings": [
         "Cell<int> &",
@@ -198,6 +199,7 @@
           "start_line": 5
         }
       },
+      "link_symbol": "_ZN4CellIiE3setEi",
       "name": "Cell__int_set",
       "parameter_type_spellings": [
         "int"
@@ -327,6 +329,7 @@
         "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
         "record_name": "Cell__param_T"
       },
+      "link_symbol": "_ZN4CellI9__click_TE3setES0_",
       "name": "Cell__param_T_set",
       "parameter_type_spellings": [
         "T"

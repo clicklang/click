@@ -56,11 +56,11 @@
         "sources": {
           "destroy.cpp": {
             "artifact": {
-              "bytes": 10044,
+              "bytes": 10085,
               "path": ".click/captures/fixture/destroy.cpp.click-cpp.json",
-              "sha256": "8430cb40ccc0fd6a0eb51692bfd41669f571b66851cfbf2eaadd6ddd7ce4d5de"
+              "sha256": "68ee7ac7ec05a0b7686a066652f94cc342977a8bf7b462f4e8867fb77561910a"
             },
-            "identity": "b02c20b7d9e857642619395af718ee9f1d546caa34d851b8714699f41ea1c9eb",
+            "identity": "3974836d1bcd61e9f5dc9ceee30b9194b73856c650c8cbe693a0a1885bbcce97",
             "inputs": {
               "$unit/destroy.cpp": "510d6b7a50d60921eee9562d470dc042a40bcbfd4e7b7359dcbee50878c523ac"
             }

@@ -56,11 +56,11 @@
         "sources": {
           "signedness.cpp": {
             "artifact": {
-              "bytes": 10238,
+              "bytes": 10378,
               "path": ".click/captures/fixture/signedness.cpp.click-cpp.json",
-              "sha256": "2d207748a827b571566272fd36bef0c0314fe5d2f7bedad4101e89a74438a699"
+              "sha256": "beac606a6ee31f05d6bfb1d14e5582f6f2671fb03f1d3da189108b69f6d7f594"
             },
-            "identity": "2e24830955601adcdc533d86e7847e1230fceaba5cb59e2b47dfdef6f949ebe7",
+            "identity": "1900ce6353fa1735f24a2434f8a1d5cb2e9d854bba8a1bf20dd8c69d4e32d1cf",
             "inputs": {
               "$unit/signedness.cpp": "c044f21702be516d05f4c3cd1dec808f6348c72ffa5d125f04644287918d2e88"
             }

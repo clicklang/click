@@ -292,6 +292,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerib",
       "name": "caller",
       "parameter_type_spellings": [
         "int",
@@ -494,6 +495,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6helperb",
       "name": "helper",
       "parameter_type_spellings": [
         "bool"

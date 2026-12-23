@@ -56,11 +56,11 @@
         "sources": {
           "footprint.cpp": {
             "artifact": {
-              "bytes": 7779,
+              "bytes": 7816,
               "path": ".click/captures/fixture/footprint.cpp.click-cpp.json",
-              "sha256": "34ff64210206a9796559c148bafcaf9e8a1fc4a25a0d84bd4456906b5d3402d8"
+              "sha256": "b2ee273c89d8aba3298faaea2ceb2c35b459bbc623f801ed75c37494dd817ce7"
             },
-            "identity": "d217d8fe5dd06dd8b10524e506fd2bba94925a17954e58367be22f6fbff8bef0",
+            "identity": "a6493af16baeb4bc058700268cbf98b481ac273eddaa054ccd89810bb6efe37f",
             "inputs": {
               "$unit/footprint.cpp": "896f110664d2878eb3fb99db83f8bd0fde9386378749a45292e44a5b93eab672"
             }

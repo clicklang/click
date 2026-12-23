@@ -56,11 +56,11 @@
         "sources": {
           "cleanup_bare.cpp": {
             "artifact": {
-              "bytes": 15506,
+              "bytes": 15621,
               "path": ".click/captures/fixture/cleanup_bare.cpp.click-cpp.json",
-              "sha256": "566a6a2cdf3eddd3329d9038c800fc45bd1f34c8426c1fc68bab75a564664056"
+              "sha256": "50d5116732ab403d005a510d42e690d60bf5f878156ec83b6ca6c79822712c94"
             },
-            "identity": "1b86bbfe527b7b4bf6a932f88384e34d203458868c5e9108b543bd0d2e5416b5",
+            "identity": "fc8a1fa99036f4592168d9446348554915d2d659ec7543abccccc790218044ee",
             "inputs": {
               "$unit/cleanup_bare.cpp": "a0de3d8a152c64b9f2a2b4dbe7d21b47cafe7a0f005900ff765d4197b9847d03"
             }

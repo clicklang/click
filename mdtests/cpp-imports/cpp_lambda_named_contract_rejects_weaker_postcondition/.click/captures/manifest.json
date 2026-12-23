@@ -56,11 +56,11 @@
         "sources": {
           "lambda.cpp": {
             "artifact": {
-              "bytes": 13491,
+              "bytes": 13567,
               "path": ".click/captures/fixture/lambda.cpp.click-cpp.json",
-              "sha256": "ff435a9dd3963a55a0b9ccc2636e7e0d78b453484f9c9e53c847e421ad03014b"
+              "sha256": "a79f4babf0f681c793bb2b13bef6916c9fa27c2e5f492ebb8d9edc578e472583"
             },
-            "identity": "aeddce03eac571bf3a0fbd725af226519c873e4e228031a6f3531294e5e3615c",
+            "identity": "d1f569b72af6d0f6aa6fc47baf36095dba717ef44a85160a0c2f055831ace498",
             "inputs": {
               "$unit/lambda.cpp": "1129b76ec4f8b0447230f65c5fe798dd1e541862dc8dd0a1600e9ec8f4c61b38"
             }

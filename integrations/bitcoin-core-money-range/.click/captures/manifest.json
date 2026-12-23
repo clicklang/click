@@ -270,11 +270,11 @@
         "sources": {
           "bitcoin-src/src/consensus/amount.h": {
             "artifact": {
-              "bytes": 70836,
+              "bytes": 70878,
               "path": ".click/captures/bitcoin/bitcoin-src/src/consensus/amount.h.click-cpp.json",
-              "sha256": "7dd3a0160f904f3568ab6005e1b15043d12a44630d76b3c46d289864f52f19f4"
+              "sha256": "b4b5acc53b5b5251826c72e4666aa8e00b772583c1b28c07a71ec032cc594d3c"
             },
-            "identity": "a9ce5be7bd33f9fb137179fc9ac425efb059019926bae3c2a56264cf97e59899",
+            "identity": "c65acd8517eb4199dde517affb85b7f96c911f504180f9cb9ed0abed8252cfbf",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -285,7 +285,7 @@
               "$clang-resource/include/__stddef_ptrdiff_t.h": "b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43",
               "$clang-resource/include/__stddef_size_t.h": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad",
               "$clang-resource/include/__stddef_wchar_t.h": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001",
-              "$clang-resource/include/limits.h": "55620ec210ddaa6e6142b0e7df4e643a942bee4d35f7b0cac82f9268c605946f",
+              "$clang-resource/include/limits.h": "a7ef4c2d6cf10dc257685a7053c3e5762d497094a6a00c52d1ffb7f256d1d0fb",
               "$clang-resource/include/stdarg.h": "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef",
               "$clang-resource/include/stddef.h": "b3e62a046ddf28d09eedebe6eb9461cb7060e47cad2c69964b222c4eea10347e",
               "$clang-resource/include/stdint.h": "655616d8fcb2c92b38c039019685c658c2346b3dd0021aed4ea057b43f621247",
@@ -600,11 +600,11 @@
           },
           "bitcoin-src/src/serialize.h": {
             "artifact": {
-              "bytes": 77703,
+              "bytes": 77753,
               "path": ".click/captures/bitcoin/bitcoin-src/src/serialize.h.click-cpp.json",
-              "sha256": "735e2ad165928691fba9e81df607ed601b60af1835e538550589ef131fe02a4d"
+              "sha256": "f2ac5e70f78043cb8fce20995adac9acc709479d0f0b3020cbfe86da93909c79"
             },
-            "identity": "6edfefd28440c39856ad2fe4eefde9a9716f505be6b43427c57ed5dd6dc38169",
+            "identity": "4192a606ba0e749adc3bbc9963e55a283cfd5f8321699a661012819dad94502e",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -615,7 +615,7 @@
               "$clang-resource/include/__stddef_ptrdiff_t.h": "b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43",
               "$clang-resource/include/__stddef_size_t.h": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad",
               "$clang-resource/include/__stddef_wchar_t.h": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001",
-              "$clang-resource/include/limits.h": "55620ec210ddaa6e6142b0e7df4e643a942bee4d35f7b0cac82f9268c605946f",
+              "$clang-resource/include/limits.h": "a7ef4c2d6cf10dc257685a7053c3e5762d497094a6a00c52d1ffb7f256d1d0fb",
               "$clang-resource/include/stdarg.h": "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef",
               "$clang-resource/include/stddef.h": "b3e62a046ddf28d09eedebe6eb9461cb7060e47cad2c69964b222c4eea10347e",
               "$clang-resource/include/stdint.h": "655616d8fcb2c92b38c039019685c658c2346b3dd0021aed4ea057b43f621247",
@@ -930,11 +930,11 @@
           },
           "bitcoin-src/src/util/feefrac.h": {
             "artifact": {
-              "bytes": 118448,
+              "bytes": 118668,
               "path": ".click/captures/bitcoin/bitcoin-src/src/util/feefrac.h.click-cpp.json",
-              "sha256": "a5f519f230b39683705a7f16f8511ecfc665b7920ec4202f72a7e5418dce15fe"
+              "sha256": "0658986613989e954bc337878998a99d1e590082ede995de91c6f280f69837a2"
             },
-            "identity": "4c600c5f9df91159e0edd0f8d3c454b76473f8d5af53929daf3ba3c41c21b237",
+            "identity": "a68012850be0d24ce53d99c27e09fbc412b92d779328885e9e7281703808fe92",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -945,7 +945,7 @@
               "$clang-resource/include/__stddef_ptrdiff_t.h": "b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43",
               "$clang-resource/include/__stddef_size_t.h": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad",
               "$clang-resource/include/__stddef_wchar_t.h": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001",
-              "$clang-resource/include/limits.h": "55620ec210ddaa6e6142b0e7df4e643a942bee4d35f7b0cac82f9268c605946f",
+              "$clang-resource/include/limits.h": "a7ef4c2d6cf10dc257685a7053c3e5762d497094a6a00c52d1ffb7f256d1d0fb",
               "$clang-resource/include/stdarg.h": "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef",
               "$clang-resource/include/stddef.h": "b3e62a046ddf28d09eedebe6eb9461cb7060e47cad2c69964b222c4eea10347e",
               "$clang-resource/include/stdint.h": "655616d8fcb2c92b38c039019685c658c2346b3dd0021aed4ea057b43f621247",

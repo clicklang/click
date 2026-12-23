@@ -146,6 +146,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR6Squarei",
       "name": "caller",
       "parameter_type_spellings": [
         "Square &",
@@ -324,6 +325,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5resetR5Shapei",
       "name": "reset",
       "parameter_type_spellings": [
         "Shape &",
@@ -393,6 +395,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZN5Shape3setEi",
       "name": "Shape_set",
       "parameter_type_spellings": [
         "int"
@@ -587,6 +590,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZN6Square3setEi",
       "name": "Square_set",
       "parameter_type_spellings": [
         "int"

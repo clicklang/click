@@ -40,6 +40,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7literalv",
       "name": "literal",
       "parameter_type_spellings": [],
       "parameters": [],
@@ -147,6 +148,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6storedRj",
       "name": "stored",
       "parameter_type_spellings": [
         "unsigned int &"
@@ -239,6 +241,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6statedRKj",
       "name": "stated",
       "parameter_type_spellings": [
         "const unsigned int &"

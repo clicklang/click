@@ -56,11 +56,11 @@
         "sources": {
           "lifetime.cpp": {
             "artifact": {
-              "bytes": 15762,
+              "bytes": 15802,
               "path": ".click/captures/fixture/lifetime.cpp.click-cpp.json",
-              "sha256": "3ba39dcad967d5ac6b88b687140ce55f5dbac25c1f855e40ae51d76326b1f2a5"
+              "sha256": "8dbaee46f0b272863d52bc076cae1bce0f1bdcf443c91705cb2d216ccd89b007"
             },
-            "identity": "baee137bbd0b37322c6a4e5a25a5bb688be22d8d7db3987b68feeed4c8f92f49",
+            "identity": "7cfe27ef66860537bf69564939da6a32568884b68052994c84f30e5214de378b",
             "inputs": {
               "$unit/lifetime.cpp": "9af47427884cfed779795c183e31526da7e6f229bd1d7d2bc7af3876788e05fb"
             }

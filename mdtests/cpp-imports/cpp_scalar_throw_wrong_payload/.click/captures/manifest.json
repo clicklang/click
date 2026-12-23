@@ -56,11 +56,11 @@
         "sources": {
           "throw_seven.cpp": {
             "artifact": {
-              "bytes": 2404,
+              "bytes": 2445,
               "path": ".click/captures/fixture/throw_seven.cpp.click-cpp.json",
-              "sha256": "ad0eeb17d6578308dfb718c0cb1b0d187f0466988264b0ba3c93ebecf02162bf"
+              "sha256": "941af128e699d51d526189454be310b4e6c6300796a1b2ba6108391f485d83f2"
             },
-            "identity": "9f379643e05b887f4b91e374b823337ed195a1773ce53151069c4520de890834",
+            "identity": "30b59a5f258fbed878049edc6816fbf89848ac8e4a1869d6fb1dad254406fd7e",
             "inputs": {
               "$unit/throw_seven.cpp": "03d569d016dd5142b431a0ca41f39c7dc70118d2dba928d4b64a246ae5add425"
             }

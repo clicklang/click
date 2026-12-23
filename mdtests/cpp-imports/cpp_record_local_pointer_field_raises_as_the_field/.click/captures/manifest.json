@@ -56,11 +56,11 @@
         "sources": {
           "restore_twice.cpp": {
             "artifact": {
-              "bytes": 31168,
+              "bytes": 31294,
               "path": ".click/captures/fixture/restore_twice.cpp.click-cpp.json",
-              "sha256": "c263f0d0bd4b2cc08fda84f39235e357927b54501337f10332c0e431eaa46f3f"
+              "sha256": "7858b49427a5cceed3ac4909bdae79cdb6b8f23252d1ba4f1c2075a21d1305df"
             },
-            "identity": "0864b4a87470681429ef7ab45ed70de81254134ae6a99c046196d68aee4d3356",
+            "identity": "5961ad469d37a963f64511a3979fb7017eb7461b052b0ed976ad57f0354a889d",
             "inputs": {
               "$unit/restore_twice.cpp": "6ae478b7bffd00654a8ca748140227af04897198be267301694d1d24ff603554"
             }

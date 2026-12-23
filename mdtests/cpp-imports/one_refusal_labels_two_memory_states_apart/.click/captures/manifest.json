@@ -56,11 +56,11 @@
         "sources": {
           "distinct_state_labels.cpp": {
             "artifact": {
-              "bytes": 14465,
+              "bytes": 14543,
               "path": ".click/captures/fixture/distinct_state_labels.cpp.click-cpp.json",
-              "sha256": "51272fa2c5dfe2659c9b7234263dce2b65190dd4578c6a360af7531340f6db17"
+              "sha256": "87015552a480dc802e8300cc61e37d00de60fa9566820a0a6a10fdeaf93f654f"
             },
-            "identity": "b50174c986975d57362e531ee33a2c02292aefd977343d213c076d015bf817a2",
+            "identity": "7b6b127e927525910a009d869277d135ae0e967fec77bbdcc8083d716a27a949",
             "inputs": {
               "$unit/distinct_state_labels.cpp": "1050520c6bd8b889a83d3ad777049077f4918f750d9c1353b65c93cf5bbcca15"
             }

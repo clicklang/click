@@ -56,11 +56,11 @@
         "sources": {
           "single_guard_step.cpp": {
             "artifact": {
-              "bytes": 31108,
+              "bytes": 31273,
               "path": ".click/captures/fixture/single_guard_step.cpp.click-cpp.json",
-              "sha256": "fc2f05f3aaca0d54a9135e0d5455e394592cbbc78486eee9367decc49736d48c"
+              "sha256": "114f728048b55212de698a37e35227085d6971ba489a246ab09bc5d1169bc3b2"
             },
-            "identity": "6802e5d002ef502e9c27ea1471b8de18bce2a4ed52b7cd346ce0cbeef450e6d4",
+            "identity": "00afa0092ab5f9a1011c03fd15b5285c567de5fb8f91d34c3bb6955dc93c5cd7",
             "inputs": {
               "$unit/single_guard_step.cpp": "2757971b4a589bcbed041a8d1dfa661512efa25e0e6f9d65ee36d303f3561c85"
             }

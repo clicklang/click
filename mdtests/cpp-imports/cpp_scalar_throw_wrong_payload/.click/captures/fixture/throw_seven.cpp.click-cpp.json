@@ -39,6 +39,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11throw_sevenv",
       "name": "throw_seven",
       "parameter_type_spellings": [],
       "parameters": [],

@@ -56,11 +56,11 @@
         "sources": {
           "guarded2.cpp": {
             "artifact": {
-              "bytes": 35395,
+              "bytes": 35552,
               "path": ".click/captures/fixture/guarded2.cpp.click-cpp.json",
-              "sha256": "7227e3559e32be890cfef6e4dbf25261954ec0bb3eefa0a3d740007166144796"
+              "sha256": "0d59e528ca50f3521bf2573e4a8e8b8ee58ff71233f00f8749bbb7c2e08c853d"
             },
-            "identity": "e031d7aacb8fd444800ec6953246c83e6ac02acb3015f8849b9c30000d66cbcd",
+            "identity": "6356e56884d0a73d8fa7a67919ab86714d80af5107d4649f28f548d8347698b1",
             "inputs": {
               "$unit/guarded2.cpp": "cb23b02f420a764a0cac94ab069bf87f283e1f37ba0a0fc352ba6cbb2042ac57"
             }

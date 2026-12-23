@@ -56,11 +56,11 @@
         "sources": {
           "copy_points.cpp": {
             "artifact": {
-              "bytes": 10777,
+              "bytes": 10857,
               "path": ".click/captures/fixture/copy_points.cpp.click-cpp.json",
-              "sha256": "4352fab12668f559784898bbad1d6b3dac7364cf8a6f1dcb7451c208c9ae5618"
+              "sha256": "071c2ad45b27ffdb8a0d1abda50302896dc989af6a3f43bb7ee3186f71888ad5"
             },
-            "identity": "824952a7e0fb7c068f9173e3e4106498cfbf016b85f85dba76385ab174a9b119",
+            "identity": "6b3dbedfec792f6959fbf84542348e4f946f0b70e063a4c1fdef7716c1632db6",
             "inputs": {
               "$unit/copy_points.cpp": "1cf0468277734d77cc5c526180eff7c31e0ce854de06b0b53bde5cd19a725915"
             }

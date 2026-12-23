@@ -56,11 +56,11 @@
         "sources": {
           "initializer.cpp": {
             "artifact": {
-              "bytes": 10375,
+              "bytes": 10445,
               "path": ".click/captures/fixture/initializer.cpp.click-cpp.json",
-              "sha256": "2a2a748388927efbf0bf82f796e814c73054b44d9602757d598c64e9b61c49c8"
+              "sha256": "707c3c6a673ba24c236826f5a8fc118b28daf5397038fe1637b0a52c75ec004a"
             },
-            "identity": "269d949399a80814b96e848e34b31d11afdddb1863bf399daa99088498df86d1",
+            "identity": "7d8862396f82a9811c5119f57a36662cb044d8bc9ea7209d7a815a4c9fb7b1dc",
             "inputs": {
               "$unit/initializer.cpp": "b7e46236f682f27e12982563309fd7f3617f06d1bd6282c55214d7c7f3eae200"
             }

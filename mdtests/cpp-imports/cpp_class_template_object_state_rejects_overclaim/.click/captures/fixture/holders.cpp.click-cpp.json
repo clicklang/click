@@ -79,6 +79,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5storeR6HolderIiEi",
       "name": "store",
       "parameter_type_spellings": [
         "Holder<int> &",
@@ -198,6 +199,7 @@
           "start_line": 2
         }
       },
+      "link_symbol": "_ZN6HolderIiE3putEi",
       "name": "Holder__int_put",
       "parameter_type_spellings": [
         "int"
@@ -272,6 +274,7 @@
         "record_declaration_id": "c:@S@Holder>#$@S@__click_T",
         "record_name": "Holder__param_T"
       },
+      "link_symbol": "_ZN6HolderI9__click_TE3putES0_",
       "name": "Holder__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -416,6 +419,7 @@
         "record_declaration_id": "c:@S@Wrap>#$@S@__click_T",
         "record_name": "Wrap__param_T"
       },
+      "link_symbol": "_ZN4WrapI9__click_TE3putES0_",
       "name": "Wrap__param_T_put",
       "parameter_type_spellings": [
         "T"

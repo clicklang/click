@@ -253,6 +253,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11read_signedn",
       "name": "read_signed",
       "parameter_type_spellings": [
         "__int128"
@@ -545,6 +546,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z13read_unsignedo",
       "name": "read_unsigned",
       "parameter_type_spellings": [
         "unsigned __int128"
