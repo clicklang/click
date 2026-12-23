@@ -449,7 +449,10 @@ impl<'a> Proof<'a> {
             .with_kind(crate::surface::ClickErrorKind::Internal)
     }
 
-    fn contract_closing_error(&self, refusal: crate::kernel::ContractClosingRefusal) -> ClickError {
+    pub(in crate::surface::proof) fn contract_closing_error(
+        &self,
+        refusal: crate::kernel::ContractClosingRefusal,
+    ) -> ClickError {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return self
                 .contract_closing_internal_error("contract closing requires an execution proof");

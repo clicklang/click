@@ -119,16 +119,7 @@ pub(in crate::surface) fn verify_theorem_definition(
             function_environment,
         );
     }
-    let pointer_elements = theorem
-        .parameters()
-        .iter()
-        .filter_map(|parameter| match parameter.click_type() {
-            ClickType::Program(InterfaceType::Pointer(
-                interned!(InterfaceType::Parameter(element)),
-            )) => Some(element.name()),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+    let pointer_elements = element_size_use::pointer_element_parameters(theorem);
     let substitution = theorem
         .type_parameters()
         .iter()
@@ -157,6 +148,7 @@ pub(in crate::surface) fn verify_theorem_definition(
             &symbolic,
             SpecDefinitions {
                 packable_parameters: &theorem.packable_parameters,
+                stand_in_elements: &pointer_elements,
                 ..spec_definitions
             },
             theorem_environment,
@@ -360,16 +352,6 @@ impl PureTheoremContext {
                         witness,
                     )
                 }
-                // An untyped literal has no type of its own: the literal
-                // takes the type of each place that reads it.
-                Some(crate::surface::lowering::ContractLetKind::Native(None))
-                    if click_type.is_none() && unsuffixed_literal(value) =>
-                {
-                    context
-                        .declaration_bindings
-                        .insert(name.clone(), value.clone());
-                    continue;
-                }
                 Some(
                     crate::surface::lowering::ContractLetKind::Proposition
                     | crate::surface::lowering::ContractLetKind::Algebraic(_)
@@ -460,15 +442,6 @@ fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, Cl
             "contract `let {name}` has no type a proof can name its value at"
         ))
     })
-}
-
-/// Whether `value` is an unsuffixed integer literal, possibly negated.
-fn unsuffixed_literal(value: &SyntaxTerm) -> bool {
-    match value {
-        SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Negate(inner) => matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)),
-        _ => false,
-    }
 }
 
 /// A fresh witness naming contract `let name`'s value in a theorem's proof.
