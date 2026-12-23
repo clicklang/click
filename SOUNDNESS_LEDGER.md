@@ -138,7 +138,7 @@ local libc++ copy, which is not included.
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | FIXED, PR #7593 merged |
 | 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | FIXED, PR #7601 merged |
 | 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
-| 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | small after all | STILL OPEN: `35/a` verifies unchanged on #7693 (two offsets in one object, `separation::distinct_elements(p, 2^61, 0)` against `with_address`); lane 7 |
+| 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | small after all | STILL OPEN, two routes: `35/a` (two offsets in one object) and `35/null_route` (0 returned, 1 proved, `p == 0` as the only requirement); #7693 closes neither. Lane 7 prototyping: offsets of one base differ only when their bytes can't agree modulo 2^64; may cost proofs over unbounded `size_t` indexes; numbers due about 14:30 UTC |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | FIXED, PR #7613 merged |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
 | 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | with 132 about 100 lines; alone it breaks 6 of 6,180 mdtests, 1 of 60 examples and 1 unit test; 3 of them should come back once a constant size is discharged | needs user decision, "refuse compiler promises" with 132 (recommended); 38 can also go alone; or document `-fno-delete-null-pointer-checks`; C2y allows null with a zero count, but gcc 13 and glibc's prototypes don't |
@@ -832,6 +832,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Rerun, 13:00 UTC, master b4c01e49 with its own exporter: 152 false claims refused,
+  93 still verify (145 and 100 on ba00af2c). Newly refused: 13, 149, 57, 65, 88's
+  start wrap, 96 (both); from the newer rows 188, 202, 207, 213 and 215 (all
+  forms). Nothing reopened; `215/control` is refused until #7697 merges.
 - Writing a `const` parameter through a cast verifies with the written value; it is
   undefined in C, and every compiler tried returns that value (lane 4, minor).
 - Termination across files (lane 11): no new hole. Two subdirectories without a
