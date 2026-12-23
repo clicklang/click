@@ -2938,7 +2938,11 @@
         "file": "stack.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(int value) noexcept = 0",
+        "virtual bool take(int &out) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -3090,7 +3094,11 @@
         "file": "stack.cpp",
         "start_column": 1,
         "start_line": 11
-      }
+      },
+      "virtual_methods": [
+        "void put(int value) noexcept override",
+        "bool take(int &out) noexcept override"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -3110,7 +3118,11 @@
         "file": "stack.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(T value) noexcept = 0",
+        "virtual bool take(T &out) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -3260,7 +3272,11 @@
         "file": "stack.cpp",
         "start_column": 1,
         "start_line": 11
-      }
+      },
+      "virtual_methods": [
+        "void put(T value) noexcept override",
+        "bool take(T &out) noexcept override"
+      ]
     }
   ],
   "schema": 62

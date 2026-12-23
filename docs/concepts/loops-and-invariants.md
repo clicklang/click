@@ -612,6 +612,12 @@ The arithmetic invariants prove access bounds. The loop's owned resources
 summarize what memory the loop may write; with no clause of its own it may
 write exactly what the function owns.
 
+The body can read the function's other memory, but it cannot leave a view of
+that memory in a resource: the function could write or free it after the loop.
+Write `owns` for the memory in the resource body, or take it as a `views` input
+of the function
+(`mdtests/a_loop_body_may_not_store_a_view_the_loop_does_not_declare.md`).
+
 A loop that declares a resource havocs all memory the resource owns, so the
 cells such a loop never writes keep their values only through a frame
 invariant, for example

@@ -740,7 +740,10 @@
         "file": "boxed.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void set(int v) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -801,7 +804,10 @@
         "file": "boxed.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "void set(int v) noexcept override {\n    this->write(v);\n}\n"
+      ]
     }
   ],
   "schema": 62

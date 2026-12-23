@@ -487,9 +487,10 @@ value, `requires Adds(f, { amount: k })`, is met by refinement from the
 lambda's contract fixed to its captured values, as for a Rust closure (see
 [Rust closures](../rust.md#function-pointers-and-named-contracts)). A
 capture by reference is refused, since C++ does not keep the variable from
-changing while the closure lives, and so are captures of non-scalars,
-`std::function` locals, and calls through a `std::function` that is not a
-parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
+changing while the closure lives. So is a `mutable` lambda that captures,
+whose calls could change what the next one reads. Also refused are captures of
+non-scalars, `std::function` locals, and calls through a `std::function` that
+is not a parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
 in `tests/fixtures/libcxx-functional`).
 
 A direct free-function return call accepts one nested call argument, including
@@ -1872,10 +1873,17 @@ A sidecar that verifies the defining source too links the sources:
 source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
-against the contract the sidecar proves of that body. The one-definition rule
+against the contract the sidecar proves of that body. Clang's identity of the
+declaration must match too: a source's `static` function does not define one
+another source declares, nor `f(long)` a declared `f(long long)`, and the two
+are refused together. The one-definition rule
 is checked: two sources whose definitions of a function differ, whose
 declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. An inline function a shared header defines is the same
+naming both sources. So are two sources that give a polymorphic class
+different virtual methods: their names, order, signatures, `override` and
+pure markers, and the bodies written in the class must match
+(`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
+`tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.
 
 A callee no linked source defines is checked against a contract the sidecar

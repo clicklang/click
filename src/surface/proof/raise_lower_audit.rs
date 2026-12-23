@@ -5748,6 +5748,22 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn raised_calls_preserve_narrow_arithmetic_selected_by_intro() {
+        let rows = round_trip_records(
+            "generic_arithmetic_step.md",
+            include_str!("../../../mdtests/generic_arithmetic_step.md"),
+        );
+        for call in ["first<uint8>", "reflects<uint8>"] {
+            assert!(
+                rows.iter()
+                    .any(|row| row[7].contains(call) && row[7].contains(" : uint8)")),
+                "{call}: {rows:#?}"
+            );
+        }
+        assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
+    }
+
+    #[test]
     fn narrow_arithmetic_and_bitwise_operators_raise_at_their_native_type() {
         let rows = round_trip_records(
             "narrow_specification_arithmetic_is_the_operator_at_its_type.md",
