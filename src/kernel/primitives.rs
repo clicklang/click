@@ -7962,6 +7962,9 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// The value of a pointer into a block passed to a `realloc` whose
+    /// result has not been compared with null, so the block may be gone.
+    ReallocatedPointerUse,
     /// An equality comparison whose answer C11 6.5.9p6 leaves to the
     /// implementation's object layout: one operand may be one past the end
     /// of its object and the other the start of a different object, and the
@@ -8020,6 +8023,9 @@ impl UndefinedBehavior {
             Self::InvalidShift => "invalid shift".to_string(),
             Self::InvalidMemory => "invalid memory access".to_string(),
             Self::UninitializedRead => "read of uninitialized storage".to_string(),
+            Self::ReallocatedPointerUse => "use of a pointer into a block that `realloc` may have freed: \
+                 compare the result with null first"
+                .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
                 .to_string(),
@@ -9862,6 +9868,10 @@ pub(super) struct HeapMemory {
     /// refined. Success then retires it and installs the copied prefix;
     /// failure simply resolves the new result to null.
     pub(super) pending_reallocations: HashedOrdMap<Address, PendingReallocation>,
+    /// The old block of each entry of `pending_reallocations`, to the result
+    /// it waits for. An index of that map, so comparisons and hashes of heap
+    /// states leave it out.
+    pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,

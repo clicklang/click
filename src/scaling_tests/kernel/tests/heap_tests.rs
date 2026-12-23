@@ -478,6 +478,38 @@ fn realloc_reference_check_ignores_unrelated_resource_tokens() {
 }
 
 #[test]
+fn reallocating_block_lookup_ignores_unrelated_pending_reallocations() {
+    let _session = VerificationSession::enter();
+    let old = |index| Address::new(AddressBase::Heap(index), AddressOffset::constant(0));
+    let mut samples = Vec::new();
+    for count in [1, 16, 256] {
+        let mut memory = SymbolicMemory::new();
+        for index in 0..count {
+            memory = memory.with_pending_heap_reallocation(
+                Address::symbolic(Variable(970_000 + index)),
+                PendingReallocation {
+                    old_pointer: old(960_000 + index),
+                    old_bytes: AllocationSize::int32(8),
+                    zeroed_prefix: None,
+                    copied_cells: Vec::new(),
+                    initialized_prefix: Vec::new(),
+                    retirement_separation: None,
+                },
+            );
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.is_in_reallocating_block(&old(960_000)));
+            assert!(!memory.is_in_reallocating_block(&old(969_999)));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn typed_pending_heap_binding_uses_the_allocation_delta() {
     let class = crate::kernel::effective_type::CAccessClass::Struct(
         crate::kernel::effective_type::CStructClass::opaque("node"),
