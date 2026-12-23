@@ -1,0 +1,607 @@
+From a39c8b9e0c2a2e624659d8b19baf998f9a7905c0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 07:21:37 +0000
+Subject: [PATCH] Require authority to read a global in a threaded program
+
+A function could read a mutable global or static object that its contract
+neither owned nor viewed. Another thread could be writing it at the time, so
+two reads assumed equal could differ: a program proved to return 0 returned 7.
+
+Under the modeled-pthread runtime, static storage that is not constant is now
+marked shared when it is declared. A program read of a shared block needs
+`owns` or `views` for the bytes, as a read through a pointer does. The check is
+one block lookup. Programs without the runtime are unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LUVYXGR4ZaPaqJwbP
+---
+ docs/reference/language/c.md                  |  6 ++
+ ...lobal_read_without_authority_is_refused.md | 55 +++++++++++++++++++
+ ...aded_global_reads_with_authority_verify.md | 47 ++++++++++++++++
+ ...lobal_read_without_authority_is_refused.md | 30 ++++++++++
+ src/kernel/eval/expression.rs                 |  2 +-
+ src/kernel/eval/statements.rs                 |  2 +-
+ .../functions/globals_and_aggregates.rs       | 18 +++++-
+ src/kernel/mod.rs                             |  2 +-
+ src/kernel/primitives.rs                      |  6 ++
+ src/kernel/primitives/contracts.rs            | 11 +++-
+ src/kernel/primitives/memory_state.rs         | 32 +++++++++++
+ src/kernel/reasoning/substitution.rs          |  1 +
+ src/languages/c/syntax.rs                     |  4 +-
+ src/languages/interface.rs                    | 10 ++++
+ src/surface/verification/c_frontend.rs        | 10 +++-
+ 15 files changed, 225 insertions(+), 11 deletions(-)
+ create mode 100644 mdtests/threaded_global_read_without_authority_is_refused.md
+ create mode 100644 mdtests/threaded_global_reads_with_authority_verify.md
+ create mode 100644 mdtests/threaded_struct_global_read_without_authority_is_refused.md
+
+diff --git a/docs/reference/language/c.md b/docs/reference/language/c.md
+index 9d50a13947..d3ab0e6e8f 100644
+--- a/docs/reference/language/c.md
++++ b/docs/reference/language/c.md
+@@ -139,6 +139,12 @@ an owner-authorized store to disjoint external memory before its status branch.
+ The selector alone does not prove a concurrent parent; the worker and every
+ parent path still need proofs.
+ 
++Another thread may write a global or `static` object at any time. Under this
++runtime a function that reads one needs `owns` or `views` for it in its
++contract, as it would for memory reached through a pointer
++(`mdtests/threaded_global_read_without_authority_is_refused.md`). A constant
++object needs neither (`mdtests/threaded_global_reads_with_authority_verify.md`).
++
+ ### One-shot release/acquire publication
+ 
+ Under the modeled-pthread runtime, Click's `<stdatomic.h>` operations model
+diff --git a/mdtests/threaded_global_read_without_authority_is_refused.md b/mdtests/threaded_global_read_without_authority_is_refused.md
+new file mode 100644
+index 0000000000..6cbf41b663
+--- /dev/null
++++ b/mdtests/threaded_global_read_without_authority_is_refused.md
+@@ -0,0 +1,55 @@
++# A threaded program cannot read a global it does not own or view
++
++`get` reads `total` twice while the worker that `run` started may be writing it
++through `p`. The two reads can differ, so `get` does not always return 0. Its
++contract names no authority over `total`, so the first read is refused.
++
++```c filename=threaded_global_read_without_authority_is_refused.c
++#include <pthread.h>
++#include <stddef.h>
++
++static int total;
++
++void *worker(void *argument) {
++    int *cell = argument;
++    *cell = 7;
++    return NULL;
++}
++
++int get(void) {
++    int first;
++    first = total;
++    return total - first;
++}
++
++int run(int *p) {
++    pthread_t thread;
++    int difference;
++    if (pthread_create(&thread, NULL, worker, p) != 0) {
++        return 0;
++    }
++    difference = get();
++    pthread_join(thread, NULL);
++    return difference;
++}
++
++int start(void) {
++    total = 0;
++    return run(&total);
++}
++```
++
++```click
++target "x86_64-unknown-linux-gnu";
++runtime "modeled-pthread";
++verifying "threaded_global_read_without_authority_is_refused.c";
++
++void* worker(void* argument) { owns *(argument as (int32 *)); }
++int32 get() { ensures result == 0; }
++int32 run(int32* p) { owns *p; ensures result == 0; }
++int32 start() { owns total; ensures result == 0; }
++```
++
++```expect
++fail: missing resource fact `views total
++```
+diff --git a/mdtests/threaded_global_reads_with_authority_verify.md b/mdtests/threaded_global_reads_with_authority_verify.md
+new file mode 100644
+index 0000000000..f33422e43b
+--- /dev/null
++++ b/mdtests/threaded_global_reads_with_authority_verify.md
+@@ -0,0 +1,47 @@
++# A threaded program reads globals it owns, views or declares constant
++
++A view keeps every other thread from writing `total`, so both reads agree. No
++thread can write `limit`, which needs no resource, and `sizeof` reads nothing.
++
++```c filename=threaded_global_reads_with_authority_verify.c
++#include <pthread.h>
++
++static int total;
++static const int limit = 5;
++
++int get(void) {
++    int first;
++    first = total;
++    return total - first;
++}
++
++int read_limit(void) {
++    int first;
++    first = limit;
++    return limit - first;
++}
++
++int size(void) {
++    return (int)sizeof(total);
++}
++
++int start(void) {
++    total = 0;
++    return get() + total;
++}
++```
++
++```click
++target "x86_64-unknown-linux-gnu";
++runtime "modeled-pthread";
++verifying "threaded_global_reads_with_authority_verify.c";
++
++int32 get() { views total; ensures result == 0; }
++int32 read_limit() { ensures result == 0; }
++int32 size() { ensures result == 4; }
++int32 start() { owns total; ensures result == 0; }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/threaded_struct_global_read_without_authority_is_refused.md b/mdtests/threaded_struct_global_read_without_authority_is_refused.md
+new file mode 100644
+index 0000000000..60e786ad0d
+--- /dev/null
++++ b/mdtests/threaded_struct_global_read_without_authority_is_refused.md
+@@ -0,0 +1,30 @@
++# A threaded program cannot copy a struct global it does not own or view
++
++Another thread may write `origin` between the two copies, so they can differ.
++
++```c filename=threaded_struct_global_read_without_authority_is_refused.c
++#include <pthread.h>
++
++struct point { int x; int y; };
++static struct point origin;
++
++int get(void) {
++    struct point first;
++    struct point second;
++    first = origin;
++    second = origin;
++    return first.x - second.x;
++}
++```
++
++```click
++target "x86_64-unknown-linux-gnu";
++runtime "modeled-pthread";
++verifying "threaded_struct_global_read_without_authority_is_refused.c";
++
++int32 get() { ensures result == 0; }
++```
++
++```expect
++fail: missing resource fact `views origin.x`
++```
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index c3a8437e1a..8ea08bf4ce 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -4244,7 +4244,7 @@ fn read_retained_lvalue_paths_without_ranges(
+                     }]);
+                 }
+                 let is_external = is_external_memory_pointer(pointer)
+-                    || state.memory().requires_explicit_scalar_ownership(pointer)
++                    || state.memory().requires_explicit_read_authority(pointer)
+                     || lvalue.provenance.as_ref().is_some_and(|origin| {
+                         !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
+                             || !lvalue.bounds_known() && lvalue.bounds_owner().is_some()
+diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
+index d202553c49..a5145b9aab 100644
+--- a/src/kernel/eval/statements.rs
++++ b/src/kernel/eval/statements.rs
+@@ -2184,7 +2184,7 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
+     if (!crate::kernel::eval::is_external_memory_pointer(source)
+         && source.bounds_are_known()
+         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
+-        && !state.memory().requires_explicit_scalar_ownership(source)
++        && !state.memory().requires_explicit_read_authority(source)
+         && !assumptions.should_require_owned_expression_loads())
+         || (assumptions.should_allow_symbolic_contract_loads()
+             && !assumptions.should_require_owned_expression_loads())
+diff --git a/src/kernel/functions/globals_and_aggregates.rs b/src/kernel/functions/globals_and_aggregates.rs
+index c0959dee45..6c6460d3bd 100644
+--- a/src/kernel/functions/globals_and_aggregates.rs
++++ b/src/kernel/functions/globals_and_aggregates.rs
+@@ -86,6 +86,7 @@ enum StaticContents<'a> {
+ }
+ 
+ struct StaticObject<'a> {
++    shared: bool,
+     kernel_name: &'a BindingName,
+     source_name: &'a str,
+     constant: bool,
+@@ -105,6 +106,7 @@ fn install_static_object(
+ ) {
+     use StaticContents::*;
+     let StaticObject {
++        shared,
+         kernel_name,
+         source_name,
+         constant,
+@@ -141,11 +143,12 @@ fn install_static_object(
+     };
+     if !state.memory().has_block(&slot.base) {
+         stage_static_storage(
+-            state.memory().clone().with_classed_block_or_read_only(
++            state.memory().clone().with_static_block(
+                 slot.base.clone(),
+                 declared_class(),
+                 bytes,
+                 constant,
++                shared,
+             ),
+             state,
+             staged,
+@@ -278,11 +281,12 @@ fn initialize_program_function_globals_with(
+         register_block_alignment(&slot.base, global.program_type().abi_alignment());
+         if !state.memory().has_block(&slot.base) {
+             stage_static_storage(
+-                state.memory().clone().with_classed_block_or_read_only(
++                state.memory().clone().with_static_block(
+                     slot.base.clone(),
+                     global.declared_class(),
+                     global.program_type().byte_width(),
+                     global.is_constant(),
++                    function.shared_static_storage,
+                 ),
+                 &mut state,
+                 &mut staged,
+@@ -339,6 +343,7 @@ fn initialize_program_function_globals_with(
+             None,
+             || object.declared_class(),
+             StaticObject {
++                shared: function.shared_static_storage,
+                 kernel_name: object.kernel_name(),
+                 source_name: object.name(),
+                 constant: object.is_constant(),
+@@ -355,6 +360,7 @@ fn initialize_program_function_globals_with(
+             None,
+             || object.declared_class.clone(),
+             StaticObject {
++                shared: function.shared_static_storage,
+                 kernel_name: object.kernel_name(),
+                 source_name: object.source_name(),
+                 constant: object.is_constant(),
+@@ -371,6 +377,7 @@ fn initialize_program_function_globals_with(
+             None,
+             || object.declared_class.clone(),
+             StaticObject {
++                shared: function.shared_static_storage,
+                 kernel_name: object.kernel_name(),
+                 source_name: object.source_name(),
+                 constant: object.is_constant(),
+@@ -387,10 +394,12 @@ fn initialize_program_function_globals_with(
+         register_block_alignment(&slot.base, static_local.program_type().abi_alignment());
+         if !state.memory().has_block(&slot.base) {
+             stage_static_storage(
+-                state.memory().clone().with_block_or_read_only(
++                state.memory().clone().with_static_block(
+                     slot.base.clone(),
++                    None,
+                     static_local.program_type().byte_width(),
+                     static_local.is_constant(),
++                    function.shared_static_storage,
+                 ),
+                 &mut state,
+                 &mut staged,
+@@ -453,6 +462,7 @@ fn initialize_program_function_globals_with(
+             Some(function.name()),
+             || None,
+             StaticObject {
++                shared: function.shared_static_storage,
+                 kernel_name: object.kernel_name(),
+                 source_name: object.source_name(),
+                 constant: object.is_constant(),
+@@ -469,6 +479,7 @@ fn initialize_program_function_globals_with(
+             Some(function.name()),
+             || None,
+             StaticObject {
++                shared: function.shared_static_storage,
+                 kernel_name: object.kernel_name(),
+                 source_name: object.source_name(),
+                 constant: object.is_constant(),
+@@ -485,6 +496,7 @@ fn initialize_program_function_globals_with(
+             Some(function.name()),
+             || None,
+             StaticObject {
++                shared: function.shared_static_storage,
+                 kernel_name: object.kernel_name(),
+                 source_name: object.source_name(),
+                 constant: object.is_constant(),
+diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
+index 72e11f685a..64ff5c2539 100644
+--- a/src/kernel/mod.rs
++++ b/src/kernel/mod.rs
+@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
+ /// artifacts.  This is deliberately separate from source and compiler
+ /// identities: changing the authority interpretation must invalidate an old
+ /// certificate even when its inputs are byte-identical.
+-pub const RESOURCE_SEMANTICS_VERSION: u32 = 80;
++pub const RESOURCE_SEMANTICS_VERSION: u32 = 81;
+ 
+ pub mod assumptions;
+ mod difference_graph;
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index e8ebfd3174..b2272b8370 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -6711,6 +6711,9 @@ pub struct FunctionContractInterface {
+ #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+ pub struct ProgramFunction {
+     pub(super) program_entry: bool,
++    /// The program may start threads, so reading its non-constant static
++    /// storage needs an owner or a view.
++    pub(super) shared_static_storage: bool,
+     pub(super) name: String,
+     /// Header-provided `static inline` or `static __always_inline` functions
+     /// have a checked body but no
+@@ -10077,6 +10080,9 @@ impl HeapMemory {
+ pub struct MemoryBlock {
+     pub(super) size: AllocationSize,
+     pub(super) read_only: bool,
++    /// Another thread may write this static object, so a program read must
++    /// find an owner or a view of the bytes it reads.
++    pub(super) shared: bool,
+     /// A complete automatic scalar's declared type, independent of whether
+     /// its representation has been initialized. Untyped blocks and arrays
+     /// carry no scalar declaration.
+diff --git a/src/kernel/primitives/contracts.rs b/src/kernel/primitives/contracts.rs
+index 42291e3013..623b187930 100644
+--- a/src/kernel/primitives/contracts.rs
++++ b/src/kernel/primitives/contracts.rs
+@@ -1524,6 +1524,11 @@ impl ProgramFunction {
+         self
+     }
+ 
++    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
++        self.shared_static_storage = shared;
++        self
++    }
++
+     pub fn is_program_entry(&self) -> bool {
+         self.program_entry
+     }
+@@ -1536,6 +1541,7 @@ impl ProgramFunction {
+     ) -> Self {
+         Self {
+             program_entry: false,
++            shared_static_storage: false,
+             name: name.into(),
+             inline_body: false,
+             source_body: body.clone(),
+@@ -1642,7 +1648,8 @@ impl ProgramFunction {
+             self.name.clone(),
+             vec![],
+             ProgramStatement::Skip,
+-        );
++        )
++        .with_shared_static_storage(self.shared_static_storage);
+         storage.global_variables = self.global_variables.clone();
+         storage.global_arrays = self.global_arrays.clone();
+         storage.static_variables = self.static_variables.clone();
+@@ -1757,6 +1764,7 @@ impl ProgramFunction {
+     pub(in crate::kernel) fn has_same_entry_and_source(&self, other: &Self) -> bool {
+         let Self {
+             program_entry,
++            shared_static_storage,
+             name,
+             inline_body,
+             body: _,
+@@ -1775,6 +1783,7 @@ impl ProgramFunction {
+             natural_loop_source,
+         } = self;
+         *program_entry == other.program_entry
++            && *shared_static_storage == other.shared_static_storage
+             && name == &other.name
+             && *inline_body == other.inline_body
+             && natural_loop_source == &other.natural_loop_source
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index 800c69b0b6..dc9cd99ca6 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -3825,6 +3825,7 @@ impl MemoryBlock {
+         Self {
+             size: Self::allocation_size_of(size.into()),
+             read_only: false,
++            shared: false,
+             declared_scalar_type: None,
+             declared_class: None,
+         }
+@@ -3838,6 +3839,7 @@ impl MemoryBlock {
+         Self {
+             size: Self::allocation_size_of(size.into()),
+             read_only: true,
++            shared: false,
+             declared_scalar_type: None,
+             declared_class: None,
+         }
+@@ -3847,6 +3849,7 @@ impl MemoryBlock {
+         Self {
+             size,
+             read_only: false,
++            shared: false,
+             declared_scalar_type: None,
+             declared_class: None,
+         }
+@@ -4971,6 +4974,15 @@ impl SymbolicMemory {
+         })
+     }
+ 
++    /// Whether a program read at `pointer` must find an owner or a view: a
++    /// declared automatic scalar, or static storage another thread may write.
++    pub(in crate::kernel) fn requires_explicit_read_authority(&self, pointer: &Address) -> bool {
++        crate::instrumentation::record_deterministic_work(1);
++        self.blocks
++            .get(&pointer.base)
++            .is_some_and(|block| block.declared_scalar_type.is_some() || block.shared)
++    }
++
+     /// The declared class of the object `pointer` lies in, when its block
+     /// records one (`design/effective-types.md`).
+     pub(in crate::kernel) fn declared_class(
+@@ -5059,6 +5071,26 @@ impl SymbolicMemory {
+         memory
+     }
+ 
++    /// Declare one static object. `shared` marks storage another thread may
++    /// use; a constant object is never written, so it is never shared.
++    pub(in crate::kernel) fn with_static_block(
++        mut self,
++        block: AddressBase,
++        declared_class: Option<crate::kernel::effective_type::CAccessClass>,
++        size: u32,
++        read_only: bool,
++        shared: bool,
++    ) -> Self {
++        let base = intern_derivation_base(&mut self);
++        let mut declaration = MemoryBlock::new(size);
++        declaration.declared_class = declared_class;
++        declaration.read_only = read_only;
++        declaration.shared = shared && !read_only;
++        std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), declaration);
++        record_memory_derivation(&mut self, MemoryDerivation::BlockDeclared { base, block });
++        self
++    }
++
+     /// [`Self::with_classed_scalar_block`] with the class its kernel type
+     /// gives.
+     #[cfg(test)]
+diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
+index 1558e08a2e..c6a7f18e27 100644
+--- a/src/kernel/reasoning/substitution.rs
++++ b/src/kernel/reasoning/substitution.rs
+@@ -1106,6 +1106,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
+                 .collect(),
+         ),
+         contract_interface: std::sync::Arc::new(interface),
++        shared_static_storage: function.shared_static_storage,
+         global_variables: function.global_variables.clone(),
+         global_arrays: function.global_arrays.clone(),
+         static_variables: function.static_variables.clone(),
+diff --git a/src/languages/c/syntax.rs b/src/languages/c/syntax.rs
+index 6778c93334..fa351ceaef 100644
+--- a/src/languages/c/syntax.rs
++++ b/src/languages/c/syntax.rs
+@@ -3497,9 +3497,10 @@ impl ImportedFunction {
+ 
+     fn with_kernel_static_storage(
+         &self,
+-        mut function: crate::kernel::ProgramFunction,
++        function: crate::kernel::ProgramFunction,
+         include_globals: bool,
+     ) -> crate::kernel::ProgramFunction {
++        let mut function = function.with_shared_static_storage(self.shared_static_storage);
+         if include_globals {
+             function = function
+                 .with_global_variables(
+@@ -9260,6 +9261,7 @@ impl Parser {
+             cpp_virtual: false,
+             receiver_calls: Vec::new(),
+             program_entry_state: None,
++            shared_static_storage: false,
+             callee_static_storage: Vec::new(),
+             prelowered_kernel_function: None,
+             opaque_exception_constructor: None,
+diff --git a/src/languages/interface.rs b/src/languages/interface.rs
+index f048f5d26d..4347383c47 100644
+--- a/src/languages/interface.rs
++++ b/src/languages/interface.rs
+@@ -55,6 +55,9 @@ impl Eq for LocalTypes {}
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub struct ImportedFunction {
+     pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
++    /// Another thread may use this function's static storage
++    /// (`ProgramFunction::with_shared_static_storage`).
++    pub(super) shared_static_storage: bool,
+     /// The static storage of the functions this one calls directly, beyond
+     /// its own, which its entry installs (`ProgramFunction::callee_static_storage`).
+     /// Set once the program's functions are all imported.
+@@ -812,6 +815,12 @@ impl ImportedFunction {
+         Some(())
+     }
+ 
++    /// Mark the static storage of a program that may start threads.
++    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
++        self.shared_static_storage = shared;
++        self
++    }
++
+     pub fn set_callee_static_storage(&mut self, storage: Vec<crate::kernel::ProgramFunction>) {
+         self.callee_static_storage = storage;
+     }
+@@ -1111,6 +1120,7 @@ impl ImportedFunction {
+             cpp_virtual: false,
+             receiver_calls: Vec::new(),
+             program_entry_state: None,
++            shared_static_storage: false,
+             callee_static_storage: Vec::new(),
+             prelowered_kernel_function: None,
+             opaque_exception_constructor: None,
+diff --git a/src/surface/verification/c_frontend.rs b/src/surface/verification/c_frontend.rs
+index 3f61f6e7a2..66c204da2d 100644
+--- a/src/surface/verification/c_frontend.rs
++++ b/src/surface/verification/c_frontend.rs
+@@ -28,7 +28,9 @@ pub(super) fn link_c_units(
+         units.insert(source_path.clone(), unit);
+     }
+ 
+-    if thread_runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread {
++    let has_threads =
++        thread_runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread;
++    if has_threads {
+         validate_modeled_pthread_binding(&units)?;
+     }
+ 
+@@ -727,7 +729,8 @@ pub(super) fn link_c_units(
+                             visible_global_arrays,
+                             visible_global_aggregates,
+                             visible_global_aggregate_arrays,
+-                        ),
++                        )
++                        .with_shared_static_storage(has_threads),
+                 ),
+             )
+         })
+@@ -766,7 +769,8 @@ pub(super) fn link_c_units(
+                 &global_aggregates,
+                 &global_aggregate_arrays_by_source,
+                 &global_aggregate_arrays,
+-            );
++            )
++            .with_shared_static_storage(has_threads);
+             storage
+                 .validate_static_initializers()
+                 .map_err(|error| ClickError::new(error.to_string()))?;
+-- 
+2.43.0
+
