@@ -275,6 +275,7 @@ local libc++ copy, which is not included.
 | 170 | 24 | Rust: a crate named `Box`, `mem` or similar whose generic function shares a library method's name gets the library's contract, so a function that always panics verifies (`rust/charon.rs`) | small, 3 lines | lane 24, with 122 |
 | 171 | 12 | SEVERE: a loop's last pass can write a global that the function doesn't own, and the caller still proves the old value (`surface/proof/execution_planning/loop_planning.rs` ~1655) | small, about 10 lines | lane 12, one PR with 125, 153 and 154 after #7609 |
 | 172 | 29 | C++: two linked sources may define the same class with different virtual methods, and nothing notices, so 1 is proved where clang gives 2; breaks C++'s one-definition rule, though Click already refuses differing fields and inline bodies | expected small | lane 22, before the converted-override change |
+| 173 | 11 | SEVERE: a theorem can prove itself by applying a user tactic that applies the theorem, so a plain terminating C program proves `0 == 1` with no assumptions listed (`surface/modules.rs`, `reject_theorem_justification_cycles`; `surface/verification.rs`, `collect_applied_theorems`) | expected small | lane 11, first after #7623 |
 
 ## Large findings
 
