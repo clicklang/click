@@ -6739,11 +6739,15 @@ pub(in crate::kernel) fn pointer_equality_condition(
 /// pointer equality, and grants no permission from one pointer to the other
 /// (`design/pointer-subobject-bounds.md`, Phase B). Equal pointers still
 /// decide it true. A null operand is a null test, which C makes exact.
+/// Pointers into distinct blocks are compared as pointers, which their blocks
+/// decide: the caller has excluded the adjacent placement in which their
+/// addresses coincide ([`apply_pointer_adjacency_guard`]).
 pub(in crate::kernel) fn program_pointer_comparison_condition(
     left: Address,
     right: Address,
 ) -> StoredConditionTerm {
-    if left == Address::null() || right == Address::null() {
+    if left == Address::null() || right == Address::null() || left.addresses_proven_distinct(&right)
+    {
         return pointer_equality_condition(left, right);
     }
     StoredConditionTerm::numeric_pointer_address_equal(&left, &right)

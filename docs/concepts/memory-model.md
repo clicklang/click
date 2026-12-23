@@ -338,6 +338,13 @@ object, and comparisons with null are decided as before. The kernel's
 objects are nonempty, so a pointer at its object's start is never taken for
 its end.
 
+Integer addresses are weaker. An address saved in a `uintptr_t` outlives its
+object, whose storage a later object may reuse, and comparing two saved words
+is always defined. So distinct objects do not decide whether two integer
+addresses are equal, with or without equal tag bits: both branches of such a
+comparison are checked. Compare the pointers themselves when both objects are
+live.
+
 ## Byte view of integer cells
 
 Known cells are typed: a store of an `unsigned int` records one four-byte
