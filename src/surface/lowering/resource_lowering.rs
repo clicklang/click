@@ -894,10 +894,34 @@ fn mark_uninitialized_resource_memory(
             continue;
         };
         let segments = match resource {
-            ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+            ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                std::slice::from_ref(segment)
+            }
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };
+        // A whole object's clause claims only its fields: a caller owes no
+        // initialized padding, so the proof may not read any.
+        for segment in segments
+            .iter()
+            .filter(|segment| !segment.is_uninitialized())
+        {
+            let gaps = padding_runs(segment);
+            if gaps.is_empty() {
+                continue;
+            }
+            let state = entry_frame
+                .clone()
+                .with_function_entry_memory(memory.clone());
+            let Ok(evaluated) = evaluate_requirement_segment(parameter_binding, &state, segment)
+            else {
+                continue;
+            };
+            let start = evaluated.written_start_pointer();
+            for (offset, bytes) in gaps {
+                memory = memory.with_uninitialized_object(start.offset_by_bytes(offset), bytes);
+            }
+        }
         for segment in segments.iter().filter(|segment| segment.is_uninitialized()) {
             let state = entry_frame
                 .clone()
@@ -3336,6 +3360,37 @@ pub(in crate::surface) fn contract_segment_value_runs(
             })
             .collect(),
     )
+}
+
+/// The byte runs of the objects a memory clause names that no field covers.
+fn padding_runs(segment: &ContractSegment) -> Vec<(u32, u32)> {
+    let (size, count) = match &segment.surface {
+        ContractSegmentSurface::RecordRange { layout, .. } => (layout.layout.size_bytes(), None),
+        _ => match object_segment_layout(segment) {
+            Some(layout) => (layout.size_bytes(), Some(1)),
+            None => return Vec::new(),
+        },
+    };
+    let Some(runs) = contract_segment_value_runs(&[], segment) else {
+        return Vec::new();
+    };
+    let mut runs = runs.to_vec();
+    runs.sort_unstable();
+    let end = match count {
+        Some(count) => size * count,
+        None => runs.last().map_or(0, |(offset, length)| {
+            (offset + length).next_multiple_of(size)
+        }),
+    };
+    let mut gaps = Vec::new();
+    let mut covered = 0;
+    for (offset, length) in runs.into_iter().chain([(end, 0)]) {
+        if offset > covered {
+            gaps.push((covered, offset - covered));
+        }
+        covered = covered.max(offset + length);
+    }
+    gaps
 }
 
 pub(in crate::surface) fn object_segment_layout(
