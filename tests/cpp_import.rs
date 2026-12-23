@@ -7639,6 +7639,87 @@ fn cpp_optimizer_promises_are_refused_at_an_optimizing_level() {
     }
 }
 
+/// Each of these definitions verified while a program with them breaks the
+/// claim. `g` is what `increment` calls, and the last case only declares it.
+#[test]
+fn cpp_attributes_that_change_what_a_call_runs_are_refused() {
+    let promise = "is an optimizer promise Click does not check";
+    let unmodeled = "is not modeled on a C++ function or parameter";
+    std::thread::scope(|scope| {
+        for (g, refused, message) in [
+            // `-O2` stores through `p` with instructions that need 64-byte alignment.
+            (
+                "int g(int* p) noexcept { p[0] = 1; return p[0]; }",
+                "int g(int* p __attribute__((align_value(64)))) noexcept { p[0] = 1; return p[0]; }",
+                promise,
+            ),
+            (
+                "typedef int* alias;\nint g(int* p) noexcept { alias q = p; return q[0]; }",
+                "typedef int* __attribute__((align_value(64))) alias;\nint g(int* p) noexcept { alias q = p; return q[0]; }",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept { return *p; }",
+                "int g(int* p __attribute__((noescape))) noexcept { return *p; }",
+                promise,
+            ),
+            // On a processor with AVX2 the call runs the second definition.
+            (
+                "int g(int* p) noexcept { return 1; }",
+                "__attribute__((target(\"default\"))) int g(int* p) noexcept { return 1; }\n__attribute__((target(\"avx2\"))) int g(int* p) noexcept { return 2; }",
+                unmodeled,
+            ),
+            // A strong definition in another object file replaces this one.
+            (
+                "int g(int* p) noexcept { return 1; }",
+                "__attribute__((weak)) int g(int* p) noexcept { return 1; }",
+                unmodeled,
+            ),
+            (
+                "[[nodiscard]] __attribute__((noinline)) int g([[maybe_unused]] int* p) noexcept { return 1; }",
+                "#pragma weak g\nextern \"C\" int g(int* p) noexcept { return 1; }",
+                "a weak C++ function definition is not modeled",
+            ),
+            // The call runs the body of `two`, or the one `pick` returns.
+            (
+                "int g(int* p) noexcept;",
+                "extern \"C\" int two(int* p) noexcept { return 2; }\n__attribute__((alias(\"two\"))) int g(int* p) noexcept;",
+                unmodeled,
+            ),
+            (
+                "int g(int* p) noexcept;",
+                "int two(int* p) noexcept { return 2; }\nextern \"C\" void* pick() noexcept { return (void*)&two; }\n__attribute__((ifunc(\"pick\"))) int g(int* p) noexcept;",
+                unmodeled,
+            ),
+            // `-O2` merges two calls although `*p` changes between them.
+            (
+                "int g(int* p) noexcept;",
+                "__attribute__((const)) int g(int* p) noexcept;",
+                promise,
+            ),
+        ] {
+            scope.spawn(move || {
+                let lock = |g: &str| {
+                    let source = format!(
+                        "{g}\nint increment(int& value) noexcept {{ return g(&value); }}\n"
+                    );
+                    let project = Project::with_fixture("increment.cpp", "increment", &source);
+                    let file = write_increment_project(
+                        &project,
+                        INCREMENT_ARGS,
+                        serde_json::json!({"optimization": "-O2"}),
+                    );
+                    click::project::Project::load(&file)
+                        .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)))
+                };
+                lock(g).unwrap_or_else(|error| panic!("{g}: {error}"));
+                let error = lock(refused).unwrap_err();
+                assert!(error.contains(message), "{refused}: {error}");
+            });
+        }
+    });
+}
+
 /// The exporter must refuse a construct the artifact cannot record. When it
 /// dropped one instead, the sidecar here verified although the program it was
 /// written for breaks it. Beside each stands the closest program that keeps
