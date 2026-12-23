@@ -172,6 +172,19 @@ pub struct BorrowBinding {
 }
 
 impl ExecutionState {
+    /// Whether the view `occurrence` reads through a borrow made in this
+    /// function, whose end would give its owner back. A borrow the contract
+    /// was given ends only with the call.
+    pub(crate) fn view_borrow_may_end_here(&self, occurrence: ResourceOccurrenceId) -> bool {
+        let bindings = self.borrow_bindings();
+        let Some(binding) = bindings.get(&occurrence) else {
+            return false;
+        };
+        self.borrow_ledger()
+            .and_then(|ledger| ledger.storage.data.borrows.get(&binding.borrow))
+            .is_none_or(|record| record.origin != BorrowOrigin::BorrowedContractInput)
+    }
+
     /// Give up one directly held view. Its hold stays live until the last
     /// occurrence that depends on it is removed.
     pub(crate) fn release_produced_view(
