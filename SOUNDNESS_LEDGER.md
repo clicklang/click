@@ -5,7 +5,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
 | 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | PR #7576, auto-merge requested |
-| 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | lane 15 fixing |
+| 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | lane 15, fix written, one PR with 40 and 69 |
 | 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | lane 2 fixing |
 | 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | lane 3, PR A |
 | 5 | 3 | unary `+` does not promote | small | lane 3, PR A |
@@ -43,7 +43,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22, fixed locally, tests running |
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
-| 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, after #2 |
+| 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, fix written, one PR with 2 and 69 |
 | 41 | 18 | facts about mutex-protected (or published) memory survive the first lock/acquire; wrong result seen in a compiled run (`mutexes/assumed_protocol.rs`, `publication.rs`) | size not settled | lane 18 trying a fix |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | lane 18 trying a fix |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old destination bytes it cannot carry (`functions/globals_and_aggregates.rs`, `copy_aggregate_fields_from`) | small | lane 5 fixing |
