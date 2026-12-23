@@ -48,8 +48,7 @@ impl TermClasses {
     }
 
     pub(super) fn cell_address(&mut self, cell: &Address) -> u64 {
-        let address = self.address(cell.base.clone(), cell.offset.clone()).0;
-        self.read_address(address)
+        self.address(cell.base.clone(), cell.offset.clone()).0
     }
 
     pub(super) fn intern_read(
