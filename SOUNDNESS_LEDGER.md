@@ -729,6 +729,9 @@ written and timed.
 
 ## Other notes
 
+- Crash (lanes 26 and 3; lane 27 taking it): "unsupported written UInt64
+  argument" (`execution_value.rs:619`) on
+  `p[3] = (unsigned long)p[i] + k; return p[j] ^ 1;` with `unsigned short *p`.
 - Hang, not a hole (lane 25 fixing): `click verify` deadlocks on `zero(a);
   if (j < a[i]) { x = 1; }`, where `zero` owns only `*p`. The equality graph
   asks a memoized question while holding its own lock
