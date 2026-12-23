@@ -889,6 +889,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7668 slowdown (lane 23): fix ready locally, ~10 lines, back to 952,937 work units; with 4/8/16 written cells 73,435/249,319/831,269 before, 7,282/8,638/11,254 after; suite running
+- 18:15: queue runs of #7722 (artifact download timeout) and #7702 (runner shutdown) rerun, neither a code failure
 - Rerun on 94e5948e (18:04): 260, 266, 267 newly refused, everything else as before; #7740's malloc program verifies again
 - #7662 (lane 12): the `otherwise` block states what holds at such a loop exit, so nothing true was really lost; the refusal could mention `otherwise` (diagnostic change: user)
 - Lost true programs, grouped by PR: soundness-repro/lost/REPORT-lane29.md
