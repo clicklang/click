@@ -13,8 +13,11 @@ impl TerminationObligations {
                 // Ordinary completion owns descent; its loop producers own
                 // ranking eligibility and concrete-exit coverage. No legacy
                 // plan or source analyzer is an alternative on this route.
-                let (ranked, _) = verified_loop_ranking_measures(
-                    self.loop_rules.get(name).map_or(&[], Vec::as_slice),
+                let rules = self.loop_rules.get(name).into_iter().flatten();
+                let (ranked, _) = summarized_loop_ranking_measures(
+                    rules
+                        .filter_map(|rule| rule.loop_evidence.as_ref())
+                        .chain(completed.summarized_loops.iter()),
                 );
                 let refusal = (0..completed.exits.count)
                     .find(|index| !completed.exits.contains(index) && !ranked.contains_key(index))
@@ -197,6 +200,11 @@ impl TerminationObligations {
                                         object: object.clone(),
                                     });
                                 }
+                            }
+                            TerminationCallObligation::RecursiveDispatch { callee } => {
+                                refusal.get_or_insert(TerminationRefusal::RecursiveDispatch {
+                                    callee: callee.clone(),
+                                });
                             }
                             TerminationCallObligation::External { callee, assumed } => {
                                 if !assumed && refusal.is_none() {

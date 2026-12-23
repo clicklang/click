@@ -32,11 +32,18 @@ fn mutex_automatic_frame_retirement_requires_destruction() {
                 .memory,
             memory
         );
-        if name != "holder" {
-            assert!(matches!(
-                end_inline_frame_automatic_lifetimes(initialized.state()),
-                Err(RuntimeError::MutexStorageScopeEnd { .. })
-            ));
+        assert!(matches!(
+            end_inline_frame_automatic_lifetimes(initialized.state(), &SymbolicMemory::new()),
+            Err(RuntimeError::MutexStorageScopeEnd { .. })
+        ));
+        if name == "holder" {
+            // The plain identity is the caller's object when the caller has it.
+            assert_eq!(
+                end_inline_frame_automatic_lifetimes(initialized.state(), &memory)
+                    .unwrap()
+                    .memory,
+                memory
+            );
         }
         let destroyed = initialized
             .destroy(&address, &PureFactContext::new())
@@ -52,13 +59,11 @@ fn mutex_automatic_frame_retirement_requires_destruction() {
             .memory
             .has_block(&address.base)
         );
-        if name != "holder" {
-            assert!(
-                !end_inline_frame_automatic_lifetimes(destroyed.state())
-                    .unwrap()
-                    .memory
-                    .has_block(&address.base)
-            );
-        }
+        assert!(
+            !end_inline_frame_automatic_lifetimes(destroyed.state(), &SymbolicMemory::new())
+                .unwrap()
+                .memory
+                .has_block(&address.base)
+        );
     }
 }

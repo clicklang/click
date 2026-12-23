@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -45,9 +46,11 @@
 #include "clang/Tooling/JSONCompilationDatabase.h"
 #include "clang/Tooling/Tooling.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/SHA256.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -151,6 +154,8 @@ struct Options {
   std::string exception_behavior = "normal_only";
   std::map<std::string, llvm::json::Value> library_assertions;
   std::set<std::string> layout_free_library_records;
+  /// The signatures of each library function compilers substitute, by name.
+  std::map<std::string, std::vector<std::string>> compiler_builtins;
   std::string compilation_directory;
   std::string compilation_file;
   std::vector<std::string> compilation_command;
@@ -211,6 +216,13 @@ std::optional<Options> parse_options(int argc, const char **argv) {
           !result.layout_free_library_records.insert(value).second) {
         llvm::errs() << "error: invalid or duplicate layout-free C++ library record\n";
         return std::nullopt;
+      }
+    } else if (option == "--compiler-builtins") {
+      llvm::SmallVector<llvm::StringRef> names;
+      llvm::StringRef(value).split(names, ' ', -1, /*KeepEmpty=*/false);
+      for (const llvm::StringRef name : names) {
+        const auto [signature, function] = name.split(':');
+        result.compiler_builtins[function.str()].push_back(signature.str());
       }
     } else if (option == "--library-assertions") {
       auto parsed = llvm::json::parse(value);
@@ -283,6 +295,7 @@ public:
                    std::string exception_behavior,
                    const std::map<std::string, llvm::json::Value> &library_assertions,
                    const std::set<std::string> &layout_free_library_records,
+                   const std::map<std::string, std::vector<std::string>> &compiler_builtins,
                    std::vector<GenericTemplate> generic_templates,
                    ExportState &state)
       : compiler_(compiler), context_(compiler.getASTContext()),
@@ -298,6 +311,7 @@ public:
         exception_behavior_(std::move(exception_behavior)),
         library_assertions_(library_assertions),
         layout_free_library_records_(layout_free_library_records),
+        compiler_builtins_(compiler_builtins),
         generic_templates_(std::move(generic_templates)), state_(state) {}
 
   bool VisitClassTemplateDecl(clang::ClassTemplateDecl *declaration) {
@@ -318,16 +332,69 @@ public:
     return true;
   }
 
+  // GCC gives a `static` function of an `extern "C"` block its plain name, so
+  // the file's own calls reach it. System headers define many, such as
+  // `__gthread_self`.
+  bool has_c_symbol(const clang::FunctionDecl *function) const {
+    return function->isExternC() ||
+           (!llvm::isa<clang::CXXMethodDecl>(function) &&
+            !in_system_directory(function->getLocation()) &&
+            llvm::any_of(function->redecls(), [](const clang::FunctionDecl *declaration) {
+              return declaration->isInExternCContext();
+            }));
+  }
+
   bool VisitFunctionDecl(clang::FunctionDecl *declaration) {
-    // Every virtual method the translation unit declares outside system
-    // headers, so a reachable one brings the methods that override it,
-    // which a call through it may reach.
-    if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(declaration);
-        method != nullptr && method->isVirtual() &&
-        method == method->getCanonicalDecl() &&
-        !source_manager_.isInSystemHeader(
-            source_manager_.getExpansionLoc(method->getLocation())))
-      virtual_methods_.push_back(method);
+    // Compilers call these four to copy, clear and compare objects, under
+    // -ffreestanding too, so a body here changes statements that never name
+    // it. A `gnu_inline` body, as in glibc's headers, is not emitted.
+    if (declaration->isThisDeclarationADefinition() && has_c_symbol(declaration) &&
+        declaration->getIdentifier() != nullptr &&
+        !declaration->hasAttr<clang::GNUInlineAttr>()) {
+      const llvm::StringRef name = declaration->getName();
+      if (name == "memcpy" || name == "memmove" || name == "memset" || name == "memcmp") {
+        fail(declaration->getLocation(),
+             "`" + name.str() +
+                 "` is a library function compilers call for ordinary object "
+                 "copies, clears and comparisons: a definition of it in a "
+                 "verified unit is not supported; rename the function");
+        return true;
+      }
+      // The compiler's own runtime, such as `__divti3` for a 128-bit division,
+      // is called under -ffreestanding too. Its names are all reserved.
+      if (name.starts_with("__")) {
+        fail(declaration->getLocation(),
+             "`" + name.str() +
+                 "` is a name reserved for the compiler and its runtime, which "
+                 "compiled code calls for operations such as 128-bit division: a "
+                 "definition of it in a verified unit is not supported; rename "
+                 "the function");
+        return true;
+      }
+      // A hosted compiler calls some others itself, such as `puts` for `printf`.
+      const auto listed = compiler_builtins_.find(name.str());
+      if (listed != compiler_builtins_.end() && !context_.getLangOpts().Freestanding &&
+          llvm::is_contained(listed->second, "*")) {
+        fail_compiler_builtin(declaration);
+        return true;
+      }
+    }
+    // `new`, `delete` and the standard library run a program's replacement of
+    // the global allocation functions, by its C++ name or by its symbol.
+    if (declaration->isThisDeclarationADefinition() &&
+        (declaration->isReplaceableGlobalAllocationFunction() ||
+         (declaration->isExternC() && declaration->getIdentifier() != nullptr &&
+          llvm::any_of(std::initializer_list<llvm::StringRef>{"_Znw", "_Zna", "_Zdl", "_Zda"},
+                       [&](llvm::StringRef symbol) {
+                         return declaration->getName().starts_with(symbol);
+                       })))) {
+      fail(declaration->getLocation(),
+           "`" + declaration->getNameAsString() +
+               "` replaces a global allocation function: `new`, `delete` and the standard "
+               "library would run its body, which no proof checks; a definition of it in a "
+               "verified unit is not supported");
+      return true;
+    }
     if (declaration->isThisDeclarationADefinition() &&
         is_in_logical_source(declaration->getLocation())) {
       const std::string name = declaration->getQualifiedNameAsString();
@@ -335,6 +402,124 @@ public:
           selected_names_.end()) {
         matches_[name].push_back(declaration);
       }
+    }
+    return true;
+  }
+
+  // An object that links by the name of a function compilers call takes those
+  // calls, which then jump into its bytes. A global of the global namespace has
+  // a plain symbol, with or without `extern "C"`.
+  bool VisitVarDecl(clang::VarDecl *declaration) {
+    if (declaration->getIdentifier() == nullptr || !declaration->hasExternalFormalLinkage() ||
+        declaration->isThisDeclarationADefinition() == clang::VarDecl::DeclarationOnly ||
+        !(declaration->isExternC() ||
+          declaration->getDeclContext()->getRedeclContext()->isTranslationUnit()))
+      return true;
+    const llvm::StringRef name = declaration->getName();
+    const auto listed = compiler_builtins_.find(name.str());
+    if (name == "memcpy" || name == "memmove" || name == "memset" || name == "memcmp" ||
+        name.starts_with("__") ||
+        (listed != compiler_builtins_.end() && !context_.getLangOpts().Freestanding &&
+         llvm::is_contained(listed->second, "*")))
+      fail(declaration->getLocation(),
+           "a global named `" + name.str() +
+               "` is not supported: compiled code calls a function of that name, and the "
+               "linker would bind the call to this object; rename the global");
+    return true;
+  }
+
+  // Assembly in any function can bind another function's symbol, as at file
+  // scope, and a function nobody selected is never lowered.
+  bool VisitAsmStmt(clang::AsmStmt *statement) {
+    const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(statement);
+    if (!is_system_instructions(statement->getAsmLoc(),
+                                assembly == nullptr ? nullptr : assembly->getAsmString()))
+      fail(statement->getAsmLoc(),
+           "inline assembly is not modeled: it may change which function a call runs");
+    return true;
+  }
+
+  // A definition with an assembler label defines another function's symbol, and
+  // a call in the same file runs it, `static` or not. A label on a declaration
+  // alone changes only calls to it (`check_symbol_binding`). GCC writes a label
+  // or section name into its assembly as it stands, so one may not hold more
+  // than a name.
+  bool VisitDeclaratorDecl(clang::DeclaratorDecl *declaration) {
+    auto is_name = [](llvm::StringRef text) {
+      return llvm::all_of(text, [](char c) {
+        return llvm::isAlnum(c) || llvm::StringRef("_.$-@").contains(c);
+      });
+    };
+    const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+    const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+    const bool defined =
+        declaration->hasAttr<clang::AliasAttr>() || declaration->hasAttr<clang::IFuncAttr>() ||
+        (function != nullptr && function->isDefined()) ||
+        (variable != nullptr && variable->hasDefinition() != clang::VarDecl::DeclarationOnly);
+    // On a `register` variable the label names a register.
+    const auto *label = declaration->getAttr<clang::AsmLabelAttr>();
+    if (label != nullptr &&
+        !(variable != nullptr && variable->getStorageClass() == clang::SC_Register) && defined &&
+        !is_system_inline_copy(function, label))
+      fail(label->getLocation(),
+           "an `asm` label or `#pragma redefine_extname` is not modeled on a C++ definition: a "
+           "call may run it in place of the function that symbol names");
+    const auto *section = declaration->getAttr<clang::SectionAttr>();
+    if ((label != nullptr && !is_name(label->getLabel())) ||
+        (section != nullptr && !is_name(section->getName())))
+      fail(declaration->getLocation(), "a C++ `asm` label or section name may hold only a name: "
+                                       "GCC writes the rest into its assembly");
+    return true;
+  }
+
+  // `#pragma weak name = target` defines the symbol `name`. Without a target,
+  // GCC takes the name for a symbol and Clang for a declaration, so a C++
+  // function named by its symbol is weak to GCC only, and Clang drops the pragma.
+  void check_weak_pragmas() {
+    const clang::Sema &sema = compiler_.getSema();
+    const auto refuse = [&](clang::SourceLocation location) {
+      fail(location, "a `#pragma weak` that gives a symbol a target, or names no C++ declaration, "
+                     "is not modeled: a call may run another function in place of the one it names");
+    };
+    for (const clang::Decl *alias : compiler_.getSema().WeakTopLevelDecls())
+      refuse(alias->getLocation());
+    for (const auto &[name, pragmas] : sema.WeakUndeclaredIdentifiers)
+      for (const clang::WeakInfo &pragma : pragmas)
+        refuse(pragma.getLocation());
+  }
+
+  bool VisitTranslationUnitDecl(clang::TranslationUnitDecl *scope) {
+    return check_scope(scope);
+  }
+  bool VisitNamespaceDecl(clang::NamespaceDecl *scope) { return check_scope(scope); }
+  bool VisitLinkageSpecDecl(clang::LinkageSpecDecl *scope) { return check_scope(scope); }
+
+  // Only these kinds of declaration may stand at namespace scope in project
+  // code. The exporter reads the functions, records and constants it selects,
+  // so a kind it does not know would pass unseen: file-scope assembly can bind
+  // a function's symbol to another function.
+  bool check_scope(const clang::DeclContext *scope) {
+    for (const clang::Decl *declaration : scope->decls()) {
+      if (const auto *assembly = llvm::dyn_cast<clang::FileScopeAsmDecl>(declaration)) {
+        if (is_system_instructions(assembly->getAsmLoc(), assembly->getAsmString()))
+          continue;
+        fail(assembly->getAsmLoc(),
+             "file-scope assembly is not modeled: it may change which function a call runs");
+        return true;
+      }
+      if (llvm::isa<clang::FunctionDecl, clang::VarDecl, clang::TagDecl, clang::TypedefNameDecl,
+                    clang::TemplateDecl, clang::IndirectFieldDecl, clang::NamespaceDecl,
+                    clang::NamespaceAliasDecl, clang::BaseUsingDecl, clang::UsingDirectiveDecl,
+                    clang::UsingShadowDecl, clang::LinkageSpecDecl, clang::StaticAssertDecl,
+                    clang::ImplicitConceptSpecializationDecl,
+                    clang::LifetimeExtendedTemporaryDecl, clang::EmptyDecl>(declaration) ||
+          source_manager_.isInSystemHeader(
+              source_manager_.getExpansionLoc(declaration->getLocation())))
+        continue;
+      fail(declaration->getLocation(),
+           std::string("a C++ `") + declaration->getDeclKindName() +
+               "` declaration at namespace scope is not modeled");
+      return true;
     }
     return true;
   }
@@ -349,10 +534,7 @@ public:
     }
     if (!resolve_generic_templates())
       return;
-    // Each virtual method's overrides, indexed once.
-    for (const clang::CXXMethodDecl *method : virtual_methods_)
-      for (const clang::CXXMethodDecl *overridden : method->overridden_methods())
-        overriders_[overridden->getCanonicalDecl()].push_back(method);
+    index_overriders();
     // Every selected function is known before any is lowered, so a selected
     // function that another one calls is exported once, as selected.
     std::vector<const clang::FunctionDecl *> selected;
@@ -476,7 +658,6 @@ private:
 
   using Json = llvm::json::Value;
 
-  std::vector<const clang::CXXMethodDecl *> virtual_methods_;
   std::map<const clang::CXXMethodDecl *, std::vector<const clang::CXXMethodDecl *>>
       overriders_;
 
@@ -512,16 +693,33 @@ private:
   }
 
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
+    if (!check_symbol_binding(declaration))
+      return std::nullopt;
+    if (!check_function_attributes(declaration))
+      return std::nullopt;
     if (is_axiom(declaration))
       return lower_axiom(declaration);
     if (is_external(declaration))
       return lower_axiom(declaration, /*external=*/true);
-    if (!refuse_optimizer_promises(declaration))
+    // `#pragma weak` marks a definition without a written attribute.
+    if (declaration->isWeak()) {
+      fail(declaration->getLocation(),
+           "a weak C++ function definition is not modeled: a call runs another "
+           "definition of the function when the program links one");
       return std::nullopt;
+    }
+    // Compilers compile a call to a function they recognize as a library
+    // builtin by the library's meaning, even at -O0, and not as this body.
+    if (declaration->getDefinition() != nullptr && is_compiler_builtin(declaration)) {
+      fail_compiler_builtin(declaration);
+      return std::nullopt;
+    }
     // Clang has checked the definition. Keep its real signature, and
-    // leave the body and its outgoing calls outside this capture.
+    // leave the body and its outgoing calls outside this capture. A pure
+    // virtual method has none, and dispatch needs its overrides.
     if (interfaces_.count(declaration->getQualifiedNameAsString()) &&
-        !declaration->isImplicit() && declaration->getBuiltinID() == 0)
+        !declaration->isPureVirtual() && !declaration->isImplicit() &&
+        declaration->getBuiltinID() == 0)
       return lower_axiom(declaration, /*external=*/true);
     auto source = executable_source(declaration->getLocation());
     if (!source) {
@@ -574,6 +772,8 @@ private:
            "and non-variadic");
       return std::nullopt;
     }
+    if (method != nullptr && !supported_receiver_qualifiers(method))
+      return std::nullopt;
     std::optional<Json> virtual_method;
     if (ordinary_method && method->isVirtual()) {
       virtual_method = lower_virtual_method(method);
@@ -914,6 +1114,37 @@ private:
     return Json(std::move(result));
   }
 
+  // Indexes every override the translation unit declares outside system
+  // headers, so a reachable virtual method brings the methods that override
+  // it, which a call through it may reach. The context's own record types
+  // are listed, not the declarations a traversal finds: a class nested in a
+  // template instance, or local to a function template's or a generic
+  // lambda's, overrides as a written one does.
+  void index_overriders() {
+    std::vector<const clang::CXXMethodDecl *> methods;
+    for (const clang::Type *type : context_.getTypes()) {
+      const auto *record_type = llvm::dyn_cast<clang::RecordType>(type);
+      const auto *record = record_type == nullptr
+                               ? nullptr
+                               : llvm::dyn_cast<clang::CXXRecordDecl>(record_type->getDecl());
+      if (record == nullptr || !record->hasDefinition() || record->isDependentContext())
+        continue;
+      for (const clang::CXXMethodDecl *method : record->getDefinition()->methods())
+        if (method->isVirtual() && !source_manager_.isInSystemHeader(
+                                       source_manager_.getExpansionLoc(method->getLocation())))
+          methods.push_back(method);
+    }
+    std::stable_sort(methods.begin(), methods.end(),
+                     [this](const clang::CXXMethodDecl *left, const clang::CXXMethodDecl *right) {
+                       return source_manager_.isBeforeInTranslationUnit(
+                           source_manager_.getExpansionLoc(left->getLocation()),
+                           source_manager_.getExpansionLoc(right->getLocation()));
+                     });
+    for (const clang::CXXMethodDecl *method : methods)
+      for (const clang::CXXMethodDecl *overridden : method->overridden_methods())
+        overriders_[overridden->getCanonicalDecl()].push_back(method->getCanonicalDecl());
+  }
+
   // A virtual method's dispatch: whether it is pure, the methods it
   // overrides, whose contracts it must refine, and, remembered here, every
   // method of the source that overrides it, which a call through it may
@@ -950,7 +1181,7 @@ private:
       llvm::json::Object reference;
       reference["declaration_id"] = declaration_id(target);
       reference["name"] = method_name(llvm::cast<clang::CXXMethodDecl>(target));
-      reference["span"] = span(overridden->getNameInfo().getSourceRange());
+      reference["span"] = span(in_one_file(method, overridden)->getNameInfo().getSourceRange());
       overrides.push_back(std::move(reference));
     }
     llvm::json::Array overridden_by;
@@ -958,11 +1189,10 @@ private:
     if (const auto found = overriders_.find(method->getCanonicalDecl());
         found != overriders_.end())
       candidates = found->second;
-    // The traversal does not visit class template instances, whose methods
-    // override as written ones do: each instance's, the instances at
-    // abstract type arguments' included, is found here. Each generic
-    // template is instantiated at them first, so an override there is
-    // listed by the method it overrides whichever is exported first.
+    // An instance made since the index was built, as those at abstract type
+    // arguments are, overrides as the others do. Each generic template is
+    // instantiated at them first, so an override there is listed by the
+    // method it overrides whichever is exported first.
     for (const auto &[declared, generic] : generic_by_template_)
       if (archetype_instance(declared, method->getLocation()) == nullptr)
         return std::nullopt;
@@ -997,7 +1227,7 @@ private:
       llvm::json::Object reference;
       reference["declaration_id"] = declaration_id(target);
       reference["name"] = method_name(llvm::cast<clang::CXXMethodDecl>(target));
-      reference["span"] = span(candidate->getNameInfo().getSourceRange());
+      reference["span"] = span(in_one_file(method, candidate)->getNameInfo().getSourceRange());
       overridden_by.push_back(std::move(reference));
     }
     llvm::json::Object result;
@@ -1005,6 +1235,17 @@ private:
     result["overrides"] = std::move(overrides);
     result["overridden_by"] = std::move(overridden_by);
     return Json(std::move(result));
+  }
+
+  // Where `method`'s reference to `other` points: at `other`, or at `method`
+  // itself when `other` is in another file, which its spans may not name.
+  const clang::CXXMethodDecl *in_one_file(const clang::CXXMethodDecl *method,
+                                          const clang::CXXMethodDecl *other) {
+    return source_manager_.isWrittenInSameFile(
+               source_manager_.getExpansionLoc(method->getLocation()),
+               source_manager_.getExpansionLoc(other->getLocation()))
+               ? other
+               : method;
   }
 
   // The declaration a virtual method is exported from: its definition, or,
@@ -1147,6 +1388,9 @@ private:
           supported_pointer_element(pointer->getPointeeType())) ||
          (!parameter->getType().isConstQualified() &&
           !parameter->getType().isVolatileQualified() &&
+          // A declaration such as `memcpy`'s only states an interface; in a
+          // definition Clang trusts `__restrict`.
+          (opaque != nullptr || !parameter->getType().isRestrictQualified()) &&
           supported_void_pointee(pointer->getPointeeType())));
     const bool by_value_integer =
         !parameter->getType().hasQualifiers() &&
@@ -1312,8 +1556,9 @@ private:
         target->getPointeeType()->getAs<clang::EnumType>()->getDecl()->getQualifiedNameAsString() == "std::byte";
   }
 
+  // A `_BitInt(N)` wraps at `N` bits, which its storage size does not show.
   bool supported_integer_type(clang::QualType type) const {
-    return type->isIntegerType() &&
+    return type->isIntegerType() && !type->isBitIntType() &&
         (context_.hasSameType(type.getUnqualifiedType(), context_.UnsignedCharTy) ||
          context_.hasSameType(type.getUnqualifiedType(), context_.CharTy) ||
          context_.getTypeSize(type) == 32 || context_.getTypeSize(type) == 64 ||
@@ -1392,6 +1637,8 @@ private:
       fail(location, "a C++ function pointer must point to a noexcept, non-variadic function");
       return std::nullopt;
     }
+    if (!check_function_type(prototype, location))
+      return std::nullopt;
     if (!prototype->getReturnType()->isVoidType() &&
         !supported_callback_value(prototype->getReturnType())) {
       fail(location, "a C++ function pointer's function must return void, bool, a "
@@ -1427,9 +1674,61 @@ private:
     return Json(std::move(result));
   }
 
+  // Whether `const` is the only qualifier. The artifact records no other, so
+  // `volatile`, `__restrict` and an address space must be refused, not lost.
+  static bool at_most_const(clang::Qualifiers qualifiers) {
+    qualifiers.removeConst();
+    return qualifiers.empty();
+  }
+
+  // `this` is `__restrict` in a method declared so: Clang then assumes that
+  // no parameter aliases the object.
+  bool supported_receiver_qualifiers(const clang::CXXMethodDecl *method) {
+    if (at_most_const(method->getMethodQualifiers()))
+      return true;
+    fail(method->getLocation(),
+         "a C++ method may be qualified only by const; `volatile`, "
+         "`__restrict` and address spaces are not modeled");
+    return false;
+  }
+
+  // Click takes an object's alignment from its canonical type, so an alias
+  // that changes it, `typedef int packed_int __attribute__((aligned(1)))`,
+  // names a type the artifact cannot state.
+  bool canonical_alignment(clang::QualType type, clang::SourceLocation location) {
+    if (type->isVoidType() || type->isFunctionType() || type->isReferenceType() ||
+        type->isIncompleteType() || type->isDependentType() ||
+        context_.getTypeAlign(type) == context_.getTypeAlign(type.getCanonicalType()))
+      return true;
+    fail(location, "a C++ type alias that changes its type's alignment is not modeled");
+    return false;
+  }
+
+  // At an optimizing level Clang aligns each access through a pointer whose
+  // type is an alias declared `align_value`, and Click does not check that.
+  bool refuse_alias_promises(clang::QualType type, clang::SourceLocation location) {
+    if (!context_.getLangOpts().Optimize)
+      return true;
+    while (const auto *alias = type->getAs<clang::TypedefType>()) {
+      if (alias->getDecl()->hasAttr<clang::AlignValueAttr>()) {
+        fail(location, "the `align_value` attribute is an optimizer promise Click does not "
+                       "check; at an optimizing level Clang trusts it");
+        return false;
+      }
+      type = alias->desugar();
+    }
+    return true;
+  }
+
   std::optional<Json> lower_referent(clang::QualType type,
                                     clang::SourceLocation location,
                                     const clang::TypedefNameDecl *source_alias) {
+    if (!at_most_const(type.getQualifiers())) {
+      fail(location,
+           "a C++ pointer's or reference's object may be qualified only by "
+           "const; `volatile`, `__restrict` and address spaces are not modeled");
+      return std::nullopt;
+    }
     if (const auto *record = layout_free_referent(type)) {
       if (!remember_layout_free_record(record))
         return std::nullopt;
@@ -1446,8 +1745,16 @@ private:
   std::optional<Json>
   lower_type(clang::QualType type, clang::SourceLocation location,
              const clang::TypedefNameDecl *source_alias = nullptr) {
+    if (type->isReferenceType() && type.hasQualifiers()) {
+      fail(location,
+           "a `__restrict` C++ reference is an unchecked promise that its "
+           "object has no alias");
+      return std::nullopt;
+    }
     if (std_function_prototype(type) != nullptr)
       return lower_function_pointer_type(type, location);
+    if (!canonical_alignment(type, location) || !refuse_alias_promises(type, location))
+      return std::nullopt;
     if (type->isVoidType()) {
       llvm::json::Object result;
       result["kind"] = type.isConstQualified() ? "const_void" : "void";
@@ -2490,6 +2797,10 @@ private:
       return Json(std::move(result));
     }
     if (const auto *conditional = llvm::dyn_cast<clang::IfStmt>(statement)) {
+      if (conditional->isConsteval()) {
+        fail(conditional->getIfLoc(), "C++ `if consteval` is unsupported");
+        return std::nullopt;
+      }
       if (conditional->getInit() != nullptr ||
           conditional->getConditionVariable() != nullptr) {
         fail(conditional->getIfLoc(),
@@ -2826,6 +3137,20 @@ private:
     if (local == nullptr || !local->hasLocalStorage() || local->isStaticLocal()) {
       fail(statement->getBeginLoc(),
            "the supported C++ local must have automatic storage");
+      return std::nullopt;
+    }
+    // An attribute can run code at the scope's end (`cleanup`), or change the
+    // object's alignment or initial value. Accept only those that do not.
+    for (const clang::Attr *attribute : local->attrs()) {
+      if (attribute->isImplicit() ||
+          llvm::isa<clang::UnusedAttr, clang::UsedAttr, clang::DeprecatedAttr,
+                    clang::AnnotateAttr>(attribute) ||
+          (llvm::isa<clang::AlignedAttr>(attribute) &&
+           context_.getDeclAlign(local) >= context_.getTypeAlignInChars(local->getType())))
+        continue;
+      fail(attribute->getLocation(),
+           std::string("the `") + attribute->getSpelling() +
+               "` attribute on a C++ local is not modeled");
       return std::nullopt;
     }
     if (!remember_local_declaration(function, local)) {
@@ -3596,6 +3921,9 @@ private:
       }
     if (callee == nullptr)
       return lower_indirect_call(call, caller);
+    if (is_generic_body(caller) && is_generic_body(callee) &&
+        !check_generic_callee(call, llvm::cast<clang::CXXMethodDecl>(callee)))
+      return std::nullopt;
     if (const auto *operation = llvm::dyn_cast<clang::CXXOperatorCallExpr>(call);
         operation != nullptr && operation->getOperator() == clang::OO_Call &&
         operation->getNumArgs() > 0 &&
@@ -4335,13 +4663,165 @@ private:
           return refuse(expression, "a static member of a template");
         return true;
       }
+      // `pick<T>` and `tag<T>`: another specialization at each type.
+      bool VisitOverloadExpr(clang::OverloadExpr *expression) {
+        for (const clang::TemplateArgumentLoc &argument : expression->template_arguments())
+          if (argument.getArgument().isInstantiationDependent())
+            return refuse(expression, "a template named with a template argument");
+        return true;
+      }
+      bool VisitDeclStmt(clang::DeclStmt *statement) {
+        for (const clang::Decl *declaration : statement->decls())
+          if (const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+              variable != nullptr && !uniform_type(variable->getType()))
+            return refuse(statement, "a local whose type is computed from a template argument");
+        return true;
+      }
+      bool VisitCXXNewExpr(clang::CXXNewExpr *expression) {
+        if (!uniform_type(expression->getAllocatedType()))
+          return refuse(expression, "a `new` type computed from a template argument");
+        return true;
+      }
     } uses;
     uses.TraverseStmt(pattern->getBody());
-    if (uses.found != nullptr) {
-      fail(uses.found->getBeginLoc(),
-           std::string("a template verified for every type argument has ") + uses.reason +
-               ", which may mean something else at each type");
+    if (const auto *constructor = llvm::dyn_cast<clang::CXXConstructorDecl>(pattern))
+      for (const clang::CXXCtorInitializer *initializer : constructor->inits())
+        if (uses.found == nullptr)
+          uses.TraverseStmt(initializer->getInit());
+    if (uses.found != nullptr)
+      return refuse_generic(uses.found->getBeginLoc(), uses.reason);
+    // The signature is read at each type too, and a caller that leaves an
+    // argument out runs its default.
+    if (!uniform_type(pattern->getReturnType()))
+      return refuse_generic(pattern->getLocation(),
+                            "a result type computed from a template argument");
+    for (const clang::ParmVarDecl *parameter : pattern->parameters()) {
+      if (!uniform_type(parameter->getType()))
+        return refuse_generic(parameter->getLocation(),
+                              "a parameter type computed from a template argument");
+      if (parameter->hasDefaultArg() &&
+          (parameter->hasUnparsedDefaultArg() || parameter->hasUninstantiatedDefaultArg() ||
+           parameter->getDefaultArg()->isInstantiationDependent()))
+        return refuse_generic(parameter->getLocation(),
+                              "a default argument that depends on a template argument");
+    }
+    // The constructor an object of a project class is built with is the one
+    // overload resolution picks at every type argument when it is the only
+    // one the class declares.
+    struct Constructions : clang::RecursiveASTVisitor<Constructions> {
+      std::vector<const clang::CXXConstructExpr *> found;
+      bool VisitCXXConstructExpr(clang::CXXConstructExpr *expression) {
+        found.push_back(expression);
+        return true;
+      }
+    } constructions;
+    constructions.TraverseStmt(function->getBody());
+    if (const auto *constructor = llvm::dyn_cast<clang::CXXConstructorDecl>(function))
+      for (const clang::CXXCtorInitializer *initializer : constructor->inits())
+        constructions.TraverseStmt(initializer->getInit());
+    for (const clang::CXXConstructExpr *construction : constructions.found) {
+      const clang::CXXConstructorDecl *selected = construction->getConstructor();
+      if (is_axiom(selected))
+        continue;
+      for (const clang::NamedDecl *other : selected->getParent()->lookup(selected->getDeclName()))
+        if (!other->isImplicit() && other->getCanonicalDecl() != selected->getCanonicalDecl())
+          return refuse_generic(construction->getExprLoc(), "a call of an overloaded constructor");
+    }
+    return true;
+  }
+
+  bool refuse_generic(clang::SourceLocation location, const char *reason) {
+    fail(location, std::string("a template verified for every type argument has ") + reason +
+                       ", which may mean something else at each type");
+    return false;
+  }
+
+  // Whether a type written in a template pattern is the same type at every
+  // type argument, up to the argument itself: `int`, `T`, `Node<T> *`. A type
+  // a specialization or a computation selects, `typename Traits<T>::type` or
+  // `decltype(...)`, is not. `auto` is its initializer's type, which is.
+  static bool uniform_type(clang::QualType type) {
+    type = type.getCanonicalType();
+    if (!type->isInstantiationDependentType() ||
+        llvm::isa<clang::TemplateTypeParmType, clang::InjectedClassNameType, clang::AutoType>(
+            type.getTypePtr()))
+      return true;
+    if (const auto *pointer = llvm::dyn_cast<clang::PointerType>(type.getTypePtr()))
+      return uniform_type(pointer->getPointeeType());
+    if (const auto *reference = llvm::dyn_cast<clang::ReferenceType>(type.getTypePtr()))
+      return uniform_type(reference->getPointeeType());
+    if (const auto *array = llvm::dyn_cast<clang::ConstantArrayType>(type.getTypePtr()))
+      return uniform_type(array->getElementType());
+    const auto *instance = llvm::dyn_cast<clang::TemplateSpecializationType>(type.getTypePtr());
+    if (instance == nullptr ||
+        !llvm::isa_and_nonnull<clang::ClassTemplateDecl>(
+            instance->getTemplateName().getAsTemplateDecl()))
       return false;
+    for (const clang::TemplateArgument &argument : instance->template_arguments())
+      if (argument.getKind() == clang::TemplateArgument::Type
+              ? !uniform_type(argument.getAsType())
+              : argument.isInstantiationDependent())
+        return false;
+    return true;
+  }
+
+  // The fields and bases a generic body's records have are the same at every
+  // type argument.
+  bool check_uniform_record(const clang::ClassTemplateDecl *declaration) {
+    const clang::CXXRecordDecl *pattern = declaration->getTemplatedDecl()->getDefinition();
+    if (pattern == nullptr)
+      return refuse_generic(declaration->getLocation(), "an incomplete record");
+    const auto depends = [](const clang::Decl *declared) {
+      return llvm::any_of(declared->specific_attrs<clang::AlignedAttr>(),
+                          [](const clang::AlignedAttr *attribute) {
+                            return attribute->isAlignmentDependent();
+                          });
+    };
+    if (depends(pattern))
+      return refuse_generic(pattern->getLocation(), "an alignment of a template argument");
+    for (const clang::CXXBaseSpecifier &base : pattern->bases())
+      if (!uniform_type(base.getType()))
+        return refuse_generic(base.getBeginLoc(),
+                              "a base computed from a template argument");
+    for (const clang::FieldDecl *field : pattern->fields()) {
+      if (!uniform_type(field->getType()))
+        return refuse_generic(field->getLocation(),
+                              "a field type computed from a template argument");
+      if (depends(field))
+        return refuse_generic(field->getLocation(), "an alignment of a template argument");
+      if (field->hasInClassInitializer() &&
+          (field->getInClassInitializer() == nullptr ||
+           field->getInClassInitializer()->isInstantiationDependent()))
+        return refuse_generic(field->getLocation(),
+                              "a default member initializer that depends on a template argument");
+    }
+    return true;
+  }
+
+  // Overload resolution picks the same method of a generic record at every
+  // type argument when the name has one candidate, or two that differ only
+  // in the receiver's constness, neither constrained. A free operator may
+  // compete with a member one, and a member template may be specialized for
+  // one instance.
+  bool check_generic_callee(const clang::CallExpr *call, const clang::CXXMethodDecl *method) {
+    if (method->getPrimaryTemplate() != nullptr)
+      return refuse_generic(call->getExprLoc(), "a call of a member template");
+    if (llvm::isa<clang::CXXOperatorCallExpr>(call) &&
+        method->getOverloadedOperator() != clang::OO_Subscript)
+      return refuse_generic(call->getExprLoc(), "an operator a free function may overload");
+    for (const clang::NamedDecl *named : method->getParent()->lookup(method->getDeclName())) {
+      const auto *other = llvm::dyn_cast<clang::CXXMethodDecl>(named->getUnderlyingDecl());
+      if (other != nullptr && other->getCanonicalDecl() == method->getCanonicalDecl())
+        continue;
+      bool same = other != nullptr && other->isConst() != method->isConst() &&
+                  other->getTrailingRequiresClause() == nullptr &&
+                  method->getTrailingRequiresClause() == nullptr &&
+                  other->getNumParams() == method->getNumParams();
+      for (unsigned index = 0; same && index < method->getNumParams(); ++index)
+        same = context_.hasSameType(other->getParamDecl(index)->getType(),
+                                    method->getParamDecl(index)->getType());
+      if (!same)
+        return refuse_generic(call->getExprLoc(), "a call of an overloaded method");
     }
     return true;
   }
@@ -4375,7 +4855,8 @@ private:
     for (const clang::CXXRecordDecl *record : record_definitions_) {
       const auto *instance = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
       if (instance != nullptr && mentions_archetype(context_.getRecordType(instance)) &&
-          !check_unspecialized(instance->getSpecializedTemplate()->getCanonicalDecl()))
+          (!check_unspecialized(instance->getSpecializedTemplate()->getCanonicalDecl()) ||
+           !check_uniform_record(instance->getSpecializedTemplate())))
         return false;
     }
     return true;
@@ -4676,6 +5157,14 @@ private:
       return std::nullopt;
     }
     auto captures = lambda_captures(closure, lambda->getExprLoc());
+    // The captures are parameters of each call, so a body that changes them
+    // would lose the change that the next call reads.
+    if (captures && !captures->empty() && lambda->isMutable()) {
+      fail(lambda->getExprLoc(),
+           "a C++ lambda that captures must not be mutable: each call reads the values it "
+           "captured, not what an earlier call wrote");
+      return std::nullopt;
+    }
     auto name = lambda_name(call);
     if (!captures || !name || !remember_function(call))
       return std::nullopt;
@@ -5129,7 +5618,8 @@ private:
       return lower_expression(substitution->getReplacement(), function);
     }
     // A defaulted integral argument, as in `s.subspan(1)`, is the constant
-    // Clang evaluates for it, spanned at the call that uses it.
+    // Clang evaluates for it, spanned at the call that uses it. Evaluate the
+    // argument, not the written default: `__builtin_LINE()` is the call's line.
     if (const auto *defaulted =
             llvm::dyn_cast<clang::CXXDefaultArgExpr>(expression)) {
       const clang::Expr *value = defaulted->getExpr();
@@ -5137,10 +5627,20 @@ private:
       if (!value->getType()->isIntegerType() ||
           !supported_integer_type(value->getType()) ||
           !value->isCXX11ConstantExpr(context_) ||
-          !value->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/true)) {
+          !defaulted->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/true)) {
         fail(defaulted->getUsedLocation(),
              "C++ default arguments require an integral constant expression");
+        return std::nullopt;
+      }
+      // The call evaluates its default argument at run time, where
+      // `__builtin_is_constant_evaluated()` is false.
+      clang::Expr::EvalResult runtime;
+      if (!defaulted->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/false) ||
+          runtime.Val.getInt() != evaluated.Val.getInt()) {
+        fail(defaulted->getUsedLocation(),
+             "a C++ default argument cannot depend on constant-evaluation context");
         return std::nullopt;
       }
       auto value_type = lower_type(defaulted->getType(), defaulted->getUsedLocation());
@@ -5983,6 +6483,179 @@ private:
     return true;
   }
 
+  // What a declaration means to code naming it: its own text, and the
+  // declarations that text names.
+  struct Meaning {
+    std::string text;
+    std::vector<const clang::Decl *> names;
+  };
+
+  // The declarations and types a body, initializer or class refers to, and the
+  // values its text leaves out.
+  struct Names : clang::RecursiveASTVisitor<Names> {
+    explicit Names(const clang::ASTContext &context, Meaning &meaning)
+        : context(context), meaning(meaning) {}
+    const clang::ASTContext &context;
+    Meaning &meaning;
+    bool shouldVisitImplicitCode() const { return true; }
+    void type(clang::QualType type) {
+      if (type.isNull()) return;
+      while (!type->getPointeeType().isNull()) type = type->getPointeeType();
+      if (const auto *record = type->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+          record != nullptr && !record->isLambda()) {
+        meaning.names.push_back(record);
+        // Clang declares an implicit one only where it is needed, and finds
+        // none by name in a template.
+        if (record->hasDefinition())
+          for (const clang::CXXMethodDecl *method : record->getDefinition()->methods())
+            if (llvm::isa<clang::CXXDestructorDecl>(method) && !method->isImplicit())
+              meaning.names.push_back(method);
+      }
+    }
+    bool VisitExpr(clang::Expr *expression) {
+      type(expression->getType());
+      return true;
+    }
+    bool VisitDeclRefExpr(clang::DeclRefExpr *reference) {
+      meaning.names.push_back(reference->getDecl());
+      return true;
+    }
+    bool VisitMemberExpr(clang::MemberExpr *member) {
+      meaning.names.push_back(member->getMemberDecl());
+      return true;
+    }
+    bool VisitCXXConstructExpr(clang::CXXConstructExpr *construction) {
+      meaning.names.push_back(construction->getConstructor());
+      return true;
+    }
+    bool VisitOverloadExpr(clang::OverloadExpr *overloads) {
+      for (const clang::NamedDecl *candidate : overloads->decls())
+        meaning.names.push_back(candidate->getUnderlyingDecl());
+      return true;
+    }
+    bool VisitUnaryExprOrTypeTraitExpr(clang::UnaryExprOrTypeTraitExpr *trait) {
+      clang::Expr::EvalResult value;
+      if (!trait->isValueDependent() && trait->EvaluateAsInt(value, context))
+        meaning.text += " " + llvm::toString(value.Val.getInt(), 10);
+      return true;
+    }
+    bool VisitCXXDefaultArgExpr(clang::CXXDefaultArgExpr *defaulted) {
+      return TraverseStmt(defaulted->getExpr());
+    }
+    bool VisitCXXDefaultInitExpr(clang::CXXDefaultInitExpr *defaulted) {
+      return TraverseStmt(defaulted->getExpr());
+    }
+    // The object is a different one in each source that declares it.
+    bool VisitVarDecl(clang::VarDecl *variable) {
+      type(variable->getType());
+      const auto *function =
+          llvm::dyn_cast<clang::FunctionDecl>(variable->getDeclContext());
+      if (variable->isStaticLocal() && function != nullptr &&
+          !function->isExternallyVisible())
+        meaning.names.push_back(variable);
+      return true;
+    }
+  };
+
+  const Meaning &meaning(const clang::Decl *declaration) {
+    const auto [entry, inserted] = meanings_.try_emplace(declaration);
+    Meaning &result = entry->second;
+    if (!inserted) return result;
+    clang::PrintingPolicy policy = context_.getPrintingPolicy();
+    policy.PrintCanonicalTypes = true;
+    policy.AnonymousTagLocations = false; // A location names the checkout.
+    llvm::raw_string_ostream text(result.text);
+    if (const auto *named = llvm::dyn_cast<clang::NamedDecl>(declaration))
+      named->getNameForDiagnostic(text, policy, true);
+    // A system header is the same in every source.
+    if (declaration->getLocation().isInvalid() || in_system_directory(declaration->getLocation()))
+      return result;
+    Names names(context_, result);
+    auto print = [&](const clang::Decl *part) {
+      text << '\n';
+      part->print(text, policy);
+    };
+    if (const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration)) {
+      const clang::FunctionDecl *pattern = function->getTemplateInstantiationPattern();
+      const clang::FunctionDecl *definition = nullptr;
+      const clang::FunctionDecl *written = pattern != nullptr ? pattern : function;
+      text << ' ' << function->getType().getAsString(policy);
+      // Another source need not hold the body of an ordinary external function.
+      if (written->hasBody(definition) &&
+          (pattern != nullptr || definition->isInlined() || !definition->isExternallyVisible() ||
+           definition->isTemplated())) {
+        print(definition);
+        names.TraverseDecl(const_cast<clang::FunctionDecl *>(definition));
+      }
+    } else if (const auto *generic = llvm::dyn_cast<clang::FunctionTemplateDecl>(declaration)) {
+      result.names.push_back(generic->getTemplatedDecl());
+      for (const clang::FunctionDecl *instance : generic->specializations())
+        if (instance->getTemplateSpecializationKind() == clang::TSK_ExplicitSpecialization)
+          result.names.push_back(instance);
+    } else if (const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration)) {
+      if (variable->isLocalVarDeclOrParm() && !variable->isStaticLocal()) return result;
+      text << ' ' << variable->getType().getAsString(policy);
+      const clang::Expr *initializer = variable->getAnyInitializer();
+      const bool constant = variable->getType().isConstQualified() && initializer != nullptr &&
+                            !initializer->isValueDependent();
+      const clang::APValue *value = constant ? variable->evaluateValue() : nullptr;
+      if (value != nullptr)
+        text << " = " << value->getAsString(context_, variable->getType());
+      else if (!variable->isExternallyVisible())
+        text << " of " << logical_source_;
+      if (constant)
+        names.TraverseStmt(const_cast<clang::Expr *>(initializer));
+    } else if (const auto *constant = llvm::dyn_cast<clang::EnumConstantDecl>(declaration)) {
+      text << " = " << llvm::toString(constant->getInitVal(), 10);
+    } else if (const auto *field = llvm::dyn_cast<clang::FieldDecl>(declaration)) {
+      result.names.push_back(field->getParent());
+    } else if (const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(declaration)) {
+      const clang::CXXRecordDecl *pattern = record->getTemplateInstantiationPattern();
+      const clang::CXXRecordDecl *written = pattern != nullptr ? pattern : record;
+      if (const clang::CXXRecordDecl *definition = written->getDefinition()) {
+        print(definition);
+        for (const clang::CXXBaseSpecifier &base : definition->bases()) names.type(base.getType());
+        for (const clang::FieldDecl *field : definition->fields()) names.type(field->getType());
+      }
+      if (const auto *instance = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record))
+        for (const clang::TemplateArgument &argument : instance->getTemplateArgs().asArray())
+          if (argument.getKind() == clang::TemplateArgument::Type) names.type(argument.getAsType());
+    }
+    return result;
+  }
+
+  // Each virtual method `record` declares, in order: as written after
+  // preprocessing, and a digest of what its body means, down through the
+  // constants, inline functions and classes it names, whose text alone may
+  // read the same in two sources. Linked sources that declare the class must
+  // agree on them: a call one makes runs the override another's object carries.
+  llvm::json::Array virtual_methods(const clang::CXXRecordDecl *record) {
+    llvm::json::Array methods;
+    for (const clang::CXXMethodDecl *method : record->methods()) {
+      if (!method->isVirtual() || method->isImplicit()) continue;
+      clang::PrintingPolicy policy = context_.getPrintingPolicy();
+      // An instance's body is made where it is used, so not in every source.
+      policy.TerseOutput = method->getTemplateInstantiationPattern() != nullptr;
+      std::string text;
+      llvm::raw_string_ostream stream(text);
+      method->getCanonicalDecl()->print(stream, policy);
+      llvm::SHA256 digest;
+      std::vector<const clang::Decl *> pending{method->getCanonicalDecl()};
+      std::set<const clang::Decl *> reached{pending.front()};
+      while (!pending.empty()) {
+        const Meaning &next = meaning(pending.back());
+        pending.pop_back();
+        digest.update(without_archetypes(next.text) + '\n');
+        for (const clang::Decl *name : next.names)
+          if (reached.insert(name->getCanonicalDecl()).second)
+            pending.push_back(name->getCanonicalDecl());
+      }
+      methods.push_back(without_archetypes(stream.str()) + " // " +
+                        llvm::toHex(digest.final(), true));
+    }
+    return methods;
+  }
+
   // Whether `statement` reads `this`, directly or through an implicit
   // member access.
   static bool reads_this(const clang::Stmt *statement) {
@@ -6149,6 +6822,41 @@ private:
     return true;
   }
 
+  // Whether `statement`, run by the destructor of `record`, may reach a pure
+  // virtual method on `this`: calls one, calls a method that does, or uses
+  // `this` in a way this does not follow.
+  static bool reaches_pure_method(const clang::Stmt *statement,
+                                  const clang::CXXRecordDecl *record,
+                                  std::set<const clang::FunctionDecl *> &followed) {
+    if (statement == nullptr) return false;
+    if (llvm::isa<clang::CXXThisExpr>(statement)) return true;
+    const auto on_this = [](const clang::Expr *object) {
+      return llvm::isa<clang::CXXThisExpr>(object->IgnoreParenImpCasts());
+    };
+    const auto reaches = [&](const clang::Stmt *part) {
+      return reaches_pure_method(part, record, followed);
+    };
+    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(statement);
+        member != nullptr && llvm::isa<clang::FieldDecl>(member->getMemberDecl()) &&
+        on_this(member->getBase()))
+      return false;
+    if (const auto *call = llvm::dyn_cast<clang::CXXMemberCallExpr>(statement)) {
+      const auto *member =
+          llvm::dyn_cast<clang::MemberExpr>(call->getCallee()->IgnoreParenImpCasts());
+      if (member != nullptr && on_this(member->getBase())) {
+        const clang::CXXMethodDecl *method = call->getMethodDecl();
+        if (method->isVirtual() && !member->hasQualifier())
+          method = method->getCorrespondingMethodInClass(record);
+        const clang::FunctionDecl *definition = nullptr;
+        if (method == nullptr || method->isPureVirtual() || !method->hasBody(definition))
+          return true;
+        return llvm::any_of(call->arguments(), reaches) ||
+               (followed.insert(definition).second && reaches(definition->getBody()));
+      }
+    }
+    return llvm::any_of(statement->children(), reaches);
+  }
+
   bool validate_destructor(const clang::CXXDestructorDecl *destructor,
                            const clang::CXXRecordDecl *record,
                            bool empty_body_allowed = false) {
@@ -6189,6 +6897,14 @@ private:
     if (body == nullptr || (body->body_empty() && !empty_body_allowed)) {
       fail(destructor->getLocation(),
            "the terminal-cleanup slice requires a nonempty destructor body");
+      return false;
+    }
+    // Once it runs, the object is of this class, whose pure virtual methods
+    // have no override: calling one is undefined.
+    std::set<const clang::FunctionDecl *> followed;
+    if (record->isAbstract() && reaches_pure_method(body, record, followed)) {
+      fail(destructor->getLocation(),
+           "a C++ destructor may not reach a pure virtual method of its class");
       return false;
     }
     return true;
@@ -6255,8 +6971,10 @@ private:
     result["alignment_bytes"] = static_cast<std::int64_t>(alignment);
     result["fields"] = std::move(fields);
     // Its leading bytes hold the vtable pointer, which no field names.
-    if (record->isPolymorphic())
+    if (record->isPolymorphic()) {
       result["polymorphic"] = true;
+      result["virtual_methods"] = virtual_methods(record);
+    }
     // Keep the new nominal type argument even when no field mentions it.
     // The offline importer authenticates its actual locked declaration.
     llvm::json::Array byte_arguments;
@@ -6938,28 +7656,93 @@ private:
   }
 
   // At an optimizing level Clang trusts these attributes as promises from the
-  // programmer, and Click does not check them. A system-header function is an
-  // axiom whose contract Click supplies, so only the project's own
-  // declarations are refused (`docs/reference/cli/import.md#optimizer-promises`).
-  bool refuse_optimizer_promises(const clang::FunctionDecl *declaration) {
-    if (!context_.getLangOpts().Optimize)
-      return true;
-    auto refuse = [&](const clang::Attr *attribute) {
-      if (attribute->isImplicit())
-        return false;
-      if (!llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
+  // programmer, and Click does not check them.
+  static bool is_optimizer_promise(const clang::Attr *attribute) {
+    return llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
                      clang::PureAttr, clang::LeafAttr, clang::NoReturnAttr,
                      clang::CXX11NoReturnAttr, clang::C11NoReturnAttr,
                      clang::ReturnsTwiceAttr, clang::RestrictAttr, clang::AllocSizeAttr,
-                     clang::AllocAlignAttr, clang::AssumeAlignedAttr>(attribute))
+                     clang::AllocAlignAttr, clang::AssumeAlignedAttr, clang::AlignValueAttr,
+                     clang::NoEscapeAttr>(attribute);
+  }
+
+  // Attributes of a function or parameter that change neither which body a
+  // call runs nor what it does: diagnostics, inlining, placement and
+  // debugging. `override` and `final` are attributes to Clang too.
+  static bool is_neutral_attribute(const clang::Attr *attribute) {
+    return llvm::isa<clang::UnusedAttr, clang::WarnUnusedResultAttr, clang::DeprecatedAttr,
+                     clang::AnnotateAttr, clang::FormatAttr, clang::FormatArgAttr,
+                     clang::LifetimeBoundAttr, clang::NoInlineAttr, clang::AlwaysInlineAttr,
+                     clang::ColdAttr, clang::HotAttr, clang::FlattenAttr, clang::MinSizeAttr,
+                     clang::UsedAttr, clang::SectionAttr, clang::VisibilityAttr,
+                     clang::NoDebugAttr, clang::NoInstrumentFunctionAttr, clang::AbiTagAttr,
+                     clang::ExcludeFromExplicitInstantiationAttr, clang::OverrideAttr,
+                     clang::FinalAttr>(attribute);
+  }
+
+  // A call runs the function its symbol names. An assembler label gives a
+  // declaration another function's symbol, and Clang adds the same label, as
+  // an implicit attribute, for `#pragma redefine_extname`. A system header
+  // may label its own functions; project code may not label any.
+  bool check_symbol_binding(const clang::FunctionDecl *declaration) {
+    for (const clang::FunctionDecl *redeclaration : declaration->redecls())
+      for (const auto *label : redeclaration->specific_attrs<clang::AsmLabelAttr>()) {
+        if (is_axiom(declaration) && source_manager_.isInSystemHeader(
+                                         source_manager_.getExpansionLoc(label->getLocation())))
+          continue;
+        fail(label->getLocation(),
+             "an `asm` label or `#pragma redefine_extname` is not modeled on a C++ "
+             "function: a call runs the function that symbol names");
+        return false;
+      }
+    return true;
+  }
+
+  // Clang keeps `noreturn` and the calling convention in the function's type,
+  // so an attribute written after the parameters, or one from a typedef,
+  // leaves none on the declaration. Only the default type is modeled.
+  bool check_function_type(const clang::FunctionType *type, clang::SourceLocation location) {
+    if (type->getExtInfo().withNoReturn(false) != clang::FunctionType::ExtInfo()) {
+      fail(location, "a C++ function type with a calling convention other than the default is "
+                     "not modeled: a caller and the function may pass values differently");
+      return false;
+    }
+    if (type->getNoReturnAttr() && context_.getLangOpts().Optimize) {
+      fail(location, "`noreturn` in a C++ function type is an optimizer promise Click does not "
+                     "check; at an optimizing level Clang trusts it");
+      return false;
+    }
+    return true;
+  }
+
+  // A system-header function is an axiom whose contract Click supplies, so
+  // only declarations in project code are refused. An attribute that is
+  // neither a known promise nor known to be neutral is refused by name
+  // (`docs/reference/cli/capture.md#optimizer-promises`).
+  bool check_function_attributes(const clang::FunctionDecl *declaration) {
+    auto refuse = [&](const clang::Attr *attribute) {
+      if (attribute->isImplicit() || is_neutral_attribute(attribute))
+        return false;
+      const std::string name = std::string("the `") + attribute->getSpelling() + "` attribute ";
+      if (!is_optimizer_promise(attribute)) {
+        fail(attribute->getLocation(),
+             name + "is not modeled on a C++ function or parameter: it may change what a "
+                    "call runs");
+        return true;
+      }
+      if (!context_.getLangOpts().Optimize)
         return false;
       fail(attribute->getLocation(),
-           std::string("the `") + attribute->getSpelling() +
-               "` attribute is an optimizer promise Click does not check; at an "
-               "optimizing level Clang trusts it");
+           name + "is an optimizer promise Click does not check; at an "
+                  "optimizing level Clang trusts it");
       return true;
     };
     for (const clang::FunctionDecl *redeclaration : declaration->redecls()) {
+      if (is_axiom(redeclaration))
+        continue;
+      if (!check_function_type(redeclaration->getType()->castAs<clang::FunctionType>(),
+                               redeclaration->getLocation()))
+        return false;
       for (const clang::Attr *attribute : redeclaration->attrs())
         if (refuse(attribute))
           return false;
@@ -6967,6 +7750,136 @@ private:
         for (const clang::Attr *attribute : parameter->attrs())
           if (refuse(attribute))
             return false;
+    }
+    return true;
+  }
+
+  // Clang's front end knows some of these functions. Its optimizer and GCC
+  // know others, which Click lists by name and signature: the result, then
+  // the parameters, by machine class, as `src/languages/c/syntax/compiler_builtins.rs`
+  // writes them.
+  bool is_compiler_builtin(const clang::FunctionDecl *function) const {
+    if (function->getBuiltinID() != 0)
+      return true;
+    if (context_.getLangOpts().Freestanding || !function->isExternC() ||
+        function->getIdentifier() == nullptr)
+      return false;
+    const auto named = compiler_builtins_.find(function->getName().str());
+    if (named == compiler_builtins_.end())
+      return false;
+    std::string signature(1, machine_class(function->getReturnType()));
+    for (const clang::ParmVarDecl *parameter : function->parameters())
+      signature += machine_class(parameter->getType());
+    return llvm::any_of(named->second, [&](const std::string &entry) {
+      return entry == "*" || lowered_signature_fits(entry, signature);
+    });
+  }
+
+  // `fits` in `compiler_builtins.rs`: whether a function of this signature can
+  // have a listed one's signature once lowered.
+  static bool lowered_signature_fits(llvm::StringRef entry, llvm::StringRef actual) {
+    if (actual.front() == 's') {
+      if (entry.front() == 'v')
+        return entry.size() > 1 && entry[1] == 'p' &&
+               lowered_parameters_fit(entry.drop_front(2), actual.drop_front());
+      return lowered_parameters_fit(entry.drop_front(), actual.drop_front());
+    }
+    return lowered_parameters_fit(entry.take_front(), actual.take_front()) &&
+           lowered_parameters_fit(entry.drop_front(), actual.drop_front());
+  }
+
+  static bool lowered_parameters_fit(llvm::StringRef entry, llvm::StringRef actual) {
+    if (actual.empty())
+      return entry.empty();
+    if (actual.front() == 's') {
+      for (size_t taken = 0; taken <= std::min<size_t>(entry.size(), 2); ++taken)
+        if (lowered_parameters_fit(entry.drop_front(taken), actual.drop_front()))
+          return true;
+      return false;
+    }
+    if (entry.empty())
+      return false;
+    const bool same = entry.front() == actual.front() ||
+                      (entry.front() == 'e' && (actual.front() == 'f' || actual.front() == 'd'));
+    return same && lowered_parameters_fit(entry.drop_front(), actual.drop_front());
+  }
+
+  void fail_compiler_builtin(const clang::FunctionDecl *function) {
+    fail(function->getLocation(),
+         "`" + function->getNameAsString() +
+             "` is a library function compilers build in: a call to it may not run "
+             "this definition, or may be compiled on the library function's promises; "
+             "rename the function, or build the unit with -ffreestanding");
+  }
+
+  // `s` is a type whose lowering is not one scalar of its own class: a record,
+  // or any type not named here.
+  char machine_class(clang::QualType type) const {
+    if (type->isVoidType())
+      return 'v';
+    if (type->isPointerType() || type->isReferenceType() || type->isNullPtrType())
+      return 'p';
+    if (type->isSpecificBuiltinType(clang::BuiltinType::Float))
+      return 'f';
+    if (type->isSpecificBuiltinType(clang::BuiltinType::Double))
+      return 'd';
+    if (type->isIntegralOrEnumerationType()) {
+      const auto bits = context_.getTypeSize(type);
+      return bits == 32 ? 'i' : bits == 64 ? 'l' : bits < 32 ? '?' : 's';
+    }
+    return 's';
+  }
+
+  // Whether `location` is in a file found in a system include directory. A line
+  // marker, `# 1 "x.h" 1 3`, or `#pragma GCC system_header` can call project
+  // code a system header; neither moves the file.
+  bool in_system_directory(clang::SourceLocation location) const {
+    bool invalid = false;
+    const clang::SrcMgr::SLocEntry &entry = source_manager_.getSLocEntry(
+        source_manager_.getFileID(source_manager_.getExpansionLoc(location)), &invalid);
+    return !invalid && entry.isFile() &&
+           clang::SrcMgr::isSystem(entry.getFile().getFileCharacteristic());
+  }
+
+  // glibc's `<string.h>` gives `strchr` and others an inline copy for the
+  // optimizer, labelled with the function's own name. It defines no symbol.
+  bool is_system_inline_copy(const clang::FunctionDecl *function,
+                             const clang::AsmLabelAttr *label) const {
+    const clang::FunctionDecl *definition =
+        function == nullptr ? nullptr : function->getDefinition();
+    return definition != nullptr && definition->getIdentifier() != nullptr &&
+           definition->getName() == label->getLabel() &&
+           in_system_directory(label->getLocation()) &&
+           context_.GetGVALinkageForFunction(definition) == clang::GVA_AvailableExternally;
+  }
+
+  // Whether assembly is a system header's and only runs instructions, as
+  // `cpuid` does. A project can name its own directory with `-isystem`, so a
+  // directive, an assignment or a named label, any of which can define a
+  // symbol, is refused there too. `.globl` only exports one: libstdc++'s
+  // `<iostream>` does.
+  bool is_system_instructions(clang::SourceLocation location,
+                              const clang::StringLiteral *assembly) const {
+    if (assembly == nullptr || !in_system_directory(location))
+      return false;
+    const llvm::StringRef text = assembly->getString();
+    if (text.contains('='))
+      return false;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+      if (text[at] == ':') {
+        // `1:` is a local label and `%fs:` a segment. Any other label is a symbol.
+        const llvm::StringRef before = text.take_front(at).rtrim();
+        const llvm::StringRef word = before.substr(before.find_last_of(" \t\n;,(") + 1);
+        const bool local = !word.empty() && llvm::all_of(word, llvm::isDigit);
+        const bool segment = word == "%fs" || word == "%%fs" || word == "%gs" || word == "%%gs";
+        if (!local && !segment)
+          return false;
+      }
+      const bool within_word =
+          at > 0 && (llvm::isAlnum(text[at - 1]) || llvm::StringRef("_.$%").contains(text[at - 1]));
+      if (text[at] == '.' && !within_word && at + 1 < text.size() && !llvm::isDigit(text[at + 1]) &&
+          text.substr(at).take_until([](char c) { return llvm::isSpace(c); }) != ".globl")
+        return false;
     }
     return true;
   }
@@ -6994,6 +7907,101 @@ private:
            function->isExternallyVisible() &&
            executable_source(source_manager_.getSpellingLoc(
                function->getLocation())).has_value();
+  }
+
+  // Whether evaluating `declaration` during translation may differ from
+  // calling it at run time, because something it runs asks which is happening.
+  // Its interface has no body to show that. Only a constexpr function whose
+  // definition is visible can be evaluated during translation. Its body, and
+  // that of each function it calls, may hold only what means the same in both:
+  // a construct not listed here counts as asking.
+  static bool may_observe_constant_evaluation(
+      const clang::FunctionDecl *declaration) {
+    std::vector<const clang::FunctionDecl *> pending;
+    std::set<const clang::FunctionDecl *> reached;
+    // `cleanup` on a local runs a function. `weak`, `gnu_inline` and `asm` on a
+    // function let a run-time call reach another definition.
+    const auto unmarked = [](const clang::Decl *declared) {
+      return llvm::all_of(declared->redecls(), [](const clang::Decl *redeclaration) {
+        return llvm::all_of(redeclaration->attrs(), is_neutral_attribute);
+      });
+    };
+    // Whether calling `function` is understood; its body is checked in turn.
+    const auto calls = [&](const clang::FunctionDecl *function) {
+      const auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(function);
+      if (function == nullptr || function->getBuiltinID() != 0 ||
+          (method != nullptr && method->isVirtual()))
+        return false;
+      const clang::FunctionDecl *definition = nullptr;
+      if (!function->hasBody(definition))
+        return function->getTemplateInstantiationPattern() == nullptr;
+      if (definition->isConstexpr() && reached.insert(definition).second) {
+        if (!unmarked(definition)) return false;
+        pending.push_back(definition);
+      }
+      // A parameter's destructor runs without appearing in the body.
+      return llvm::none_of(definition->parameters(),
+                           [](const clang::ParmVarDecl *parameter) {
+        return parameter->getType().isDestructedType() != clang::QualType::DK_none;
+      });
+    };
+    // A value of another type may run constructors, conversions or a destructor.
+    const auto plain = [](clang::QualType type) {
+      type = type.getNonReferenceType();
+      return type->isArithmeticType() || type->isEnumeralType() ||
+             type->isPointerType();
+    };
+    const std::function<bool(const clang::Stmt *)> same =
+        [&](const clang::Stmt *statement) {
+      if (statement == nullptr) return true;
+      if (const auto *call = llvm::dyn_cast<clang::CallExpr>(statement)) {
+        // The callee names its function, or a method of the object it holds.
+        const auto *member =
+            llvm::dyn_cast<clang::MemberExpr>(call->getCallee()->IgnoreParens());
+        return calls(call->getDirectCallee()) &&
+               (member == nullptr || same(member->getBase())) &&
+               llvm::all_of(call->arguments(), same);
+      }
+      if (const auto *defaulted = llvm::dyn_cast<clang::CXXDefaultArgExpr>(statement))
+        return same(defaulted->getExpr());
+      // A function named anywhere else may be called through its address.
+      if (const auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(statement))
+        return !llvm::isa<clang::FunctionDecl>(reference->getDecl());
+      if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(statement))
+        return llvm::all_of(declared->decls(), [&](const clang::Decl *local) {
+          const auto *variable = llvm::dyn_cast<clang::VarDecl>(local);
+          return variable != nullptr && variable->isLocalVarDecl() &&
+                 plain(variable->getType()) && unmarked(variable) &&
+                 same(variable->getInit());
+        });
+      if (const auto *branch = llvm::dyn_cast<clang::IfStmt>(statement);
+          branch != nullptr && branch->isConsteval())
+        return false;
+      return llvm::isa<
+                 clang::CompoundStmt, clang::ReturnStmt, clang::IfStmt, clang::ForStmt,
+                 clang::WhileStmt, clang::DoStmt, clang::SwitchStmt, clang::CaseStmt,
+                 clang::DefaultStmt, clang::BreakStmt, clang::ContinueStmt,
+                 clang::NullStmt, clang::BinaryOperator, clang::UnaryOperator,
+                 clang::ConditionalOperator, clang::ParenExpr, clang::ImplicitCastExpr,
+                 clang::CStyleCastExpr, clang::CXXStaticCastExpr,
+                 clang::CXXFunctionalCastExpr, clang::ConstantExpr,
+                 clang::ExprWithCleanups, clang::MaterializeTemporaryExpr, clang::ArraySubscriptExpr, clang::MemberExpr,
+                 clang::CXXThisExpr, clang::IntegerLiteral, clang::CharacterLiteral,
+                 clang::CXXBoolLiteralExpr, clang::CXXNullPtrLiteralExpr,
+                 clang::UnaryExprOrTypeTraitExpr, clang::SubstNonTypeTemplateParmExpr>(
+                 statement) &&
+             llvm::all_of(statement->children(), same);
+    };
+    if (!calls(declaration)) return true;
+    while (!pending.empty()) {
+      const clang::FunctionDecl *next = pending.back();
+      pending.pop_back();
+      // A constructor's initializers and a destructor's members run as well.
+      if (llvm::isa<clang::CXXConstructorDecl, clang::CXXDestructorDecl>(next) ||
+          !same(next->getBody()))
+        return true;
+    }
+    return false;
   }
 
   // The interface of a system-header function, or of an external project
@@ -7040,6 +8048,8 @@ private:
                "` must be noexcept; throwing contracts are not modeled");
       return std::nullopt;
     }
+    if (method != nullptr && !supported_receiver_qualifiers(method))
+      return std::nullopt;
     std::optional<Json> return_type;
     llvm::json::Object function_kind;
     const clang::CXXRecordDecl *record =
@@ -7136,6 +8146,8 @@ private:
       result["external"] = true;
     else
       result["axiom"] = std::move(axiom);
+    if (may_observe_constant_evaluation(declaration))
+      result["observes_constant_evaluation"] = true;
     if (!state_.error.empty())
       return std::nullopt;
     return Json(std::move(result));
@@ -7293,6 +8305,7 @@ private:
   std::string exception_behavior_;
   const std::map<std::string, llvm::json::Value> &library_assertions_;
   const std::set<std::string> &layout_free_library_records_;
+  const std::map<std::string, std::vector<std::string>> &compiler_builtins_;
   std::vector<GenericTemplate> generic_templates_;
   // Every class template of the translation unit, by qualified name.
   std::map<std::string, const clang::ClassTemplateDecl *> class_templates_;
@@ -7307,6 +8320,7 @@ private:
   // every type argument.
   std::set<const clang::FunctionDecl *> checked_generic_patterns_;
   bool system_spans_ = false;
+  std::map<const clang::Decl *, Meaning> meanings_;
   std::unordered_map<const clang::FunctionDecl *, unsigned> local_declaration_counts_;
   const clang::VarDecl *active_catch_binding_ = nullptr;
   ExportState &state_;
@@ -7342,10 +8356,12 @@ public:
                   options.compilation_directory, options.compilation_file,
                   options.compilation_command, options.exception_behavior,
                   options.library_assertions, options.layout_free_library_records,
+                  options.compiler_builtins,
                   options.generic_templates, state) {}
 
   void HandleTranslationUnit(clang::ASTContext &context) override {
     exporter_.TraverseDecl(context.getTranslationUnitDecl());
+    exporter_.check_weak_pragmas();
     exporter_.finish();
   }
 
@@ -7371,11 +8387,16 @@ public:
     if (!entry) {
       return; // Clang's built-in and command-line buffers are not files.
     }
-    std::filesystem::path accessed(entry->getNameAsRequested().str());
-    if (accessed.is_relative()) {
-      accessed = std::filesystem::path(compilation_directory_) / accessed;
+    std::filesystem::path requested(entry->getNameAsRequested().str());
+    if (requested.is_relative()) {
+      requested = std::filesystem::path(compilation_directory_) / requested;
     }
-    accessed = accessed.lexically_normal();
+    // `link/..` is the parent of what a symlink names, so `..` stays: Clang
+    // finds libstdc++ through `/lib`, a symlink on many systems.
+    std::filesystem::path accessed;
+    for (const std::filesystem::path &part : requested)
+      if (part != ".")
+        accessed /= part;
     std::error_code error;
     const std::filesystem::path canonical =
         std::filesystem::canonical(accessed, error);

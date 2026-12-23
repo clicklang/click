@@ -632,12 +632,37 @@ does not act on them and they are accepted and ignored.
 A C++ unit refuses, at an optimizing level, `nonnull` (on the function or a
 parameter), `returns_nonnull`, `const`, `pure`, `leaf`, `noreturn` (also as
 `[[noreturn]]`), `returns_twice`, `malloc`, `alloc_size`, `alloc_align` and
-`assume_aligned` on every declaration of a function it exports from the
-project; `restrict`, and statement attributes other than `likely` and
-`unlikely`, are refused in every mode. A function declared in a system
-header is an axiom whose contract Click supplies, so its attributes are not
-refused (`tests/cpp_import.rs`,
-`cpp_optimizer_promises_are_refused_at_an_optimizing_level`).
+`assume_aligned` on every declaration of a function it exports or calls in the
+project, including one only declared; `align_value`, on a parameter or a type
+alias; and `noescape` on a parameter. `restrict`, on a pointer, a reference or a
+method's `this`, and statement attributes other than `likely` and `unlikely`,
+are refused in every mode. So is a calling convention other than the target's
+default. The exporter reads it and `noreturn` from the function's type, and from
+the type a function pointer designates, so they are refused wherever they are
+written. Any other attribute on such a function or its parameters is refused by
+name in every mode unless it is known not to change what a call runs:
+`maybe_unused`/`unused`, `nodiscard`, `deprecated`, `annotate`, `format`,
+`format_arg`, `lifetimebound`, `noinline`, `always_inline`, `cold`, `hot`,
+`flatten`, `minsize`, `used`, `section`, `visibility`, `nodebug`,
+`no_instrument_function`, `abi_tag` and `exclude_from_explicit_instantiation`.
+That refuses `weak`, whose definition the linker may replace, `alias` and
+`ifunc`, and `target` and `target_clones`, whose call runs the version the
+processor selects. An `asm` label and `#pragma redefine_extname`, which make a
+call run the function another symbol names, are refused on any function outside
+a system header's own declarations, and so is assembly, at file scope or in any
+function, selected or not. A file found in a system include directory may
+contain assembly that only runs instructions, with no directive but `.globl`, no
+`=` and no named label; a line marker or `#pragma GCC system_header` does not
+make another file one. No function or variable the unit defines may have an
+`asm` label, except a `register` variable, and a label or section name may hold
+only a name. Any other kind of namespace-scope declaration the exporter does not
+know, such as `#pragma comment`, is refused by name
+(`source_meaning_the_artifact_cannot_record_is_refused`). A function declared in
+a system header is an axiom whose contract Click supplies, so the attributes
+that header gives it are not refused; those a project declaration adds are
+(`tests/cpp_import.rs`,
+`cpp_optimizer_promises_are_refused_at_an_optimizing_level` and
+`cpp_attributes_that_change_what_a_call_runs_are_refused`).
 
 The list comes from GCC 13's attribute documentation and from these
 measurements with the recorded `x86_64-linux-gnu-gcc-13`. Each lying

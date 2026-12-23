@@ -1922,6 +1922,9 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::IndeterminatePointeeType => {
             "pointer operation has no known pointee type".to_string()
         }
+        crate::kernel::RuntimeError::ElementAddressDefinedness => {
+            crate::kernel::RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
+        }
         crate::kernel::RuntimeError::ThinPointerRequired { operation } => {
             crate::kernel::RuntimeError::thin_pointer_required_message(operation)
         }
@@ -1933,7 +1936,6 @@ pub(super) fn describe_runtime_error(
             crate::kernel::RuntimeError::internal_refusal_detail(operation, reason)
         ),
         crate::kernel::RuntimeError::UnsupportedPointerSubtractionOffsets
-        | crate::kernel::RuntimeError::UnsupportedPointerComparisonOffsets
         | crate::kernel::RuntimeError::UnsupportedFunctionPointerOffset => error.kernel_summary(),
         crate::kernel::RuntimeError::WrongArity { expected, actual } => {
             format!("wrong argument count: expected {expected}, got {actual}")
@@ -2106,6 +2108,22 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::UnresolvedAllocationOutcome => {
             "malloc result was neither refined by a null check nor returned".to_string()
         }
+        crate::kernel::RuntimeError::UnopenedAllocationHolder { resource } => {
+            let (left, remedy) = match resource.resource() {
+                crate::kernel::Resource::Publication(_) => (
+                    "received",
+                    "receive its payload, or return the right",
+                ),
+                _ => (
+                    "unfolded",
+                    "unfold it, or prove on this path that it is empty",
+                ),
+            };
+            format!(
+                "resource may still own a live allocation, and is neither returned nor {left}: `{}`; {remedy}",
+                render_resource_fact_diagnostic(resource, parameter_binding)
+            )
+        }
         crate::kernel::RuntimeError::LiveAllocationLeak {
             allocation,
             resource,
@@ -2219,6 +2237,12 @@ fn describe_returned_borrow(
     match &refusal.reason {
         ReturnedBorrowReason::ExplicitSourceRequired => format!(
             "the produced borrowing composite `{output}` needs an explicit borrow source declared with `from`"
+        ),
+        ReturnedBorrowReason::NestedView => format!(
+            "{prefix}: a resource inside it has a `views`, and `from` covers only the `views` in its own body. Write that `views` in the body of the resource this function returns, or return the inner resource on its own"
+        ),
+        ReturnedBorrowReason::UndecidedView => format!(
+            "{prefix}: its `views` are under an `if` whose condition is not known at this call, so the caller cannot check what they borrow. Prove the condition true or false before the call"
         ),
         ReturnedBorrowReason::UnevaluableSource => {
             format!("{prefix}. The input view named by `from` could not be evaluated at entry.")
@@ -6917,7 +6941,20 @@ pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -
                     ))
             ) =>
         {
-            describe_contract_expression(operand)
+            // The parser can retain the slot as a surface index as well
+            // as the program index above. Keep the same explicit place.
+            if let SyntaxTerm::Index(base, index) = operand.as_ref()
+                && !rust_spelling()
+                && matches!(base.as_ref(), SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(object))
+                    if matches!(object.as_ref(), ProgramExpression::Variable(_)))
+            {
+                describe_indexed_pointer(
+                    &describe_contract_expression(base),
+                    &describe_contract_expression(index),
+                )
+            } else {
+                describe_contract_expression(operand)
+            }
         }
         // The one element at a reference's carrier is the referenced place,
         // which the source names by the reference.
@@ -8178,7 +8215,9 @@ pub(super) fn describe_execution_statement_head(statement: &ProgramStatement) ->
             format!("value {};", describe_program_expression(expression))
         }
         ProgramStatement::AssertSeparate { label, .. } => format!("assert {label}"),
-        ProgramStatement::Assert { condition, label } => format!(
+        ProgramStatement::Assert {
+            condition, label, ..
+        } => format!(
             "assert{}({});",
             label
                 .as_ref()

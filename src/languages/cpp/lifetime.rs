@@ -90,8 +90,26 @@ impl LifetimePlan {
         {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(cleanup) = self.destructors.get(&local.declaration_id) {
-                state.live.push(cleanup);
+                state.live.push(LiveObject::Destructible(cleanup));
             }
+        }
+    }
+
+    /// As `constructed`, and records an object without a destructor too.
+    /// Lowering needs it: the destructors of the objects declared earlier run
+    /// after its storage ends. The artifact lists no such object to validate.
+    pub(super) fn declared<'a>(
+        &'a self,
+        statement: &'a CppStatement,
+        state: &mut LifetimeState<'a>,
+    ) {
+        let CppStatement::Declare { local, .. } = statement else {
+            return;
+        };
+        if self.destructors.contains_key(&local.declaration_id) {
+            self.constructed(statement, state);
+        } else if !matches!(local.value_type, CppType::LvalueReference { .. }) {
+            state.stored(&local.name);
         }
     }
 
@@ -165,11 +183,20 @@ impl LifetimePlan {
     }
 }
 
+/// An automatic object whose lifetime ends when control leaves its scope.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum LiveObject<'a> {
+    /// The object's destructor runs, then its storage ends.
+    Destructible(&'a CppCleanup),
+    /// The named object's storage ends, and nothing runs.
+    Storage(&'a str),
+}
+
 /// Scoped construction state. Enter/leave and branch restoration retain a
 /// stack cursor, rather than cloning the enclosing live-object environment.
 #[derive(Default)]
 pub(super) struct LifetimeState<'a> {
-    live: Vec<&'a CppCleanup>,
+    live: Vec<LiveObject<'a>>,
 }
 
 impl<'a> LifetimeState<'a> {
@@ -179,13 +206,21 @@ impl<'a> LifetimeState<'a> {
     pub(super) fn restore(&mut self, mark: usize) {
         self.live.truncate(mark);
     }
+    /// Records an object without a destructor, when one is live to outlive it.
+    pub(super) fn stored(&mut self, name: &'a str) {
+        if !self.live.is_empty() {
+            self.live.push(LiveObject::Storage(name));
+        }
+    }
+    /// The objects constructed since `mark`, in the order their lifetimes end.
     pub(super) fn exit(
         &self,
         mark: usize,
-    ) -> impl DoubleEndedIterator<Item = &'a CppCleanup> + Clone + use<'a, '_> {
+    ) -> impl DoubleEndedIterator<Item = LiveObject<'a>> + Clone + use<'a, '_> {
         self.live[mark..].iter().rev().copied()
     }
 
+    /// Validation constructs only the objects the artifact lists.
     fn matches_exit(&self, cleanups: &[CppCleanup], mark: usize) -> bool {
         cleanups.len() == self.live.len() - mark
             && cleanups
@@ -193,6 +228,9 @@ impl<'a> LifetimeState<'a> {
                 .zip(self.exit(mark))
                 .all(|(actual, expected)| {
                     crate::instrumentation::record_deterministic_work(1);
+                    let LiveObject::Destructible(expected) = expected else {
+                        return false;
+                    };
                     let CppCleanup::Destructor {
                         object: a,
                         callee: ac,
@@ -241,6 +279,7 @@ mod tests {
             byte_template_arguments: vec![],
             base: None,
             polymorphic: false,
+            virtual_methods: None,
             path: Vec::new(),
             declaration_id: "Guard".into(),
             name: "Guard".into(),
@@ -359,14 +398,60 @@ mod tests {
             unreachable!()
         };
         // An exceptional initializer edge still sees only the already-live outer object.
-        assert_eq!(state.exit(0).collect::<Vec<_>>(), vec![&cleanup("outer")]);
+        assert_eq!(
+            state.exit(0).collect::<Vec<_>>(),
+            vec![LiveObject::Destructible(&cleanup("outer"))]
+        );
         plan.constructed(&nested[0], &mut state);
         assert_eq!(
             state.exit(mark).collect::<Vec<_>>(),
-            vec![&cleanup("inner")]
+            vec![LiveObject::Destructible(&cleanup("inner"))]
         );
         state.restore(mark);
-        assert_eq!(state.exit(0).collect::<Vec<_>>(), vec![&cleanup("outer")]);
+        assert_eq!(
+            state.exit(0).collect::<Vec<_>>(),
+            vec![LiveObject::Destructible(&cleanup("outer"))]
+        );
+    }
+
+    #[test]
+    fn lowering_ends_storage_between_the_destructors_around_it() {
+        let record = record();
+        let scalar = |name: &str| {
+            let mut statement = declaration(name);
+            let CppStatement::Declare { local, .. } = &mut statement else {
+                unreachable!()
+            };
+            local.value_type = CppType::Boolean {
+                bits: 8,
+                is_const: false,
+            };
+            statement
+        };
+        let body = vec![
+            scalar("before"),
+            declaration("first"),
+            scalar("between"),
+            declaration("second"),
+            scalar("after"),
+        ];
+        let records =
+            super::super::schema::RecordIndex::new(BTreeMap::from([("Guard".into(), &record)]));
+        let plan = LifetimePlan::for_lowering(&body, &records).unwrap();
+        let mut state = LifetimeState::default();
+        for statement in &body {
+            plan.declared(statement, &mut state);
+        }
+        // No destructor runs after `before` ends, so it needs no event.
+        assert_eq!(
+            state.exit(0).collect::<Vec<_>>(),
+            vec![
+                LiveObject::Storage("after"),
+                LiveObject::Destructible(&cleanup("second")),
+                LiveObject::Storage("between"),
+                LiveObject::Destructible(&cleanup("first")),
+            ]
+        );
     }
 
     #[cfg(test)]

@@ -1829,7 +1829,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual void push(int value) noexcept = 0 // 34425ca3894cb974a35314025a02a27bd00bb74a71a205c3da51a8b6f695ee8d",
+        "virtual bool pop(int &out) noexcept = 0 // 039ad84fdff4806be63e60251b70c3dbc41d96cde6a78a2d2cd045704acd64a2"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1951,7 +1955,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": [
+        "void push(int value) noexcept override // d081232fecd68fc28373c2cce7bdc9636b63acde9a082460c89318ff3bd046bc",
+        "bool pop(int &out) noexcept override // d3b3be562738fe7dba6545b5f92ec2315fa9e91b4bdb5ee8a4884fd40c511d65"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1971,7 +1979,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual void push(T value) noexcept = 0 // 51e07f4092861edfa11e33094195bff5a75a346cb54ea4e4fcced8accd3baeb9",
+        "virtual bool pop(T &out) noexcept = 0 // edde7672c5ceba29e46e671210f4a4fc34c924f774e3f85a41e8a3321fcdeb52"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -2091,7 +2103,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": [
+        "void push(T value) noexcept override // 058de408bf607b56a03084e68e5f78231b3a3b16a28fa67d3f83b8d851a52192",
+        "bool pop(T &out) noexcept override // 7d6a18cc0776c7f660a84f9cd51a119f119c9214626920c1c367ab1239f99820"
+      ]
     }
   ],
   "schema": 62

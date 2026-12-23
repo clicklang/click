@@ -310,6 +310,8 @@ pub fn resources_directly_match(
                         "resource memory match: width",
                         || left.element_width() == right.element_width(),
                     )
+                    // An object with a field taken out is not the object.
+                    && left.holes() == right.holes()
                     && match (left.kind(), right.kind()) {
                         // 64-bit bounds, such as a whole object of abstract
                         // size, `[0, sizeof(T))`, match as written.
@@ -2683,6 +2685,37 @@ pub(in crate::kernel) fn forward_range_offset_from_pointer(
     }
 }
 
+/// `offset + range.start`, how far the range's first element lies after a
+/// pointer that `offset` places before the range's base, when a positive
+/// answer means that the range begins after the pointer.
+///
+/// The sum is taken modulo 2^32. A range that holds the pointer starts less
+/// than its own length before it, so the sum's sign is right while that length
+/// is below 2^31. Only one-byte elements allow a longer range, and only from a
+/// negative start; the sum must then be shown not to overflow.
+pub(in crate::kernel) fn forward_range_start(
+    range: &MemoryRange,
+    offset: &SharedMachineIntegerTerm,
+    assumptions: &PureFactContext,
+) -> Option<SharedMachineIntegerTerm> {
+    let start = range.start_operand();
+    if range.element_width() == 1
+        && range.signed_constant_start().is_none_or(|start| start < 0)
+        && !crate::kernel::assumptions::held_index_add_nonoverflow(
+            assumptions,
+            offset.operand_view(),
+            start,
+        )
+    {
+        return None;
+    }
+    Some(crate::kernel::assumptions::index_binary(
+        MachineBinaryOp::Add,
+        offset.operand_view(),
+        start,
+    ))
+}
+
 /// The whole-element index of `pointer` in a range based at `base` whose
 /// elements are `element_width` bytes wide.
 ///
@@ -2856,11 +2889,7 @@ pub(in crate::kernel) fn typed_range_disjoint_from_pointer_evidence(
         return None;
     }
     let offset = forward_range_offset_from_pointer(range, pointer)?;
-    let range_start = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        offset.operand_view(),
-        range.start_operand(),
-    );
+    let range_start = forward_range_start(range, &offset, assumptions)?;
     let positive = PositiveTermEvidence::for_view(range_start.operand_view(), assumptions)?;
     Some(RangeDisjointFromPointerEvidence::ForwardOffset { offset, positive })
 }

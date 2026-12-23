@@ -271,6 +271,10 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     let post_state = bind(context.post_state);
     let bound_array_memories =
         theorem_application_bound_array_memories(&theorem, application, &array_refs);
+    // A theorem is proved for one memory. When every array argument names
+    // the same earlier state, the instance is that memory's: each clause is
+    // read there whole, however it reaches the array.
+    let read_point = one_recorded_point(&bound_array_memories, &array_refs);
     let resource_bindings = theorem_resource_argument_bindings(
         &theorem,
         application,
@@ -354,6 +358,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 integer_values: Some(&integer_values),
                 resource_values: Some(&resource_bindings),
                 bound_array_memories: Some(&bound_array_memories),
+                read_point: read_point.as_ref(),
                 ..Default::default()
             },
         )
@@ -363,6 +368,57 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         crate::surface::proof::pure_theorems::theorem_requirement_propositions(&theorem).map_err(
             |error| theorem_application_error(claim_label, path_index, tactic_index, error.message),
         )?;
+    if read_point.is_none() && !bound_array_memories.is_empty() {
+        // The arguments name different states, so each read must follow its
+        // own parameter's.
+        let ensures = theorem
+            .ensures()
+            .iter()
+            .filter_map(|ensure| match ensure.ensure() {
+                Ensure::Proposition(conclusion) => Some(conclusion),
+                _ => None,
+            });
+        if let Some(clause) = requirements.iter().chain(ensures.clone()).find(|clause| {
+            !crate::surface::validation::clause_keeps_recorded_arguments(
+                clause,
+                &theorem,
+                |name| bound_array_memories.contains_key(name),
+                spec_definitions,
+            )
+        }) {
+            return Err(theorem_application_error(
+                claim_label,
+                path_index,
+                tactic_index,
+                format!(
+                    "the arguments of theorem `{}` name arrays at different states, and its clause `{}` \
+                     has a read that would not follow its own argument; state the clause with `p[i]` \
+                     reads, or apply the theorem to arrays at one state",
+                    theorem.name(),
+                    crate::surface::diagnostics::describe_click_proposition(clause),
+                ),
+            ));
+        }
+        let shared = crate::surface::validation::arrays_read_and_addressed(
+            requirements.iter().chain(ensures),
+            spec_definitions,
+        );
+        let mut placed = array_refs.iter().filter(|(name, _)| shared.contains(*name));
+        if let Some((first, at)) = placed.next()
+            && let Some((second, _)) = placed.find(|(_, array)| array.point != at.point)
+        {
+            return Err(theorem_application_error(
+                claim_label,
+                path_index,
+                tactic_index,
+                format!(
+                    "theorem `{}` reads `{first}` and `{second}` and uses their addresses, so it holds \
+                     for arrays of one state, and these arguments name arrays at different states",
+                    theorem.name(),
+                ),
+            ));
+        }
+    }
     let prepared_bindings = preparing_application().then(|| {
         Arc::<[(String, SyntaxTerm)]>::from(requirement_source_bindings(&theorem, application))
     });
@@ -491,9 +547,9 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                         crate::surface::diagnostics::value_naming_tables(context.values);
                     format!(
                         "theorem `{}` requirement {} `{}` states a memory range, so applying it \
-                         needs that range to be a valid 32-bit byte span here: `{}` is not an \
-                         available fact. A range's span is `(end - start) * width` in 32-bit \
-                         arithmetic, and without that bound it can wrap to fewer bytes than its \
+                         needs that range to be a valid byte span here: `{}` is not an \
+                         available fact. A range's span is `(end - start) * width` in its index \
+                         type's arithmetic, and without that bound it can wrap to fewer bytes than its \
                          element count names",
                         theorem.name(),
                         requirement_index + 1,
@@ -544,6 +600,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                     integer_values: Some(&integer_values),
                     resource_values: Some(&resource_bindings),
                     bound_array_memories: Some(&bound_array_memories),
+                    read_point: read_point.as_ref(),
                     ..Default::default()
                 },
             )
@@ -993,6 +1050,11 @@ fn instantiate_generic_theorem_application_definition(
             .into());
         }
     }
+    if definition.kind != TheoremKind::Axiom
+        && pure_theorems::kernel_law_index_types(definition.name()).is_none()
+    {
+        check_element_sizes(definition, &substitution, spec_definitions)?;
+    }
     spec_definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
     let concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
     if matches!(
@@ -1015,6 +1077,39 @@ fn instantiate_generic_theorem_application_definition(
     Ok(concrete)
 }
 
+/// A generic theorem was proved with every `T*` stepping by the stand-in
+/// width. Its use at elements of another size needs a statement that no size
+/// changes. The laws the kernel proves at each use's own width are exempt, and
+/// so are the library's axioms, which are stated for elements of every size.
+fn check_element_sizes(
+    definition: &TheoremDefinition,
+    substitution: &generics::TypeSubstitution,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Result<(), String> {
+    for name in element_size_use::pointer_element_parameters(definition) {
+        let Some(ClickType::Program(element)) = substitution.get(&name) else {
+            continue;
+        };
+        let width = spec_definitions.element_width(element.to_kernel_type());
+        if width == Ok(crate::kernel::ABSTRACT_VALUE_WIDTH)
+            || element_size_use::holds_at_every_element_size(definition, spec_definitions.functions)
+        {
+            continue;
+        }
+        let element = validation::describe_click_type(&ClickType::Program(*element));
+        return Err(format!(
+            "theorem `{}` was proved for elements of {} bytes and what it states can depend on that size, but `{element}` {}",
+            definition.name(),
+            crate::kernel::ABSTRACT_VALUE_WIDTH,
+            match width {
+                Ok(width) => format!("has {width}"),
+                Err(_) => "has no known size".to_string(),
+            },
+        ));
+    }
+    Ok(())
+}
+
 fn theorem_application_argument_type(
     argument: &SyntaxTerm,
     assumptions: &PureFactContext,
@@ -1031,8 +1126,10 @@ fn theorem_application_argument_type(
                 context.values,
                 context.algebraic_values,
                 context.integer_values,
+                context.result,
             )
         },
+        Some(context.values),
         Some(spec_definitions),
     ) && (ty == ClickType::Integer || matches!(ty, ClickType::Program(ty) if ty.is_c_integer()))
     {
@@ -1590,6 +1687,22 @@ pub(in crate::surface::proof) fn theorem_application_bound_array_memories(
         .collect()
 }
 
+/// The one state every array argument names, when they all name an earlier
+/// state and it is the same one.
+fn one_recorded_point(
+    bound_array_memories: &BTreeMap<String, SpecPoint>,
+    array_refs: &ClickArrayRefs,
+) -> Option<SpecPoint> {
+    if bound_array_memories.len() != array_refs.len() {
+        return None;
+    }
+    let mut points = array_refs.values().map(|array_ref| &array_ref.point);
+    let first = points.next()?;
+    points
+        .all(|point| point == first)
+        .then(|| SpecPoint::At(first.clone()))
+}
+
 /// Read the element width of the expression substituted for a theorem
 /// parameter. A scalar pointer cast supplies its target width even when it
 /// preserves the source object's provenance.
@@ -1664,7 +1777,8 @@ mod observed_integer_argument_tests {
         let exports = KernelTermExport::machine_export_count();
         for (name, ty) in expected {
             assert_eq!(
-                generics::concrete_variable_type(&name, &values, &algebraic, &integers).as_ref(),
+                generics::concrete_variable_type(&name, &values, &algebraic, &integers, None)
+                    .as_ref(),
                 Some(&ty)
             );
             assert_eq!(

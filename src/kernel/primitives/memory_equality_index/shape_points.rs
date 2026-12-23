@@ -48,11 +48,18 @@ pub(super) struct ShapePoints {
     entries: PersistentMap<ResourceEntryId, u64>,
 }
 
+pub(super) struct RegisteredShape {
+    shape: Shape,
+    class: Option<u64>,
+}
+
 impl ShapePoints {
-    pub(super) fn register(fact: &ResourceFact, graph: &EqualityGraph) {
-        if let Some((_, pointer)) = shape_pointer(fact) {
-            graph.address_class(pointer);
-        }
+    pub(super) fn register(fact: &ResourceFact, graph: &EqualityGraph) -> Option<RegisteredShape> {
+        let (shape, pointer) = shape_pointer(fact)?;
+        Some(RegisteredShape {
+            shape,
+            class: graph.address_class(pointer),
+        })
     }
 
     pub(super) fn merge(&mut self, moved: u64, kept: u64) {
@@ -80,14 +87,12 @@ impl ShapePoints {
         &mut self,
         entry: ResourceEntryId,
         insert: bool,
-        fact: &ResourceFact,
+        registered: RegisteredShape,
         graph: &EqualityGraph,
     ) {
-        let Some((shape, pointer)) = shape_pointer(fact) else {
-            return;
-        };
+        let RegisteredShape { shape, class } = registered;
         let class = if insert {
-            let Some(class) = graph.address_class(pointer) else {
+            let Some(class) = class.map(|id| graph.address_class_root(id)) else {
                 return;
             };
             self.entries.insert(entry, class);

@@ -714,7 +714,7 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("expand deduce at the named program points");
     assert!(
-        expanded.contains("rewrite(owner->data, at(region(3).entry, owner->data));"),
+        expanded.contains("rewrite(owner->data, at(region(1).effect, owner->data));"),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -1869,6 +1869,111 @@ int32 apply(int32 (*callback)(int32, int32), int32 left, int32 right) {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
+fn incremental_selection_rebuilds_all_functions_for_tactic_and_program_proof_changes() {
+    // Each of these declarations has a proof or grants an assumption, and no
+    // function block changes with it.
+    let sources = [("user.c", "#include <pthread.h>\nvoid user() {}")];
+    let baseline = r#"
+target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+verifying "user.c";
+tactic claim(x: int32) { ensures x == x; } by { have x == x by close(); }
+void user() { ensures 1 == 1; } by { claim(0); }
+termination by { have 1 == 1 by close(); }
+"#;
+    for (original, replacement) in [
+        (
+            "ensures x == x; } by { have x == x by",
+            "ensures 0 == 1; } by { have 0 == 1 by",
+        ),
+        ("have 1 == 1 by", "have 0 == 1 by"),
+        ("runtime \"modeled-pthread\";", ""),
+    ] {
+        let changed = baseline.replace(original, replacement);
+        assert_ne!(changed, baseline);
+        let selection = c_incremental_selection(&changed, &sources, baseline, &sources).unwrap();
+        assert!(selection.full_rebuild, "{replacement}: {selection:?}");
+    }
+    let moved = format!("// a comment\n\n{baseline}");
+    let selection = c_incremental_selection(&moved, &sources, baseline, &sources).unwrap();
+    assert_eq!(selection.reused_functions, ["user"], "{selection:?}");
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
+fn incremental_selection_rebuilds_when_a_refinement_theorem_loses_its_contract() {
+    // The theorem's text is unchanged, but it is proved from `zero`'s
+    // contract, so a function selection would keep a false refinement.
+    let sources = [
+        ("zero.c", "int32 zero(int32 x) { return 0; }"),
+        ("other.c", "int32 other(int32 x) { return x; }"),
+    ];
+    let baseline = r#"
+verifying "zero.c";
+verifying "other.c";
+contract int32 Zero(int32 x) { ensures result == 0; }
+int32 zero(int32 x) { ensures result == 0; }
+int32 other(int32 x) { ensures result == x; }
+theorem zero_refines() { ensures Zero(&zero) by { reveal(Zero(&zero)); close(); } }
+"#;
+    let weakened = baseline.replace(
+        "int32 zero(int32 x) { ensures result == 0; }",
+        "int32 zero(int32 x) { ensures result >= 0; }",
+    );
+    let selection = c_incremental_selection(&weakened, &sources, baseline, &sources).unwrap();
+    assert!(selection.full_rebuild, "{selection:?}");
+    assert!(verify_c_sources(baseline, &sources).is_ok());
+    assert!(verify_c_sources(&weakened, &sources).is_err());
+
+    let unrelated = baseline.replace("result == x", "result >= x");
+    let selection = c_incremental_selection(&unrelated, &sources, baseline, &sources).unwrap();
+    assert!(!selection.full_rebuild, "{selection:?}");
+    assert_eq!(selection.selected_functions, ["other"]);
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
+fn incremental_selection_follows_static_functions_and_callback_tables() {
+    let click_source = r#"
+verifying "p.c";
+int32 zero(int32 x) { ensures result == 0; }
+int32 caller(int32 x) { ensures result == 0; }
+int32 unrelated(int32 x) { ensures result == x; }
+"#;
+    let weakened = click_source.replacen("result == 0", "result >= 0", 1);
+    for c_source in [
+        // The call names the static function by its file-qualified name.
+        "static int32 zero(int32 x) { return 0; }
+         int32 caller(int32 x) { return zero(x); }
+         int32 unrelated(int32 x) { return x; }",
+        // Only the static storage names the callee.
+        "struct ops { int32 (*go)(int32); };
+         int32 unrelated(int32 x) { return x; }
+         int32 zero(int32 x) { return 0; }
+         static const struct ops table = { zero };
+         int32 caller(int32 x) { return table.go(x); }",
+    ] {
+        let sources = [("p.c", c_source)];
+        let selection =
+            c_incremental_selection(&weakened, &sources, click_source, &sources).unwrap();
+        for affected in ["caller", "zero"] {
+            assert!(
+                selection
+                    .selected_functions
+                    .iter()
+                    .any(|name| name == affected),
+                "{selection:?}"
+            );
+        }
+        assert!(verify_c_sources(click_source, &sources).is_ok());
+        assert!(
+            verify_c_sources_functions(&weakened, &sources, selection.selected_functions).is_err()
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
 fn incremental_selection_rebuilds_all_functions_for_algebraic_type_changes() {
     let sources = [("first.c", "int32 first(int32 x) { return x; }")];
     let baseline = r#"
@@ -1880,6 +1985,52 @@ int32 first(int32 x) { ensures result == x; } by close();
     let selection = c_incremental_selection(&changed, &sources, baseline, &sources).unwrap();
     assert!(selection.full_rebuild, "{selection:?}");
     assert_eq!(selection.selected_functions, ["first"]);
+}
+
+/// A `static` body is filed under a file-qualified name, and one with no
+/// contract is in no block, yet a caller executes it either way.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_06")]
+fn incremental_selection_follows_static_bodies() {
+    let source = |helper: &str, body: &str| format!("{helper}\nint f(int x) {{ {body} }}\n");
+    let helper = |value: i32| format!("static int h(int x) {{ return {value}; }}");
+    let caller = "int32 f(int32 x) { ensures result == 1; }\n";
+    let contracted = "int32 h(int32 x) { ensures result == 1; }\n";
+    let nested = "static int g(int x) { return h(x); }";
+    let apply = "static int g(int (*q)(int), int x) { return q(x); }";
+    for (blocks, between, body, expected) in [
+        (caller, "", "return h(x);", vec!["f"]),
+        (caller, nested, "return g(x);", vec!["f"]),
+        (caller, apply, "return g(h, x);", vec!["f"]),
+        (caller, "", "int (*q)(int) = h; return q(x);", vec!["f"]),
+        (
+            &format!("{contracted}{caller}"),
+            "",
+            "return h(x);",
+            vec!["f", "h"],
+        ),
+        // A caller that reaches no changed body is still reused.
+        (caller, "", "return 1;", vec![]),
+    ] {
+        let click = format!("verifying \"p.c\";\n{blocks}");
+        let baseline = source(&format!("{}\n{between}", helper(1)), body);
+        let changed = source(&format!("{}\n{between}", helper(2)), body);
+        verify_c_sources(&click, &[("p.c", &baseline)]).unwrap();
+        let selection =
+            c_incremental_selection(&click, &[("p.c", &changed)], &click, &[("p.c", &baseline)])
+                .unwrap();
+        assert_eq!(selection.selected_functions, expected, "{body}");
+        assert!(!selection.full_rebuild, "{body}");
+        assert_eq!(
+            verify_c_sources(&click, &[("p.c", &changed)]).is_ok(),
+            expected.is_empty(),
+            "{body}"
+        );
+        let unchanged =
+            c_incremental_selection(&click, &[("p.c", &baseline)], &click, &[("p.c", &baseline)])
+                .unwrap();
+        assert!(unchanged.selected_functions.is_empty(), "{body}");
+    }
 }
 
 #[test]
@@ -2414,6 +2565,10 @@ test_batches! {
     project_batch_06: [
         incremental_selection_rebuilds_all_functions_for_shared_logic_changes,
         incremental_selection_rebuilds_all_functions_for_named_contract_changes,
+        incremental_selection_rebuilds_all_functions_for_tactic_and_program_proof_changes,
+        incremental_selection_rebuilds_when_a_refinement_theorem_loses_its_contract,
+        incremental_selection_follows_static_bodies,
+        incremental_selection_follows_static_functions_and_callback_tables,
         incremental_selection_rebuilds_all_functions_for_algebraic_type_changes,
         incremental_selection_rechecks_functions_when_an_imported_header_changes,
     ],

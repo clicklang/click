@@ -29,6 +29,8 @@ void increment(int32* o, int32 n) {
     requires defined(n + 1);
     requires 0 < n;
     requires n < 2147483647;
+    produces n of tok(o);
+    produces tok(o);
     ensures count(tok(o)) == old(count(tok(o))) + (n + 1);
 } by {
     step_until(function.exit);

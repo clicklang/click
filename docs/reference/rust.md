@@ -618,7 +618,12 @@ function's, that parameter at another point, `old(bytes)` or
 `slice::from_raw_parts(p, n)` (with `import click::rust::slice;`), as a
 theorem over `p: *const u8` and `n: usize` writes it. Passing the pointer and
 the length as two arguments is refused. Printed proofs write a call the same
-way, `size(old(bytes))`. The library's `Slice<T>`
+way, `size(old(bytes))`. A call whose body reads the bytes is a value of the
+state it is written at, as for a pointer argument: after a store to the slice,
+`head(s)` and `old(head(s))` are different values, and goals spell the state.
+A store elsewhere leaves the call unchanged
+(`mdtests/a_function_of_a_slice_keeps_its_value_across_other_stores.md`).
+The library's `Slice<T>`
 (`library/rust/slice.click`) is the slice as one value, with `slice::len` and
 `slice::as_ptr`; a `fn`'s slice parameter is that one value.
 
@@ -858,6 +863,9 @@ A default method, `fn twice(&self, scale: i32) -> i32 { self.area(scale) +
 self.area(scale) }` in the trait, can be verified with its contract in a
 sidecar `trait` block: `fn twice(&self, scale: i32) ->
 i32 { requires ...; ensures result <= 6002; } by { ... }`.
+The proof may be omitted, as any function's may; a contract the body does not
+meet is refused either way. Only an imported interface file declares a default
+method without proving it.
 The body is verified once, for every type: a call of `area` in it is a call
 through the trait, under `area`'s interface, and with object state it holds
 the object as any method of the trait does. A call of `twice` through a
@@ -923,7 +931,10 @@ declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
 at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 `u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. At a struct, `exchange<T: Copy>(left: &mut T, right:
+calling generic code. A struct whose drop runs the crate's code, one with an
+`impl Drop` or a box field, is refused as a type argument, and so is a box of
+one: generic code drops a `T` by the abstract drop, whose contract states no
+effect on memory. At a struct, `exchange<T: Copy>(left: &mut T, right:
 &mut T)` called with two `&mut generic_struct_values::Pair` is the instance
 `exchange<generic_struct_values::Pair>`, and its `ensures *left ==
 old(*right)` compares two struct values: every field of one equal to the
@@ -1068,7 +1079,8 @@ Checked certificates can use that form for field reads.
 
 Each `impl` of such a trait defines every function from its type's
 fields, `function size(self) -> i32 { self.side }`; an `impl` that omits
-one is refused. Its methods are stated on the struct's own memory, `owns
+one is refused. A definition reads only the struct's own memory, and the
+resource its block names (below). Its methods are stated on the struct's own memory, `owns
 *self` for `&self` and `&mut self`, with `size(self)` read as the definition in its own
 clauses and in the interface's it inherits, and its proof is an ordinary
 method proof. Click checks refinement against the inherited interface on
@@ -1126,6 +1138,21 @@ refused. A function's proof names a parameter's object
 state as its clauses do, `apply(first_cons(x, old(items(container))));`, so
 a caller through `&mut dyn Container<u32>` can apply lemmas about the list
 ([`design/charon-trial/generic-container`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-container/container.click)).
+
+### Unmangled symbols
+
+`#[no_mangle]` and `#[export_name = "..."]` have no effect on verification, but
+an item is refused under a symbol the compiler or `std` uses for the C library's
+or the runtime's own: rustc calls `memcpy` for a large copy, LLVM knows `abs` and
+`remove`, and `std` calls `write` and `malloc`. Such an item would take calls the
+crate does not write. The names are in
+`src/languages/c/syntax/compiler_builtins.rs`. The rule covers every source file
+of the crate, its workspace members and its generated sources, whether the roots
+reach the item or not. It also refuses either attribute where the symbol cannot
+be read: in a macro the crate defines, as `#![no_mangle]` inside a function, or
+with a value other than a plain string, such as `concat!(...)`. Click does not look for such items in
+the code of crates.io dependencies, or in assembly
+(`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
 
 ### `extern` block functions
 
@@ -1271,7 +1298,10 @@ Rust's default field order is not assumed.
 Single-file units use Rust 2024; crate units select
 2021 or 2024. The rest of the fixed profile is compiler commit
 `923c95cdf5ba65cea505aa2ea829f578e1506ed8`, target
-`x86_64-unknown-linux-gnu`, overflow checks enabled, panic abort, and MIR optimization level zero. Click must
+`x86_64-unknown-linux-gnu`, overflow checks enabled, debug assertions enabled, panic abort, and MIR optimization level zero.
+A release build normally disables debug assertions, so code that reads
+`cfg!(debug_assertions)`, or a `debug_assert!` whose condition has an effect,
+can behave differently there than in the proof. Click must
 prove that arithmetic overflow does not occur. Compiler acceptance alone does
 not prove a functional claim or panic freedom.
 
@@ -1329,7 +1359,8 @@ described under [Result values](#result-values). `assert_eq!(a, b)` asserts `a =
 `assert_ne!(a, b)` asserts `a != b` of scalar operands, named ``Rust panic
 `assertion left == right failed` `` or `left != right` whatever their own
 message; the pair of borrows the macro compares through, `(&a, &b)`, reads
-the operands themselves
+the operands themselves. An operand read through a reference that the other
+operand reassigns, `assert_eq!(*p, { p = &y; 2 })`, is refused at import
 ([`design/charon-trial/panics`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.click)).
 
 ## Byte slices and indexing
@@ -2822,6 +2853,17 @@ of the argument even when checked Rust arithmetic introduces a MIR temporary.
 The next measure must be nonnegative and strictly smaller. An unchanged
 argument is refused. This uses the same call-ranked expression measure for
 `i32` and `i64` parameters.
+
+A call through a trait method's interface may execute any implementation of
+it, and a call of a generic function's instance, `ping::<u32>(0)`, executes the
+generic function. Recursion through either is refused, since no measure ranks
+such a call: an implementation of `Shape::area` that calls `total(self)`, where
+`total` calls `area` through its bound, has no termination evidence. The check
+follows the interface and not the receiver, so an implementation that calls the
+same interface on another type's value is refused too. A function pointer the
+reached body calls may run any function whose address the crate takes, so
+`fn run(x: i32) -> i32 { go(x, run, x) }` is refused when the generic `go`
+calls its `f: fn(i32) -> i32`.
 
 `tests/fixtures/rust-verification/recursive-countdown/r.click` verifies the
 unchanged `countdown(n - 1)` functions at both widths;

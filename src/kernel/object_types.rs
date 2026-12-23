@@ -311,7 +311,7 @@ fn check_requirement_slice<V>(
 
 mod contract_requirements;
 pub(super) use contract_requirements::{
-    declared_requirements, declared_return_class, result_nonnull,
+    declared_requirements, declared_return_class, direct_result, result_nonnull,
 };
 
 #[cfg(test)]

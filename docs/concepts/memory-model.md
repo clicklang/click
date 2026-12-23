@@ -91,6 +91,14 @@ When a checked call initializes a whole integer local with an unknown value,
 Click and C name a matching typed read by the call's recorded output point.
 An effect that can write the local retires that version.
 
+A block that a call creates to return, the block of an `allocates` result or
+the object holding a struct returned by value, begins at that call's effect
+point. A read of it is named there or later, never at a point before the block
+existed. Every pointer value held at an earlier point excludes the caller's
+later locals, and two blocks created by different calls need not hold equal
+values at one reused address, so an earlier name would claim both
+(`mdtests/a_returned_structs_pointer_field_is_read_after_the_call.md`).
+
 A call whose contract states its result as the entry value of a place a
 parameter points at, `ensures result == old(*o)`, returns the caller's own
 load of `*o` at the call: the result is the value the caller already holds
@@ -283,10 +291,11 @@ for implementation details and remaining Phase B work.
 
 Alignment is evidence, not a property of the pointee type. `aligned(p, n)`
 holds when the address of `p` is a multiple of `n`; Click derives it from a
-heap allocation (16 bytes), from taking the address of a declared scalar
+`malloc` or `new` block (16 bytes), from taking the address of a declared scalar
 local (its type's alignment), or from an explicit contract or resource fact,
-and it propagates through constant byte displacements. See the language reference
-for the proposition.
+and it propagates through constant byte displacements. A block that a contract
+`allocates` has only the alignment that contract states. See the language
+reference for the proposition.
 
 For `int32**` and `uint8**`, pointer arithmetic advances by the eight-byte
 ABI width of each pointer-valued cell.
@@ -462,8 +471,11 @@ addresses add `i * sizeof(struct T)` before applying the field offset. This
 keeps the allocation size and field access aligned with the declared ABI,
 including structs whose size is not a multiple of four.
 
-A pending `realloc` keeps its old live block and resources in place until the
-result is refined. Failure removes only the pending result. Success records a
+A pending `realloc` keeps its old block live until the result is refined, but
+the call takes that block's allocation and memory resources, so nothing can use
+the block in between, and its pointers cannot be compared either (see
+[Undefined behavior](undefined-behavior.md#freed-pointers-are-indeterminate)).
+Failure removes the pending result and gives the old resources back. Success records a
 free edge for the old block, allocates a fresh block, copies the initialized
 cells whose complete byte ranges fit in the new size, and transfers the
 complete allocation and memory resources to the fresh block. The old and new
@@ -685,6 +697,12 @@ ensures pair_permutation: permutation::permutation(p, old(p), 0, 2) by {
 The current `p` argument carries post-state memory. The `old(p)` argument
 carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
+
+In such a predicate a `let` name for a pointer reads in that pointer's state:
+after `let c = b`, `c[0]` reads where `b[0]` does. A pointer of no known
+state, such as a match binding, a quantified pointer or a conditional whose
+branches are at different states, is refused there. Read through a parameter
+instead, or give every array at one state.
 
 Freeing an allocation ends its lifetime only in the current and later states. A load
 inside `old(...)` remains a historical entry-state value. A proof term's load is

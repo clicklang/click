@@ -990,9 +990,8 @@ fn seeded_cell_effect_store_by_store(
 ///     * its cells keep their values across a call havoc, because block
 ///       distinctness is the first thing `range_proven_disjoint_from_pointer`
 ///       decides, so the retention test holds for every one of them;
-///     * its zeroed status survives, because
-///       `heap_allocation_may_contain_pointer` needs equal blocks before it
-///       will call an allocation written;
+///     * its zeroed status survives, because a call havoc drops it only for
+///       a range whose block is not proven distinct from this one;
 ///     * the marker blocks are fresh keys, so this block's size entry is
 ///       untouched;
 ///     * and a loop havoc does drop this block's cached values, which is a

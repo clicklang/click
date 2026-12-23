@@ -94,6 +94,8 @@ pub struct ImportedFunction {
     /// The interface function a crate trait method's implementation
     /// implements, whose contract its own must refine.
     pub(super) trait_interface: Option<String>,
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub(super) pure_cpp_override: bool,
     /// The generic function this declaration is an instance of, verified
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
@@ -121,6 +123,9 @@ pub struct ImportedFunction {
     pub(super) prepared_record_layouts: std::sync::Arc<BTreeMap<String, RecordLayout>>,
     /// Source paths shared by overloaded C++ declarations.
     pub(super) cpp_overload_paths: Option<std::sync::Arc<BTreeMap<String, String>>>,
+    /// Clang's identity for the C++ function, which names the source file of
+    /// one with internal linkage.
+    pub(super) cpp_declaration: Option<std::sync::Arc<str>>,
     pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
@@ -811,6 +816,10 @@ impl ImportedFunction {
         self.callee_static_storage = storage;
     }
 
+    pub fn callee_static_storage(&self) -> &[crate::kernel::ProgramFunction] {
+        &self.callee_static_storage
+    }
+
     pub fn opaque_exception_constructor(&self) -> Option<&'static str> {
         self.opaque_exception_constructor
     }
@@ -932,6 +941,16 @@ impl ImportedFunction {
     pub(crate) fn with_trait_interface(mut self, interface: Option<String>) -> Self {
         self.trait_interface = interface;
         self
+    }
+
+    pub(crate) fn with_pure_cpp_override(mut self, pure: bool) -> Self {
+        self.pure_cpp_override = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub fn is_pure_cpp_override(&self) -> bool {
+        self.pure_cpp_override
     }
 
     /// The interface function this function implements, when it is a crate
@@ -1086,6 +1105,7 @@ impl ImportedFunction {
             positional_parameters: false,
             closure_captures: 0,
             trait_interface: None,
+            pure_cpp_override: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
@@ -1101,6 +1121,7 @@ impl ImportedFunction {
             structs: DeclarationMap::new(),
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
+            cpp_declaration: None,
             cpp_source_signature: None,
             enums: DeclarationMap::new(),
             unions: DeclarationMap::new(),
@@ -1202,8 +1223,16 @@ impl ImportedFunction {
         other.requires_read_only_contract = self.requires_read_only_contract;
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
+        other.cpp_declaration = self.cpp_declaration.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
         *self == other
+    }
+
+    /// Whether `self` and `other` are one C++ function of a linked program: a
+    /// function with internal linkage is its own source's, whatever another
+    /// source declares under its name.
+    pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+        self.cpp_declaration == other.cpp_declaration
     }
 
     /// Whether `self` and `other` declare the same interface: what a call
@@ -1331,7 +1360,7 @@ impl ImportedFunction {
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
-    pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name);
         self.structs.insert(name, layout);
         self
@@ -1983,11 +2012,13 @@ impl RecordLayout {
     }
 
     /// Each scalar leaf of the struct with its byte offset, embedded struct
-    /// fields flattened to qualified paths such as `inner.count`.
+    /// fields flattened to qualified paths such as `inner.count`. A field of
+    /// a layout that depends on a type parameter has no byte offset and is
+    /// left out.
     pub fn leaf_field_offsets(&self) -> impl Iterator<Item = (&str, u32)> {
         self.aggregate_fields
             .iter()
-            .map(|field| (field.name.as_str(), field.offset_bytes()))
+            .filter_map(|field| Some((field.name.as_str(), field.offset.bytes()?)))
     }
 }
 

@@ -15219,7 +15219,14 @@ fn fixed_state_instantiation_retains_checked_spellings_for_rewrite() {
                 .shares_persistent_storage_with(root.local_surface_facts()),
             "captured instantiation values must not become certificate-printing candidates"
         );
+        let equality = instantiated.lower_proposition_spelling(&surface).unwrap();
         let mut locals = instantiated.state().locals().clone();
+        assert!(
+            locals
+                .checked_lowerings
+                .recorded_surface(&equality)
+                .is_some()
+        );
         locals.checked_lowerings = SurfacePropositionMap::default();
         let forgotten = instantiated.with_kernel_state(instantiated.state.with_locals(locals));
         let (cached, cached_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -15233,10 +15240,9 @@ fn fixed_state_instantiation_retains_checked_spellings_for_rewrite() {
                 .apply_step(ProofStep::Rewrite(surface.clone()))
         });
         assert_eq!(cached.unwrap().goal(), uncached.unwrap().goal());
-        assert!(
-            cached_work < uncached_work,
-            "{size}: cached {cached_work}, uncached {uncached_work}"
-        );
+        // Rewriting lowers the written equality in its current scope.
+        // A retained spelling must not change that work or its result.
+        assert_eq!(cached_work, uncached_work, "size {size}");
         samples.push(cached_work);
         let mut changed_locals = instantiated.state().locals().clone();
         changed_locals.set_values(changed_locals.values.with_inserted(

@@ -387,6 +387,9 @@ impl ProofCertificate {
             } = step
                 && remaining.len() == 0
                 && else_proof.execution_arm == Some(ExecutionArm::Continuation)
+                // A written finish transfers control inside the arm. Moving
+                // its proof after the branch would lose the split it names.
+                && !else_proof.steps().iter().any(|step| matches!(step, ProofStep::Finish))
             {
                 tactics.push(ProofTactic::Branch(ProofBranch {
                     ensuring: None,
@@ -1004,7 +1007,7 @@ impl ProofStep {
             Self::StepProved { step, proof } => ProofTactic::StepProved {
                 step: Box::new(step.to_proof_tactic()),
                 proof: match proof {
-                    StepProofCertificate::By(body) => StepProof::By(body.to_proof_tactics()),
+                    StepProofCertificate::By(body) => StepProof::By(body.to_proof_tactics().into()),
                     StepProofCertificate::Requires(entries) => StepProof::Requires(
                         entries
                             .iter()

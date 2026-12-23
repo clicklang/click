@@ -4,6 +4,93 @@
 
 use super::*;
 
+/// Asking which owner supplies a view reads only the facts its index
+/// nominates, whether the answer is an owner, an observed one, or none.
+#[test]
+fn the_owner_supplying_a_view_is_found_without_a_scan() {
+    let assumptions = PureFactContext::new();
+    let view = memory(0, 4, false);
+    let owner = memory(0, 8, true);
+    let observed = memory(8, 16, true);
+    let mut curves = [Vec::new(), Vec::new(), Vec::new()];
+    for count in [4u32, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let unrelated = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_fact(observed.clone())
+            .unchecked_with_facts(
+                (0..count).map(|index| memory(16 + 4 * index, 20 + 4 * index, true)),
+            );
+        for (curve, (resources, expected)) in curves.iter_mut().zip([
+            (
+                unrelated.clone().unchecked_with_fact(owner.clone()),
+                Some(&owner),
+            ),
+            (
+                unrelated
+                    .clone()
+                    .unchecked_with_supported_facts(&observed, [view.clone()]),
+                Some(&observed),
+            ),
+            (unrelated.clone().unchecked_with_fact(view.clone()), None),
+        ]) {
+            resources.synchronize_memory_equalities(&assumptions);
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    resources.owner_supplying_view(&view, &assumptions),
+                    expected
+                );
+            });
+            curve.push(work);
+        }
+    }
+    for curve in curves {
+        assert!(
+            curve[3] <= curve[0] * 2 + 16,
+            "finding a view's owner grew with unrelated owners: {curve:?}"
+        );
+    }
+}
+
+/// Asking whether an opened resource already held a view reads only that view's
+/// occurrences, whatever other views and owners the path has.
+#[test]
+fn an_opened_resource_view_is_recognized_without_a_scan() {
+    let assumptions = PureFactContext::new();
+    let view = memory(0, 4, false);
+    let mut curves = [Vec::new(), Vec::new()];
+    for count in [4u32, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let resources = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_facts((0..count).flat_map(|index| {
+                [
+                    memory(16 + 8 * index, 20 + 8 * index, true),
+                    memory(20 + 8 * index, 24 + 8 * index, false),
+                ]
+            }))
+            .unchecked_with_fact(view.clone());
+        resources.synchronize_memory_equalities(&assumptions);
+        let unrelated = (0..count).flat_map(|index| {
+            resources.occurrences_for_fact(&memory(20 + 8 * index, 24 + 8 * index, false))
+        });
+        let mut state = ExecutionState::new().with_resource_context(resources.clone());
+        state.record_opened_resource_views(unrelated);
+        let mut opened = state.clone();
+        opened.record_opened_resource_views(resources.occurrences_for_fact(&view));
+        for (curve, (state, held)) in curves.iter_mut().zip([(state, false), (opened, true)]) {
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(state.opened_resource_held_view(&view, &assumptions), held);
+            });
+            curve.push(work);
+        }
+    }
+    for curve in curves {
+        assert!(
+            curve[3] <= curve[0] * 2 + 16,
+            "recognizing an opened view grew with unrelated views: {curve:?}"
+        );
+    }
+}
+
 /// One fixed view requirement, with independently varied irrelevant observations.
 /// Measure both the planner's current selection expression and the real call.
 /// Index preparation, resource insertion and borrow construction are outside both.

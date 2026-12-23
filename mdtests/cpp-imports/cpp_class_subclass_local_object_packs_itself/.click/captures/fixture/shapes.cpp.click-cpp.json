@@ -1139,7 +1139,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int area(int scale) const noexcept = 0 // c9d61a090228ec8202529244521bf9e8d52121a05c21989012ddefa52228d245"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1217,7 +1220,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n // 35ddee8cf33c29fbceec5961a950ec1f63eb6c8d1e92dff20f33db702316c2ea"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1275,7 +1281,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 10
-      }
+      },
+      "virtual_methods": [
+        "int area(int scale) const noexcept override {\n    return this->side + this->extra + scale;\n}\n // d4fbd4f94b0e6167cd83f76b73ba28fc9514bfa1699c7e90ac8790af339d1ea5"
+      ]
     }
   ],
   "schema": 62

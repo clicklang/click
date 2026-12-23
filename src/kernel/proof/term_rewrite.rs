@@ -1,6 +1,7 @@
 //! Sort-preserving congruence and explicitly directed conditional reduction.
 //! SymbolicMemory states are opaque: this walks the selected logical expression,
 //! never a heap or an ambient proof state.
+use super::machine_source_match::MachineSourceMatcher;
 use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
 use crate::kernel::primitives::{AlgebraicOperand, ApplicationSlot, WrittenWordSlot};
@@ -2569,14 +2570,8 @@ fn collect_integer_substitution_term_variables(term: &Term, variables: &mut Carr
             Some(root) => collect_typed_operand_carriers(std::slice::from_ref(root), variables),
             None => collect_algebraic_carriers(value.old_form(), variables),
         },
-        Term::Sequence(value)
-            if value
-                .element_type()
-                .is_none_or(crate::kernel::spec::retained_sequence_element_type) =>
-        {
-            collect_sequence_carriers(value, variables)
-        }
-        _ => {}
+        Term::Sequence(value) => collect_sequence_carriers(value, variables),
+        Term::ArrayReadPoint(_) | Term::ExecutionState(_) => {}
     }
 }
 
@@ -2987,6 +2982,9 @@ pub struct TermRewrite<'a> {
     algebraic: Option<(AlgebraicOperand<'a>, AlgebraicOperand<'a>)>,
     algebraic_source: Option<KernelTerm>,
     bitvector: Option<(&'a KernelTerm, &'a KernelTerm)>,
+    // The selected source is fixed for this rewrite. Its structural keys
+    // depend only on the input syntax, even across offsets sharing a prefix.
+    bitvector_matcher: Option<Box<MachineSourceMatcher<'a>>>,
     substitute_float_bits: bool,
     written_bit_replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
@@ -3016,7 +3014,7 @@ pub struct TermRewrite<'a> {
     collected_conditions: Option<Vec<StoredConditionTerm>>,
     fold_integer_bridge: KernelTermExport,
     application_rewrites: HashMap<(usize, RewriteFrame), ApplicationRewrite>,
-    pointer_origin_cache: HashMap<(crate::kernel::Load, u64, bool, bool, bool), AddressBase>,
+    pointer_origin_cache: HashMap<(crate::kernel::Load, bool, u64, bool, bool, bool), AddressBase>,
     scope_renaming_max: u64,
     integer_body_summaries: crate::kernel::prelude::RetainedIntegerScopeSummaries,
     integer_variables: Option<IntegerVariableRewrite<'a>>,
@@ -3435,6 +3433,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             algebraic_source: None,
             bitvector: None,
+            bitvector_matcher: None,
             substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,
@@ -4846,13 +4845,9 @@ impl<'a> TermRewrite<'a> {
                     .unwrap_or_else(|| self.rewrite_written_field(v)),
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
-            Term::Sequence(v)
-                if v.element_type()
-                    .is_none_or(crate::kernel::spec::retained_sequence_element_type) =>
-            {
-                Term::Sequence(self.rewrite_sequence(v))
-            }
-            _ => term.clone(),
+            Term::Sequence(v) => Term::Sequence(self.rewrite_sequence(v)),
+            // A point and a state are fixed: they hold no bound variable.
+            Term::ArrayReadPoint(_) | Term::ExecutionState(_) => term.clone(),
         };
         if self.checked_work_exhausted() {
             exhausted_term(term)
@@ -5066,11 +5061,14 @@ impl<'a> TermRewrite<'a> {
     }
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
         match value {
-            ExecutionValue::Shared(root) => self
+            ExecutionValue::Shared(root) if value.machine().is_some() => self
                 .shared_machine_operand(root)
                 .map(ExecutionValue::Shared)
                 .unwrap_or_else(|| value.clone()),
-            ExecutionValue::Native(value) => ExecutionValue::Native(self.value(value)),
+            _ => self
+                .rewrite_value_expression(&RetainedProgramValue::from(value.clone()).into())
+                .value()
+                .clone(),
         }
     }
     fn algebraic(&mut self, term: &AlgebraicTerm) -> AlgebraicTerm {
@@ -6804,6 +6802,21 @@ impl<'a> TermRewrite<'a> {
         self.pointer_with_read_point(p, false)
     }
 
+    /// Whether this rewrite replaces what the address of a pointer read
+    /// mentions. Every substitution for a variable does, and so does a walk
+    /// inside a renamed scope: a read left as written would keep the variable.
+    /// An address equality or a cited condition leaves the read opaque.
+    fn enters_pointer_reads(&self) -> bool {
+        let replaces_source = self.pointer_value_exact.is_some()
+            || self.bitvector.is_some()
+            || self.algebraic.is_some()
+            || self.pointer_variable.is_some();
+        (replaces_source && !self.source_disabled)
+            || self.typed_variables.is_some()
+            || self.integer_variables.is_some()
+            || !self.scope.is_empty()
+    }
+
     fn pointer_with_read_point(&mut self, p: &Address, preserve_exact: bool) -> Address {
         if self.checked_work_exhausted() {
             return exhausted_pointer();
@@ -6833,39 +6846,45 @@ impl<'a> TermRewrite<'a> {
         // A read depends on its selected address. Substitute full pointers
         // or numeric indices through that address, retaining the read's
         // defining state and memoizing shared read definitions.
-        if (self.pointer_value_exact.is_some() || self.bitvector.is_some())
-            && !self.source_disabled
-            && let Some(read) = p.as_loaded_value()
+        if self.enters_pointer_reads()
+            && let AddressBase::Load(load) | AddressBase::SliceData(load) = &p.base
         {
             self.charge_rewrite_work(1);
+            let slice_data = matches!(p.base, AddressBase::SliceData(_));
             let key = (
-                read.identity,
+                load.clone(),
+                slice_data,
                 self.scope_id,
                 self.source_disabled,
                 self.resolve_registered_loads,
                 preserve_exact,
             );
-            let offset = self.offset(&read.displacement);
+            let offset = self.offset(&p.offset);
             if let Some(block) = self.pointer_origin_cache.get(&key) {
                 self.changed |= block != &p.base;
                 return Address::new(block.clone(), offset);
             }
-            let address = self.pointer_with_read_point(&read.defining_address, preserve_exact);
-            let block = if address != read.defining_address {
+            let address = self.pointer_with_read_point(load.cell(), preserve_exact);
+            let block = if address != *load.cell() {
                 self.changed = true;
                 // Rewriting changes the selected address, not the read into
                 // its stored value. Keep the immutable defining state, and
                 // name the moved read at its site as lowering names that
                 // pointer place there, so it is the read its source lowers to.
                 let point = if preserve_exact
-                    && read.point.is_exact_read()
-                    && read.point.has_certified_read_view()
+                    && load.point().is_exact_read()
+                    && load.point().has_certified_read_view()
                 {
-                    read.point
+                    load.point().clone()
                 } else {
-                    read.point.reread_pointer_place_at_site(&address)
+                    load.point().reread_pointer_place_at_site(&address)
                 };
-                crate::kernel::Load::at(point, &address).base()
+                let moved = crate::kernel::Load::at(point, &address);
+                if slice_data {
+                    moved.slice_data_base()
+                } else {
+                    moved.base()
+                }
             } else {
                 p.base.clone()
             };
@@ -7885,7 +7904,58 @@ impl<'a> TermRewrite<'a> {
                 self.finish_condition(pair)
             }
         })
+        .or_else(|| self.rewrite_conditional_pointer_equality(v))
         .unwrap_or_else(|| v.clone())
+    }
+
+    /// Rewrite an equality with a conditional pointer on either side: its
+    /// guards and the pointers it chooses between, keeping both choices.
+    pub(in crate::kernel) fn rewrite_conditional_pointer_equality(
+        &mut self,
+        v: &StoredConditionTerm,
+    ) -> Option<StoredConditionTerm> {
+        let KernelTermNode::PointerTermEqual { arguments } = v.operand_view().root().node() else {
+            return None;
+        };
+        let mut rewritten = arguments.clone();
+        for operand in &mut rewritten {
+            let result = operand.transform(|term, _| {
+                if term.ty() == &KernelType::Bool {
+                    let guard = BooleanOperandView::Shared(term).stored_field();
+                    let guard = self
+                        .rewrite_boolean_field(&guard)
+                        .or_else(|| self.rewrite_stored_integer_comparison(&guard))
+                        .unwrap_or_else(|| self.rewrite_written_field(&guard));
+                    return Ok(Some(guard.kernel_operand()));
+                }
+                let Some(pointer) = term.pointer_payload() else {
+                    return Ok(None);
+                };
+                let pointer = pointer.export().expect("written pointer operand");
+                let ProgramValue::Pointer(mapped) =
+                    self.value(&ProgramValue::Pointer(pointer.clone()))
+                else {
+                    unreachable!("pointer rewriting keeps the carrier")
+                };
+                Ok(Some(if mapped == pointer {
+                    term.clone()
+                } else {
+                    KernelTerm::shared_pointer_value(mapped.into_shared())
+                }))
+            });
+            let Ok(result) = result else {
+                self.unsupported_integer_scope = true;
+                return Some(v.clone());
+            };
+            *operand = result;
+        }
+        if rewritten == *arguments {
+            return Some(v.clone());
+        }
+        if renaming() {
+            return StoredConditionTerm::from_root(KernelTerm::pointer_term_equal(rewritten));
+        }
+        StoredConditionTerm::pointer_terms(rewritten)
     }
 
     fn finish_int64_equality(
