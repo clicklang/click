@@ -843,12 +843,19 @@ generated in resource bodies. Speed not measured.
   Lane 12 restores it together with 16/d in its next PR.
 - #7658 (merged): all 101 Rust Adler tests lane 24 ran pass on the PR head;
   `_tools_` and `expand` tests not run, speed not compared.
-- Lane 22, 11:32 UTC: a C++ project captured before an exporter fix keeps
-  verifying its false claim, because an unchanged source keeps the old capture
-  and the exporter still reports version 1, schema 62
-  (`src/languages/cpp/frontend-profile.json`). Raising that version once, after
-  the last exporter fix, would force new captures. Costs being checked (lane
-  22); user decision, keyword "recapture C++".
+- Old C++ captures (lane 22, measured 11:43 UTC): a project captured before an
+  exporter fix keeps verifying its false claim. Raising `exporter_version` alone
+  does nothing: `load_source` (`src/languages/cpp/import.rs`) never compares the
+  lock's profile hash with the current one. Two ways, once, after the last
+  exporter fix: (a) raise `artifact_schema` (62 to 63), works without code;
+  (b) raise `exporter_version` and make `load_unit` refuse a lock from another
+  front end, a few lines, unwritten, preferred. Either regenerates 130 checked-in
+  manifests (`scripts/refresh-cpp-imports.sh`, on a machine where
+  `committed_cpp_project_imports_match_the_pinned_exporter` passes) and needs a
+  release with a new bundle; (a) also 135 artifacts and a line in `cpp.md`.
+  Rust compares the whole identity, so a new Click version number suffices, but
+  it is still 0.1.0; 17 of 159 locks use an older format. C not examined.
+  User decision, keyword "recapture C++".
 - Lane 12, 11:31 UTC: the negated-claims sweep of the shipped library is
   complete; every negated theorem is refused.
 - Lane 5, 11:32 UTC: its earlier "76/77 breaks nothing" held only for checked-in
