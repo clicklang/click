@@ -37,7 +37,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | size not settled | lane 17 sizing |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | size not settled | lane 17 sizing |
 | 33 | 16 | a store to a local array or struct field ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16 trying a fix |
-| 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | size not settled | lane 6 |
+| 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22 fixing |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22 fixing first |
@@ -99,6 +99,19 @@ longer be treated as identical bits when they may be NaN).
 Addendum to 8: also accepted when `(uint64) s->data` is compared with the
 address of a local array. The "loaded pointer predates the block" rule
 (`loaded_before`) has the same gap, so a fix must cover it too.
+
+### 34. Comparing a parameter with a local or fresh block
+
+`int g(int *p) { int c[2]; c[0] = 1; return p == c; }` verifies with
+`ensures result == 0`, though `p` may be one past the end of an adjacent
+array. `mdtests/an_allocates_result_is_no_pointer_the_caller_held.md` asserts
+the same reasoning as intended behavior, so a fix changes that fixture. A
+freed pointer passed as an argument is also accepted. The fix would require
+evidence that the parameter points into a live, nonempty object.
+
+Lane 6 on 8: the "different blocks, so unequal" rule folds while terms are
+built, so there is no undecided form for "these two words may coincide". A fix
+needs one.
 
 ### 35. Pointer offsets are exact in some rules and modular in others
 
