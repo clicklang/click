@@ -10069,4 +10069,40 @@ mod frontend_identity_tests {
             assert!(error.contains(&profile.clang_version), "{error}");
         }
     }
+
+    /// A capture made before virtual methods were recorded is still valid.
+    #[test]
+    fn a_capture_may_leave_out_a_classs_virtual_methods() {
+        let capture = include_str!(
+            "../../../mdtests/cpp-imports/cpp_virtual_method_interface/.click/captures/fixture/shapes.cpp.click-cpp.json"
+        );
+        let mut value: serde_json::Value = serde_json::from_str(capture).unwrap();
+        let validate = |value: &serde_json::Value| {
+            let export: CppExport = serde_json::from_value(value.clone()).unwrap();
+            export.validate(
+                "shapes.cpp",
+                &["caller".to_string()],
+                false,
+                CppExceptionBehavior::NormalOnly,
+                false,
+                &[],
+            )
+        };
+        validate(&value).unwrap();
+        for record in value["records"].as_array_mut().unwrap() {
+            assert!(
+                record
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("virtual_methods")
+                    .is_some()
+            );
+        }
+        validate(&value).unwrap();
+        // Only a polymorphic class has any.
+        let record = value["records"][0].as_object_mut().unwrap();
+        record.remove("polymorphic");
+        record.insert("virtual_methods".into(), serde_json::json!([]));
+        assert!(validate(&value).is_err());
+    }
 }
