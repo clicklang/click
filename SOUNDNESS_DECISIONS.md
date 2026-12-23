@@ -64,7 +64,7 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 - Regenerate saved C++ captures: old ones can still prove false claims fixed today.
 - Give the next Click release a new version number, so old results aren't reused.
 - Tonight's nightly run is the first full test of the last batch of merges. Expect some failures.
-- Limit GitHub's build step to two compiles at once: it ran out of memory six times today.
+- Limit GitHub's build step to two compiles at once: it ran out of memory seven times today.
 - #7737 made proving loops automatically about 2.5 times more expensive per invariant.
 - Crashes and valid programs refused are in `soundness-repro/final-reports/` and the ledger's "Other notes".
 
