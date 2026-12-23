@@ -1187,7 +1187,8 @@ fn cast_program_value_to_type_with_integer_origin(
 }
 
 /// The undefined behavior of operating on `value` when it is a pointer into
-/// an allocation the current state has freed.
+/// an allocation the current state has freed, or to an automatic object whose
+/// lifetime has ended.
 ///
 /// C11 6.2.4p2 makes a pointer's value indeterminate when its pointee's
 /// lifetime ends, and Annex J.2 lists using such a value as undefined. Reading
@@ -1217,15 +1218,18 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
     let address = &pointer.node().address;
-    if address.is_null()
-        || address.atom().is_function()
-        || state.memory().heap_has_no_deallocations()
-    {
+    if address.is_null() || address.atom().is_function() || state.memory().has_no_ended_objects() {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
+    if state.memory().is_ended_local_address(&address) {
+        return Some(UndefinedBehavior::EndedLifetimePointerUse);
+    }
+    if state.memory().heap_has_no_deallocations() {
+        return None;
+    }
     state
         .memory()
         .deallocated_heap_allocation_holding(&address, assumptions)?;
@@ -1239,7 +1243,7 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
     paths: Vec<ExpressionPath>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().has_no_ended_objects() {
         return paths;
     }
     paths
@@ -1289,7 +1293,7 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
         let Some(pointer) = value.pointer() else {
             continue;
         };
-        if !state.memory().heap_has_no_deallocations()
+        if !state.memory().has_no_ended_objects()
             && let Some(error) =
                 retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
         {

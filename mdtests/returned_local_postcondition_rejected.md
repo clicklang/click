@@ -1,7 +1,8 @@
 # A returned pointer cannot expose an automatic object after function exit
 
-The pointer value survives the return expression, but the automatic object it
-points to does not. A postcondition must not read that ended lifetime.
+The automatic object ends with the call, which makes the returned pointer
+indeterminate, so the `return` itself is refused. For an address that escapes
+another way, see `escaped_local_postcondition_rejected.md`.
 
 ```c filename=returned_local_postcondition.c
 int32* returned_local_postcondition_rejected() {
@@ -28,5 +29,5 @@ int32* return_input(int32* input) {
 ```
 
 ```expect
-fail: a local's lifetime ended in between
+fail: use of a pointer to a local object whose lifetime has ended
 ```

@@ -23302,6 +23302,15 @@ fn function_outcome_from_body_with_resource_transfer(
         Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
     };
     state.set_memory(memory);
+    if !exceptional
+        && let Some(undefined_behavior) = ended_frame_pointer_return(&state, function, &value)
+    {
+        return Ok((
+            FunctionOutcome::UndefinedBehavior(undefined_behavior),
+            obligations,
+            None,
+        ));
+    }
     for block in retired_local_blocks {
         if let Err(error) = state.retire_population_storage(&block) {
             return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
@@ -24424,6 +24433,17 @@ pub(super) fn function_outcome_from_body(
                 Ok(state) => state,
                 Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
             };
+            // An inline body returns to a caller that shares this memory, which
+            // records the ended frame and refuses a later use itself.
+            if !function.has_inline_body()
+                && let Some(undefined_behavior) =
+                    ended_frame_pointer_return(&caller_state, function, &value)
+            {
+                return (
+                    FunctionOutcome::UndefinedBehavior(undefined_behavior),
+                    obligations,
+                );
+            }
             (
                 FunctionOutcome::Return {
                     value,

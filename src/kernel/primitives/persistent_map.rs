@@ -442,6 +442,10 @@ impl<K> HashedOrdSet<K> {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.set.is_empty()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.set.len()
     }

@@ -7923,6 +7923,11 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// Operating on the value of a pointer to an automatic object whose
+    /// lifetime has ended, or returning such a pointer to a caller, whose
+    /// state no longer records that the object is gone. GCC compiles
+    /// `return &local;` to a null pointer.
+    EndedLifetimePointerUse,
     /// An equality comparison whose answer C11 6.5.9p6 leaves to the
     /// implementation's object layout: one operand may be one past the end
     /// of its object and the other the start of a different object, and the
@@ -7983,6 +7988,9 @@ impl UndefinedBehavior {
             Self::UninitializedRead => "read of uninitialized storage".to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::EndedLifetimePointerUse => "use of a pointer to a local object whose lifetime \
+                 has ended: its value is indeterminate"
                 .to_string(),
             Self::OnePastEndComparison => "comparison of a one-past-the-end pointer with the start \
                  of another object: whether the two objects are adjacent is unspecified"

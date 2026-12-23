@@ -145,6 +145,27 @@ Compare pointers before the free, as
 `mdtests/byte_representation_compare_before_free.md` does, when a program needs
 the answer.
 
+## Pointers to ended locals are indeterminate
+
+C11 6.2.4p2 applies equally to an automatic object: when its block or function
+ends, every pointer to it becomes indeterminate. The operations listed above
+are refused on such a pointer, and copying or overwriting it is not. One
+differs: adding an offset gives another pointer to the ended object, so the
+refusal comes where that sum is accessed or used.
+
+<!-- verified-example: mdtests/ended_local_pointer_is_overwritten.md -->
+```c
+int *q = p;
+p = 0;
+```
+
+Returning a pointer to one of the function's own locals or parameters is
+refused at the `return`, because the caller cannot tell that the object is
+gone. GCC compiles `return &x;` to a null pointer.
+
+An address that escapes through an out-parameter or a global is not covered:
+the caller may compare it, though it still cannot load or store through it.
+
 ## Requirements are safety facts
 
 A requirement can be needed even when the mathematical postcondition looks

@@ -470,7 +470,7 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
     let left_step_width = program_expression_pointer_step_width(state, left);
     let right_step_width = program_expression_pointer_step_width(state, right);
     for mut left_path in evaluate_expression_value_paths(state, left, assumptions, budget)? {
-        retained_expression::refuse_freed_pointer(state, &mut left_path, assumptions);
+        retained_expression::refuse_freed_addend(state, &mut left_path, assumptions);
         let ExpressionPath {
             outcome: ExpressionOutcome::Value(left),
             facts: left_facts,
@@ -487,7 +487,7 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
         for mut right_path in
             evaluate_expression_value_paths(state, right, &right_assumptions, budget)?
         {
-            retained_expression::refuse_freed_pointer(state, &mut right_path, assumptions);
+            retained_expression::refuse_freed_addend(state, &mut right_path, assumptions);
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &left_facts,
                 &left_obligations,

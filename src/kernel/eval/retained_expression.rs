@@ -833,9 +833,14 @@ fn finish_binary_paths(
     let mut sum = None;
     let adding = matches!(operation, Binary::Machine(Op::Add))
         && !retains_written_statement_domains(assumptions);
+    let refuse_operand = if matches!(operation, Binary::Machine(Op::Add)) {
+        refuse_freed_addend
+    } else {
+        refuse_freed_pointer
+    };
     let single_left = left_result.paths.len() == 1;
     for mut left_path in left_result.paths {
-        refuse_freed_pointer(state, &mut left_path, assumptions);
+        refuse_operand(state, &mut left_path, assumptions);
         let ExpressionOutcome::Value(left_value) = left_path.outcome else {
             paths.push(left_path);
             continue;
@@ -853,7 +858,7 @@ fn finish_binary_paths(
         for mut right_path in right_paths {
             // Match the native binary evaluator: pointer validity uses the
             // incoming context, while the right expression sees left debts.
-            refuse_freed_pointer(state, &mut right_path, assumptions);
+            refuse_operand(state, &mut right_path, assumptions);
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &left_path.facts,
                 &left_path.obligations,
@@ -2789,6 +2794,22 @@ pub(super) fn refuse_freed_pointer(
 ) {
     if let ExpressionOutcome::Value(value) = &path.outcome
         && let Some(undefined) = freed_expression_value_pointer_use(state, value, assumptions)
+    {
+        path.outcome = ExpressionOutcome::UndefinedBehavior(undefined);
+    }
+}
+
+/// [`refuse_freed_pointer`] for an operand of `+`. The offset of a pointer to
+/// an ended local is a pointer to that ended local, so the access or the use
+/// of the sum is what gets refused.
+pub(super) fn refuse_freed_addend(
+    state: &ExecutionState,
+    path: &mut ExecutionValuePath,
+    assumptions: &PureFactContext,
+) {
+    if let ExpressionOutcome::Value(value) = &path.outcome
+        && let Some(undefined @ UndefinedBehavior::FreedPointerUse) =
+            freed_expression_value_pointer_use(state, value, assumptions)
     {
         path.outcome = ExpressionOutcome::UndefinedBehavior(undefined);
     }

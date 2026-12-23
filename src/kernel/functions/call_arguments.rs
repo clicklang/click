@@ -373,11 +373,34 @@ pub(super) fn freed_pointer_return_conversion(
     if return_type == ProgramType::Void
         || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
-        || state.memory().heap_has_no_deallocations()
+        || state.memory().has_no_ended_objects()
     {
         return None;
     }
     freed_shared_pointer_use(state, pointer, assumptions)
+}
+
+/// The undefined behavior of returning a pointer to an object of the ended
+/// frame. The caller's state does not record that object, so nothing there
+/// could refuse a use of the pointer. `state` has retired the frame's storage.
+pub(super) fn ended_frame_pointer_return(
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
+) -> Option<UndefinedBehavior> {
+    if !function.return_type().is_thin_pointer() || function.return_aggregate_layout().is_some() {
+        return None;
+    }
+    let address = value
+        .shared_pointer()?
+        .node()
+        .address
+        .export()
+        .expect("retained pointer address");
+    state
+        .memory()
+        .is_ended_local_address(&address)
+        .then_some(UndefinedBehavior::EndedLifetimePointerUse)
 }
 
 /// The undefined behavior of the implicit conversion a call performs when it
@@ -391,7 +414,7 @@ pub(super) fn freed_pointer_argument_conversion(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().has_no_ended_objects() {
         return None;
     }
     interface

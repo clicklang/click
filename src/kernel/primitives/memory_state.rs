@@ -5624,6 +5624,12 @@ impl SymbolicMemory {
             })
     }
 
+    /// Whether every object this state has known is still alive, so no pointer
+    /// value is indeterminate.
+    pub(in crate::kernel) fn has_no_ended_objects(&self) -> bool {
+        self.heap_has_no_deallocations() && self.forgotten.ended_local_blocks.is_empty()
+    }
+
     /// Whether no allocation has been freed in this state.
     pub(in crate::kernel) fn heap_has_no_deallocations(&self) -> bool {
         self.heap.deallocated_allocations.is_empty()
