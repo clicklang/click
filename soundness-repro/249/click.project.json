@@ -1,0 +1,1 @@
+{"units": {"u": {"language": "c++", "args": ["-O2", "-ffreestanding", "-nostdinc", "-nostdinc++"], "sources": {"a.cpp": {"functions": ["ga"]}, "c.cpp": {"functions": ["go"]}}}}}

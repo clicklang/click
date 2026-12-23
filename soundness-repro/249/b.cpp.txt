@@ -1,0 +1,3 @@
+template<class T> T g(T x) noexcept { return 2; }
+template int g<int>(int) noexcept;
+int go() noexcept; int printf(const char*, ...); int main() { return go(); }

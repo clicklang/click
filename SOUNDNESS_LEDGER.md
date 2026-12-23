@@ -352,6 +352,7 @@ local libc++ copy, which is not included.
 | 246 | 20 | Rust: a crate's own `#[global_allocator]` is accepted without mention, same effect as 245 (`Vec` pushes, no `unsafe` in the verified function); lane 20's run | policy, as 245 | user decision with 227 and 245 |
 | 247 | 22 | low, C++: two linked sources define one inline function differently, and only a capture that uses it holds it, so the difference goes unseen (1 proved, 2 at -O0, program breaks the one-definition rule); lane 22's run | (a) one doc sentence, (b) list digests of every inline definition in each capture | (a) goes with 236's PR; (b) user decision, size being measured |
 | 248 | 2 | SEVERE: two calls that write a local through a pointer read from a block a call produced (`set7(d->p); set5(d->p);`) leave the local with the first call's value, 7 proved, 5 returned, no written proof (`248`, reproduced on a0f4ce70); same symptom as 233, 214, 225 | not sized | lane 2 tracing, with lane 3 (233) |
+| 249 | 10 | C++: linking joins two different functions whose Clang identity is the same (template instances of different overloads, constrained templates, `abi_tag`), so a call is checked against the wrong contract, 1 proved, 2 returned (`249`, reproduced on a0f4ce70; link with `b.cpp.txt`); one definition is outside the project (`cpp/link.rs`) | ~40 lines | lane 10, after 236; may close 240 |
 
 ## Large findings
 
