@@ -835,6 +835,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Slow, not wrong (lane 17, PR next): a contract range that doesn't start at 0 takes
+  time proportional to its elements (`views p[1..10000000]`: 53 s in a debug build,
+  0.3 s from 0). `with_run_of_cells`, `primitives/memory_state.rs:8109`.
 - 57 and 177 stay closed: lane 6 withdrew its report that programs for them still
   verify (checked on 43e98f1c). Its `scope_reuse` compares addresses, so it is 74.
   Its other program (`178/lost_store`) needs `produces` and loses a store; probably
