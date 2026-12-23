@@ -171,3 +171,5 @@ rules that treat scaled offsets as injective need the same audit.
 - Lane 7: `requires u > -1` with `u: uint64` proves `false`. The literal
   conversion is documented, but the reference also says such comparisons have
   "the same truth either way", which is wrong for a negative literal.
+- Panic, not soundness, lane 5: `views *q` on a struct containing a union
+  (`eval/memory_loads.rs:6350`).
