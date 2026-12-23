@@ -345,6 +345,7 @@ local libc++ copy, which is not included.
 | 239 | 9 | a resource's `fact viewable(q[..])` about memory the resource doesn't hold stays true after that memory is freed; by hand-written fold and unfold (`239`); same family: `fact live(q)` through a predicate or a rebound name lets such a resource be lent (`definition_validation.rs` ResourceReadCollector, `expression_analysis.rs`) | small | lane 9 fixing |
 | 240 | 22 | low, C++: a `static` `extern "C"` function in a namespace, marked `used`, takes the symbol of a declared `extern "C"` function of that name under g++ -O2 (2 where 1 is proved; clang gives 1); also definitions spelled `_Z1gv` (a reserved name) | small | lane 22, after 236 and 237 |
 | 241 | 13 | a call may read a cell its caller holds as unwritten when the range's index sum wraps in int32 (`241`, reproduced on a0f4ce70); needs a block of 2 GB or more; an undefined read, no wrong value yet (`unwritten_overlap.rs` `proven_apart`) | small | lane 13, after #7702 |
+| 242 | 15 | SEVERE: opening a whole iterated clause turns n cells into one range without the 4 GB length check, so with 8-byte elements 1 is proved where 0 is returned (`242`, reproduced on a0f4ce70; `iterated.rs:533`); also through `fold` and `produces` | small, ~20 lines | lane 15, PR after #7707 |
 
 ## Large findings
 
