@@ -1573,9 +1573,8 @@ fn execute_program_aggregate_step_paths(
     );
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // The temporary's allocation, the copy into it, and its freezing are
-    // the steps of this one region, installed together. The copy reads at
-    // the point the region begins.
-    let site = state.program_point();
+    // the steps of this one region, installed together. The copy evaluates
+    // its operand and reads at the point the region begins.
     let mut allocated = state.clone();
     allocated.stage_memory(allocated.memory().clone().with_classed_block(
         pointer.base.clone(),
@@ -1592,8 +1591,8 @@ fn execute_program_aggregate_step_paths(
             )));
     let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
+        state,
         &allocated,
-        &site,
         &ProgramExpression::value(result.clone()),
         expression,
         layout,
@@ -1672,11 +1671,12 @@ fn aggregate_copy_operand(
     }
 }
 
-/// `site` is the point the copy reads at: the point the atomic region it
-/// belongs to began at. `state` may have staged steps of that region.
+/// `before` is the state the atomic region the copy belongs to began in: the
+/// copy evaluates its operands and reads there. `state` may have staged steps
+/// of that region, so nothing is evaluated in it.
 fn execute_program_aggregate_copy_paths(
+    before: &ExecutionState,
     state: &ExecutionState,
-    site: &ProgramPoint,
     target: &ProgramExpression,
     source: &ProgramExpression,
     layout: &AggregateLayout,
@@ -1684,8 +1684,9 @@ fn execute_program_aggregate_copy_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let site = before.program_point();
     let mut paths = Vec::new();
-    for target_path in evaluate_expression_value_paths(state, target, assumptions, budget)? {
+    for target_path in evaluate_expression_value_paths(before, target, assumptions, budget)? {
         let ExecutionValuePath {
             outcome: target_outcome,
             facts: target_facts,
@@ -1706,7 +1707,7 @@ fn execute_program_aggregate_copy_paths(
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
         for source_path in
-            evaluate_expression_value_paths(state, source, &value_assumptions, budget)?
+            evaluate_expression_value_paths(before, source, &value_assumptions, budget)?
         {
             let ExecutionValuePath {
                 outcome: source_outcome,
@@ -1835,7 +1836,7 @@ fn execute_program_aggregate_copy_paths(
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
-                site,
+                &site,
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
@@ -5108,7 +5109,7 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let mut paths = execute_program_aggregate_copy_paths(
                 state,
-                &state.program_point(),
+                state,
                 target,
                 source,
                 layout,
@@ -6682,6 +6683,7 @@ fn local_declaration_pointer(
     state: &mut ExecutionState,
     name: &BindingName,
 ) -> Result<Address, RuntimeError> {
+    state.locals.hide_ended_scopes_at_declaration(name);
     let previous = state.locals.slot(name).cloned();
     if let Some(previous) = previous
         && previous.base.is_local_block()

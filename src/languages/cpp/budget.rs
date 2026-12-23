@@ -104,6 +104,7 @@ mod tests {
         CppFunction {
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),

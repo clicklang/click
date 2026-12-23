@@ -768,7 +768,7 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual void grow(int delta) noexcept = 0"
+        "virtual void grow(int delta) noexcept = 0 // 4a0204b91272cd4640b0888aabc6cfee3c06f0ce00b3f673c4d7b9acb6c0c2bd"
       ]
     },
     {
@@ -829,7 +829,7 @@
         "start_line": 5
       },
       "virtual_methods": [
-        "void grow(int delta) noexcept override {\n    this->side = this->side + delta;\n}\n"
+        "void grow(int delta) noexcept override {\n    this->side = this->side + delta;\n}\n // cce53cb04108382082039061b4a1c94697b54522a399b412ce08c250ca4a6975"
       ]
     }
   ],
