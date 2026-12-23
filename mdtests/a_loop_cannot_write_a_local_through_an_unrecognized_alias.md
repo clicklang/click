@@ -1,6 +1,6 @@
 # A loop cannot write a local through an unrecognized alias
 
-`a` equals `&x` only by the contract of `same`. The loop head does not see that
+`a` equals `&x` only by the contract of `same`. The loop head did not see that
 `x` escaped, so it used to keep `x == 1` although the body writes 7 through `a`,
 and the false contract verified: `f` returns 7.
 
@@ -40,5 +40,5 @@ int32 f() {
 ```
 
 ```expect
-fail: the loop body writes the local `x` through a pointer
+fail: `ensures result == 1` failed for
 ```
