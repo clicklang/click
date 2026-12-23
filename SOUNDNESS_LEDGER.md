@@ -54,7 +54,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | LARGE | needs user decision; lane 20 prototyping option (a) |
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | expected small | lane 24 fixing |
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | lane 9 fixing |
-| 51 | 1 | library axiom `integer::uint8_pointer_distance_of_offset_uint64` is false for k >= 2^63 and proves `false` from `p != 0` (`library/integer.click:107`); related to 35 | size not settled | lane 1 adding a bound on k, checking three cjson proofs and one mdtest |
+| 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | needs user decision; lane 1 may land the axiom bound alone and will measure option 1 |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
 | 54 | 11 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
@@ -234,6 +234,37 @@ Options: (a) the constructor requires the byte size to fit in a `uint64`
 (affects `tests/libcxx_span.rs:308`); (b) state the products modulo 2^64
 (affects the `as_writable_bytes` tests in `tests/bitcoin_core_money_range.rs`).
 Lane 20 prefers (a).
+
+### 51. Pointer distances that do not fit `ptrdiff_t`
+
+`same_allocation(p, p + k)` holds for every `k`, and `defined(q - p)` for
+opaque pointers asks only for non-null and `same_allocation`. Written
+directly, `(p + k) - p` does owe `k <= PTRDIFF_MAX`. So this verifies:
+
+```click
+theorem dom(p: uint8*, q: uint8*) {
+    requires p != 0 and q != 0;
+    requires same_allocation(p, q);
+    ensures defined(q - p) by { close(); }
+}
+theorem small(p: uint8*, k: uint64) {
+    requires p != 0;
+    requires p + k != 0;
+    ensures k <= 9223372036854775807u64 by {
+        have same_allocation(p, p + k) by { close(); }
+        have p != 0 and p + k != 0 by { close(); }
+        apply(dom(p, p + k));
+        close();
+    }
+}
+```
+
+`small` is false. Lane 1 (session_011RV43FvMubf9bhad1c3gLx) has the complete
+proof of `false` from it.
+
+Options: (1) `defined(q - p)` on opaque pointers also owes a distance bound;
+(2) `same_allocation` of a derived pointer owes an in-range offset, which
+contradicts `design/pointer-model.md`. Decide together with 8, 34 and 35.
 
 ## Other notes
 
