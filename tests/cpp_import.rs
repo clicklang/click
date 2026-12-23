@@ -7755,6 +7755,27 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "int32 f() { ensures result == 1; }".to_string(),
         ),
         (
+            // The call runs `k`, whatever another source defines `g` to do.
+            "#pragma redefine_extname g k\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "an `asm` label or `#pragma redefine_extname` is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // So does this one,
+            "extern \"C\" int g() noexcept asm(\"k\");\nint f() noexcept { return g(); }",
+            "an `asm` label or `#pragma redefine_extname` is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // and this one.
+            "asm(\".set g, k\");\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "file-scope assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
             // The call evaluates `pick()` at run time, where it is 2.
             "constexpr int pick() noexcept { return __builtin_is_constant_evaluated() ? 1 : 2; }\nint g(int n = pick()) noexcept { return n; }\nint f() noexcept { return g(); }",
             "a C++ default argument cannot depend on constant-evaluation context",

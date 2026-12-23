@@ -644,7 +644,13 @@ change what a call runs: `maybe_unused`/`unused`, `nodiscard`, `deprecated`,
 `visibility`, `nodebug`, `no_instrument_function`, `abi_tag` and
 `exclude_from_explicit_instantiation`. That refuses `weak`, whose definition
 the linker may replace, `alias` and `ifunc`, and `target` and `target_clones`,
-whose call runs the version the processor selects. A function declared in a system
+whose call runs the version the processor selects. An `asm` label and
+`#pragma redefine_extname`, which make a call run the function another symbol
+names, are refused on any function outside a system header's own declarations,
+and so is file-scope assembly outside system headers. Any other kind of
+namespace-scope declaration the exporter does not know, such as
+`#pragma comment`, is refused by name
+(`source_meaning_the_artifact_cannot_record_is_refused`). A function declared in a system
 header is an axiom whose contract Click supplies, so its attributes are not
 refused (`tests/cpp_import.rs`,
 `cpp_optimizer_promises_are_refused_at_an_optimizing_level` and

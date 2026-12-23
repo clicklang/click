@@ -330,6 +330,39 @@ public:
     return true;
   }
 
+  bool VisitTranslationUnitDecl(clang::TranslationUnitDecl *scope) {
+    return check_scope(scope);
+  }
+  bool VisitNamespaceDecl(clang::NamespaceDecl *scope) { return check_scope(scope); }
+  bool VisitLinkageSpecDecl(clang::LinkageSpecDecl *scope) { return check_scope(scope); }
+
+  // Only these kinds of declaration may stand at namespace scope in project
+  // code. The exporter reads the functions, records and constants it selects,
+  // so a kind it does not know would pass unseen: file-scope assembly can bind
+  // a function's symbol to another function.
+  bool check_scope(const clang::DeclContext *scope) {
+    for (const clang::Decl *declaration : scope->decls()) {
+      if (llvm::isa<clang::FunctionDecl, clang::VarDecl, clang::TagDecl, clang::TypedefNameDecl,
+                    clang::TemplateDecl, clang::IndirectFieldDecl, clang::NamespaceDecl,
+                    clang::NamespaceAliasDecl, clang::BaseUsingDecl, clang::UsingDirectiveDecl,
+                    clang::UsingShadowDecl, clang::LinkageSpecDecl, clang::StaticAssertDecl,
+                    clang::ImplicitConceptSpecializationDecl,
+                    clang::LifetimeExtendedTemporaryDecl, clang::EmptyDecl>(declaration) ||
+          source_manager_.isInSystemHeader(
+              source_manager_.getExpansionLoc(declaration->getLocation())))
+        continue;
+      if (llvm::isa<clang::FileScopeAsmDecl>(declaration))
+        fail(declaration->getLocation(),
+             "file-scope assembly is not modeled: it may change which function a call runs");
+      else
+        fail(declaration->getLocation(),
+             std::string("a C++ `") + declaration->getDeclKindName() +
+                 "` declaration at namespace scope is not modeled");
+      return true;
+    }
+    return true;
+  }
+
   void finish() {
     if (exception_behavior_ != "normal_only" &&
         !context_.getLangOpts().CXXExceptions) {
@@ -499,6 +532,8 @@ private:
   }
 
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
+    if (!check_symbol_binding(declaration))
+      return std::nullopt;
     if (is_axiom(declaration))
       return lower_axiom(declaration);
     if (!check_function_attributes(declaration))
@@ -7274,6 +7309,24 @@ private:
                      clang::NoDebugAttr, clang::NoInstrumentFunctionAttr, clang::AbiTagAttr,
                      clang::ExcludeFromExplicitInstantiationAttr, clang::OverrideAttr,
                      clang::FinalAttr>(attribute);
+  }
+
+  // A call runs the function its symbol names. An assembler label gives a
+  // declaration another function's symbol, and Clang adds the same label, as
+  // an implicit attribute, for `#pragma redefine_extname`. A system header
+  // may label its own functions; project code may not label any.
+  bool check_symbol_binding(const clang::FunctionDecl *declaration) {
+    for (const clang::FunctionDecl *redeclaration : declaration->redecls())
+      for (const auto *label : redeclaration->specific_attrs<clang::AsmLabelAttr>()) {
+        if (is_axiom(declaration) && source_manager_.isInSystemHeader(
+                                         source_manager_.getExpansionLoc(label->getLocation())))
+          continue;
+        fail(label->getLocation(),
+             "an `asm` label or `#pragma redefine_extname` is not modeled on a C++ "
+             "function: a call runs the function that symbol names");
+        return false;
+      }
+    return true;
   }
 
   // A system-header function is an axiom whose contract Click supplies, so
