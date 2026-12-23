@@ -805,7 +805,8 @@ generated in resource bodies. Speed not measured.
 - C++ `const` and `pure` at -O0 (lane 21): clang and g++ drop an unused call
   even without optimizing, so `g(p); return p[0];` is proved 7 and returns 0. An
   existing test asserts -O0 accepts them, so the refusal is held on its own
-  branch and goes to the user with 132, the same rule for C.
+  branch (`claude/soundness-21-o0-promises`, with `noreturn` at -O0) and goes to
+  the user with 132, the same rule for C.
 - True claims refused, older than the hunt (lane 2): `owns p[1].b;` on a struct
   pointer (`held_range_membership`, `kernel/eval/operators.rs:4669`; the fix
   relaxes an undefined-behaviour check, so it needs the user); and `return G1;`
