@@ -24142,3 +24142,202 @@ int32 probe() { ensures result == 0; }
             .is_err()
     );
 }
+
+#[cfg(not(feature = "fast-gate"))]
+fn built_exporter() -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    )
+}
+
+/// Runs `click verify` on a project of `a.cpp` and `b.cpp` that both include
+/// `shape.h`, and returns whether it verified and its error output.
+#[cfg(not(feature = "fast-gate"))]
+fn verify_shape_sources(
+    exporter: &Path,
+    header: &str,
+    a: (&str, &[&str]),
+    b: &str,
+    sidecar: &str,
+) -> (bool, String) {
+    let project = scratch_copy("linked-overrides");
+    let source = |functions: &[&str]| serde_json::json!({"functions": functions, "dependencies": ["shape.h"]});
+    for (file, text) in [
+        ("shape.h", header.to_string()),
+        ("a.cpp", format!("#include \"shape.h\"\n{}\n", a.0)),
+        ("b.cpp", format!("#include \"shape.h\"\n{b}\n")),
+        (
+            "shapes.click",
+            format!("verifying \"a.cpp\";\nverifying \"b.cpp\";\n{sidecar}\n"),
+        ),
+        (
+            click::project::FILE_NAME,
+            serde_json::json!({"units": {"shapes": {
+                "language": "c++",
+                "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                "sources": {"a.cpp": source(a.1), "b.cpp": source(&["caller"])},
+            }}})
+            .to_string(),
+        ),
+    ] {
+        fs::write(project.join(file), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["verify", "shapes.click"])
+        .current_dir(&project)
+        .env("CLICK_CPP_EXPORTER", exporter)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(project);
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const PURE_SHAPE: &str = "struct Shape {
+    virtual int area(int k) const noexcept = 0;
+    int twice(int k) const noexcept;
+};
+int entry(const Shape& s) noexcept;
+";
+
+#[cfg(not(feature = "fast-gate"))]
+const SHAPE_USERS: (&str, &[&str]) = (
+    "int Shape::twice(int k) const noexcept { return area(k); }
+     int entry(const Shape& s) noexcept { return s.twice(1); }",
+    &["Shape::twice", "entry"],
+);
+
+/// One source holds an object as its base class and makes no virtual call;
+/// the other makes the call and does not see the class. The override the
+/// object carries needs a contract that meets the interface.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn a_converted_object_brings_its_overrides_to_the_linked_sources() {
+    let exporter = built_exporter();
+    let square = |result: &str| {
+        format!(
+            "struct Square : Shape {{ int area(int k) const noexcept override {{ return {result}; }} }};
+             int caller(const Square& q) noexcept {{ return entry(q); }}"
+        )
+    };
+    let sidecar = |square: &str| {
+        format!(
+            "extern int Shape::area(int k) const {{ ensures 0 < result; }}
+             int Shape::twice(int k) const {{ ensures 0 < result; }}
+             int entry(const Shape& s) {{ ensures 0 < result; }}
+             int caller(const Square& q) {{ ensures 0 < result; }}
+             {square}"
+        )
+    };
+    let contract = "int Square::area(int k) const { ensures 0 < result; }";
+    for (name, result, contract, refusal) in [
+        ("kept", "2", contract, None),
+        ("unstated", "2", "", Some("has no contract")),
+        (
+            "unstated recursion",
+            "twice(k)",
+            "",
+            Some("has no contract"),
+        ),
+        ("broken", "-5", contract, Some("0 < result")),
+        (
+            "wider",
+            "-5",
+            "int Square::area(int k) const { ensures result == -5; }",
+            Some("0 < result"),
+        ),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            PURE_SHAPE,
+            SHAPE_USERS,
+            &square(result),
+            &sidecar(contract),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}
+
+/// The base classes and their inline methods are one definition in a shared
+/// header, though only one source declares the class that derives from them.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn linked_cpp_sources_share_an_inline_virtual_method() {
+    let exporter = built_exporter();
+    for (contract, refusal) in [
+        ("ensures 0 < result;", None),
+        ("ensures result == 7;", None),
+        ("", Some("0 < result")),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            "struct Shape { virtual int area(int k) const noexcept { return 1; } };
+             struct Mid : Shape { int area(int k) const noexcept override { return 5; } };
+             int ask(const Mid& m) noexcept;",
+            (
+                "int ask(const Mid& m) noexcept { return m.area(1); }",
+                &["ask"],
+            ),
+            &format!(
+                "struct Leaf : Mid {{ int area(int k) const noexcept override {{ return {}; }} }};
+                 int caller(const Leaf& l) noexcept {{ return ask(l); }}",
+                if refusal.is_none() { 7 } else { -7 }
+            ),
+            &format!(
+                "int Shape::area(int k) const {{ ensures 0 < result; }}
+                 int Mid::area(int k) const {{ ensures 0 < result; }}
+                 int Leaf::area(int k) const {{ {contract} }}
+                 int ask(const Mid& m) {{ ensures 0 < result; }}
+                 int caller(const Leaf& l) {{ ensures 0 < result; }}"
+            ),
+        );
+        assert_eq!(verified, refusal.is_none(), "{contract}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{contract}: {stderr}");
+        }
+    }
+}
+
+/// An override may not call back through the interface it implements, though
+/// another source makes the virtual call.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn linked_cpp_sources_refuse_recursion_through_an_override() {
+    let exporter = built_exporter();
+    let square =
+        "struct Square : Shape { int area(int k) const noexcept override { return twice(k); } };
+                  int caller(const Square& q) noexcept { return entry(q); }";
+    let sidecar = |interface: &str, claim: &str| {
+        format!(
+            "{interface} int Shape::area(int k) const {{ ensures {claim}; }}
+             int Shape::twice(int k) const {{ ensures {claim}; }}
+             int Square::area(int k) const {{ ensures {claim}; }}
+             int entry(const Shape& s) {{ ensures {claim}; }}
+             int caller(const Square& q) {{ ensures {claim}; }}"
+        )
+    };
+    for (header, interface, claim) in [
+        (PURE_SHAPE.to_string(), "extern", "0 == 1"),
+        (
+            PURE_SHAPE.replace("= 0;", "{ return 1; }"),
+            "",
+            "0 < result",
+        ),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            &header,
+            SHAPE_USERS,
+            square,
+            &sidecar(interface, claim),
+        );
+        assert!(!verified, "{claim}: {stderr}");
+    }
+}
