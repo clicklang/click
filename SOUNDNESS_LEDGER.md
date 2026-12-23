@@ -55,6 +55,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | expected small | lane 24 fixing |
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | lane 9 fixing |
 | 51 | 1 | library axiom `integer::uint8_pointer_distance_of_offset_uint64` is false for k >= 2^63 and proves `false` from `p != 0` (`library/integer.click:107`); related to 35 | size not settled | lane 1 adding a bound on k, checking three cjson proofs and one mdtest |
+| 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
+| 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
 
 ## Large findings
 
