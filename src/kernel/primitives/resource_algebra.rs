@@ -7821,6 +7821,22 @@ impl ResourceContext {
         }
     }
 
+    /// [`Self::satisfies_fact`] for a fact that is handed on, so that its next
+    /// holder reads `start <= end` from its range
+    /// (`admitted_memory_range_span_facts`). Coverage does not order a viewed
+    /// range: its endpoints alone place a reversed one inside a held range.
+    pub fn supplies_fact_in_order(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.satisfies_fact(fact, assumptions)
+            && fact.memory_range().is_none_or(|range| {
+                self.storage.index.exact.contains_key(fact)
+                    || memory_range_runs_forward(range, assumptions)
+            })
+    }
+
     pub fn satisfies_fact(&self, fact: &ResourceFact, assumptions: &PureFactContext) -> bool {
         if !fact.has_valid_exclusive_access() {
             return false;
