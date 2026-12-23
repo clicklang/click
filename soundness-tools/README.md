@@ -15,3 +15,13 @@ folder. A line starting `BAD` is an accepted false claim.
 - `random_scopes.py`: the same with free-form programs; it did not find row 251.
 - `nested_transfers.py`: undecided `break`, `continue` and `return` in an inner
   loop or `switch`, automatic and with written `maintain` scripts (row 254).
+- `scope_ends_in_loops.py`: `scope_ends.py` inside a loop proved with `loop`;
+  it proves true claims, so use it instead of `LOOPS=1`.
+- `nested_proved_loops.py`: two nested loops, both proved with `loop`, that
+  write a variable directly, in an inlined function or through a pointer.
+- `nested_for_transfers.py`: `nested_transfers.py` with `for` loops whose step
+  writes the claimed variable (row 254).
+- `heap_loops.py`: a loop that reads, writes and frees one `malloc` block. An
+  accepted copy of a freed pointer (`q = p`) is not reported.
+- `array_loops.py`: `forall` invariants over an array. NOT USEFUL YET: it
+  verified 0 of 34 true claims, so its refusals say nothing. It found a crash.
