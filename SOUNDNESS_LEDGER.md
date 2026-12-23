@@ -826,6 +826,11 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Crashes with huge ranges, not holes (lane 15): `owns o[-1073741824..1073741823]`
+  on `int32*` gives an internal error ("requires the verifier to have assumed a
+  condition fact that cannot hold"); joining `o[-1000000000..0]` with
+  `o[0..1000000000]` panics, "load interner capacity exhausted"
+  (`primitives/load.rs:185`).
 - Lane 12, 12:15 UTC: the 16/d and `215/control` repair is ready
   (`claude/soundness-12-loop-aliases`), PR after #7682; five fail tests change
   message. The `do`-loop `ensuring` gap is intended behavior, not a gap. Alias
