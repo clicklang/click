@@ -4,7 +4,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
-| 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | lane 17 fixing |
+| 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | PR #7576, auto-merge requested |
 | 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | lane 15 fixing |
 | 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | lane 2 fixing |
 | 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | lane 3, PR A |
@@ -34,8 +34,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
 | 29 | 4 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | size not settled; partly documented | lane 4 assessing |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | lane 7 fixing |
-| 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | size not settled | lane 17 sizing |
-| 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | size not settled | lane 17 sizing |
+| 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | lane 17, fix written, tests running |
+| 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | lane 17, fix written, tests running |
 | 33 | 16 | a store to a local array or struct field ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16 trying a fix |
 | 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
