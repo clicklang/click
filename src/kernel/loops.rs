@@ -5449,7 +5449,7 @@ pub(super) fn prepare_loop_top_state(
     } else {
         Default::default()
     };
-    let (effect_ranges, all_ranges_evaluable) = evaluate_whole_loop_effect_ranges(
+    let (mut effect_ranges, all_ranges_evaluable) = evaluate_whole_loop_effect_ranges(
         entry_state,
         &effect_checks,
         include_mutable_summaries,
@@ -5461,7 +5461,7 @@ pub(super) fn prepare_loop_top_state(
     // semantics for the entire loop; the failed effect check still produces
     // its own false proof obligation. Preserve Some(empty) for a checked
     // immutable/no-write summary, distinct from no footprint at all.
-    let loop_havoc_ranges = (all_ranges_evaluable && !effect_ranges.is_empty()).then(|| {
+    let mut loop_havoc_ranges = (all_ranges_evaluable && !effect_ranges.is_empty()).then(|| {
         let mut ranges = effect_ranges.iter().flatten().cloned().collect::<Vec<_>>();
         // A write set derived from the function's resources covers the
         // memory the function was given, never its own automatic objects. A
@@ -5492,6 +5492,32 @@ pub(super) fn prepare_loop_top_state(
         Ok(Vec::new())
     };
     let mut resource_failures = capture_failures;
+    // A call in the body may lock a mutex the function holds a use of and
+    // change the state it protects. The function does not own that memory, so
+    // no write set above covers it, but its contract may have stated facts
+    // about it. No borrow the function holds overlaps it, so the barrier
+    // above needs nothing from these ranges.
+    if include_mutable_summaries {
+        let mut protected = Vec::new();
+        for usage in entry_state.resources().owned_mutex_uses() {
+            protected.extend(
+                super::mutexes::mutex_use_footprint(
+                    entry_state,
+                    usage,
+                    definitions,
+                    assumptions,
+                    budget,
+                )
+                .unwrap_or_else(|_| vec![MemoryRange::unnamed_footprint()]),
+            );
+        }
+        for summary in &mut effect_ranges {
+            summary.extend(protected.iter().cloned());
+        }
+        if let Some(ranges) = &mut loop_havoc_ranges {
+            ranges.extend(protected);
+        }
+    }
     let withheld = if resource_specs.is_empty() || effect_ranges.is_empty() {
         None
     } else {

@@ -345,9 +345,13 @@ release and a typed use's forgetting derive it at the call's entry, which the
 callee's effects leave the protected footprint unchanged at, and their memory
 is a step of the call's one effect point
 (`mdtests/a_helper_released_pointer_footprint_stale_read_is_rejected.md`); a footprint the derivation cannot name
-forgets every cell the thread does not keep owning. Acquisition then changes
-no memory: it mints the fresh instance, and its unfolding names the protected
-memory again. The protected resource may own named children, and its
+forgets every cell the thread does not keep owning. Acquisition forgets the
+protected footprint too, because a contract may state facts about protected
+memory the function never owned, and another thread may have changed it since
+(`mdtests/mutex_acquisition_forgets_a_required_protected_value.md`). A call or
+loop that may lock the mutex forgets it for the same reason. The acquired
+instance is fresh, and its unfolding names the protected memory again. The
+protected resource may own named children, and its
 footprint may depend on memory, such as a vector reached through a pointer
 cell. Field schemas must not be matched, conditional, recursive or
 witness-bearing. `mdtests/mutex_protected_named_child.md` acquires a named

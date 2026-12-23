@@ -498,25 +498,24 @@ pub(in crate::kernel) fn apply_call_effect(
         }
     }
     if state.preserves_mutex_protocols && effect == HelperEffect::Acquire {
-        let (next, evidence) =
-            super::assumed_protocol::opaque_runtime_transition_with_selected_use(
-                state,
-                mutex,
-                true,
-                assumptions,
-                definition,
-                definitions,
-                payload,
-                budget,
-                Some(source),
-                site,
-            )?;
-        if payload.is_some_and(|identity| next.owned_resource_instance(identity).is_none()) {
+        let acquired = super::assumed_protocol::opaque_runtime_transition_with_selected_use(
+            state,
+            mutex,
+            true,
+            assumptions,
+            definition,
+            definitions,
+            payload,
+            budget,
+            Some(source),
+            site,
+        )?;
+        if payload
+            .is_some_and(|identity| acquired.state.owned_resource_instance(identity).is_none())
+        {
             return Err("acquiring helper did not produce its state".into());
         }
-        // Acquisition changes no memory: every release already forgot its
-        // protected footprint.
-        return Ok((next, evidence, Vec::new()));
+        return Ok((acquired.state, acquired.evidence, acquired.forgotten));
     }
     let mut next = state.clone();
     let mut ranges = Vec::new();
@@ -586,20 +585,19 @@ pub(in crate::kernel) fn apply_call_effect(
                 })?;
         }
         // Opaque acquisition itself creates the same named fresh instance.
-        let (next, evidence) =
-            super::assumed_protocol::opaque_runtime_transition_with_selected_use(
-                &next,
-                mutex,
-                effect == HelperEffect::Acquire,
-                assumptions,
-                definition,
-                definitions,
-                payload,
-                budget,
-                Some(source),
-                site,
-            )?;
-        return Ok((next, evidence, ranges));
+        let transition = super::assumed_protocol::opaque_runtime_transition_with_selected_use(
+            &next,
+            mutex,
+            effect == HelperEffect::Acquire,
+            assumptions,
+            definition,
+            definitions,
+            payload,
+            budget,
+            Some(source),
+            site,
+        )?;
+        return Ok((transition.state, transition.evidence, ranges));
     }
     if effect == HelperEffect::Acquire {
         if let Some(fresh) = fresh {

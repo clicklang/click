@@ -4049,6 +4049,22 @@ impl ResourceContext {
         matches!(fact, ResourceFact::Own(_, q) if q.as_const() == Some(1)).then_some(fact)
     }
 
+    /// Every mutex use the context owns, from the mutex authority index.
+    pub(in crate::kernel) fn owned_mutex_uses(
+        &self,
+    ) -> impl Iterator<Item = &super::MutexUseIdentity> {
+        self.storage
+            .index
+            .mutex_authorities
+            .iter()
+            .filter(|((family, _), _)| *family == ResourceFamily::MutexUse)
+            .flat_map(|(_, entries)| entries.iter())
+            .filter_map(|entry| match self.fact(*entry) {
+                ResourceFact::Own(Resource::MutexUse(usage), _) => Some(usage),
+                _ => None,
+            })
+    }
+
     #[cfg(test)]
     pub(crate) fn mutex_use_at(&self, pointer: &Address) -> Option<&ResourceFact> {
         let entries = self

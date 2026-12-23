@@ -34,6 +34,8 @@ pub(super) struct AssumedMutexGuard {
 pub(super) struct AssumedMutexTransition {
     pub(super) state: ExecutionState,
     pub(super) evidence: CheckedBorrowCallEvidenceSequence,
+    /// What an acquisition forgot because other threads may have changed it.
+    pub(super) forgotten: Vec<crate::kernel::MemoryRange>,
 }
 
 impl AssumedMutexProtocol {
@@ -121,6 +123,7 @@ impl AssumedMutexProtocol {
             state,
             assumptions,
             None,
+            &Arc::default(),
             None,
             &mut crate::kernel::ExecutionBudget::beside_live_state(),
             super::ProtocolSite::Own,
@@ -132,6 +135,7 @@ impl AssumedMutexProtocol {
         state: &ExecutionState,
         assumptions: &PureFactContext,
         definition: Option<&crate::kernel::CompositeResourceDefinition>,
+        definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
         output: Option<crate::kernel::InstanceId>,
         budget: &mut crate::kernel::ExecutionBudget,
         site: super::ProtocolSite<'_>,
@@ -159,8 +163,15 @@ impl AssumedMutexProtocol {
             epoch: Some(fresh_acquisition_epoch()?),
             mutex: self.mutex().clone(),
         }));
-        let (memory, payload) =
-            self.acquire_payload(state, definition, output, acquired_from, budget)?;
+        let (memory, forgotten, payload) = self.acquire_payload(
+            state,
+            definition,
+            definitions,
+            output,
+            assumptions,
+            budget,
+            site,
+        )?;
         let resources = state
             .resources
             .clone()
@@ -231,7 +242,11 @@ impl AssumedMutexProtocol {
             }
         }
         Ok((
-            AssumedMutexTransition { state, evidence },
+            AssumedMutexTransition {
+                state,
+                evidence,
+                forgotten,
+            },
             AssumedMutexGuard {
                 protocol: self.clone(),
                 fact,
@@ -245,12 +260,15 @@ impl AssumedMutexProtocol {
         &self,
         state: &ExecutionState,
         definition: Option<&crate::kernel::CompositeResourceDefinition>,
+        definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
         output: Option<crate::kernel::InstanceId>,
-        acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
+        assumptions: &PureFactContext,
         budget: &mut crate::kernel::ExecutionBudget,
+        site: super::ProtocolSite<'_>,
     ) -> Result<
         (
             crate::kernel::SymbolicMemory,
+            Vec<crate::kernel::MemoryRange>,
             Option<crate::kernel::ResourceInstance>,
         ),
         MutexTransitionError,
@@ -262,16 +280,29 @@ impl AssumedMutexProtocol {
             if output.is_some() {
                 return Err("mutex_use has no protected resource type".into());
             }
-            return Ok((state.memory().clone(), None));
+            return Ok((state.memory().clone(), Vec::new(), None));
         };
-        // A release forgets everything the thread stops owning
-        // (`forget_released_protected_memory`), so this thread holds no
-        // observation of the protected memory here and acquisition need not
-        // change memory. Its footprint may then depend on memory and reach
-        // named children.
-        let instance =
-            mint_protected_instance(description, definition, output, acquired_from, budget)?;
-        Ok((state.memory().clone(), Some(instance)))
+        // A release forgets what the thread stops owning, but a contract may
+        // read protected memory the thread never owned (`requires p->n == 3`
+        // beside `owns mutex_use(..)`), and another thread may have changed it
+        // since. Nothing known of that memory crosses the acquisition.
+        let reads = site.reads(state);
+        let instance = mint_protected_instance(
+            description,
+            definition,
+            output,
+            reads.program_point().id(),
+            budget,
+        )?;
+        let (memory, forgotten) = forget_foreign_memory(
+            state,
+            reads,
+            &ResourceFact::own(Resource::Instance(instance.clone())),
+            definitions,
+            assumptions,
+            budget,
+        )?;
+        Ok((memory, forgotten, Some(instance)))
     }
 
     #[cfg(test)]
@@ -382,7 +413,11 @@ impl AssumedMutexProtocol {
         state.resources = resources;
         site.install(&mut state, memory);
         state.borrow_ledger = Some(next);
-        Ok(AssumedMutexTransition { state, evidence })
+        Ok(AssumedMutexTransition {
+            state,
+            evidence,
+            forgotten: Vec::new(),
+        })
     }
 
     #[cfg(test)]
@@ -513,6 +548,7 @@ pub(in crate::kernel) fn opaque_runtime_transition_with_payload(
         None,
         super::ProtocolSite::Own,
     )
+    .map(|transition| (transition.state, transition.evidence))
 }
 
 pub(super) fn opaque_runtime_transition_with_selected_use(
@@ -526,7 +562,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
     budget: &mut crate::kernel::ExecutionBudget,
     selected_use: Option<&ResourceFact>,
     site: super::ProtocolSite<'_>,
-) -> Result<(ExecutionState, CheckedBorrowCallEvidenceSequence), MutexTransitionError> {
+) -> Result<AssumedMutexTransition, MutexTransitionError> {
     if !state.preserves_mutex_protocols {
         return Err("opaque mutex transitions require preserving use authority".into());
     }
@@ -554,6 +590,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
             state,
             assumptions,
             definition,
+            definitions,
             payload_identity,
             budget,
             site,
@@ -595,7 +632,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
             storage,
             holders,
         });
-        Ok((transition.state, transition.evidence))
+        Ok(transition)
     } else {
         let held = state
             .opaque_mutex_acquisitions
@@ -636,7 +673,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
                 storage: held.storage.without(mutex),
                 holders,
             });
-        Ok((transition.state, transition.evidence))
+        Ok(transition)
     }
 }
 
@@ -698,13 +735,126 @@ pub(super) fn mint_protected_instance(
     .introduced(introduction))
 }
 
+/// The memory of `foreign`, which this thread does not own, read at `reads`.
+/// What names it may be foreign memory itself, and so stale: the ranges are
+/// used only if they are the same once their own contents are forgotten.
+/// Otherwise the footprint is memory no clause names.
+fn foreign_footprint(
+    reads: &ExecutionState,
+    foreign: &ResourceFact,
+    definitions: &[crate::kernel::CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+    budget: &mut crate::kernel::ExecutionBudget,
+) -> Result<Vec<crate::kernel::MemoryRange>, &'static str> {
+    use crate::kernel::MemoryRange;
+    let footprint = |at: &ExecutionState| {
+        crate::kernel::functions::checked_owned_memory_ranges(foreign, definitions, at, assumptions)
+            .ok_or("protected resource has no checked memory footprint")
+    };
+    let ranges = footprint(reads)?;
+    if ranges.is_empty() {
+        return Ok(ranges);
+    }
+    if !ranges.iter().any(MemoryRange::is_unnamed_footprint) {
+        let variable = budget
+            .allocate_kernel_variable()
+            .map_err(|_| "forgetting protected memory exceeded its budget")?;
+        let mut forgotten = reads.clone();
+        forgotten.set_memory_directly(reads.memory().clone().with_call_memory_havoc(
+            variable,
+            &ranges,
+            assumptions,
+            None,
+        ));
+        if footprint(&forgotten)? == ranges {
+            return Ok(ranges);
+        }
+    }
+    Ok(vec![MemoryRange::unnamed_footprint()])
+}
+
+/// The memory a mutex use lets its holder's callees change: the footprint of
+/// the state `usage` says the mutex protects. A use without a protected type
+/// gives access to none. `definitions` are sorted by name.
+pub(in crate::kernel) fn mutex_use_footprint(
+    reads: &ExecutionState,
+    usage: &crate::kernel::MutexUseIdentity,
+    definitions: &[crate::kernel::CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+    budget: &mut crate::kernel::ExecutionBudget,
+) -> Result<Vec<crate::kernel::MemoryRange>, MutexTransitionError> {
+    let Some(protected) = &usage.protected else {
+        return Ok(Vec::new());
+    };
+    let instance = mint_protected_instance(
+        protected,
+        definitions
+            .binary_search_by(|definition| definition.name().cmp(protected.family()))
+            .ok()
+            .map(|index| &definitions[index]),
+        None,
+        reads.program_point().id(),
+        budget,
+    )?;
+    Ok(foreign_footprint(
+        reads,
+        &ResourceFact::own(Resource::Instance(instance)),
+        definitions,
+        assumptions,
+        budget,
+    )?)
+}
+
+/// `state`'s memory after other threads may have changed the memory of
+/// `foreign`, which this thread does not own, and the ranges that went. The
+/// footprint is derived at `reads`; where it cannot be named, every cell
+/// `state` does not keep owning goes.
+pub(in crate::kernel) fn forget_foreign_memory(
+    state: &ExecutionState,
+    reads: &ExecutionState,
+    foreign: &ResourceFact,
+    definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
+    assumptions: &PureFactContext,
+    budget: &mut crate::kernel::ExecutionBudget,
+) -> Result<
+    (
+        crate::kernel::SymbolicMemory,
+        Vec<crate::kernel::MemoryRange>,
+    ),
+    &'static str,
+> {
+    let ranges = foreign_footprint(reads, foreign, definitions, assumptions, budget)?;
+    if ranges.is_empty() {
+        return Ok((state.memory().clone(), ranges));
+    }
+    let kept = ranges
+        .iter()
+        .any(crate::kernel::MemoryRange::is_unnamed_footprint)
+        .then(|| {
+            crate::kernel::functions::call_kept_ownership(
+                &state.resources,
+                definitions,
+                assumptions,
+            )
+        });
+    let variable = budget
+        .allocate_kernel_variable()
+        .map_err(|_| "forgetting protected memory exceeded its budget")?;
+    let memory = state.memory().clone().with_call_memory_havoc(
+        variable,
+        &ranges,
+        assumptions,
+        kept.as_ref(),
+    );
+    Ok((memory, ranges))
+}
+
 /// SymbolicMemory after a thread releases `released` to its mutex. Other threads may
 /// change that memory before this one acquires it again, so every
 /// observation inside its footprint goes. The footprint is derived here,
 /// while the thread still owns the resource and its memory names the
 /// footprint exactly, rather than at the next acquisition, when the cached
-/// values that would name it may be stale. Because every release forgets
-/// this way, acquisition itself changes no memory.
+/// values that would name it may be stale.
 ///
 /// A footprint the derivation cannot name forgets every cell the thread does
 /// not keep owning in `residual`.
@@ -931,6 +1081,7 @@ mod tests {
                 &state,
                 &assumptions,
                 Some(&definition),
+                &[definition.clone()].into(),
                 Some(crate::kernel::InstanceId::from_variable(Variable(810))),
                 &mut budget,
                 super::ProtocolSite::Own,
@@ -1031,6 +1182,7 @@ mod tests {
                 &released.state,
                 &assumptions,
                 Some(&definition),
+                &[definition.clone()].into(),
                 Some(crate::kernel::InstanceId::from_variable(Variable(811))),
                 &mut budget,
                 super::ProtocolSite::Own,

@@ -182,6 +182,7 @@ pub(super) fn execute_publication_paths(
                 &flag,
                 &argument_path.values[1],
                 &current,
+                environment,
                 budget,
             )?
             .map(|(state, value)| (state, Some(value))),
@@ -381,6 +382,7 @@ fn acquire_load(
     flag: &Address,
     order: &ProgramValue,
     assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<(ExecutionState, ProgramValue), StatementOutcome>> {
     if let Err(outcome) = required_order(order, MEMORY_ORDER_ACQUIRE, name, assumptions) {
@@ -415,6 +417,20 @@ fn acquire_load(
         KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
     )));
     let mut next = state.clone();
+    // The producer may have written the payload since this thread last knew
+    // it. A nonzero value hands over the memory as the release left it.
+    let memory = match super::mutexes::forget_foreign_memory(
+        state,
+        state,
+        &payload_fact(right),
+        &environment.modeled_mutex_definition_list,
+        assumptions,
+        budget,
+    ) {
+        Ok((memory, _)) => memory,
+        Err(message) => return Ok(Err(refusal(message))),
+    };
+    next.set_memory_directly(memory);
     // The load changes only the selected subscriber's observation value.
     // The flag, side, and custody were already established by that right.
     next.resources =
@@ -542,6 +558,34 @@ mod tests {
         )))
     }
 
+    /// Declares the payload family, which owns the one cell at its argument.
+    fn environment() -> ExecutionEnvironment {
+        use crate::kernel::program_expression::{int32_literal, variable};
+        let definition = crate::kernel::CompositeResourceDefinition::new(
+            "ready_payload",
+            vec![crate::kernel::ProgramParameter::new(
+                "p",
+                crate::kernel::ProgramType::Int32.ptr(),
+            )],
+            None,
+            false,
+            vec![crate::kernel::ResourceSpec::owned_memory(
+                crate::kernel::MemorySegment {
+                    uninitialized: false,
+                    value_runs: Default::default(),
+                    base: variable("p"),
+                    start: int32_literal(0),
+                    end: int32_literal(1),
+                    element_width: 4,
+                    guard: None,
+                },
+            )],
+            vec![],
+        );
+        ExecutionEnvironment::default()
+            .with_modeled_mutex_definitions([("ready_payload".to_string(), definition)].into())
+    }
+
     /// Subscriber rights for flags `0..subscribers`, beside `unrelated`
     /// other flags' publisher rights and as many owned cells.
     fn state(subscribers: usize, unrelated: usize) -> ExecutionState {
@@ -578,6 +622,7 @@ mod tests {
             &flag(0),
             &int32(2),
             &PureFactContext::new(),
+            &environment(),
             &mut ExecutionBudget::new(),
         )
         .unwrap()
@@ -602,6 +647,7 @@ mod tests {
     fn acquire_and_settle(subscribers: usize, unrelated: usize) -> (usize, usize) {
         let state = state(subscribers, unrelated);
         let empty = PureFactContext::new();
+        let environment = environment();
         let mut budget = ExecutionBudget::new();
         let mut values = Vec::new();
         let (observed, load_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -613,6 +659,7 @@ mod tests {
                     &flag(index),
                     &int32(2),
                     &empty,
+                    &environment,
                     &mut budget,
                 )
                 .unwrap()

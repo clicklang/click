@@ -12,7 +12,8 @@
 mod assumed_protocol;
 pub(super) mod helper_contracts;
 pub(super) use assumed_protocol::{
-    OpaqueMutexAcquisitions, opaque_runtime_transition_with_payload,
+    OpaqueMutexAcquisitions, forget_foreign_memory, mutex_use_footprint,
+    opaque_runtime_transition_with_payload,
 };
 mod direct_loop_guard;
 #[cfg(any(test, feature = "test-support"))]
@@ -2010,17 +2011,42 @@ impl MutexLedger {
     pub(super) fn havoc_protected_for_call(
         state: &ExecutionState,
         mutex: &Address,
+        protected: &super::ResourceDescription,
         definition: &super::CompositeResourceDefinition,
         definitions: &Arc<[super::CompositeResourceDefinition]>,
         assumptions: &PureFactContext,
         budget: &mut super::ExecutionBudget,
         site: ProtocolSite<'_>,
     ) -> Result<(ExecutionState, Vec<super::MemoryRange>), MutexTransitionError> {
-        let Some(ledger) = state.mutex_ledger.as_ref() else {
-            return Ok((state.clone(), Vec::new()));
-        };
-        let Some(entry) = ledger.get(mutex) else {
-            return Ok((state.clone(), Vec::new()));
+        let Some((ledger, entry)) = state
+            .mutex_ledger
+            .as_ref()
+            .and_then(|ledger| Some((ledger, ledger.get(mutex)?)))
+        else {
+            // This function did not initialize the mutex, so it holds no
+            // escrow to refresh. It may still know protected memory from its
+            // contract, which the callee may change.
+            let reads = site.reads(state);
+            let instance = assumed_protocol::mint_protected_instance(
+                protected,
+                Some(definition),
+                None,
+                reads.program_point().id(),
+                budget,
+            )?;
+            let (memory, ranges) = forget_foreign_memory(
+                state,
+                reads,
+                &ResourceFact::own(Resource::Instance(instance)),
+                definitions,
+                assumptions,
+                budget,
+            )?;
+            let mut next = state.clone();
+            if !ranges.is_empty() {
+                site.install(&mut next, memory);
+            }
+            return Ok((next, ranges));
         };
         let MutexEntry::Unlocked {
             initialization,
@@ -4456,6 +4482,7 @@ mod tests {
             let (fresh, _) = MutexLedger::havoc_protected_for_call(
                 &state,
                 &address,
+                &expected_type,
                 &definition,
                 &[definition.clone()].into(),
                 &assumptions,
@@ -4507,6 +4534,7 @@ mod tests {
         let (fresh, _) = MutexLedger::havoc_protected_for_call(
             released.state(),
             &address,
+            &expected_type,
             &definition,
             &[definition.clone()].into(),
             &assumptions,

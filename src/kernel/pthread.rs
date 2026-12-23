@@ -80,6 +80,7 @@ fn freshen_shared_mutex_payload(
     super::mutexes::MutexLedger::havoc_protected_for_call(
         state,
         mutex,
+        description,
         definition,
         &environment.modeled_mutex_definition_list,
         assumptions,

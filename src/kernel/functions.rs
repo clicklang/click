@@ -4397,6 +4397,7 @@ fn execute_verified_function_applications_with_suspension(
                 match super::mutexes::MutexLedger::havoc_protected_for_call(
                     &post_state,
                     &usage.mutex,
+                    protected,
                     definition,
                     &environment.modeled_mutex_definition_list,
                     &effective_assumptions,
