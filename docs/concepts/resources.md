@@ -1215,8 +1215,11 @@ An ordinary exclusive resource needs no mutex-specific declaration to be
 protected by a mutex. Initialization associates it: the proof supplies a
 folded instance as the initialization's `state`, the mutex escrows it, locking
 transfers it to the current execution path, and unlocking requires it folded
-again. A helper names the association with a typed use, which identifies both
-the mutex and the protected resource:
+again. The protected resource must own everything it describes: initialization
+refuses one that owns a resource with a `views`, because a borrow stored in it
+would outlast the call that lent the memory
+(`mdtests/a_mutex_may_not_protect_a_borrow.md`). A helper names the association
+with a typed use, which identifies both the mutex and the protected resource:
 
 <!-- verified-example: mdtests/mutex_use_resource_type_without_annotation.md -->
 ```click

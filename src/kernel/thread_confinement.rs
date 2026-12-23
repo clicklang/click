@@ -86,14 +86,17 @@ fn propagate_nested_views(definitions: &mut [CompositeResourceDefinition]) {
     }
 }
 
-/// Marks each definition that is authorized, holds a population authority,
-/// or contains or names such a definition. The surface's own definition list
-/// and the kernel-installed one must agree, so both run this pass.
-pub fn propagate_population_reach(definitions: &mut [CompositeResourceDefinition]) {
+/// Marks what each definition reaches through its body: a population, or a
+/// `views`. The surface's own definition list and the kernel-installed one
+/// must agree, so both run these passes.
+pub fn propagate_body_reach(definitions: &mut [CompositeResourceDefinition]) {
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
+    propagate_nested_views(definitions);
 }
 
+/// Marks each definition that is authorized, holds a population authority,
+/// or contains or names such a definition.
 fn propagate_population_reach_with(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
