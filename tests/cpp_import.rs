@@ -7621,17 +7621,16 @@ fn cpp_optimizer_promises_are_refused_at_an_optimizing_level() {
             );
             let result = click::project::Project::load(&project_file)
                 .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)));
-            if refused {
+            // Clang acts on these three without optimizing too.
+            let always = ["(const)", "(pure)", "noreturn"]
+                .iter()
+                .any(|name| attribute.contains(name));
+            if refused || always {
                 let error = result.unwrap_err();
                 assert!(
                     error.contains("is an optimizer promise Click does not check"),
                     "{attribute}: {error}"
                 );
-            } else if attribute == "[[noreturn]]" {
-                // At `-O0` Clang does not act on it, but warns that this
-                // `noreturn` function returns.
-                let error = result.unwrap_err();
-                assert!(error.contains("should not return"), "{error}");
             } else {
                 result.unwrap_or_else(|error| panic!("{attribute} at -O0: {error}"));
             }
@@ -7790,6 +7789,42 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "file-scope assembly is not modeled",
             "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // Clang emits nothing after the call, at `-O0` too, so a `nr` that
+            // returns runs into the next function.
+            "void nr() noexcept __attribute__((noreturn));\nint f() noexcept { nr(); return 1; }",
+            "`noreturn` in a C++ function type is an optimizer promise",
+            "void nr() noexcept;\nint f() noexcept { nr(); return 1; }",
+            "extern void nr() { ensures true; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // The promise is made before the parameters here,
+            "[[noreturn]] void nr() noexcept;\nint f() noexcept { nr(); return 1; }",
+            "the `noreturn` attribute is an optimizer promise",
+            "void nr() noexcept;\nint f() noexcept { nr(); return 1; }",
+            "extern void nr() { ensures true; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // by a type here,
+            "typedef void never() noexcept __attribute__((noreturn));\nnever nr;\nint f() noexcept { nr(); return 1; }",
+            "`noreturn` in a C++ function type is an optimizer promise",
+            "typedef void plain() noexcept;\nplain nr;\nint f() noexcept { nr(); return 1; }",
+            "extern void nr() { ensures true; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // and by a redeclaration here.
+            "void nr() noexcept;\nint f() noexcept { nr(); return 1; }\nvoid nr() noexcept __attribute__((noreturn));",
+            "`noreturn` in a C++ function type is an optimizer promise",
+            "void nr() noexcept;\nint f() noexcept { nr(); return 1; }\nvoid nr() noexcept;",
+            "extern void nr() { ensures true; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // Clang drops the call at `-O0` too, so `*p` never becomes 7.
+            "__attribute__((pure)) int g(int* p) noexcept;\nint f(int* p) noexcept { g(p); return p[0]; }",
+            "the `pure` attribute is an optimizer promise",
+            "int g(int* p) noexcept;\nint f(int* p) noexcept { g(p); return p[0]; }",
+            "extern int32 g(int32* p) { owns p[0..1]; ensures p[0] == 7; }\nint32 f(int32* p) { owns p[0..1]; ensures result == 7; }".to_string(),
         ),
         (
             // `g` reads its arguments from other registers than `f` puts them in.

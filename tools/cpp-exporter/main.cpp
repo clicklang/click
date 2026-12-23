@@ -7288,8 +7288,8 @@ private:
     return source_span(range, function_source_.empty() ? logical_source_ : function_source_);
   }
 
-  // At an optimizing level Clang trusts these attributes as promises from the
-  // programmer, and Click does not check them.
+  // Clang trusts these attributes as promises from the programmer, most of
+  // them only at an optimizing level, and Click does not check them.
   static bool is_optimizer_promise(const clang::Attr *attribute) {
     return llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
                      clang::PureAttr, clang::LeafAttr, clang::NoReturnAttr,
@@ -7335,17 +7335,15 @@ private:
   // so an attribute written after the parameters, or one from a typedef,
   // leaves none on the declaration. Only the default type is modeled.
   bool check_function_type(const clang::FunctionType *type, clang::SourceLocation location) {
-    if (type->getExtInfo().withNoReturn(false) != clang::FunctionType::ExtInfo()) {
+    if (type->getExtInfo() == clang::FunctionType::ExtInfo())
+      return true;
+    if (type->getNoReturnAttr())
+      fail(location, "`noreturn` in a C++ function type is an optimizer promise Click does not "
+                     "check; Clang emits nothing after the call");
+    else
       fail(location, "a C++ function type with a calling convention other than the default is "
                      "not modeled: a caller and the function may pass values differently");
-      return false;
-    }
-    if (type->getNoReturnAttr() && context_.getLangOpts().Optimize) {
-      fail(location, "`noreturn` in a C++ function type is an optimizer promise Click does not "
-                     "check; at an optimizing level Clang trusts it");
-      return false;
-    }
-    return true;
+    return false;
   }
 
   // A system-header function is an axiom whose contract Click supplies, so
@@ -7363,11 +7361,17 @@ private:
                     "call runs");
         return true;
       }
-      if (!context_.getLangOpts().Optimize)
+      // At any level Clang emits nothing after a call that does not return, and
+      // drops a call to a `const` or `pure` function whose result is unused.
+      const bool always =
+          llvm::isa<clang::NoReturnAttr, clang::CXX11NoReturnAttr, clang::C11NoReturnAttr,
+                    clang::ConstAttr, clang::PureAttr>(attribute);
+      if (!always && !context_.getLangOpts().Optimize)
         return false;
       fail(attribute->getLocation(),
-           name + "is an optimizer promise Click does not check; at an "
-                  "optimizing level Clang trusts it");
+           name + "is an optimizer promise Click does not check; " +
+               (always ? "Clang trusts it at every level"
+                       : "at an optimizing level Clang trusts it"));
       return true;
     };
     for (const clang::FunctionDecl *redeclaration : declaration->redecls()) {
