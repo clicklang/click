@@ -315,7 +315,7 @@ pub(in crate::surface) struct FunctionLocals {
     /// Exact C execution identity; absent when the source spelling is ambiguous.
     pub(in crate::surface) execution_name: Option<String>,
     /// The declared type, when all declarations with this spelling agree.
-    pub(in crate::surface) types: BTreeMap<String, InterfaceType>,
+    pub(in crate::surface) types: std::sync::Arc<BTreeMap<String, InterfaceType>>,
     /// The locals of reference type, which a proof names by their referent
     /// as it names a reference parameter.
     pub(in crate::surface) references: BTreeSet<String>,
@@ -447,6 +447,9 @@ pub(in crate::surface) struct ProgramLayouts {
     /// Each C++ override with the virtual method it overrides, by their
     /// sidecar names: the override inherits that method's interface.
     pub(in crate::surface) virtual_overrides: Vec<(String, String)>,
+    /// The Rust functions the import has bodies of, a trait's default methods
+    /// among them.
+    pub(in crate::surface) rust_bodies: BTreeSet<String>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -1415,6 +1418,8 @@ struct Parser {
     /// Each crate trait method implementation read, by name, with the
     /// interface it inherits.
     rust_trait_implementations: Vec<(String, String)>,
+    /// See [`ProgramLayouts::rust_bodies`].
+    rust_bodies: BTreeSet<String>,
     cpp_dispatches: BTreeSet<String>,
     cpp_receiver_calls: BTreeMap<String, Vec<crate::languages::interface::CppReceiverCall>>,
     /// The crate traits whose objects carry state, by importer name: the
@@ -2059,6 +2064,7 @@ impl Parser {
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
+        parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
         parser
             .implied_library_modules
@@ -2425,6 +2431,7 @@ impl Parser {
             rust_written_instances: BTreeSet::new(),
             cpp_generic_instances: BTreeMap::new(),
             rust_trait_implementations: Vec::new(),
+            rust_bodies: BTreeSet::new(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
             tokens,
@@ -2502,12 +2509,15 @@ impl Parser {
 
     fn parse_file(mut self) -> Result<ClickFile, ClickError> {
         let file = self.parse_file_items(&[])?;
-        let mut file = super::validation::expand_declared_resource_clauses_for_project(file)
-            .map_err(|error| {
-                error
-                    .with_kind(ClickErrorKind::Type)
-                    .located_by_ambient_declaration()
-            })?;
+        let mut file = super::validation::expand_declared_resource_clauses_for_project(
+            file,
+            &self.locals_by_function,
+        )
+        .map_err(|error| {
+            error
+                .with_kind(ClickErrorKind::Type)
+                .located_by_ambient_declaration()
+        })?;
         super::lowering::elaborate_definition_range_types(&mut file);
         super::validation::validate_click_definitions(&file).map_err(|error| {
             error
@@ -6246,7 +6256,7 @@ impl Parser {
             .as_ref()
             .and_then(|name| self.locals_by_function.get(name))
             .into_iter()
-            .flat_map(|locals| &locals.types)
+            .flat_map(|locals| locals.types.iter())
             .filter_map(|(name, ty)| Some((name, ty.pointee()?.struct_name()?)))
         {
             if signature
@@ -6404,12 +6414,16 @@ impl Parser {
                         &value,
                         integer_inference::Context::Binding,
                         &|term| {
-                            self.refuse_untyped_machine_arithmetic(&name, term)?;
-                            let exact = self.integer_operand(term);
-                            Ok::<_, ClickError>(exact.then_some(ClickType::Integer))
+                            Ok::<_, ClickError>(
+                                self.integer_operand(term).then_some(ClickType::Integer),
+                            )
                         },
                     )?;
-                    value
+                    if click_type == Some(ClickType::Integer) {
+                        self.at_integer_position(value)
+                    } else {
+                        value
+                    }
                 }
             };
             ContractLetBindingKind::Value(value)

@@ -1031,8 +1031,10 @@ fn theorem_application_argument_type(
                 context.values,
                 context.algebraic_values,
                 context.integer_values,
+                context.result,
             )
         },
+        Some(context.values),
         Some(spec_definitions),
     ) && (ty == ClickType::Integer || matches!(ty, ClickType::Program(ty) if ty.is_c_integer()))
     {
@@ -1664,7 +1666,8 @@ mod observed_integer_argument_tests {
         let exports = KernelTermExport::machine_export_count();
         for (name, ty) in expected {
             assert_eq!(
-                generics::concrete_variable_type(&name, &values, &algebraic, &integers).as_ref(),
+                generics::concrete_variable_type(&name, &values, &algebraic, &integers, None)
+                    .as_ref(),
                 Some(&ty)
             );
             assert_eq!(

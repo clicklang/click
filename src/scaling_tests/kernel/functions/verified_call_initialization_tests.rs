@@ -36,3 +36,67 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
         "{samples:?}"
     );
 }
+
+/// Work of one range check at `p`, with unwritten objects in other blocks and
+/// at other parameters, and with equalities about `p` and about other pointers.
+fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: u32) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Address::symbolic(Variable(990_000));
+    let other = |start: u64, index: u32| Address::symbolic(Variable(start + u64::from(index)));
+    let mut memory = SymbolicMemory::new();
+    for index in 0..elsewhere {
+        let block = format!("local:unrelated-{index}");
+        memory = memory
+            .with_block(block.clone(), 4)
+            .with_uninitialized_object(
+                Address::new(AddressBase::Concrete(block), AddressOffset::constant(0)),
+                4,
+            );
+    }
+    for index in 0..=siblings {
+        memory = memory.with_uninitialized_object(other(1_000_000, index), 4);
+    }
+    let equate = |facts: PureFactContext, left: &Address, right: &Address| {
+        facts.assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
+    };
+    let mut assumptions = PureFactContext::new();
+    let mut previous = pointer.clone();
+    for index in 0..chain {
+        let next = other(1_100_000, index);
+        assumptions = equate(assumptions, &previous, &next);
+        previous = next;
+    }
+    for index in 0..unrelated {
+        let (left, right) = (other(1_200_000, index), other(1_300_000, index));
+        assumptions = equate(assumptions, &left, &right);
+    }
+    let range = MemoryRange::new_with_element_width(
+        pointer,
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(2),
+        4,
+    );
+    let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+        super::unwritten_overlap::range_may_meet_unwritten_object(&memory, &range, &assumptions)
+    });
+    assert!(!meets);
+    work
+}
+
+#[test]
+fn unwritten_overlap_ignores_other_blocks_and_unrelated_equalities() {
+    let small = unwritten_overlap_work(4, 1, 1, 4);
+    for size in [32, 128, 512] {
+        assert_eq!(unwritten_overlap_work(size, 1, 1, size), small, "{size}");
+    }
+}
+
+#[test]
+fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
+    for work in [
+        [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1)),
+        [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1)),
+    ] {
+        assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
+    }
+}

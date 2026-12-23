@@ -858,6 +858,9 @@ A default method, `fn twice(&self, scale: i32) -> i32 { self.area(scale) +
 self.area(scale) }` in the trait, can be verified with its contract in a
 sidecar `trait` block: `fn twice(&self, scale: i32) ->
 i32 { requires ...; ensures result <= 6002; } by { ... }`.
+The proof may be omitted, as any function's may; a contract the body does not
+meet is refused either way. Only an imported interface file declares a default
+method without proving it.
 The body is verified once, for every type: a call of `area` in it is a call
 through the trait, under `area`'s interface, and with object state it holds
 the object as any method of the trait does. A call of `twice` through a
@@ -2825,6 +2828,17 @@ of the argument even when checked Rust arithmetic introduces a MIR temporary.
 The next measure must be nonnegative and strictly smaller. An unchanged
 argument is refused. This uses the same call-ranked expression measure for
 `i32` and `i64` parameters.
+
+A call through a trait method's interface may execute any implementation of
+it, and a call of a generic function's instance, `ping::<u32>(0)`, executes the
+generic function. Recursion through either is refused, since no measure ranks
+such a call: an implementation of `Shape::area` that calls `total(self)`, where
+`total` calls `area` through its bound, has no termination evidence. The check
+follows the interface and not the receiver, so an implementation that calls the
+same interface on another type's value is refused too. A function pointer the
+reached body calls may run any function whose address the crate takes, so
+`fn run(x: i32) -> i32 { go(x, run, x) }` is refused when the generic `go`
+calls its `f: fn(i32) -> i32`.
 
 `tests/fixtures/rust-verification/recursive-countdown/r.click` verifies the
 unchanged `countdown(n - 1)` functions at both widths;

@@ -132,7 +132,9 @@ are declared with plain `int` arguments, and only Click's own declarations are
 modeled.
 
 - `atomic_init(&flag, 0)` takes `{ payload: P(args) }`, where `P` is a declared
-  resource with a body and no fields. It requires 4 bytes of explicit, writable,
+  resource with a body and no fields. Neither `P`'s body nor a resource in it
+  may have a `views`: publishing never gives `P` back, so the borrow would
+  outlive its lender's call. It requires 4 bytes of explicit, writable,
   4-byte-aligned storage at `flag` and the constant value 0, consumes that
   storage ownership, and mints `publisher(&flag, P(args))` and
   `subscriber(&flag, P(args))`. The storage stays consumed: C11 has no atomic

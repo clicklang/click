@@ -4771,6 +4771,39 @@ fn c_syntax_accepts_a_local_declaration_list() {
     .expect("a local declaration may contain multiple initialized declarators");
 }
 
+/// C writes a pointer `*` with its declarator, so a later declarator never
+/// takes the first one's.
+#[test]
+fn c_syntax_refuses_a_later_declarator_of_another_pointer_depth() {
+    for (declaration, accepted) in [
+        ("int x, y; int *p = &x, *q = &y;", true),
+        ("static int *p, *q;", true),
+        ("static int *p, q;", false),
+        ("static int p, *q;", false),
+        ("for (int *p = 0, *q = 0; p; ) { p = q; }", true),
+        ("for (int *p = 0, q = 0; p; ) { q = 1; }", false),
+    ] {
+        let source = format!("int f(void) {{ {declaration} return 0; }}");
+        let parsed = syntax::parse_function(&source);
+        assert_eq!(parsed.is_ok(), accepted, "{declaration}: {parsed:?}");
+    }
+    for (declaration, accepted) in [
+        ("int *p, *q;", true),
+        ("int *p, q;", false),
+        ("int p, *q;", false),
+        ("int x; int *const p = &x, *q = &x;", false),
+        ("struct s { int *a, *b; int c; };", true),
+        ("struct s { int *a, b; int c; };", false),
+        ("struct s { int *a[2], b; };", false),
+        ("union u { int *a, *b; };", true),
+        ("union u { int *a, b; };", false),
+    ] {
+        let source = format!("{declaration} int f(void) {{ return 0; }}");
+        let parsed = syntax::parse_function(&source);
+        assert_eq!(parsed.is_ok(), accepted, "{declaration}: {parsed:?}");
+    }
+}
+
 #[test]
 fn c_syntax_accepts_a_struct_field_declaration_list() {
     syntax::parse_function(

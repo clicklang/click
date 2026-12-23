@@ -28,6 +28,12 @@ pub(in crate::surface) fn contains_old_expression(expression: &SyntaxTerm) -> bo
     search_expression(expression, ExpressionSearch::Old)
 }
 
+/// Whether the expression reads any part of itself at a state it names.
+pub(super) fn contains_state_selector(expression: &SyntaxTerm) -> bool {
+    contains_old_expression(expression)
+        || search_expression(expression, ExpressionSearch::At(&|_| true))
+}
+
 #[derive(Clone, Copy)]
 enum ExpressionSearch<'a> {
     Old,
@@ -741,8 +747,11 @@ pub(super) fn validate_well_founded_click_recursion<'a>(
             definitions[caller]
                 .body()
                 .expect("a recursive function has a body"),
-            &BinderMap::new(),
-            &BinderMap::new(),
+            &PathFacts {
+                measure_in_scope: true,
+                lower_bound: None,
+                subterms: BinderMap::new(),
+            },
         )?;
     }
     Ok(())
@@ -872,13 +881,56 @@ struct RecursionValidator<'a> {
     algebraic_definitions: &'a BTreeMap<&'a str, &'a AlgebraicTypeDefinition>,
 }
 
+/// What the path from the function's body to an expression establishes.
+#[derive(Clone)]
+struct PathFacts {
+    /// Whether the measure's spelling still names the parameter. Under a
+    /// binder that reuses it, no condition on that name bounds the measure.
+    measure_in_scope: bool,
+    lower_bound: Option<i64>,
+    /// Variables bound to fields structurally below the measure.
+    subterms: BinderMap<ClickType>,
+}
+
 impl RecursionValidator<'_> {
+    fn under_binders<'a>(
+        &self,
+        path: &PathFacts,
+        binders: impl IntoIterator<Item = &'a SurfaceBinder>,
+    ) -> PathFacts {
+        let measure = self.measures.get(self.caller);
+        let mut path = path.clone();
+        for binder in binders {
+            path.subterms.remove(binder);
+            if measure.is_some_and(|measure| *binder == *measure.parameter()) {
+                path.measure_in_scope = false;
+                path.lower_bound = None;
+            }
+        }
+        path
+    }
+
+    fn under_condition(
+        &self,
+        path: &PathFacts,
+        condition: &SyntaxProposition,
+        truth: bool,
+    ) -> PathFacts {
+        let mut path = path.clone();
+        if let Some(measure) = self.measures.get(self.caller)
+            && path.measure_in_scope
+        {
+            let measure = measure.parameter();
+            add_condition_lower_bound(condition, truth, measure, &mut path.lower_bound);
+        }
+        path
+    }
+
     fn edge(
         &self,
         callee: &str,
         arguments: &[SyntaxTerm],
-        lower_bounds: &BinderMap<i64>,
-        structural_subterms: &BinderMap<ClickType>,
+        path: &PathFacts,
     ) -> Result<(), ClickError> {
         let caller = self.caller;
         if !component_internal_call(caller, callee, self.function_calls) {
@@ -921,7 +973,7 @@ impl RecursionValidator<'_> {
                 },
                 ClickRecursionMeasure::Int32 { .. },
             ) => {
-                let caller_lower = lower_bounds.get(caller_parameter).copied();
+                let caller_lower = path.lower_bound;
                 match next {
                     SyntaxTerm::Subtract(left, right)
                         if contract_expression_variable(left)
@@ -944,7 +996,7 @@ impl RecursionValidator<'_> {
                     ..
                 },
             ) => contract_expression_variable(next)
-                .and_then(|name| structural_subterms.get(&name))
+                .and_then(|name| path.subterms.get(&name))
                 .is_some_and(|subterm_type| {
                     subterm_type == &ClickType::Algebraic(callee_type.clone())
                 }),
@@ -966,15 +1018,10 @@ impl RecursionValidator<'_> {
         Ok(())
     }
 
-    fn expression(
-        &self,
-        expression: &SyntaxTerm,
-        lower_bounds: &BinderMap<i64>,
-        structural_subterms: &BinderMap<ClickType>,
-    ) -> Result<(), ClickError> {
+    fn expression(&self, expression: &SyntaxTerm, path: &PathFacts) -> Result<(), ClickError> {
         match expression {
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                self.expression(scrutinee, lower_bounds, structural_subterms)?;
+                self.expression(scrutinee, path)?;
                 // Parameter nodes retain their binder identity, whereas a match
                 // or `let` binder that shadows the same spelling is a `Binding`.
                 // Require that identity here so shadowing cannot turn a field of
@@ -991,19 +1038,17 @@ impl RecursionValidator<'_> {
                                 parameter,
                                 algebraic_type,
                             }),
-                        ) if name == parameter && actual_type == algebraic_type => {
+                        ) if path.measure_in_scope
+                            && name == parameter
+                            && actual_type == algebraic_type =>
+                        {
                             Some(ClickType::Algebraic(algebraic_type.clone()))
                         }
                         _ => contract_expression_variable(scrutinee)
-                            .and_then(|name| structural_subterms.get(&name).cloned()),
+                            .and_then(|name| path.subterms.get(&name).cloned()),
                     };
                 for arm in arms {
-                    let mut arm_subterms = structural_subterms.clone();
-                    let mut arm_bounds = lower_bounds.clone();
-                    for binding in &arm.bindings {
-                        arm_subterms.remove(binding);
-                        arm_bounds.remove(binding);
-                    }
+                    let mut arm_path = self.under_binders(path, &arm.bindings);
                     if let Some(ClickType::Algebraic(application)) = &structural_scrutinee_type {
                         let datatype = self
                             .algebraic_definitions
@@ -1017,11 +1062,11 @@ impl RecursionValidator<'_> {
                         for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
                             let field_type = instantiate_field_type(datatype, application, field)?;
                             if matches!(field_type, ClickType::Algebraic(_)) {
-                                arm_subterms.insert(binding.clone(), field_type);
+                                arm_path.subterms.insert(binding.clone(), field_type);
                             }
                         }
                     }
-                    self.expression(&arm.body, &arm_bounds, &arm_subterms)?;
+                    self.expression(&arm.body, &arm_path)?;
                 }
                 Ok(())
             }
@@ -1030,13 +1075,9 @@ impl RecursionValidator<'_> {
                 then_branch,
                 else_branch,
             } => {
-                self.proposition(condition, lower_bounds, structural_subterms)?;
-                let mut then_bounds = lower_bounds.clone();
-                add_condition_lower_bounds(condition, true, &mut then_bounds);
-                let mut else_bounds = lower_bounds.clone();
-                add_condition_lower_bounds(condition, false, &mut else_bounds);
-                self.expression(then_branch, &then_bounds, structural_subterms)?;
-                self.expression(else_branch, &else_bounds, structural_subterms)
+                self.proposition(condition, path)?;
+                self.expression(then_branch, &self.under_condition(path, condition, true))?;
+                self.expression(else_branch, &self.under_condition(path, condition, false))
             }
             SyntaxTerm::RangeFold {
                 start,
@@ -1046,54 +1087,36 @@ impl RecursionValidator<'_> {
                 item,
                 body,
             } => {
-                self.expression(start, lower_bounds, structural_subterms)?;
-                self.expression(end, lower_bounds, structural_subterms)?;
-                self.expression(initial, lower_bounds, structural_subterms)?;
+                self.expression(start, path)?;
+                self.expression(end, path)?;
+                self.expression(initial, path)?;
                 // A fold binder that reuses the measure's spelling is a different
                 // variable, so the body may not descend on it: `decreases n` with
                 // a `|acc, n|` binder would otherwise accept `f(n - 1)` as a
                 // descending edge while the parameter never changes.
-                let (body_bounds, body_subterms) =
-                    outside_binders(lower_bounds, structural_subterms, [accumulator, item]);
-                self.expression(body, &body_bounds, &body_subterms)
+                self.expression(body, &self.under_binders(path, [accumulator, item]))
             }
             SyntaxTerm::Let {
                 name, value, body, ..
             } => {
-                self.expression(value, lower_bounds, structural_subterms)?;
-                let mut body_bounds = lower_bounds.clone();
-                if let Some(name) = name.written() {
-                    body_bounds.remove(name);
-                }
-                let mut body_subterms = structural_subterms.clone();
-                if let Some(name) = name.written() {
-                    body_subterms.remove(name);
-                }
-                self.expression(body, &body_bounds, &body_subterms)
+                self.expression(value, path)?;
+                self.expression(body, &self.under_binders(path, [name]))
             }
             // A parameter that reuses the measure's spelling is a different
             // variable, whatever argument the application gives it.
             SyntaxTerm::Lambda {
                 parameters, body, ..
             } => {
-                let (body_bounds, body_subterms) = outside_binders(
-                    lower_bounds,
-                    structural_subterms,
-                    parameters.iter().map(|(name, _)| name),
-                );
-                self.expression(body, &body_bounds, &body_subterms)
+                let parameters = parameters.iter().map(|(name, _)| name);
+                self.expression(body, &self.under_binders(path, parameters))
             }
             // Resource terms are opaque here. Resource propositions below
             // inspect their subjects as part of the recursion check.
             SyntaxTerm::Resource(_) => Ok(()),
             _ => {
-                self.children(
-                    AnalysisInput::Term(expression),
-                    lower_bounds,
-                    structural_subterms,
-                )?;
+                self.children(AnalysisInput::Term(expression), path)?;
                 if let SyntaxTerm::Call { name, arguments } = expression {
-                    self.edge(name, arguments, lower_bounds, structural_subterms)?;
+                    self.edge(name, arguments, path)?;
                 }
                 Ok(())
             }
@@ -1103,20 +1126,15 @@ impl RecursionValidator<'_> {
     fn proposition(
         &self,
         proposition: &SyntaxProposition,
-        lower_bounds: &BinderMap<i64>,
-        structural_subterms: &BinderMap<ClickType>,
+        path: &PathFacts,
     ) -> Result<(), ClickError> {
         match proposition {
-            SyntaxProposition::Loadable { segment } => {
-                self.segment(segment, lower_bounds, structural_subterms)
-            }
+            SyntaxProposition::Loadable { segment } => self.segment(segment, path),
             // A quantified variable that reuses the measure's spelling is a
             // different variable, as in the fold case above.
             SyntaxProposition::ForAll { name, body, .. }
             | SyntaxProposition::Exists { name, body, .. } => {
-                let (body_bounds, body_subterms) =
-                    outside_binders(lower_bounds, structural_subterms, [name]);
-                self.proposition(body, &body_bounds, &body_subterms)
+                self.proposition(body, &self.under_binders(path, [name]))
             }
             SyntaxProposition::RangeAll {
                 start,
@@ -1132,96 +1150,56 @@ impl RecursionValidator<'_> {
                 body,
                 ..
             } => {
-                self.expression(start, lower_bounds, structural_subterms)?;
-                self.expression(end, lower_bounds, structural_subterms)?;
-                let (body_bounds, body_subterms) =
-                    outside_binders(lower_bounds, structural_subterms, [item]);
-                self.proposition(body, &body_bounds, &body_subterms)
+                self.expression(start, path)?;
+                self.expression(end, path)?;
+                self.proposition(body, &self.under_binders(path, [item]))
             }
-            _ => self.children(
-                AnalysisInput::Proposition(proposition),
-                lower_bounds,
-                structural_subterms,
-            ),
+            _ => self.children(AnalysisInput::Proposition(proposition), path),
         }
     }
 
-    fn children(
-        &self,
-        input: AnalysisInput<'_>,
-        lower_bounds: &BinderMap<i64>,
-        structural_subterms: &BinderMap<ClickType>,
-    ) -> Result<(), ClickError> {
+    fn children(&self, input: AnalysisInput<'_>, path: &PathFacts) -> Result<(), ClickError> {
         input.try_for_each_child(|child| match child {
-            AnalysisInput::Term(term) => self.expression(term, lower_bounds, structural_subterms),
-            AnalysisInput::Proposition(prop) => {
-                self.proposition(prop, lower_bounds, structural_subterms)
-            }
-            AnalysisInput::Resource(subject) => {
-                self.subject(subject, lower_bounds, structural_subterms)
-            }
+            AnalysisInput::Term(term) => self.expression(term, path),
+            AnalysisInput::Proposition(prop) => self.proposition(prop, path),
+            AnalysisInput::Resource(subject) => self.subject(subject, path),
         })
     }
 
-    fn subject(
-        &self,
-        subject: &ResourceSubject,
-        lower_bounds: &BinderMap<i64>,
-        structural_subterms: &BinderMap<ClickType>,
-    ) -> Result<(), ClickError> {
+    fn subject(&self, subject: &ResourceSubject, path: &PathFacts) -> Result<(), ClickError> {
         try_for_each_resource_input(subject, &mut |input| match input {
-            ResourceInput::Expression(argument) => {
-                self.expression(argument, lower_bounds, structural_subterms)
-            }
-            ResourceInput::Segment(segment) => {
-                self.segment(segment, lower_bounds, structural_subterms)
-            }
+            ResourceInput::Expression(argument) => self.expression(argument, path),
+            ResourceInput::Segment(segment) => self.segment(segment, path),
         })
     }
 
-    fn segment(
-        &self,
-        segment: &ContractSegment,
-        lower_bounds: &BinderMap<i64>,
-        structural_subterms: &BinderMap<ClickType>,
-    ) -> Result<(), ClickError> {
+    fn segment(&self, segment: &ContractSegment, path: &PathFacts) -> Result<(), ClickError> {
         for expression in segment_expressions(segment).into_iter().flatten() {
-            self.expression(expression, lower_bounds, structural_subterms)?;
+            self.expression(expression, path)?;
         }
         Ok(())
     }
 }
 
-/// What the path establishes about the measure, without the facts about
-/// names that `binders` rebind.
-fn outside_binders<'a>(
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    binders: impl IntoIterator<Item = &'a SurfaceBinder>,
-) -> (BinderMap<i64>, BinderMap<ClickType>) {
-    let mut bounds = lower_bounds.clone();
-    let mut subterms = structural_subterms.clone();
-    for binder in binders {
-        bounds.remove(binder);
-        subterms.remove(binder);
-    }
-    (bounds, subterms)
-}
-
-fn add_condition_lower_bounds(
+/// Raise `lower_bound` to what `proposition` having the value `truth` says
+/// about the variable `measure`.
+fn add_condition_lower_bound(
     proposition: &SyntaxProposition,
     truth: bool,
-    lower_bounds: &mut BinderMap<i64>,
+    measure: &str,
+    lower_bound: &mut Option<i64>,
 ) {
     match proposition {
-        SyntaxProposition::Not(body) => add_condition_lower_bounds(body, !truth, lower_bounds),
+        SyntaxProposition::Not(body) => {
+            add_condition_lower_bound(body, !truth, measure, lower_bound)
+        }
         SyntaxProposition::And(left, right) if truth => {
-            add_condition_lower_bounds(left, true, lower_bounds);
-            add_condition_lower_bounds(right, true, lower_bounds);
+            add_condition_lower_bound(left, true, measure, lower_bound);
+            add_condition_lower_bound(right, true, measure, lower_bound);
         }
         SyntaxProposition::Or(left, right) if !truth => {
-            add_condition_lower_bounds(left, false, lower_bounds);
-            add_condition_lower_bounds(right, false, lower_bounds);
+            add_condition_lower_bound(left, false, measure, lower_bound);
+            add_condition_lower_bound(right, false, measure, lower_bound);
         }
         SyntaxProposition::Comparison {
             left,
@@ -1258,9 +1236,8 @@ fn add_condition_lower_bounds(
                 }
                 _ => None,
             };
-            if let Some(bound) = bound {
-                let bound = lower_bounds.get(&name).copied().unwrap_or(bound).max(bound);
-                lower_bounds.insert(name, bound);
+            if name == *measure {
+                *lower_bound = (*lower_bound).max(bound);
             }
         }
         _ => {}

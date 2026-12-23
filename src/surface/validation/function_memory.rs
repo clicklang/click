@@ -4,6 +4,29 @@
 
 use super::*;
 
+/// Which memory state a name's reads use inside a function body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadState {
+    /// The name carries no state, so nothing may be read through it.
+    None,
+    /// Every read form finds the name's own state.
+    Carried,
+    /// The name stands for an argument at a recorded state. Writing that
+    /// argument in the name's place keeps its state for an index and for a
+    /// function argument alone: a field read or a dereference through it
+    /// reads current memory, and a `let` binds only its address.
+    Recorded,
+}
+
+/// The memory access whose state is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Access {
+    /// `p[i]`, or `p` passed for a parameter that carries a state.
+    Element,
+    /// Every other read: `p->x`, `*p`, or one of a resolved C expression.
+    Other,
+}
+
 pub(super) fn validate_read_sources(
     definition: &ClickFunctionDefinition,
     functions: &BTreeMap<&str, &ClickFunctionDefinition>,
@@ -16,13 +39,19 @@ pub(super) fn validate_read_sources(
         .parameters()
         .iter()
         .map(|parameter| {
-            (
-                parameter.name().to_string(),
-                parameter_carries_click_memory_state(parameter),
-            )
+            let state = if parameter_carries_click_memory_state(parameter) {
+                ReadState::Carried
+            } else {
+                ReadState::None
+            };
+            (parameter.name().to_string(), state)
         })
         .collect();
-    check_expression(body, &mut bindings, functions, independent).map_err(|()| {
+    let callees = Callees {
+        definition: &|name| functions.get(name).copied(),
+        independent: &|name| independent.contains(name),
+    };
+    check_expression(body, &mut bindings, &callees).map_err(|()| {
         ClickError::new(format!(
             "pure function `{}` reads memory through a pointer not carried by its array parameter",
             definition.name()
@@ -31,39 +60,159 @@ pub(super) fn validate_read_sources(
     })
 }
 
-fn pointer_has_state(expression: &SyntaxTerm, bindings: &BinderMap<bool>) -> bool {
+/// Whether writing each argument in its parameter's place keeps every read of
+/// the body at that argument's state. `recorded` says, for each parameter in
+/// order, that its argument names a state other than the current one.
+///
+/// `validate_read_sources` admitted the body, so each read already goes
+/// through a parameter; this asks only whether substitution keeps its state.
+pub(in crate::surface) fn reads_keep_recorded_arguments(
+    definition: &ClickFunctionDefinition,
+    recorded: &[bool],
+    functions: &ClickFunctionEnvironment,
+) -> bool {
+    let Some(body) = definition.body() else {
+        return true;
+    };
+    let mut bindings = definition
+        .parameters()
+        .iter()
+        .zip(recorded)
+        .map(|(parameter, recorded)| {
+            let state = if !parameter_carries_click_memory_state(parameter) {
+                ReadState::None
+            } else if !recorded {
+                ReadState::Carried
+            } else if parameter_is_click_array_ref(parameter) {
+                ReadState::Recorded
+            } else {
+                // A slice argument is bound by a `let`, which keeps no state.
+                ReadState::None
+            };
+            (parameter.name().to_string(), state)
+        })
+        .collect();
+    let callees = Callees {
+        definition: &|name| functions.get(name),
+        independent: &|name| functions.is_memory_independent(name),
+    };
+    check_expression(body, &mut bindings, &callees).is_ok()
+}
+
+/// Whether an array argument reads its array at a state it names, `old(p)`
+/// or `at(point, p)`, rather than at the state the application is read in.
+/// A pointer loaded from memory is read at the application's own state,
+/// whatever state held the pointer.
+pub(in crate::surface) fn argument_names_recorded_state(argument: &SyntaxTerm) -> bool {
+    match argument {
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => true,
+        SyntaxTerm::Add(base, _) | SyntaxTerm::Subtract(base, _) => {
+            argument_names_recorded_state(base)
+        }
+        SyntaxTerm::Field { .. } | SyntaxTerm::Index(..) | SyntaxTerm::ArrayIndex { .. } => false,
+        other => contains_state_selector(other),
+    }
+}
+
+/// The declared functions a body's calls name.
+struct Callees<'a> {
+    definition: &'a dyn Fn(&str) -> Option<&'a ClickFunctionDefinition>,
+    independent: &'a dyn Fn(&str) -> bool,
+}
+
+/// Whether `access` through `expression` reads the state its root carries.
+fn pointer_has_state(
+    expression: &SyntaxTerm,
+    access: Access,
+    bindings: &BinderMap<ReadState>,
+) -> bool {
+    pointer_state(expression, bindings).admits(expression, access, bindings)
+}
+
+impl ReadState {
+    fn admits(
+        self,
+        expression: &SyntaxTerm,
+        access: Access,
+        bindings: &BinderMap<ReadState>,
+    ) -> bool {
+        match self {
+            Self::None => false,
+            Self::Carried => true,
+            Self::Recorded => {
+                access == Access::Element && element_steps_from_name(expression, bindings)
+            }
+        }
+    }
+
+    /// The state both of two alternatives have.
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::None, _) | (_, Self::None) => Self::None,
+            (Self::Carried, Self::Carried) => Self::Carried,
+            _ => Self::Recorded,
+        }
+    }
+}
+
+/// A name, or whole-element steps from one: the forms an array reference
+/// keeps its state through.
+fn element_steps_from_name(expression: &SyntaxTerm, bindings: &BinderMap<ReadState>) -> bool {
+    match expression {
+        SyntaxTerm::Add(base, _) | SyntaxTerm::Subtract(base, _) => {
+            element_steps_from_name(base, bindings)
+        }
+        _ => names_a_binding(expression, bindings),
+    }
+}
+
+fn names_a_binding(expression: &SyntaxTerm, bindings: &BinderMap<ReadState>) -> bool {
     match expression {
         SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
-            bindings.get(name).copied().unwrap_or(false)
+            bindings.get(name).is_some()
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
-            name.named_in(bindings).copied().unwrap_or(false)
+            name.named_in(bindings).is_some()
+        }
+        _ => false,
+    }
+}
+
+fn pointer_state(expression: &SyntaxTerm, bindings: &BinderMap<ReadState>) -> ReadState {
+    match expression {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            bindings.get(name).copied().unwrap_or(ReadState::None)
+        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+            name.named_in(bindings).copied().unwrap_or(ReadState::None)
         }
         SyntaxTerm::CUnary { operand, op } => {
-            matches!(
+            if matches!(
                 op,
                 CUnaryOp::Cast(_) | CUnaryOp::PointerOffsetBytes(_) | CUnaryOp::Subobject { .. }
-            ) && pointer_has_state(operand, bindings)
+            ) {
+                pointer_state(operand, bindings)
+            } else {
+                ReadState::None
+            }
         }
         SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)
         | SyntaxTerm::At {
             expression: inner, ..
-        } => pointer_has_state(inner, bindings),
-        SyntaxTerm::Add(base, _) | SyntaxTerm::Subtract(base, _) => {
-            pointer_has_state(base, bindings)
-        }
+        } => pointer_state(inner, bindings),
+        SyntaxTerm::Add(base, _) | SyntaxTerm::Subtract(base, _) => pointer_state(base, bindings),
         SyntaxTerm::If {
             then_branch,
             else_branch,
             ..
-        } => pointer_has_state(then_branch, bindings) && pointer_has_state(else_branch, bindings),
+        } => pointer_state(then_branch, bindings).and(pointer_state(else_branch, bindings)),
         SyntaxTerm::Call { name, arguments }
             if (generic_instance_source_name(name) == crate::surface::RUST_SLICE_AS_PTR
                 || generic_instance_source_name(name) == crate::surface::RUST_STR_AS_PTR)
                 && arguments.len() == 1 =>
         {
-            pointer_has_state(&arguments[0], bindings)
+            pointer_state(&arguments[0], bindings)
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. })
         | SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
@@ -75,21 +224,26 @@ fn pointer_has_state(expression: &SyntaxTerm, bindings: &BinderMap<bool>) -> boo
             ..
         })
         | SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(expression)) => {
-            program_pointer_has_state(expression, bindings)
+            program_pointer_state(expression, bindings)
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(place)) => {
-            program_pointer_has_state(place, bindings)
+            program_pointer_state(place, bindings)
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Index(base, _)) => {
-            program_pointer_has_state(base, bindings)
+            program_pointer_state(base, bindings)
         }
-        _ => false,
+        _ => ReadState::None,
     }
 }
 
-fn program_pointer_has_state(expression: &ProgramExpression, bindings: &BinderMap<bool>) -> bool {
+fn program_pointer_state(
+    expression: &ProgramExpression,
+    bindings: &BinderMap<ReadState>,
+) -> ReadState {
     match expression {
-        ProgramExpression::Variable(name) => name.named_in(bindings).copied().unwrap_or(false),
+        ProgramExpression::Variable(name) => {
+            name.named_in(bindings).copied().unwrap_or(ReadState::None)
+        }
         ProgramExpression::Cast { expression, .. }
         | ProgramExpression::PointerOffsetBytes {
             pointer: expression,
@@ -99,25 +253,23 @@ fn program_pointer_has_state(expression: &ProgramExpression, bindings: &BinderMa
             pointer: expression,
             ..
         }
-        | ProgramExpression::SliceData(expression) => {
-            program_pointer_has_state(expression, bindings)
-        }
+        | ProgramExpression::SliceData(expression) => program_pointer_state(expression, bindings),
         ProgramExpression::AddressOf(place) => match place.as_ref() {
-            ProgramExpression::Index(base, _) => program_pointer_has_state(base, bindings),
-            _ => false,
+            ProgramExpression::Index(base, _) => program_pointer_state(base, bindings),
+            _ => ReadState::None,
         },
-        ProgramExpression::Index(base, _) => program_pointer_has_state(base, bindings),
-        _ => false,
+        ProgramExpression::Index(base, _) => program_pointer_state(base, bindings),
+        _ => ReadState::None,
     }
 }
 
 fn check_program_expression(
     expression: &ProgramExpression,
-    bindings: &BinderMap<bool>,
+    bindings: &BinderMap<ReadState>,
 ) -> Result<(), ()> {
     match expression {
         ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
-            if !program_pointer_has_state(pointer, bindings) {
+            if program_pointer_state(pointer, bindings) != ReadState::Carried {
                 return Err(());
             }
             check_program_expression(pointer, bindings)
@@ -144,7 +296,7 @@ fn check_program_expression(
     }
 }
 
-fn restore(bindings: &mut BinderMap<bool>, name: &SurfaceBinder, previous: Option<bool>) {
+fn restore(bindings: &mut BinderMap<ReadState>, name: &SurfaceBinder, previous: Option<ReadState>) {
     if let Some(value) = previous {
         bindings.insert(name, value);
     } else {
@@ -154,9 +306,8 @@ fn restore(bindings: &mut BinderMap<bool>, name: &SurfaceBinder, previous: Optio
 
 fn check_resource_count(
     resource: &ResourceClause,
-    bindings: &mut BinderMap<bool>,
-    functions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    independent: &BTreeSet<String>,
+    bindings: &mut BinderMap<ReadState>,
+    callees: &Callees<'_>,
 ) -> Result<(), ()> {
     let ResourceClause::Declared {
         arguments,
@@ -167,33 +318,32 @@ fn check_resource_count(
         return Err(());
     };
     for argument in arguments {
-        check_expression(argument, bindings, functions, independent)?;
+        check_expression(argument, bindings, callees)?;
     }
     for argument in resource_type_arguments {
-        check_resource_count(argument, bindings, functions, independent)?;
+        check_resource_count(argument, bindings, callees)?;
     }
     Ok(())
 }
 
 fn check_expression(
     expression: &SyntaxTerm,
-    bindings: &mut BinderMap<bool>,
-    functions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    independent: &BTreeSet<String>,
+    bindings: &mut BinderMap<ReadState>,
+    callees: &Callees<'_>,
 ) -> Result<(), ()> {
-    let check = |expression: &SyntaxTerm, bindings: &mut BinderMap<bool>| {
-        check_expression(expression, bindings, functions, independent)
+    let check = |expression: &SyntaxTerm, bindings: &mut BinderMap<ReadState>| {
+        check_expression(expression, bindings, callees)
     };
     match expression {
         SyntaxTerm::Index(base, index) => {
-            if !pointer_has_state(base, bindings) {
+            if !pointer_has_state(base, Access::Element, bindings) {
                 return Err(());
             }
             check(base, bindings)?;
             check(index, bindings)?;
         }
         SyntaxTerm::ArrayIndex { base, indexes, .. } => {
-            if !pointer_has_state(base, bindings) {
+            if !pointer_has_state(base, Access::Other, bindings) {
                 return Err(());
             }
             check(base, bindings)?;
@@ -202,14 +352,14 @@ fn check_expression(
             }
         }
         SyntaxTerm::MemoryLoad { pointer, .. } => {
-            if !pointer_has_state(pointer, bindings) {
+            if !pointer_has_state(pointer, Access::Other, bindings) {
                 return Err(());
             }
             check(pointer, bindings)?;
         }
         SyntaxTerm::CUnary { operand, op } => {
             if matches!(op, CUnaryOp::Load | CUnaryOp::TypedLoad(_))
-                && !pointer_has_state(operand, bindings)
+                && !pointer_has_state(operand, Access::Other, bindings)
             {
                 return Err(());
             }
@@ -227,18 +377,18 @@ fn check_expression(
             }
         }
         SyntaxTerm::Field { base, .. } => {
-            if !pointer_has_state(base, bindings) {
+            if !pointer_has_state(base, Access::Other, bindings) {
                 return Err(());
             }
             check(base, bindings)?;
         }
         SyntaxTerm::Call { name, arguments } => {
-            if !independent.contains(generic_instance_source_name(name))
-                && let Some(callee) = functions.get(generic_instance_source_name(name))
+            if !(callees.independent)(generic_instance_source_name(name))
+                && let Some(callee) = (callees.definition)(generic_instance_source_name(name))
             {
                 for (parameter, argument) in callee.parameters().iter().zip(arguments) {
                     if parameter_carries_click_memory_state(parameter)
-                        && !pointer_has_state(argument, bindings)
+                        && !pointer_has_state(argument, Access::Element, bindings)
                     {
                         return Err(());
                     }
@@ -253,7 +403,7 @@ fn check_expression(
             for arm in arms {
                 let mut previous = Vec::new();
                 for name in &arm.bindings {
-                    previous.push((name, bindings.insert(name.clone(), false)));
+                    previous.push((name, bindings.insert(name.clone(), ReadState::None)));
                 }
                 let result = check(&arm.body, bindings);
                 for (name, value) in previous.into_iter().rev() {
@@ -263,10 +413,22 @@ fn check_expression(
             }
         }
         SyntaxTerm::Let {
-            name, value, body, ..
+            name,
+            click_type,
+            value,
+            body,
         } => {
             check(value, bindings)?;
-            let origin = pointer_has_state(value, bindings);
+            let origin = match pointer_state(value, bindings) {
+                // Substitution carries an argument through a plain alias
+                // and binds any other pointer by its address.
+                ReadState::Recorded
+                    if click_type.is_some() || !names_a_binding(value, bindings) =>
+                {
+                    ReadState::None
+                }
+                state => state,
+            };
             let previous = bindings.insert(name.clone(), origin);
             let result = check(body, bindings);
             restore(bindings, name, previous);
@@ -277,7 +439,7 @@ fn check_expression(
         } => {
             let mut previous = Vec::new();
             for (name, _) in parameters {
-                previous.push((name, bindings.insert(name.clone(), false)));
+                previous.push((name, bindings.insert(name.clone(), ReadState::None)));
             }
             let result = check(body, bindings);
             for (name, value) in previous.into_iter().rev() {
@@ -296,8 +458,8 @@ fn check_expression(
             for value in [start, end, initial] {
                 check(value, bindings)?;
             }
-            let old_accumulator = bindings.insert(accumulator.clone(), false);
-            let old_item = bindings.insert(item.clone(), false);
+            let old_accumulator = bindings.insert(accumulator.clone(), ReadState::None);
+            let old_item = bindings.insert(item.clone(), ReadState::None);
             let result = check(body, bindings);
             restore(bindings, item, old_item);
             restore(bindings, accumulator, old_accumulator);
@@ -308,12 +470,12 @@ fn check_expression(
             then_branch,
             else_branch,
         } => {
-            check_proposition(condition, bindings, functions, independent)?;
+            check_proposition(condition, bindings, callees)?;
             check(then_branch, bindings)?;
             check(else_branch, bindings)?;
         }
         SyntaxTerm::Proposition(proposition) => {
-            check_proposition(proposition, bindings, functions, independent)?;
+            check_proposition(proposition, bindings, callees)?;
         }
         SyntaxTerm::Apply {
             function,
@@ -370,7 +532,7 @@ fn check_expression(
             check_program_expression(value, bindings)?;
         }
         SyntaxTerm::ResourceCount(resource) => {
-            check_resource_count(resource, bindings, functions, independent)?;
+            check_resource_count(resource, bindings, callees)?;
         }
         SyntaxTerm::QualifiedC { .. }
         | SyntaxTerm::ResourceField(_)
@@ -391,12 +553,11 @@ fn check_expression(
 
 fn check_proposition(
     proposition: &SyntaxProposition,
-    bindings: &mut BinderMap<bool>,
-    functions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    independent: &BTreeSet<String>,
+    bindings: &mut BinderMap<ReadState>,
+    callees: &Callees<'_>,
 ) -> Result<(), ()> {
-    let check = |expression: &SyntaxTerm, bindings: &mut BinderMap<bool>| {
-        check_expression(expression, bindings, functions, independent)
+    let check = |expression: &SyntaxTerm, bindings: &mut BinderMap<ReadState>| {
+        check_expression(expression, bindings, callees)
     };
     match proposition {
         SyntaxProposition::Value(value) => check(value, bindings)?,
@@ -419,19 +580,19 @@ fn check_proposition(
         SyntaxProposition::And(left, right)
         | SyntaxProposition::Or(left, right)
         | SyntaxProposition::Implies(left, right) => {
-            check_proposition(left, bindings, functions, independent)?;
-            check_proposition(right, bindings, functions, independent)?;
+            check_proposition(left, bindings, callees)?;
+            check_proposition(right, bindings, callees)?;
         }
         SyntaxProposition::Not(body)
         | SyntaxProposition::At {
             proposition: body, ..
         } => {
-            check_proposition(body, bindings, functions, independent)?;
+            check_proposition(body, bindings, callees)?;
         }
         SyntaxProposition::ForAll { name, body, .. }
         | SyntaxProposition::Exists { name, body, .. } => {
-            let previous = bindings.insert(name.clone(), false);
-            let result = check_proposition(body, bindings, functions, independent);
+            let previous = bindings.insert(name.clone(), ReadState::None);
+            let result = check_proposition(body, bindings, callees);
             restore(bindings, name, previous);
             result?;
         }
@@ -451,8 +612,8 @@ fn check_proposition(
         } => {
             check(start, bindings)?;
             check(end, bindings)?;
-            let previous = bindings.insert(item.clone(), false);
-            let result = check_proposition(body, bindings, functions, independent);
+            let previous = bindings.insert(item.clone(), ReadState::None);
+            let result = check_proposition(body, bindings, callees);
             restore(bindings, item, previous);
             result?;
         }

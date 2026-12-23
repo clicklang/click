@@ -7283,6 +7283,9 @@ impl From<SpecExpression> for SpecBinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SpecElaborationContext {
     values: PersistentBinderMap<SpecBinding>,
+    /// The shared index before entering this term's lexical bindings.
+    /// A qualified program reference still reads the selected state's name.
+    program_values: Option<PersistentBinderMap<SpecBinding>>,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
@@ -7335,6 +7338,7 @@ impl Default for SpecElaborationContext {
     fn default() -> Self {
         Self {
             values: PersistentBinderMap::default(),
+            program_values: None,
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
@@ -7358,6 +7362,14 @@ impl Default for SpecElaborationContext {
 }
 
 impl SpecElaborationContext {
+    fn under_lexical_binding(&self) -> Self {
+        let mut inner = self.clone();
+        if inner.program_values.is_none() {
+            inner.program_values = Some(self.values.clone());
+        }
+        inner
+    }
+
     fn with_current_point(current_point: SpecPoint) -> Self {
         Self {
             current_point,
@@ -7415,6 +7427,7 @@ impl SpecElaborationContext {
         if self.function_contract {
             return Ok(Self {
                 values: self.values.clone(),
+                program_values: self.program_values.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
@@ -7466,6 +7479,7 @@ impl SpecElaborationContext {
                 .iter()
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
+            program_values: None,
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
