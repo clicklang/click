@@ -54,6 +54,11 @@ If you changed a function signature, also run `cargo test --no-run` without
 `fast-gate`. After opening a PR, subscribe to its activity and fix CI failures
 until it merges.
 
+CI runners are the bottleneck: test jobs wait 10 minutes or more for a machine,
+and the user's own PRs share them. Run the mdtests, the unit tests for what you
+touched, rustfmt and clippy locally before you push, so one push is enough.
+Don't push only to update from `master`, reword or tidy.
+
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
 | 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | FIXED, PR #7576 merged |
