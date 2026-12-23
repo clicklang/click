@@ -171,7 +171,7 @@ local libc++ copy, which is not included.
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | FIXED, PR #7676 merged |
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
 | 67 | 22, 21 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | FIXED, PR #7698 merged |
-| 68 | 22, 11 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | recursion half with lane 11 (161, 162); wrong-override half prototyped in 73 lines, no checked-in proof needs a new contract | needs user decision: require a contract for each override of an object converted to its base (recommended, as within one file); lands after lane 11's cycle check, and only once an override defined in another .cpp file is supported (being sized); trial done (`claude/soundness-22-converted-overrides` 4d1b84ac73): breaks nothing in the C++, unit and scaling tests; only after #7698; lane 11 confirms on it: a valid two-file program (1 proved, 2 returned) and endless recursion through a virtual call are refused, true twins pass |
+| 68 | 22, 11 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | recursion half with lane 11 (161, 162); wrong-override half prototyped in 73 lines, no checked-in proof needs a new contract | needs user decision ("require overrides", recommended): ~108 source lines, breaks no checked-in proof; the inherited `run()` case verifies again with one contract line for the override, which master refuses to accept across files at all |
 | 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | FIXED, PR #7589 merged |
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | FIXED, PR #7619 merged |
 | 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | FIXED, PR #7588 merged |
@@ -852,6 +852,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- `bound_class_object_call_obligations_expand_and_cold_replay` takes 29.7 to 30.8 s
+  on master on lane 22's machine, against the 30 s limit; may fail at random.
 - PR #7709 (lane 26) repairs #7680's nightly damage: three shared-heap proofs were a
   regression; three fixtures had contracts from which a caller proves 0 == 1, and
   now declare the members they create. Lane 19 runs all nine on its head.
