@@ -7196,7 +7196,7 @@ impl CFunctionHeader {
     }
 }
 
-mod compiler_builtins;
+pub(crate) mod compiler_builtins;
 mod standard_library;
 pub use standard_library::allocator;
 pub use standard_library::{library_contract_module, library_contract_module_named};

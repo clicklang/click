@@ -110,6 +110,18 @@ fn class(interface_type: InterfaceType) -> char {
     }
 }
 
+/// The table for the C++ exporter: `signature:name`, separated by spaces, with
+/// `*` for any signature.
+pub(crate) fn signed_names() -> String {
+    let typed = FUNCTIONS.iter().flat_map(|(signature, names)| {
+        names
+            .split_whitespace()
+            .map(move |name| format!("{signature}:{name}"))
+    });
+    let untyped = NEVER_RETURN.iter().map(|name| format!("*:{name}"));
+    typed.chain(untyped).collect::<Vec<_>>().join(" ")
+}
+
 /// Whether a compiler may not run the body of an external definition with
 /// this header as written.
 pub(super) fn substituted(header: &CFunctionHeader) -> bool {

@@ -151,6 +151,8 @@ struct Options {
   std::string exception_behavior = "normal_only";
   std::map<std::string, llvm::json::Value> library_assertions;
   std::set<std::string> layout_free_library_records;
+  /// `signature:name` for each library function compilers substitute.
+  std::set<std::string> compiler_builtins;
   std::string compilation_directory;
   std::string compilation_file;
   std::vector<std::string> compilation_command;
@@ -212,6 +214,11 @@ std::optional<Options> parse_options(int argc, const char **argv) {
         llvm::errs() << "error: invalid or duplicate layout-free C++ library record\n";
         return std::nullopt;
       }
+    } else if (option == "--compiler-builtins") {
+      llvm::SmallVector<llvm::StringRef> names;
+      llvm::StringRef(value).split(names, ' ', -1, /*KeepEmpty=*/false);
+      for (const llvm::StringRef name : names)
+        result.compiler_builtins.insert(name.str());
     } else if (option == "--library-assertions") {
       auto parsed = llvm::json::parse(value);
       if (!parsed || !parsed->getAsArray() || parsed->getAsArray()->size() > 64) {
@@ -283,6 +290,7 @@ public:
                    std::string exception_behavior,
                    const std::map<std::string, llvm::json::Value> &library_assertions,
                    const std::set<std::string> &layout_free_library_records,
+                   const std::set<std::string> &compiler_builtins,
                    std::vector<GenericTemplate> generic_templates,
                    ExportState &state)
       : compiler_(compiler), context_(compiler.getASTContext()),
@@ -298,6 +306,7 @@ public:
         exception_behavior_(std::move(exception_behavior)),
         library_assertions_(library_assertions),
         layout_free_library_records_(layout_free_library_records),
+        compiler_builtins_(compiler_builtins),
         generic_templates_(std::move(generic_templates)), state_(state) {}
 
   bool VisitClassTemplateDecl(clang::ClassTemplateDecl *declaration) {
@@ -319,6 +328,22 @@ public:
   }
 
   bool VisitFunctionDecl(clang::FunctionDecl *declaration) {
+    // Compilers call these four to copy, clear and compare objects, under
+    // -ffreestanding too, so a body here changes statements that never name
+    // it. A `gnu_inline` body, as in glibc's headers, is not emitted.
+    if (declaration->isThisDeclarationADefinition() && declaration->isExternC() &&
+        declaration->getIdentifier() != nullptr &&
+        !declaration->hasAttr<clang::GNUInlineAttr>()) {
+      const llvm::StringRef name = declaration->getName();
+      if (name == "memcpy" || name == "memmove" || name == "memset" || name == "memcmp") {
+        fail(declaration->getLocation(),
+             "`" + name.str() +
+                 "` is a library function compilers call for ordinary object "
+                 "copies, clears and comparisons: a definition of it in a "
+                 "verified unit is not supported; rename the function");
+        return true;
+      }
+    }
     if (declaration->isThisDeclarationADefinition() &&
         is_in_logical_source(declaration->getLocation())) {
       const std::string name = declaration->getQualifiedNameAsString();
@@ -510,6 +535,16 @@ private:
       fail(declaration->getLocation(),
            "a weak C++ function definition is not modeled: a call runs another "
            "definition of the function when the program links one");
+      return std::nullopt;
+    }
+    // Compilers compile a call to a function they recognize as a library
+    // builtin by the library's meaning, even at -O0, and not as this body.
+    if (declaration->getDefinition() != nullptr && is_compiler_builtin(declaration)) {
+      fail(declaration->getLocation(),
+           "`" + declaration->getNameAsString() +
+               "` is a library function compilers build in: a call to it may not "
+               "run this definition; rename the function, or build the unit "
+               "with -ffreestanding");
       return std::nullopt;
     }
     // Clang has checked the definition. Keep its real signature, and
@@ -7310,6 +7345,40 @@ private:
     return true;
   }
 
+  // Clang's front end knows some of these functions. Its optimizer and GCC
+  // know others, which Click lists by name and signature: the result, then
+  // the parameters, by machine class, as `src/languages/c/syntax/compiler_builtins.rs`
+  // writes them.
+  bool is_compiler_builtin(const clang::FunctionDecl *function) const {
+    if (function->getBuiltinID() != 0)
+      return true;
+    if (context_.getLangOpts().Freestanding || !function->isExternC() ||
+        function->getIdentifier() == nullptr)
+      return false;
+    std::string signature(1, machine_class(function->getReturnType()));
+    for (const clang::ParmVarDecl *parameter : function->parameters())
+      signature += machine_class(parameter->getType());
+    const std::string name = ":" + function->getName().str();
+    return compiler_builtins_.count(signature + name) != 0 ||
+           compiler_builtins_.count("*" + name) != 0;
+  }
+
+  char machine_class(clang::QualType type) const {
+    if (type->isVoidType())
+      return 'v';
+    if (type->isPointerType())
+      return 'p';
+    if (type->isSpecificBuiltinType(clang::BuiltinType::Float))
+      return 'f';
+    if (type->isSpecificBuiltinType(clang::BuiltinType::Double))
+      return 'd';
+    if (type->isIntegerType()) {
+      const auto bits = context_.getTypeSize(type);
+      return bits == 32 ? 'i' : bits == 64 ? 'l' : '?';
+    }
+    return '?';
+  }
+
   // A function declared in a system header is an axiom: its interface is
   // exported, its body never is, and Click supplies its contract. The C++
   // standard library is an axiomatic boundary.
@@ -7634,6 +7703,7 @@ private:
   std::string exception_behavior_;
   const std::map<std::string, llvm::json::Value> &library_assertions_;
   const std::set<std::string> &layout_free_library_records_;
+  const std::set<std::string> &compiler_builtins_;
   std::vector<GenericTemplate> generic_templates_;
   // Every class template of the translation unit, by qualified name.
   std::map<std::string, const clang::ClassTemplateDecl *> class_templates_;
@@ -7683,6 +7753,7 @@ public:
                   options.compilation_directory, options.compilation_file,
                   options.compilation_command, options.exception_behavior,
                   options.library_assertions, options.layout_free_library_records,
+                  options.compiler_builtins,
                   options.generic_templates, state) {}
 
   void HandleTranslationUnit(clang::ASTContext &context) override {
