@@ -73,6 +73,12 @@ It also verifies the static `parse_string` for these cases.
   a quoted string of any length with no interior quote or backslash.
   When the allocator returns null, the parser returns zero, advances the
   input offset by one and preserves the item's type and string pointer.
+- [Arbitrary input with a failing allocator](cjson-parse-string-scan-failure.click)
+  starts at any in-bounds opening quote in a buffer whose length fits in
+  `ptrdiff_t`. The remaining bytes are unrestricted. The scan can reach
+  the buffer end, encounter a trailing backslash or find a closing quote
+  and call the allocator. In all three cases the parser returns zero,
+  advances one byte and preserves both item fields.
 
 It also verifies the static `buffer_skip_whitespace`:
 
