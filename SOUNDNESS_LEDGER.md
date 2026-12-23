@@ -821,6 +821,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7658 (merged): all 101 Rust Adler tests lane 24 ran pass on the PR head;
+  `_tools_` and `expand` tests not run, speed not compared.
 - Lane 22, 11:32 UTC: a C++ project captured before an exporter fix keeps
   verifying its false claim, because an unchanged source keeps the old capture
   and the exporter still reports version 1, schema 62
