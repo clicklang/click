@@ -8347,11 +8347,16 @@ public:
     if (!entry) {
       return; // Clang's built-in and command-line buffers are not files.
     }
-    std::filesystem::path accessed(entry->getNameAsRequested().str());
-    if (accessed.is_relative()) {
-      accessed = std::filesystem::path(compilation_directory_) / accessed;
+    std::filesystem::path requested(entry->getNameAsRequested().str());
+    if (requested.is_relative()) {
+      requested = std::filesystem::path(compilation_directory_) / requested;
     }
-    accessed = accessed.lexically_normal();
+    // `link/..` is the parent of what a symlink names, so `..` stays: Clang
+    // finds libstdc++ through `/lib`, a symlink on many systems.
+    std::filesystem::path accessed;
+    for (const std::filesystem::path &part : requested)
+      if (part != ".")
+        accessed /= part;
     std::error_code error;
     const std::filesystem::path canonical =
         std::filesystem::canonical(accessed, error);

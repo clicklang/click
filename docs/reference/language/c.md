@@ -1213,7 +1213,8 @@ Supported C surface includes:
   remain unsupported; `<stdarg.h>` supplies only the `va_list` type.
   See `mdtests/c_variadic_prototype_declared.md`.
 - project-local quoted `#include "header.h"` declarations supplied in the
-  verifying source bundle; headers may contain supported type declarations,
+  verifying source bundle; a path that steps back over a symbolic link, as
+  `link/../header.h` does, is refused; headers may contain supported type declarations,
   prototypes, and `static inline` or `static __always_inline` function bodies.
   Those helpers may carry the allowlisted declaration-only GNU forms
   `__attribute__((always_inline))` or `__attribute__((__always_inline__))`

@@ -1475,6 +1475,7 @@ fn c_imported_headers(
                     &path,
                     source,
                     file.selected_c_target(),
+                    &|_| false,
                 )
                 .map_err(|error| {
                     ClickError::new(format!(

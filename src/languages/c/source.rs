@@ -267,17 +267,24 @@ struct ConditionalFrame {
 /// supported object-like and bounded function-like macro definitions are
 /// accepted.
 pub fn local_include_paths(source_path: &str, source: &str) -> Result<Vec<String>, CSourceError> {
-    local_include_paths_for_target(source_path, source, super::target::CTarget::SUPPORTED)
+    local_include_paths_for_target(
+        source_path,
+        source,
+        super::target::CTarget::SUPPORTED,
+        &|_| false,
+    )
 }
 
+/// `is_symlink` says whether a normalized path is a symbolic link.
 pub fn local_include_paths_for_target(
     source_path: &str,
     source: &str,
     target: super::target::CTarget,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    collect_local_include_paths(source_path, &analysis, target)
+    collect_local_include_paths(source_path, &analysis, target, is_symlink)
 }
 
 /// Expands all project-local quoted includes reachable from `root_path`.
@@ -544,7 +551,8 @@ fn expand_source<'a>(
             }
             _ if active == ConditionalTruth::False => {}
             SourceDirective::Include(include) => {
-                let included_path = resolve_include_path(source_path, line_number, include)?;
+                let included_path =
+                    resolve_include_path(source_path, line_number, include, &|_| false)?;
                 let included_source = lookup_source(sources, &included_path).ok_or_else(|| {
                     CSourceError::new(
                         source_path,
@@ -691,6 +699,7 @@ fn collect_local_include_paths(
     source_path: &str,
     analysis: &SourceAnalysis,
     target: super::target::CTarget,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, CSourceError> {
     let mut includes = Vec::new();
     let mut macros = target_macros(target);
@@ -722,7 +731,12 @@ fn collect_local_include_paths(
                 if active == ConditionalTruth::True {
                     may_have_external_macros = true;
                 }
-                includes.push(resolve_include_path(source_path, line_number, include)?);
+                includes.push(resolve_include_path(
+                    source_path,
+                    line_number,
+                    include,
+                    is_symlink,
+                )?);
             }
             SourceDirective::Include(_) => {}
             SourceDirective::SystemInclude(header) if active != ConditionalTruth::False => {
@@ -2440,6 +2454,7 @@ fn resolve_include_path(
     source_path: &str,
     line_number: usize,
     include: &str,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<String, CSourceError> {
     if Path::new(include).is_absolute() {
         return Err(CSourceError::new(
@@ -2457,6 +2472,17 @@ fn resolve_include_path(
             Component::CurDir => {}
             Component::ParentDir => {
                 if components.last().is_some_and(|part| part != "..") {
+                    // A compiler opens `link/..` as the parent of the link's target.
+                    if is_symlink(&components.join("/")) {
+                        return Err(CSourceError::new(
+                            source_path,
+                            line_number,
+                            format!(
+                                "`#include \"{include}\"` steps back over the symbolic link `{}`, so it may name another file than its text does; include the header by a path without the link",
+                                components.join("/")
+                            ),
+                        ));
+                    }
                     components.pop();
                 } else {
                     components.push("..".to_string());

@@ -2348,6 +2348,26 @@ fn opened_header_symlink_target_is_locked() {
     );
 }
 
+/// The compiler opens `link/..` as the parent of the link's target, so another
+/// file of the text's name must not stand for the one it read.
+#[cfg(unix)]
+#[test]
+fn a_header_reached_back_over_a_symlink_is_locked() {
+    let project = Project::new();
+    let at = |name: &str| project.directory.join(name);
+    fs::create_dir_all(at("sub/deep")).unwrap();
+    std::os::unix::fs::symlink(at("sub/deep"), at("link")).unwrap();
+    fs::write(at("prelude.h"), "#define PRELUDE 1\n").unwrap();
+    fs::write(at("sub/prelude.h"), "#define PRELUDE 1\n").unwrap();
+    let include = "#include \"link/../prelude.h\"";
+    fs::write(project.source(), format!("{include}\n{SOURCE}")).unwrap();
+    refresh_import(&project.config()).unwrap();
+    load_import(&project.config()).unwrap();
+    fs::write(at("sub/prelude.h"), "#define PRELUDE 2\n").unwrap();
+    let error = load_import(&project.config()).unwrap_err();
+    assert!(error.contains("differs from its import lock"), "{error}");
+}
+
 #[test]
 fn unit_arguments_are_locked_and_change_the_identity() {
     let project = Project::new();
