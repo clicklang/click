@@ -17,5 +17,5 @@ int32 main() {
 ```
 
 ```expect
-fail: unsuccessful search
+fail: `ensures result == 50` failed for
 ```
