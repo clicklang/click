@@ -7730,8 +7730,9 @@ private:
 
   // Whether assembly is a system header's and only runs instructions, as
   // `cpuid` does. A project can name its own directory with `-isystem`, so a
-  // directive or an assignment, either of which can define a symbol, is
-  // refused there too. `.globl` only exports one: libstdc++'s `<iostream>` does.
+  // directive, an assignment or a named label, any of which can define a
+  // symbol, is refused there too. `.globl` only exports one: libstdc++'s
+  // `<iostream>` does.
   bool is_system_instructions(clang::SourceLocation location,
                               const clang::StringLiteral *assembly) const {
     if (assembly == nullptr || !in_system_directory(location))
@@ -7740,6 +7741,15 @@ private:
     if (text.contains('='))
       return false;
     for (std::size_t at = 0; at < text.size(); ++at) {
+      if (text[at] == ':') {
+        // `1:` is a local label and `%fs:` a segment. Any other label is a symbol.
+        const llvm::StringRef before = text.take_front(at).rtrim();
+        const llvm::StringRef word = before.substr(before.find_last_of(" \t\n;,(") + 1);
+        const bool local = !word.empty() && llvm::all_of(word, llvm::isDigit);
+        const bool segment = word == "%fs" || word == "%%fs" || word == "%gs" || word == "%%gs";
+        if (!local && !segment)
+          return false;
+      }
       const bool within_word =
           at > 0 && (llvm::isAlnum(text[at - 1]) || llvm::StringRef("_.$%").contains(text[at - 1]));
       if (text[at] == '.' && !within_word && at + 1 < text.size() && !llvm::isDigit(text[at + 1]) &&
