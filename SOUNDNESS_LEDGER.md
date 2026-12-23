@@ -23,6 +23,7 @@ finding has a row in the table, don't trace it again.
 | 44, 88 | 6: byte distance PR, then 88, then element index PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
+| 137 | 28; after 99 and 105 |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
 | 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6, 53 and 81 only |
 | 91 | done, PR #7597 |
@@ -219,6 +220,7 @@ local libc++ copy, which is not included.
 | 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | either option changes documented behavior | needs user decision: require `-fno-finite-loops` (recommended) or refuse `loop diverges` in C++; lane 21 also checking C |
 | 135 | 15 | SEVERE: while a member of an authorized resource is open, its folded form can still be folded into a parent or lent under an equal spelling, so its memory is owned twice; 9 at run time where 7 is proved (`population_access.rs`, `functions.rs` ~7167) | expected small | lane 15, after 116 and 87 |
 | 136 | 20 | comparing a one-past-the-end pointer with another object is refused directly but accepted through a function's parameters; gcc -O2 gives 0 where 1 is proved, because it answers the pointer and integer comparisons differently | LARGE | needs user decision with 8; may be called a gcc deviation from C11 6.5.9p6 |
+| 137 | 28 | SEVERE: a predicate over two pointers reads the second one's fields in the first one's state, so `kept(old(p), p)` with `a->x == b->x` holds after `p->x` changes (`checking/predicates.rs` ~90) | expected small | lane 28, after 99 and 105 |
 
 ## Large findings
 
