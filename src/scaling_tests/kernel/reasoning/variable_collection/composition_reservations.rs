@@ -18,7 +18,8 @@ fn composition_reservations_share_subtrees_across_small_facts_and_forks() {
         let before = crate::persistent::persistent_node_allocations();
         let mut seen = proposition_variables_reserving(&base, &mut reserved);
         assert_eq!(
-            crate::persistent::persistent_node_allocations(), before,
+            crate::persistent::persistent_node_allocations(),
+            before,
             "the first composition at size {size} already has an index"
         );
         assert_eq!(seen, crate::kernel::proposition_variables(&base));
