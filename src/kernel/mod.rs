@@ -60,7 +60,7 @@ mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::interface_join_instance_fields;
-pub use functions::memory_range_is_initialized;
+pub use functions::{folded_unwritten_range, memory_range_is_initialized};
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;

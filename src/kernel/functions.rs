@@ -24523,7 +24523,7 @@ mod call_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub use call_initialization::memory_range_is_initialized;
+pub use call_initialization::{folded_unwritten_range, memory_range_is_initialized};
 
 #[cfg(test)]
 mod integer_parameter_read_tests;

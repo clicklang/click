@@ -44,6 +44,17 @@ pub(super) fn call_input_initialization<'a>(
         });
     let mut unresolved = Vec::new();
     for input in inputs {
+        if std::env::var("PROTO").as_deref() == Ok("call")
+            && matches!(input.fact.resource(), Resource::Composite { .. })
+            && let Some(range) = folded_unwritten_range(
+                state,
+                &input.fact,
+                interface.composite_resource_definitions(),
+                assumptions,
+            )
+        {
+            return Err(format!("PROTO folded input holds unwritten `{range:?}`"));
+        }
         let Resource::Memory(range) = input.fact.resource() else {
             continue;
         };
@@ -94,6 +105,40 @@ pub(super) fn call_input_initialization<'a>(
         return Err(message);
     }
     Ok(unresolved)
+}
+
+/// Prototype: a range a folded resource holds, one level into recursion, that
+/// is not initialized.
+pub fn folded_unwritten_range(
+    state: &ExecutionState,
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let head = ResourceContext::new().unchecked_with_facts([fact.clone()]);
+    let expanded = composite_expansion::expand_composite_resource_tree(
+        &head,
+        fact,
+        definitions,
+        &state.program_point(),
+        assumptions,
+        &[],
+        &mut Vec::new(),
+    )
+    .ok()?;
+    expanded.facts().iter().find_map(|fact| {
+        let Resource::Memory(range) = fact.resource() else {
+            return None;
+        };
+        (!memory_range_is_initialized(
+            state.memory(),
+            &state.memory_point(),
+            range,
+            None,
+            assumptions,
+        ))
+        .then(|| range.clone())
+    })
 }
 
 /// The parameter a segment's address is computed from.

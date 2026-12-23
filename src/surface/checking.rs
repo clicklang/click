@@ -291,6 +291,22 @@ pub(super) fn prove_ensure_resource<'e>(
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
+            if std::env::var("PROTO").as_deref() == Ok("call") && !borrowed {
+                for fact in &expected {
+                    if let Some(range) = crate::kernel::folded_unwritten_range(
+                        post_state,
+                        fact,
+                        checked_execution
+                            .function()
+                            .composite_resource_definitions(),
+                        &assumptions,
+                    ) {
+                        return Err(ClickError::new(format!(
+                            "PROTO folded output holds unwritten `{range:?}`"
+                        )));
+                    }
+                }
+            }
             if !borrowed
                 && let Some(uninitialized) = produced_range_left_uninitialized(
                     resource,
