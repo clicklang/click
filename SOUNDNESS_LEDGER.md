@@ -748,6 +748,9 @@ written and timed.
 
 ## Other notes
 
+- Reviewer: no bypass in #7612, #7614, #7615, #7616 or #7617. #7616 says
+  nothing about a default method's contract that no root reaches (being
+  compared with ordinary functions).
 - Internal error "could not express the requirement" when `&k` of a parameter
   meets `d != 0` inside a connective; lane 2 after #7618.
 - Lane 26 found no problem in lane 5's fix for 57 (about 600 cases).
