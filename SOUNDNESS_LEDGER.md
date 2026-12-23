@@ -839,6 +839,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Slow ranges: fixed on `claude/soundness-17-cell-runs` (53 s to 0.3 s), merges only
+  after #222. Second slowdown, open: a call with `owns b[0..n]` names every element
+  (10^5: 6 s; 10^6: over 60 s; 2*10^9 panics "load interner capacity exhausted"),
+  `CellRun::keep_only`; lane 17 next.
 - Optional feature for the user: a `-ffreestanding`/`-fno-builtin` setting for C, so
   a libc's or kernel's own `strlen`, `memcpy` or `remove` can be proved under its real
   name; refused on master already for `mem*`, `strlen`, `calloc` (lane 20).
