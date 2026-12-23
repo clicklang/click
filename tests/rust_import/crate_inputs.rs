@@ -650,7 +650,7 @@ fn charon_a_crate_function_does_not_take_a_library_methods_contract() {
     let (p, result) = capture("other");
     result.unwrap();
     let sidecar = "verifying \"src/lib.rs\";\nfn other::t() -> i32 { ensures result == 1; }";
-    let error = ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+    let error = ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
         .map(|_| ())
         .unwrap_err()
         .report();

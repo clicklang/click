@@ -210,7 +210,7 @@ fn check_array_initializer(program_type: ProgramType, values: &ArrayContents) {
         .flat_array_parts()
         .expect("valid fixed array bounds");
     assert!(
-        MachineIntegerType::from_program_type(element).is_some() || element.is_thin_pointer(),
+        LoadKind::of_type(element).is_some(),
         "C arrays require supported scalar or pointer elements"
     );
     assert!(count > 0, "C arrays must have positive length");
