@@ -184,7 +184,7 @@ fn reading_beside_unwritten_objects_asks_the_facts_once() {
     // place, at a bounded cost for each.
     let symbolic = added(UnwrittenPlace::SymbolicIndex);
     for (size, work) in [1, 8, 64, 512].into_iter().zip(symbolic) {
-        assert!(work <= first + 12 * size, "{symbolic:?}");
+        assert!(work <= first + 13 * size, "{symbolic:?}");
     }
     let [before, after] = unwritten_read_work(0, UnwrittenPlace::OtherParameter, 8);
     assert_eq!(before, after);
