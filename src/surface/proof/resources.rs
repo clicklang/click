@@ -4212,6 +4212,25 @@ fn fold_composite_resources_on_outcome_with_facts(
                                 render_resource_fact_diagnostic(&lowered, parameter_binding)
                             )));
                         }
+                        // A resource that stays folded while its body is open
+                        // keeps the views it already had. Any other view is
+                        // one this step would store.
+                        if post_state
+                            .views_memory_kept_outside_loop(&lowered, pure_facts.assumptions())
+                            && !opened_owner.is_some_and(|owner| {
+                                post_state.resources().owner_occurrence_supplies_view(
+                                    owner,
+                                    &lowered,
+                                    pure_facts.assumptions(),
+                                )
+                            })
+                        {
+                            let view = render_resource_fact_diagnostic(&lowered, parameter_binding);
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` path {path_index}: `fold({})` body views memory the function owns outside this loop: the function could write or free it after the loop, while the resource still views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
+                                describe_resource_clause(resource),
+                            )));
+                        }
                         body_has_unbound_view = true;
                     }
                 }

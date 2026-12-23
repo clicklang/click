@@ -396,6 +396,15 @@ at the head. A join requires identical ledger identity, participant, and
 bindings across arms, so a borrow ended on one arm cannot join into
 unconditional ownership. Proof rebases require identical borrow authority.
 
+A loop that declares resources gives its body plain views of what the function
+keeps. No borrow holds those views, and the function owns the memory again
+after the loop, so `fold` and the close of a `with` refuse to store one in a
+resource. The body state records what is kept (`KeptOutsideLoop`), so a view
+the function was itself given can still be stored
+(`mdtests/a_loop_body_may_not_store_a_view_of_memory_the_function_owns.md`,
+`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). A scope may keep a view
+the opened resource already held.
+
 ## Certificates, diagnostics, and complexity
 
 Borrow transitions are part of the proof object; expansion, profile, and

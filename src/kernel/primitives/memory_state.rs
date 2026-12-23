@@ -10360,7 +10360,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10386,6 +10386,10 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
+            ),
+            (
+                "the resources kept outside the loop",
+                self.kept_outside_loop != other.kept_outside_loop,
             ),
             (
                 "the borrow view bindings",

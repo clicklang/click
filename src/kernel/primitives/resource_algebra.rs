@@ -4454,6 +4454,40 @@ impl ResourceContext {
         }
     }
 
+    /// An owned fact behind a held fact that supplies `view`: the supplier
+    /// itself, or the owner it observes. `None` when every supplier came from
+    /// outside this context, as a borrow or a view the contract was given.
+    /// Only the facts the indexes nominate for `view` are checked.
+    pub fn owner_supplying_view(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let owner = |entry: ResourceEntryId| {
+            crate::instrumentation::record_deterministic_work(1);
+            let supplier = self.fact(entry);
+            if supplier.is_own() {
+                return Some(supplier);
+            }
+            let occurrence = *self.storage.support_occurrence_by_projection.get(&entry)?;
+            self.owned_fact_for_occurrence(occurrence)
+        };
+        if let Some(range) = view.memory_range() {
+            let candidates = self.memory_fact_candidates(range, false, assumptions);
+            return candidates.entries.iter().find_map(|entry| {
+                let aligned = candidates.requirement(entry, view)?;
+                resource_fact_entails(self.fact(entry), &aligned, assumptions)
+                    .then(|| owner(entry))?
+            });
+        }
+        self.direct_match_candidates_for(view, assumptions)
+            .into_iter()
+            .filter(|supplier| resource_fact_entails(supplier, view, assumptions))
+            .flat_map(|supplier| self.storage.index.exact.get(supplier))
+            .flat_map(ResourceEntryIds::iter)
+            .find_map(|entry| owner(*entry))
+    }
+
     pub(crate) fn owned_fact_for_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
@@ -5000,6 +5034,24 @@ impl ResourceContext {
         let entries = self.storage.index.exact.get(view)?;
         (view.is_view() && entries.len() == 1)
             .then(|| self.occurrence(*entries.iter().next().expect("singleton view bucket")))
+    }
+
+    /// Whether the owned resource at `owner` itself supplies `view`: a view it
+    /// published, still attached to it. Closing a scope over an opened body
+    /// asks this to tell a view the resource already held from one the scope
+    /// put there. Cost is the occurrences of this one view.
+    pub fn owner_occurrence_supplies_view(
+        &self,
+        owner: ResourceOccurrenceId,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.view_occurrences_for_fact(view, assumptions)
+            .into_iter()
+            .any(|occurrence| {
+                self.owned_projection_support(occurrence)
+                    .is_some_and(|(support, _)| support == owner)
+            })
     }
 
     /// The live owned support a projected view occurrence was published

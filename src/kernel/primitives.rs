@@ -11582,6 +11582,11 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
+    /// In a loop body, what the enclosing function keeps while the loop runs.
+    /// The body reads that memory through views no borrow backs, so it may
+    /// not store one in a resource. `None` outside a loop that declares
+    /// resources.
+    pub(super) kept_outside_loop: Option<Arc<super::loops::KeptOutsideLoop>>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -11659,6 +11664,7 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
+            kept_outside_loop,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -11688,6 +11694,7 @@ impl ExecutionState {
                 resources,
                 borrow_ledger,
                 borrow_participant,
+                kept_outside_loop,
                 resources.borrow_dependencies.live_identity(),
             ),
             (
