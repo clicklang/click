@@ -367,6 +367,7 @@ mod tests {
                 plans: &[],
                 assumed_terminating: &BTreeSet::new(),
                 cpp_virtual_terminating: &BTreeSet::new(),
+                dispatch: &crate::kernel::TerminationDispatch::new(),
                 diverging_contracts: &BTreeSet::new(),
                 has_unselected_functions: false,
             })
@@ -443,6 +444,7 @@ mod tests {
                 plans: &[],
                 assumed_terminating: &BTreeSet::new(),
                 cpp_virtual_terminating: &BTreeSet::new(),
+                dispatch: &crate::kernel::TerminationDispatch::new(),
                 diverging_contracts: &BTreeSet::new(),
                 has_unselected_functions: false,
             })
@@ -505,6 +507,7 @@ mod tests {
                 plans: &[],
                 assumed_terminating: &BTreeSet::new(),
                 cpp_virtual_terminating: &BTreeSet::new(),
+                dispatch: &crate::kernel::TerminationDispatch::new(),
                 diverging_contracts: &BTreeSet::new(),
                 has_unselected_functions: false,
             })

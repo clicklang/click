@@ -8809,18 +8809,8 @@ pub fn memory_range_bounds_refusal(
         });
     let Some(offset) = respelled
         .as_ref()
-        .and_then(|respelled| {
-            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(
-                respelled,
-                bounds.start(),
-            )
-        })
-        .or_else(|| {
-            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(
-                base.address(),
-                bounds.start(),
-            )
-        })
+        .and_then(|respelled| assumptions.exact_byte_offset_from_base(respelled, bounds.start()))
+        .or_else(|| assumptions.exact_byte_offset_from_base(base.address(), bounds.start()))
     else {
         return refusal();
     };

@@ -458,7 +458,26 @@ pub(crate) fn apply_iterated_step(
                         .to_string(),
                 );
             }
-            match every_guard(state, template, assumptions)? {
+            let guards = every_guard(state, template, assumptions)?;
+            if guards == Some(true) && template.covering_range().is_none() {
+                return Err("the elements do not tile one range".to_string());
+            }
+            // This is where a fact is formed, so this is where its scaled
+            // indices are shown to fit; every later step relies on it.
+            if guards.is_some() {
+                for bound in template.index_bound_facts() {
+                    let Proposition::ConditionIs(condition, true) = bound else {
+                        unreachable!("an index bound is a true condition");
+                    };
+                    if !proves(assumptions, condition) {
+                        return Err(format!(
+                            "the element index `{} * k + c` may not fit in `int32`; establish bounds on the clause's index range first",
+                            template.stride
+                        ));
+                    }
+                }
+            }
+            match guards {
                 Some(true) => {
                     let covering = template.covering_range().ok_or_else(|| {
                         "the elements do not tile one range"
