@@ -42,6 +42,10 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22 fixing |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22 fixing first |
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | size not settled | lane 20 measuring |
+| 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
+| 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, after #2 |
+| 41 | 18 | facts about mutex-protected (or published) memory survive the first lock/acquire; wrong result seen in a compiled run (`mutexes/assumed_protocol.rs`, `publication.rs`) | size not settled | lane 18 trying a fix |
+| 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | lane 18 trying a fix |
 
 ## Large findings
 
