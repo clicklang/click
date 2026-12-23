@@ -111,6 +111,12 @@ impl LoopBoundary {
         (self.may_exit() && !self.head_compatible).then_some(self.state())
     }
 
+    /// Whether this pass may leave at a false guard that only the loop
+    /// rule's own guard-false exit at the head describes.
+    pub(super) fn exits_at_head(&self) -> bool {
+        self.may_exit() && self.explicit_exit_state().is_none()
+    }
+
     /// The state this boundary returns to the loop head from, when the
     /// guard may let another iteration start.
     pub(super) fn back_edge_state(&self) -> Option<&ExecutionState> {

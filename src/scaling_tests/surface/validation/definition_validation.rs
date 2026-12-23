@@ -29,3 +29,32 @@ fn resource_fact_authority_extends_the_checked_prefix_once() {
         }
     }
 }
+
+#[test]
+fn predicate_cycle_check_reads_each_body_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut costs = Vec::new();
+    for count in [64, 128, 256] {
+        // Every predicate applies its two predecessors, so a search that
+        // followed calls again from each caller would double per level.
+        let mut source =
+            "predicate p0(x: int32) { x == 0 }\npredicate p1(x: int32) { p0(x) }\n".to_string();
+        for i in 2..count {
+            source += &format!(
+                "predicate p{i}(x: int32) {{ p{}(x) and p{}(x) }}\n",
+                i - 1,
+                i - 2
+            );
+        }
+        let file = parser::parse(&source).unwrap();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            reject_predicate_cycles(file.predicate_definitions().iter())
+        });
+        result.unwrap();
+        assert!(work > 0);
+        costs.push(work);
+    }
+    for pair in costs.windows(2) {
+        assert!(pair[1] <= 3 * pair[0], "predicate cycle costs: {costs:?}");
+    }
+}

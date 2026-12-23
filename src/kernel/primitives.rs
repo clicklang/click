@@ -8152,7 +8152,6 @@ pub enum RuntimeError {
         reason: &'static str,
     },
     UnsupportedPointerSubtractionOffsets,
-    UnsupportedPointerComparisonOffsets,
     UnsupportedFunctionPointerOffset,
     WrongArity {
         expected: usize,

@@ -929,8 +929,15 @@ pub(super) fn uninitialized_aggregate_copy_source_cell(
     source_field: &Address,
     element_type: ProgramType,
 ) -> bool {
-    if memory.known_value(source_field).is_some()
-        || memory.has_initialized_bytes_at(source_field, element_type.byte_width())
+    // A narrower cell at the field's address wrote only its own bytes.
+    if memory
+        .known_value(source_field)
+        .is_some_and(|value| value.byte_width() >= element_type.byte_width())
+        || memory.has_initialized_bytes_under(
+            source_field,
+            element_type.byte_width(),
+            &PureFactContext::new(),
+        )
     {
         return false;
     }
@@ -975,7 +982,11 @@ pub(super) fn aggregate_copy_source_holds_nothing(
             AddressBase::Symbolic(_) | AddressBase::Temporary(_)
         )
         && memory.access_in_bounds(source_field, element_type.byte_width())
-        && !memory.has_initialized_bytes_at(source_field, element_type.byte_width())
+        && !memory.has_initialized_bytes_under(
+            source_field,
+            element_type.byte_width(),
+            &PureFactContext::new(),
+        )
 }
 
 /// Every aggregate-copy path goes through this wrapper so a copy from
@@ -985,13 +996,15 @@ pub(super) fn aggregate_copy_source_holds_nothing(
 /// other modules must use this checked form.
 ///
 /// `site` is the point the copy reads at: the point the atomic region that
-/// makes the copy began at, before any of its staged steps.
+/// makes the copy began at, before any of its staged steps. `assumptions`
+/// decide which cached cells the destination's bytes may overlap.
 pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
     state: &ExecutionState,
     site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
+    assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     // Caller storage predates this function's locals. Earlier field stores
     // into the local destination leave the caller's array bytes intact.
@@ -1005,6 +1018,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
         destination,
         layout,
         naming,
+        assumptions,
     )
 }
 
@@ -1022,6 +1036,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
         destination,
         layout,
         None,
+        &PureFactContext::new(),
     )
 }
 
@@ -1032,6 +1047,7 @@ fn copy_aggregate_fields_checked_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     if let Some(bytes) = layout.bit_field_bytes.as_deref() {
         return memory.copy_local_bit_field_record(
@@ -1052,6 +1068,7 @@ fn copy_aggregate_fields_checked_from(
         destination,
         layout,
         naming,
+        assumptions,
     ))
 }
 
@@ -1067,11 +1084,25 @@ pub(super) fn copy_aggregate_fields(
     destination: &Address,
     layout: &AggregateLayout,
 ) -> SymbolicMemory {
-    copy_aggregate_fields_from(memory, site, source, destination, layout, None)
+    copy_aggregate_fields_from(
+        memory,
+        site,
+        source,
+        destination,
+        layout,
+        None,
+        &PureFactContext::new(),
+    )
 }
 
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
+///
+/// Each field is an ordinary store: it drops every cached cell its bytes may
+/// overlap, in the destination or in storage that may alias it, and it writes
+/// the source's value or, where the source caches none of the field's type,
+/// the field's read at the source point. A field is never skipped, which
+/// would leave the destination's previous contents readable.
 pub(super) fn copy_aggregate_fields_from(
     mut memory: SymbolicMemory,
     site: &ProgramPoint,
@@ -1079,6 +1110,7 @@ pub(super) fn copy_aggregate_fields_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    assumptions: &PureFactContext,
 ) -> SymbolicMemory {
     // Read every source field before the copy, including union views copied
     // after ordinary destination fields have been stored.
@@ -1096,7 +1128,7 @@ pub(super) fn copy_aggregate_fields_from(
                 ProgramValue::typed_pointer(source_field, ProgramType::UInt32.ptr()),
                 true,
                 false,
-                &PureFactContext::new(),
+                assumptions,
                 point,
             ) {
                 memory = copied;
@@ -1114,7 +1146,7 @@ pub(super) fn copy_aggregate_fields_from(
                 ),
                 true,
                 false,
-                &PureFactContext::new(),
+                assumptions,
                 point,
             ) {
                 memory = copied;
@@ -1149,16 +1181,35 @@ pub(super) fn copy_aggregate_fields_from(
                     destination.offset_by_bytes(element_offset),
                 )
             };
-            if let Some(value) = source_memory.known_retained_value(&source_field) {
-                memory = memory.store_retained(destination_field, value);
+            // A cell of another width, such as one character written into an
+            // `int` field, is not the field's value.
+            let known = source_memory.known_retained_value(&source_field);
+            let holds_other_width = known
+                .as_ref()
+                .is_some_and(|value| value.byte_width() != element_type.byte_width());
+            if let Some(value) = known.filter(|_| !holds_other_width) {
+                memory = memory.store_retained_invalidating_with_context(
+                    destination_field,
+                    value,
+                    assumptions,
+                );
                 continue;
             }
-            let value = (|| {
-                if source_memory.is_zeroed_heap_address(
+            let zeroed = !holds_other_width
+                && source_memory.is_zeroed_heap_address(
                     &source_field,
                     element_type.byte_width(),
                     &PureFactContext::new(),
-                ) {
+                );
+            // Every copy into storage that already holds values refused such
+            // a source; a fresh object's field stays unwritten.
+            if !zeroed
+                && aggregate_copy_source_holds_nothing(&source_memory, &source_field, element_type)
+            {
+                continue;
+            }
+            let value = (|| {
+                if zeroed {
                     return match element_type {
                         ProgramType::Int8 => Some(int8(0)),
                         ProgramType::Int16 => Some(int16(0)),
@@ -1179,10 +1230,6 @@ pub(super) fn copy_aggregate_fields_from(
                         )),
                         _ => None,
                     };
-                }
-                if aggregate_copy_source_holds_nothing(&source_memory, &source_field, element_type)
-                {
-                    return None;
                 }
                 match element_type {
                     ProgramType::Int8
@@ -1238,15 +1285,23 @@ pub(super) fn copy_aggregate_fields_from(
                             .unwrap_or_else(|| source_point.clone().for_exact_read());
                         Some(crate::kernel::AlgebraicTermNode::parameter_load_at(
                             point,
-                            source_field,
+                            source_field.clone(),
                             parameter,
                         ))
                     }
                     _ => None,
                 }
-            })();
+            })()
+            .or_else(|| {
+                crate::kernel::eval::symbolic_storage_cell_value(
+                    source_point,
+                    &source_field,
+                    element_type,
+                )
+            });
             if let Some(value) = value {
-                memory = memory.store(destination_field, value);
+                memory =
+                    memory.store_invalidating_with_context(destination_field, value, assumptions);
             }
         }
     }

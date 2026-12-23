@@ -494,6 +494,18 @@ impl ContractExitObligations {
                 }
             }
             ContractClosingGoal::AllocationLifetime => {
+                if !outcome.is_exceptional {
+                    crate::kernel::functions::check_fresh_result(
+                        &self.context.caller,
+                        &outcome.state,
+                        &outcome.result,
+                        &self.context.function,
+                        &self.context.arguments,
+                        facts.assumptions(),
+                        &mut ExecutionBudget::beside_live_state(),
+                    )
+                    .map_err(ContractClosingRefusal::Runtime)?;
+                }
                 if !outcome.is_exceptional
                     && self.context.complete_boundary
                     && self.checked_transition.is_none()
