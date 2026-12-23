@@ -825,6 +825,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 12, 12:15 UTC: the 16/d and `215/control` repair is ready
+  (`claude/soundness-12-loop-aliases`), PR after #7682; five fail tests change
+  message. The `do`-loop `ensuring` gap is intended behavior, not a gap. Alias
+  sweep of 3,740 programs: only 215, closed by #7682.
 - Rerun, 12:10 UTC, master ba00af2c with its own exporter: 145 false claims
   refused, 100 still verify (137 and 108 on 34a5f578). Newly refused: 06/a,
   103/c_one_param_let, 120 (both), 152/a, 20/a, 24/a, 90/a. Nothing reopened; the
