@@ -322,13 +322,12 @@ impl<'a> Proof<'a> {
             arm_execution.core.frontier.enter_branch_arm();
             arm_execution.presentation.private_arm_depth = 0;
             if matches!(selected_branch, ProgramStatement::Skip) {
-                record_statement_program_state(
-                    &mut arm_execution.presentation.recorded_states,
-                    context.function_block,
-                    statement_index,
-                    ProgramPointKind::Exit,
-                    (*arm_execution.core.state).clone(),
-                );
+                let arm_index = arm_execution.core.frontier.next_statement_index;
+                crate::surface::proof::cursor_execution::leave_empty_branch_arm(
+                    &mut arm_execution,
+                    context,
+                    arm_index,
+                )?;
                 arm_execution.core.frontier.position = FrontierPosition::RegionBoundary;
             } else {
                 arm_execution.core.frontier.position = FrontierPosition::StatementEntry {
