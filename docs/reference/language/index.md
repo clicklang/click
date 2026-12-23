@@ -1156,6 +1156,10 @@ compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
 (`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`).
+A literal above the `int64` maximum, negated or not, does not convert a value
+that cannot hold it: `x > -9223372036854775808` on an `int64` reads
+`to_integer(x) > -9223372036854775808`
+(`mdtests/a_signed_value_is_above_the_int64_minimum.md`).
 
 Use a parenthesized type context to choose the operations in a
 subexpression. For `x: uint32` at its maximum, the machine addition

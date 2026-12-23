@@ -275,7 +275,7 @@ impl Parser {
     ) -> SyntaxProposition {
         if self.integer_arithmetic
             && operator != ComparisonOperator::In
-            && wide_literal_results(&left, &right)
+            && wide_literal_results(vec![&left, &right])
         {
             return SyntaxProposition::Comparison {
                 left: SyntaxTerm::IntegerContext(Box::new(left)),
@@ -806,15 +806,15 @@ impl Parser {
     }
 }
 
-/// Whether `left` and `right` have only unsuffixed literals, and arithmetic
-/// on them, as results, one of them above the `int64` maximum. No operand
+/// Whether `operands` have only unsuffixed literals, and arithmetic on
+/// them, as results, one of them above the `int64` maximum. No operand
 /// gives such literals a machine type, so they are Integers, but C types the
 /// large one `uint64` and converts the others to it: `0 - 1` would equal
 /// `18446744073709551615`. Smaller literals are all signed in C, where each
 /// operation is exact or undefined, so both readings agree on them.
-fn wide_literal_results(left: &SyntaxTerm, right: &SyntaxTerm) -> bool {
+pub(in crate::surface) fn wide_literal_results(operands: Vec<&SyntaxTerm>) -> bool {
     let mut wide = false;
-    let mut pending = vec![left, right];
+    let mut pending = operands;
     while let Some(term) = pending.pop() {
         match term {
             SyntaxTerm::IntegerLiteral(text) => wide |= text.parse::<i64>().is_err(),
