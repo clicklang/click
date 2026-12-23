@@ -1770,10 +1770,10 @@ impl<'a> Proof<'a> {
             if &value.algebraic_type != algebraic_type {
                 return Err(self.step_error("algebraic witness has the wrong datatype"));
             }
-            let proposition =
-                crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-                    body, **var, &value,
-                );
+            let proposition = crate::kernel::reasoning::open_algebraic_variable_in_proposition(
+                body, **var, &value,
+            )
+            .map_err(|error| self.step_error(error))?;
             let context = self.refined_branch_state(self.facts().clone());
             return Ok(CheckedFocusedTransition::replacing(
                 self.state().locals().clone(),
@@ -2003,9 +2003,9 @@ impl<'a> Proof<'a> {
         if value.algebraic_type != algebraic_type {
             return Err(self.step_error("algebraic witness has the wrong datatype"));
         }
-        let proposition = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-            &body, *var, &value,
-        );
+        let proposition =
+            crate::kernel::reasoning::open_algebraic_variable_in_proposition(&body, *var, &value)
+                .map_err(|error| self.step_error(error))?;
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
@@ -2516,8 +2516,8 @@ impl<'a> Proof<'a> {
                 .expect("instantiation retains its open branch")
                 .state
                 .facts;
-            // The full instance stays available. The rewrite cache keeps
-            // its most specific consequence once propagation has reached it.
+            // The full instance stays available. Retain the spelling of
+            // its most specific consequence reached by propagation.
             while let (
                 SyntaxProposition::Implies(_, next_surface),
                 Proposition::Implies(_, next_kernel),
@@ -2710,26 +2710,11 @@ impl<'a> Proof<'a> {
         let goal = Box::new(Proposition::clone(
             self.proposition_goal("`rewrite` requires a proposition goal")?,
         ));
-        let normalized = self.substitute_fixed_state_locals_in_proposition(surface_equality)?;
-        // The equality's direction is the order the tactic wrote it in.
-        let equality = Box::new(
-            crate::kernel::KernelTerm::with_written_address_order(|| {
-                lower_fixed_state_proposition_with_assumptions(
-                    &normalized,
-                    self.facts().assumptions(),
-                    view.parameter_binding,
-                    view.fixed_state,
-                    view.spec_definitions,
-                )
-            })
-            .map_err(|message| {
-                let source = crate::surface::printing::source_click_proposition(surface_equality);
-                let source: String = source.chars().take(1024).collect();
-                self.step_error(format!(
-                    "could not lower `rewrite` equality: {message}\n  equality: {source}"
-                ))
-            })?,
-        );
+        // As in a pure rewrite, lower both sides in the proof's current
+        // scope, including algebraic witnesses introduced by obtain.
+        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
+            || self.lower_cited_surface_proposition(surface_equality, "`rewrite` equality"),
+        )?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             let (mut parameters, mut arguments) =
                 crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);

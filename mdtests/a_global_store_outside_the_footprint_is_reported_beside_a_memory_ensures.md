@@ -35,5 +35,5 @@ int32 f() {
 ```
 
 ```expect
-fail: write to storage outside the owned footprint: the 4-byte store to `shared.first`
+fail: missing resource fact `owns shared.first`
 ```

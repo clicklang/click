@@ -714,7 +714,7 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("expand deduce at the named program points");
     assert!(
-        expanded.contains("rewrite(owner->data, at(region(3).entry, owner->data));"),
+        expanded.contains("rewrite(owner->data, at(region(1).effect, owner->data));"),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");

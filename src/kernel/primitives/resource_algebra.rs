@@ -5085,7 +5085,9 @@ impl ResourceContext {
     /// dropped: losing ownership is sound, keeping a stale claim is not. A
     /// loop-head havoc is a generalization over the visits the invariants
     /// describe, not a write, so it keeps the fact; the loop rule frames out
-    /// a fact its body does not hold (`loops.rs`). The walk visits the
+    /// a fact its body does not hold (`loops.rs`). A call return supplies the
+    /// `caller` partition the call was made from: a fact whose guard cells it
+    /// owns apart from every range the call wrote is kept. The walk visits the
     /// derivation steps between the two states and, per step, only the
     /// facts filed under the written block.
     pub(crate) fn invalidate_iterated_facts(
@@ -5093,6 +5095,7 @@ impl ResourceContext {
         before: &SymbolicMemory,
         after: &SymbolicMemory,
         stores_checked: bool,
+        caller: Option<(&ResourceContext, &PureFactContext)>,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
@@ -5204,6 +5207,13 @@ impl ResourceContext {
                             if let Resource::Iterated(iterated) = fact.resource()
                                 && (iterated.guard().base.base == range.base().base
                                     || memory_block_may_alias(&range.base().base))
+                                && !caller.is_some_and(|(owned, assumptions)| {
+                                    owned.proves_owned_resources_separate(
+                                        &Resource::Memory(range.clone()),
+                                        &Resource::Memory(iterated.guard_range()),
+                                        assumptions,
+                                    )
+                                })
                             {
                                 dropped.push(fact);
                             }
