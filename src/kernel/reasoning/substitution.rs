@@ -2065,12 +2065,7 @@ fn substitute_machine_operand<S: VariableSubstitution + ?Sized>(
 ) -> SharedMachineIntegerTerm {
     let root = value.producer();
     let Some(next) = substitute_machine_root(root, substitution, &mut Default::default()) else {
-        let error = if crate::instrumentation::deadline_exceeded_with_work(0) {
-            IntegerPureSubstitutionError::WorkLimitExceeded
-        } else {
-            IntegerPureSubstitutionError::UnsupportedCarrier
-        };
-        return refused_substitution(error, value.clone());
+        return refused_substitution(unfinished_walk(), value.clone());
     };
     if next == *root {
         return value.clone();
@@ -5080,6 +5075,16 @@ fn integer_substitution_refusal(
     }
 }
 
+/// Why a walk that reports only failure stopped: the enclosing budget ran
+/// out, or it met a value it cannot carry.
+fn unfinished_walk() -> IntegerPureSubstitutionError {
+    if crate::instrumentation::deadline_exceeded_with_work(0) {
+        IntegerPureSubstitutionError::WorkLimitExceeded
+    } else {
+        IntegerPureSubstitutionError::UnsupportedCarrier
+    }
+}
+
 fn integer_work(units: usize) -> Result<(), IntegerPureSubstitutionError> {
     if crate::instrumentation::deadline_exceeded_with_work(units) {
         Err(IntegerPureSubstitutionError::WorkLimitExceeded)
@@ -6889,10 +6894,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             // written only when it does not mention the variable.
             let written = Proposition::condition_is(condition.clone(), true);
             if crate::kernel::proposition_variables(&written).contains(&from) {
-                refused_substitution(
-                    IntegerPureSubstitutionError::UnsupportedCarrier,
-                    condition.clone(),
-                )
+                refused_substitution(unfinished_walk(), condition.clone())
             } else {
                 condition.clone()
             }
@@ -11286,10 +11288,35 @@ mod checked_singleton_substitution_tests {
                 &source,
             )
         };
+        // Forty-one instances spend every limit below while one is formed.
+        let index = crate::kernel::test_terms::int32_variable(70_133);
+        let less_equal = |left: KernelTerm, right: KernelTerm| {
+            Box::new(Proposition::condition_is(
+                crate::kernel::test_terms::root_condition::signed_less_equal(left, right),
+                true,
+            ))
+        };
+        let literal = crate::kernel::test_terms::int32_literal;
+        let finite = crate::kernel::reasoning::forall_int32(
+            Variable(70_133),
+            Proposition::Implies(
+                Box::new(Proposition::And(
+                    less_equal(literal(0), index.clone()),
+                    less_equal(index.clone(), literal(40)),
+                )),
+                less_equal(index, crate::kernel::test_terms::int32_variable(70_134)),
+            ),
+        );
+        let enumerated = || {
+            crate::kernel::finite_forall_goal_instances(&finite, false)?
+                .map(|(_, instance)| instance)
+                .last()?
+        };
         for walk in [
             &instantiate as &dyn Fn() -> Option<Proposition>,
             &guided,
             &close,
+            &enumerated,
         ] {
             assert!(walk().is_some());
             for limit in [0, 4, 64] {

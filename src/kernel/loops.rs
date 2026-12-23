@@ -5535,7 +5535,7 @@ pub(super) fn prepare_loop_top_state(
     // The locals whose address a body that writes memory may write through,
     // found once for the write set below and the head's havoc.
     let escaped = if include_mutable_summaries {
-        address_escaped_locals(entry_state, body)
+        address_escaped_locals(entry_state, body, assumptions)
     } else {
         Default::default()
     };
@@ -8723,11 +8723,14 @@ fn run_slots_clear_of_loop_summaries(
     Some(run.with_holes(holes))
 }
 
-/// Locals whose storage may be reached by a pointer held at loop entry.
+/// Locals whose storage may be reached by a pointer held at loop entry, or
+/// by an address `body` can use: one an integer local holds, or one that
+/// `assumptions` equate with a pointer local.
 /// Interior pointers name their containing aggregate or array as well.
 pub(super) fn address_escaped_locals(
     state: &ExecutionState,
     body: &ProgramStatement,
+    assumptions: &PureFactContext,
 ) -> BTreeSet<BindingName> {
     let mut escaped = BTreeSet::new();
     collect_address_taken_locals(body, &mut escaped);
@@ -8777,7 +8780,62 @@ pub(super) fn address_escaped_locals(
     for value in state.memory().union_cells.values() {
         record_pointer(value.native(), &mut escaped);
     }
+    // An integer local can hold an address too, and a fact can equate a
+    // pointer with a local's address. The body writes through either only by
+    // naming the local that holds it, so visit those names, not the frame.
+    let mut named = BTreeSet::new();
+    collect_locals_written_through(body, &mut named);
+    for name in &named {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(value) = state.locals.get(name) else {
+            continue;
+        };
+        let integer = value.is_pointer_integer().then(|| value.native());
+        let address = match integer.as_deref() {
+            Some(ProgramValue::PointerInteger(word)) => word.pointer.address(),
+            _ => match value.pointer() {
+                Some(pointer) => pointer.address(),
+                None => continue,
+            },
+        };
+        record_address(address, &mut escaped);
+        for block in assumptions.equality_graph.local_slot_alias_blocks(address) {
+            let slot = Address::new(block, AddressOffset::constant(0));
+            record_address(&slot, &mut escaped);
+        }
+    }
     escaped
+}
+
+/// Locals whose value `statement` may use as an address to write: the ones it
+/// stores through, passes to a call, or copies to another local. A name it
+/// only reads through is left out. A write this misses is refused where the
+/// pass returns to the loop head.
+fn collect_locals_written_through(statement: &ProgramStatement, names: &mut BTreeSet<BindingName>) {
+    match statement {
+        ProgramStatement::Store { pointer, .. } | ProgramStatement::TypedStore { pointer, .. } => {
+            collect_variable_names(pointer, names)
+        }
+        ProgramStatement::CopyAggregate { target, .. }
+        | ProgramStatement::InitializeScalarArray { target, .. }
+        | ProgramStatement::Update { target, .. } => collect_variable_names(target, names),
+        ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. }
+        | ProgramStatement::CallConstruct { arguments, .. } => {
+            for argument in arguments {
+                collect_variable_names(argument, names);
+            }
+        }
+        ProgramStatement::Assign {
+            expression: ProgramExpression::Variable(name),
+            ..
+        } => {
+            names.insert(name.clone());
+        }
+        _ => for_each_statement_child(statement, |child| {
+            collect_locals_written_through(child, names)
+        }),
+    }
 }
 
 /// The automatic objects, records and arrays, a loop body may write through
@@ -8798,13 +8856,13 @@ fn loop_written_automatic_objects(
         .iter()
         .filter_map(|name| {
             crate::instrumentation::record_deterministic_work(1);
-            let (slot, bytes) = match state.locals.binding(name)? {
+            let (slot, size) = match state.locals.binding(name)? {
                 LocalBinding::AggregateObject {
                     layout,
                     slot,
                     constant: false,
                     ..
-                } => (slot, layout.size_bytes()),
+                } => (slot, layout.size()),
                 // Use the actual allocation extent. A nominal element has
                 // no layout-independent byte width.
                 LocalBinding::ArrayObject {
@@ -8816,14 +8874,12 @@ fn loop_written_automatic_objects(
                     state
                         .memory()
                         .block_allocation_size(&slot.base)?
-                        .constant_bytes()?,
+                        .constant_bytes()?
+                        .into(),
                 ),
                 _ => return None,
             };
-            Some(MemoryRange::object(
-                slot.clone(),
-                crate::kernel::LayoutSize::Bytes(bytes),
-            ))
+            Some(MemoryRange::object(slot.clone(), size))
         })
         .collect()
 }
