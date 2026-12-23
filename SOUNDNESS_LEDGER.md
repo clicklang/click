@@ -39,8 +39,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16, prototype under test |
 | 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
-| 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22 fixing |
-| 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22 fixing first |
+| 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
+| 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22, fixed locally, tests running |
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
 | 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, after #2 |
@@ -70,6 +70,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 64 | 14 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | lane 14, one PR with 62 if the corpus allows |
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
+| 67 | 22 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, after 36 |
+| 68 | 22 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | design question; `cpp.md` documents trusting overrides in other translation units | needs user decision |
 
 ## Large findings
 
