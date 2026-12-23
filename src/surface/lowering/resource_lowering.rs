@@ -797,7 +797,8 @@ pub(in crate::surface) fn visit_struct_object_cells(
 }
 
 /// Visits the cells of one value of `field_type` at `field_pointer`: the
-/// value itself, or each element of an array.
+/// value itself, or the cells of each element of an array, whose elements
+/// can be arrays too.
 fn visit_typed_cells(
     field_pointer: Address,
     field_type: ProgramType,
@@ -808,14 +809,15 @@ fn visit_typed_cells(
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
-        memory = visit(
-            memory,
+        memory = visit_typed_cells(
             field_pointer.offset_by_bytes(
                 index
                     .checked_mul(element_type.byte_width())
                     .expect("validated array field stride must fit in the pointer offset"),
             ),
             element_type,
+            memory,
+            visit,
         );
     }
     memory
