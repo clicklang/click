@@ -15159,8 +15159,20 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
-        prefix.extend(call_prefix);
-        prefix.extend(checks);
+        // The read may also fall between two of the operand's calls, so each
+        // one must leave the values unchanged.
+        let ends_checked = call_prefix.last().is_some_and(is_call_statement);
+        for statement in call_prefix {
+            if is_call_statement(&statement) {
+                prefix.push(statement);
+                prefix.extend(checks.iter().cloned());
+            } else {
+                prefix.push(with_checks_after_effects(statement, names, &checks));
+            }
+        }
+        if !ends_checked {
+            prefix.extend(checks);
+        }
         prefix
     }
 
@@ -19745,6 +19757,119 @@ fn prefix_has_non_assertion(prefix: &[CStatement]) -> bool {
             CStatement::Assert { .. } | CStatement::AssertSeparate { .. }
         )
     })
+}
+
+fn is_call_statement(statement: &CStatement) -> bool {
+    matches!(
+        statement,
+        CStatement::CallResult { .. } | CStatement::Call { .. } | CStatement::IndirectCall { .. }
+    )
+}
+
+/// `statement`, part of a lowered operand, with `checks` after each call and
+/// each write that may change one of `names`.
+fn with_checks_after_effects(
+    statement: CStatement,
+    names: &[BindingName],
+    checks: &[CStatement],
+) -> CStatement {
+    let checked =
+        |statement: Box<CStatement>| Box::new(with_checks_after_effects(*statement, names, checks));
+    match statement {
+        CStatement::Seq(first, second) => CStatement::Seq(checked(first), checked(second)),
+        CStatement::If {
+            condition,
+            then_branch,
+            else_branch,
+            site,
+            operator,
+        } => CStatement::If {
+            condition,
+            then_branch: checked(then_branch),
+            else_branch: checked(else_branch),
+            site,
+            operator,
+        },
+        CStatement::While {
+            test,
+            condition,
+            body,
+            site,
+        } => CStatement::While {
+            test: test.map(checked),
+            condition,
+            body: checked(body),
+            site,
+        },
+        CStatement::DoWhile {
+            test,
+            condition,
+            body,
+            site,
+        } => CStatement::DoWhile {
+            test: test.map(checked),
+            condition,
+            body: checked(body),
+            site,
+        },
+        CStatement::For {
+            test,
+            initializer,
+            condition,
+            step,
+            body,
+            site,
+        } => CStatement::For {
+            test: test.map(checked),
+            initializer: checked(initializer),
+            condition,
+            step: checked(step),
+            body: checked(body),
+            site,
+        },
+        CStatement::Switch {
+            expression,
+            cases,
+            site,
+        } => CStatement::Switch {
+            expression,
+            cases: cases
+                .into_iter()
+                .map(|case| CSwitchCase {
+                    body: checked(case.body),
+                    ..case
+                })
+                .collect(),
+            site,
+        },
+        CStatement::Label {
+            name,
+            statement,
+            position,
+            direct_function_body,
+        } => CStatement::Label {
+            name,
+            statement: checked(statement),
+            position,
+            direct_function_body,
+        },
+        effect
+            if is_call_statement(&effect)
+                || matches!(
+                    &effect,
+                    CStatement::Store { .. }
+                        | CStatement::SequentialStore { .. }
+                        | CStatement::AggregateCopy { .. }
+                        | CStatement::Update { .. }
+                )
+                || matches!(&effect, CStatement::Assign { name, .. } if names.contains(name)) =>
+        {
+            let mut statements = vec![effect];
+            statements.extend(checks.iter().cloned());
+            balanced_statement_sequence(statements).expect("an effect and its checks")
+        }
+        other => other,
+    }
 }
 
 fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePosition> {
