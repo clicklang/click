@@ -934,6 +934,27 @@ fn operand_paths(
     Ok(result)
 }
 
+/// Whether the root displaces a pointer by an index, as in `p + i` and
+/// `&p[i]`. C defines it only inside the pointer's object, or one past its
+/// end. Execution lets it through where the state does not know that object,
+/// since the access through it is refused, so what evaluation owes is not the
+/// claim: one source would be true in a state that knows less and false in one
+/// that knows more. The form alone refuses it, whatever the state knows.
+fn claims_pointer_arithmetic(expression: &SpecExpression) -> bool {
+    use ProgramExpression as P;
+    let is_pointer = |operand: &ProgramExpression| matches!(operand, P::Value(value) if value.program_type().is_pointer());
+    match expression {
+        SpecExpression::PointerOffset { .. } => true,
+        SpecExpression::ProgramExpression(P::Add(left, right) | P::Subtract(left, right)) => {
+            is_pointer(left) != is_pointer(right)
+        }
+        SpecExpression::ProgramExpression(
+            P::AddressOf(place) | P::CheckedObjectAddress(_, place),
+        ) => matches!(place.as_ref(), P::Index(..)),
+        _ => false,
+    }
+}
+
 fn operation(
     scope: SpecScope<'_>,
     expression: &SpecExpression,
@@ -1052,6 +1073,9 @@ fn root(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<DefinedPath> {
+    if claims_pointer_arithmetic(expression) {
+        budget.drop_unevaluated_spec_path(RuntimeError::PointerArithmeticDefinedness);
+    }
     // The root reads the caller's Integer binders and its own operands'.
     let mut bindings = budget.integer_bindings.clone();
     bindings.extend(integers.iter().cloned());
