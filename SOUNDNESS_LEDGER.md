@@ -23,7 +23,7 @@ finding has a row in the table, don't trace it again.
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
-| 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; a PR only for a fix that is small and stands alone |
+| 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6 and 53 only |
 | 91 | 26 |
 | 76, 77 (struct assignment) | 5; no PR |
 | 64 (`&` hides a read in a fact) | 14 |
@@ -32,6 +32,7 @@ finding has a row in the table, don't trace it again.
 | 16, 45 | 12 |
 | 67 (C++ linking) | 22 |
 | 107 | 12 |
+| 68 | 22; sizing, no PR |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -56,14 +57,14 @@ until it merges.
 | 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | PR #7592 |
 | 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | PR #7587 |
 | 5 | 3 | unary `+` does not promote | small | PR #7587 |
-| 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
-| 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
+| 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small, about 70 lines | lane 3, own PR after the truthiness fix |
+| 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 8 | 17, 6, 8, 5, 1 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | PR #7579, auto-merge requested; also covers changed `static` functions and constant function tables |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 19, PR #7580 |
-| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | small | lane 3, PR B |
+| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | PR #7585 |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | PR #7584 |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | lane 12, fix written, full suites running, PR after #7584 |
@@ -102,8 +103,8 @@ until it merges.
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | small | PR #7591 |
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | PR #7586 |
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | needs user decision; lane 1 may land the axiom bound alone and will measure option 1 |
-| 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
-| 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
+| 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
+| 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small, about 90 lines | lane 3, own PR after 6 |
 | 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | small | PR #7595 |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
@@ -118,20 +119,20 @@ until it merges.
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
 | 67 | 22, 21 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, fixed locally |
-| 68 | 22 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | design question; `cpp.md` documents trusting overrides in other translation units | needs user decision |
+| 68 | 22 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | unknown, lane 22 sizing | needs user decision; also proves `0 == 1` by recursion across two linked, verified sources |
 | 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | PR #7589 |
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
 | 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
 | 72 | 25 | SEVERE: `separate`/`contains` facts about a named resource outlive a change in what it covers; proves `0 == 1` | LARGE | needs user decision; lane 25 sending code locations |
 | 73 | 17 | the leak check at function exit skips allocations inside a resource left folded; a list destructor that frees only the head verifies (`functions.rs`, `project_exit_allocations`) | size not settled | lane 17 measuring what a refusal breaks |
 | 74 | 4 | pointers to locals whose lifetime has ended compare as distinct; the gcc program disagrees | size not settled; related to 8 and 57 | lane 16 to assess with 57 |
-| 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined; so do `q[n++]` with `q == &n`, `p = p++` and `x = (p->a = 3) + 1` with `p` at `x` | small, with 6 | lane 3, PR B |
+| 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined; so do `q[n++]` with `q == &n`, `p = p++` and `x = (p->a = 3) + 1` with `p` at `x` | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 76 | 5, 22 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | LARGE | needs user decision |
 | 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | LARGE | needs user decision |
 | 78 | 10 | a lambda parameter named like the measure defeats the recursion check and proves `0 == 1` (`surface/validation/expression_analysis.rs`, `RecursionValidator`) | small | PR #7585 |
 | 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
-| 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, with PR B |
+| 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; lane 25 measuring one design |
 | 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | size not settled | lane 16, with lane 14 (same gap as part of 62) |
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
@@ -568,6 +569,16 @@ false claim, and also `arena_region` in `examples/arena/arena_cells.click` and
 `mdtests/arena_prefix_free_reads_region_arena.md`, which own
 `region->arena->data[start..end]` without owning `arena->data`. That list is
 incomplete: both scans stopped early.
+
+### 7, 13, 52, 75, 81. Evaluation order (lane 3's measurement)
+
+The prototype on `claude/soundness-03-evaluation-order` adds 455 lines. All
+examples and all 5,979 existing mdtests pass; its own new mdtests, clippy and
+nightly have not run. It newly refuses some correct C that nothing in the
+repository uses: `int a[2] = { id(1), id(2) };` (52), and in a loop
+`if (..) { r = x + id(2); } get(&x);` (13). Real compilers disagree with the
+proved value for 6, 13 and 53. For 7, 52 and 75 gcc and clang gave the proved
+value wherever they were tried.
 
 ## Other notes
 
