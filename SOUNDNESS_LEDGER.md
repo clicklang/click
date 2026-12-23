@@ -33,7 +33,7 @@ finding has a row in the table, don't trace it again.
 | 67 (C++ linking) | 22 |
 | 107 | 12 |
 | 68 | 22; sizing, no PR |
-| 112 | 5; first thing after #7596 |
+| 112, 119 | 5; first thing after #7596 |
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 115, 70 | 21 |
 | 116 | 15; before 87 |
@@ -119,7 +119,7 @@ Don't push only to update from `master`, reword or tidy.
 | 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | small | PR #7595 |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
-| 57 | 16, 8, 4, 5, 6 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
+| 57 | 16, 8, 4, 5, 6 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | small: no mdtest breaks (5,990 pass) | lane 5's fix 4f479374; lane 16 measuring examples, unit and scaling tests and statement expressions |
 | 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | lane 21, one PR for 58-61 |
 | 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
 | 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
@@ -181,6 +181,7 @@ Don't push only to update from `master`, reword or tidy.
 | 116 | 29 | stale guard cells (40) again, with #7589 applied: a call writes a global guard array that the resource names through an equal parameter (`primitives/resource_algebra.rs` ~5130, `facts_in_block`) | small if an index suffices | lane 15, follow-up to #7589; also reached by a direct store, without a call (`plan_iterated_guard_store`) |
 | 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | lane 23, second PR with 79 and 80 |
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | lane 10, with or right after #7585 |
+| 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, one PR with 112 |
 
 ## Large findings
 
