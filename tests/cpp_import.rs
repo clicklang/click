@@ -9874,7 +9874,7 @@ fn a_class_template_cannot_step_over_its_type_argument() {
         project.write_config_with_templates("store", &["Cell<T>"]);
         let result = refresh_import(&project.config());
         if refused {
-            let error = result.err().expect("a step over `T` must be refused");
+            let error = result.expect_err("a step over `T` must be refused");
             assert!(error.contains("has no known step"), "{error}");
             assert!(!project.artifact().exists());
         } else {
