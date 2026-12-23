@@ -59,3 +59,37 @@ fn live_object_checks_ignore_unrelated_resources_facts_and_aliases() {
         }
     }
 }
+
+/// A block a call returned may have an allocation and no cells. Whether it is
+/// live is one lookup of its own allocation, however many others are recorded.
+#[test]
+fn live_allocation_checks_ignore_unrelated_allocations() {
+    for held in [true, false] {
+        let samples = [8u64, 32, 128].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let block = |index: u64| {
+                Address::new(
+                    AddressBase::Heap(995_000 + index),
+                    AddressOffset::constant(0),
+                )
+            };
+            let mut memory = crate::kernel::SymbolicMemory::new();
+            for index in u64::from(!held)..=size {
+                memory = memory
+                    .with_heap_allocation_claim(block(index), AllocationSize::int32(4))
+                    .expect("a new allocation");
+            }
+            let state = ExecutionState::new().with_memory(memory);
+            let facts = PureFactContext::new();
+            let (live, work) = crate::instrumentation::measure_deterministic_work(|| {
+                object_is_live(&state, &block(0), &facts)
+            });
+            assert_eq!(live, held, "size={size}");
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 64),
+            "held={held}: {samples:?}"
+        );
+    }
+}

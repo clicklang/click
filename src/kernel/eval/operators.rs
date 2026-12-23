@@ -6868,14 +6868,14 @@ fn object_is_live(
         | AddressBase::Concrete(_)
         | AddressBase::AutomaticLocal { .. }
         | AddressBase::Heap(_) => {
-            state
-                .memory()
-                .block_allocation_size(&pointer.base)
-                .is_some()
-                && !state.memory().is_ended_local_address(pointer)
-                && !state
-                    .memory()
-                    .is_deallocated_heap_address(pointer, assumptions)
+            let memory = state.memory();
+            // A block a call returns under `allocates` may have no cells, but
+            // its allocation is recorded until it is freed.
+            let start = || Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            (memory.block_allocation_size(&pointer.base).is_some()
+                || memory.live_heap_block_size(&start()).is_some())
+                && !memory.is_ended_local_address(pointer)
+                && !memory.is_deallocated_heap_address(pointer, assumptions)
         }
         _ => false,
     };

@@ -2300,10 +2300,11 @@ fn signed_uint32_reading(operand: MachineOperandView<'_>) -> SignedUint32Reading
 
 /// Whether only the pointers' blocks tell the two addresses apart. The words
 /// can still be one number: an address outlives its block, whose storage a
-/// later block may reuse, and one past a block's end may be another's start.
+/// later block may reuse, one past a block's end may be another's start, and an
+/// empty block may share another's start.
 /// No block lies at address zero, so a null pointer is not such a pair.
 fn addresses_differ_only_by_block(left: &Address, right: &Address) -> bool {
-    left.addresses_proven_distinct(right) && !left.is_in_null_block() && !right.is_in_null_block()
+    left.blocks_proven_distinct(right) && !left.is_in_null_block() && !right.is_in_null_block()
 }
 
 /// Numeric address words compare as their pointers, unless only the pointers'
