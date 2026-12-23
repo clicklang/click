@@ -12572,8 +12572,11 @@ impl Parser {
                     }
                 };
                 let interface_type = parsed_type.interface_type.array_with_shape(&shape);
+                // The block's byte size, not only its element count, must fit
+                // the layout width.
                 interface_type
                     .flat_array_parts()
+                    .and_then(|(element, length)| length.checked_mul(element.abi_size_bytes()))
                     .ok_or_else(|| self.error_here("static array size overflows"))?;
                 self.variable_types
                     .insert(kernel_name.clone(), interface_type);
