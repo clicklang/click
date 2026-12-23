@@ -838,7 +838,6 @@ impl TermClasses {
         value: u64,
         block: AddressBase,
     ) {
-        let address = self.read_address(address);
         let read = self.intern_read(retained_state, ReadResult::PointerAddress(kind), address);
         self.join(MergeRule::AddressDefinition, (value, read));
         self.retain_pointer_value_witness(self.root(value), block);
