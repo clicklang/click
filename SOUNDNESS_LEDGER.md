@@ -124,7 +124,7 @@ Don't push only to update from `master`, reword or tidy.
 | 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
 | 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
 | 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | lane 21 |
-| 62 | 14, 18 | SEVERE: a resource body may read memory it does not own in a bound, base, argument or quantity; change that cell while folded and ownership appears from nothing | LARGE | needs user decision; lane 14 |
+| 62 | 14, 18 | SEVERE: a resource body may read memory it does not own in a bound, base, argument or quantity; change that cell while folded and ownership appears from nothing | LARGE | needs user decision for loaded base pointers; lane 14 checking whether bounds, children and quantities are a small PR |
 | 63 | 11, 24 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | small | PR #7595 |
 | 64 | 14, 18 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | lane 14, one PR with 62 if the corpus allows |
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
@@ -585,8 +585,11 @@ refuses `views` of memory the context can write applies only when the body has
 facts (`surface/proof/resources.rs` ~4197). Checking clause reads refuses the
 false claim, and also `arena_region` in `examples/arena/arena_cells.click` and
 `mdtests/arena_prefix_free_reads_region_arena.md`, which own
-`region->arena->data[start..end]` without owning `arena->data`. That list is
-incomplete: both scans stopped early.
+`region->arena->data[start..end]` without owning `arena->data`. Lane 14's
+full scan of 1,934 mdtests found 7 mdtests and that example, all with a base
+pointer loaded through an object the body does not own. No child argument or
+quantity was refused, so those may be fixed separately. No result yet for
+`examples/rbtree` or the unit tests.
 
 ### 7, 13, 52, 75. Evaluation order (lane 3's measurement)
 
