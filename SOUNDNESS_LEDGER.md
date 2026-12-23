@@ -35,7 +35,7 @@ finding has a row in the table, don't trace it again.
 | 94 (grown `calloc`), 106 | 17; leave the general range check to 13 |
 | 16, 45 | 12 |
 | 67 (C++ linking) | 22 |
-| 124, 142 | 11; first after #7595 |
+| 124, 142 | 11; 124 first after #7595, 142 last |
 | 107, 125 | 12 |
 | 68 | 22; sizing, no PR |
 | 134 | 21; measuring, no PR |
