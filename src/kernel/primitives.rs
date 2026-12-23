@@ -9032,6 +9032,11 @@ pub struct ForgottenKnowledge {
     /// these belong in a read's projection. Maintained wherever
     /// `ended_local_blocks` changes, so naming never scans the whole set.
     pub(super) ended_addressable_local_blocks: HashedOrdSet<AddressBase>,
+    /// Heap blocks a call was handed and may have freed, whose claims the
+    /// state dropped without a definite deallocation. A pointer read in a
+    /// later state may still point into one, so the block counts as handed
+    /// out ([`SymbolicMemory::heap_identity_allocated`]).
+    pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9252,6 +9257,10 @@ impl SymbolicMemory {
                     && self.forgotten.ended_local_blocks.eq_relative_to(
                         &other.forgotten.ended_local_blocks,
                         &base.forgotten.ended_local_blocks,
+                    )
+                    && self.forgotten.retired_heap_blocks.eq_relative_to(
+                        &other.forgotten.retired_heap_blocks,
+                        &base.forgotten.retired_heap_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9344,6 +9353,9 @@ impl SymbolicMemory {
         if self.forgotten.ended_local_blocks != other.forgotten.ended_local_blocks {
             parts.push("ended local lifetimes");
         }
+        if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
+            parts.push("heap blocks a call may have freed");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9388,6 +9400,11 @@ impl std::hash::Hash for SymbolicMemory {
         self.heap.hash(state);
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
+        // An unused record must not reshuffle ordinary state names.
+        if self.forgotten.retired_heap_blocks.len() != 0 {
+            "retired_heap_blocks".hash(state);
+            self.forgotten.retired_heap_blocks.hash(state);
+        }
     }
 }
 
@@ -9458,6 +9475,11 @@ impl SymbolicMemory {
                     .cmp(&other.forgotten.forgotten_from)
             })
             .then_with(|| self.forgotten.join_inputs.cmp(&other.forgotten.join_inputs))
+            .then_with(|| {
+                self.forgotten
+                    .retired_heap_blocks
+                    .cmp(&other.forgotten.retired_heap_blocks)
+            })
     }
 }
 
