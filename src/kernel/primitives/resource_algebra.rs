@@ -7856,6 +7856,22 @@ impl ResourceContext {
         }
     }
 
+    /// [`Self::satisfies_fact`] for a fact that is handed on, so that its next
+    /// holder reads `start <= end` from its range
+    /// (`admitted_memory_range_span_facts`). Coverage does not order a viewed
+    /// range: its endpoints alone place a reversed one inside a held range.
+    pub fn supplies_fact_in_order(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.satisfies_fact(fact, assumptions)
+            && fact.memory_range().is_none_or(|range| {
+                self.storage.index.exact.contains_key(fact)
+                    || memory_range_runs_forward(range, assumptions)
+            })
+    }
+
     pub fn satisfies_fact(&self, fact: &ResourceFact, assumptions: &PureFactContext) -> bool {
         if !fact.has_valid_exclusive_access() {
             return false;
@@ -11058,14 +11074,22 @@ fn exact_resource_fact_entails(
 
 /// Whether `range` is proved to name no cell: its two endpoints are the same
 /// term or proved equal.
+///
+/// Such a range is supplied without a holder, so nothing else shows where it
+/// lies. A holder of 64-bit bounds also reads from them that the range ends
+/// within an object (`admitted_memory_range_span_facts`), so that has to be
+/// proved too. Otherwise the range needs a supplier like any other.
 pub(in crate::kernel) fn memory_range_is_proven_empty(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     if let Some((start, end)) = range.wide_bound_operands() {
-        return crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
+        return (crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
             || assumptions.decide_boolean_operand(
                 StoredConditionTerm::word64_equal_views([start, end]).producer_view(),
+            ) == Some(true))
+            && assumptions.decide_boolean_operand(
+                super::contracts::wide_memory_range_end_is_in_an_object(range).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
