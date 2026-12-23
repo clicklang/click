@@ -137,7 +137,7 @@ local libc++ copy, which is not included.
 | 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | LARGE | needs user decision with 8 |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | PR #7613 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
-| 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | requiring non-null breaks 8 of 93 proofs, 3 of them only through an internal error on constant sizes | needs user decision: require non-null (leaning, since `capture.md` promises claims hold at -O2 without `-fno-delete-null-pointer-checks`; fix the internal error first), or say in the docs that zero-size calls with null need that flag, which stops it on gcc 13 |
+| 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | requiring non-null breaks 8 of 93 proofs; 3 through constant sizes (an internal error, being fixed) and at least one more needs only a proof step (`separation::viewable_offset_nonnull`); gcc is wrong in 14 of 14 null cases without the flag, right with it | needs user decision: require non-null (leaning, since `capture.md` promises claims hold at -O2 without `-fno-delete-null-pointer-checks`; fix the internal error first), or say in the docs that zero-size calls with null need that flag, which stops it on gcc 13 |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | FIXED, PR #7589 merged |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's updated draft a3dd4fdd passes 303 of 304 pthread mdtests; one scaling test fails for memory not reached through parameters |
@@ -744,6 +744,9 @@ written and timed.
 
 ## Other notes
 
+- Internal error "could not express the requirement" when `&k` of a parameter
+  meets `d != 0` inside a connective; lane 2 after #7618.
+- Lane 26 found no problem in lane 5's fix for 57 (about 600 cases).
 - Reviewer: no bypass in #7610 or #7611. #7611 loses true resource definitions
   with offset subscripts into a two-dimensional array (`m[1][k + 2]`); lane 14
   to restore them.
