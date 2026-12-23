@@ -26,5 +26,5 @@ int32 f(int32 k) {
 ```
 
 ```expect
-fail: goal: 0u64 == 0u64 implies false
+fail: unproved obligation: `0 == 0u64 implies &k == 0`
 ```
