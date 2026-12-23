@@ -245,6 +245,17 @@ pub(super) fn safe_when_static(name: &str) -> bool {
         })
 }
 
+/// What a message about a refused definition of `name` adds to "rename it".
+/// Compilers call the excluded names themselves, and those calls can reach a
+/// `static` one in the same file.
+pub(super) fn static_advice(name: &str) -> &'static str {
+    if ANY_TYPE.contains(&name) || matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+        ""
+    } else {
+        ", or give it internal linkage with `static`"
+    }
+}
+
 /// The other unmangled names that Rust 1.98.1's precompiled `std` for x86-64
 /// Linux imports, besides reserved ones such as `_Unwind_Resume`.
 const RUST_STD_IMPORTS: &str = "accept4 bind chdir chroot clock_gettime clock_nanosleep close connect \

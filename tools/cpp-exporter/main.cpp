@@ -331,11 +331,23 @@ public:
     return true;
   }
 
+  // GCC gives a `static` function of an `extern "C"` block its plain name, so
+  // the file's own calls reach it. System headers define many, such as
+  // `__gthread_self`.
+  bool has_c_symbol(const clang::FunctionDecl *function) const {
+    return function->isExternC() ||
+           (!llvm::isa<clang::CXXMethodDecl>(function) &&
+            !in_system_directory(function->getLocation()) &&
+            llvm::any_of(function->redecls(), [](const clang::FunctionDecl *declaration) {
+              return declaration->isInExternCContext();
+            }));
+  }
+
   bool VisitFunctionDecl(clang::FunctionDecl *declaration) {
     // Compilers call these four to copy, clear and compare objects, under
     // -ffreestanding too, so a body here changes statements that never name
     // it. A `gnu_inline` body, as in glibc's headers, is not emitted.
-    if (declaration->isThisDeclarationADefinition() && declaration->isExternC() &&
+    if (declaration->isThisDeclarationADefinition() && has_c_symbol(declaration) &&
         declaration->getIdentifier() != nullptr &&
         !declaration->hasAttr<clang::GNUInlineAttr>()) {
       const llvm::StringRef name = declaration->getName();
@@ -8335,11 +8347,16 @@ public:
     if (!entry) {
       return; // Clang's built-in and command-line buffers are not files.
     }
-    std::filesystem::path accessed(entry->getNameAsRequested().str());
-    if (accessed.is_relative()) {
-      accessed = std::filesystem::path(compilation_directory_) / accessed;
+    std::filesystem::path requested(entry->getNameAsRequested().str());
+    if (requested.is_relative()) {
+      requested = std::filesystem::path(compilation_directory_) / requested;
     }
-    accessed = accessed.lexically_normal();
+    // `link/..` is the parent of what a symlink names, so `..` stays: Clang
+    // finds libstdc++ through `/lib`, a symlink on many systems.
+    std::filesystem::path accessed;
+    for (const std::filesystem::path &part : requested)
+      if (part != ".")
+        accessed /= part;
     std::error_code error;
     const std::filesystem::path canonical =
         std::filesystem::canonical(accessed, error);

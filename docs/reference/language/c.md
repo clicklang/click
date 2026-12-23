@@ -236,8 +236,9 @@ target models
 A global with external linkage may not be named after one of these functions, one
 that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
 would bind another file's use of the library's symbol to the object
-(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is the program's
-own.
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted, but
+Click does not check that the compiler's own calls to a function such as
+`memcpy` miss it.
 The same refusal covers an external definition with the name and type of
 another library function that GCC or Clang knows, such as `abs`, `isdigit`,
 `isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
@@ -1212,7 +1213,8 @@ Supported C surface includes:
   remain unsupported; `<stdarg.h>` supplies only the `va_list` type.
   See `mdtests/c_variadic_prototype_declared.md`.
 - project-local quoted `#include "header.h"` declarations supplied in the
-  verifying source bundle; headers may contain supported type declarations,
+  verifying source bundle; a path that steps back over a symbolic link, as
+  `link/../header.h` does, is refused; headers may contain supported type declarations,
   prototypes, and `static inline` or `static __always_inline` function bodies.
   Those helpers may carry the allowlisted declaration-only GNU forms
   `__attribute__((always_inline))` or `__attribute__((__always_inline__))`
