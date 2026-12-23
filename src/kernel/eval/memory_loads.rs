@@ -1844,13 +1844,7 @@ pub(super) fn owe_boolean_byte(
         let ExpressionOutcome::Value(value) = &path.outcome else {
             continue;
         };
-        if !owe_boolean_value(
-            point,
-            pointer,
-            value,
-            &mut path.obligations,
-            assumptions,
-        ) {
+        if !owe_boolean_value(point, pointer, value, &mut path.obligations, assumptions) {
             path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
         }
     }

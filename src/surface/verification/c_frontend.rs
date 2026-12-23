@@ -1404,6 +1404,12 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         .map(|object| object.name().to_string())
         .chain(aggregates.keys().cloned())
         .collect::<BTreeSet<_>>();
+    let booleans = unit
+        .globals
+        .values()
+        .filter(|object| !object.is_file_static() && object.interface_type() == InterfaceType::Bool)
+        .map(|object| object.name().to_string())
+        .collect::<BTreeSet<_>>();
     let library_names = unit
         .globals
         .values()
@@ -1416,6 +1422,13 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
         }
         let names = tables.program_object_names.entry(name.clone()).or_default();
         std::sync::Arc::make_mut(names).extend(visible.iter().cloned());
+        if !booleans.is_empty() {
+            tables
+                .boolean_objects
+                .entry(name.clone())
+                .or_default()
+                .extend(booleans.iter().cloned());
+        }
         if !aggregates.is_empty() {
             tables
                 .object_declarations
@@ -1578,6 +1591,12 @@ pub(super) fn record_function_tables(
         .insert(function.name().to_string(), names);
     let locals = parser::FunctionLocals::for_function(function);
     let declarations = function.global_declarations();
+    let booleans = declarations.boolean_names().collect::<BTreeSet<_>>();
+    if !booleans.is_empty() {
+        tables
+            .boolean_objects
+            .insert(function.name().to_string(), booleans);
+    }
     tables.object_declarations.insert(
         function.name().to_string(),
         declarations

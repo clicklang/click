@@ -379,6 +379,8 @@ pub(super) struct NameTable {
     /// The struct each `void *` parameter has been cast to so far.
     pub(super) parameter_struct_casts: BTreeMap<String, String>,
     pub(super) object_declarations: BTreeMap<String, StorageDeclaration>,
+    /// The visible `_Bool` globals.
+    pub(super) boolean_objects: BTreeSet<String>,
     pub(super) algebraic_params: BTreeMap<String, (AlgebraicTypeApplication, usize)>,
     /// The C names (parameters, locals and file-scope objects) visible to the
     /// C function block being parsed. `true` and `false` are specification

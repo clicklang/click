@@ -414,6 +414,8 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) struct_layouts:
         BTreeMap<String, crate::languages::interface::RecordLayout>,
     pub(in crate::surface) union_layouts: BTreeMap<String, syntax::CUnionLayout>,
+    /// The `_Bool` globals each function's contract may name.
+    pub(in crate::surface) boolean_objects: BTreeMap<String, BTreeSet<String>>,
     /// Declared record and array storage addressable in each function.
     pub(in crate::surface) object_declarations:
         BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
@@ -1465,6 +1467,8 @@ struct Parser {
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+    /// See [`ProgramLayouts::boolean_objects`].
+    boolean_objects_by_function: BTreeMap<String, BTreeSet<String>>,
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
     current_reference_result: bool,
@@ -2070,6 +2074,7 @@ impl Parser {
         parser.rust_enum_types = layouts.rust_enum_types;
         parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
+        parser.boolean_objects_by_function = layouts.boolean_objects;
         parser
             .implied_library_modules
             .extend(layouts.library_modules);
@@ -2477,6 +2482,7 @@ impl Parser {
             library_primitives,
             symbols,
             object_declarations_by_function,
+            boolean_objects_by_function: BTreeMap::new(),
             locals_by_function: BTreeMap::new(),
             current_reference_result: false,
             implicit_intro: false,
@@ -5517,6 +5523,16 @@ impl Parser {
             .map(|(name, declaration)| (name.clone(), *declaration))
             .collect();
         let previous_objects = std::mem::replace(&mut self.names.object_declarations, objects);
+        let boolean_objects = table_name
+            .as_ref()
+            .and_then(|name| self.boolean_objects_by_function.get(name))
+            .into_iter()
+            .flatten()
+            .filter(|name| !parameter_names.contains(*name))
+            .cloned()
+            .collect();
+        let previous_boolean_objects =
+            std::mem::replace(&mut self.names.boolean_objects, boolean_objects);
         let previous_reference_params = self
             .names
             .replace(NameKind::ReferenceParameter, reference_params);
@@ -6193,6 +6209,7 @@ impl Parser {
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
         self.names.object_declarations = previous_objects;
+        self.names.boolean_objects = previous_boolean_objects;
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
         self.current_reference_result = previous_reference_result;
@@ -14435,6 +14452,15 @@ impl Parser {
                     "`{name}` alone names the variable that holds the pointer, which a contract cannot own; write `*{name}` for the object it points at"
                 )));
             }
+            // A `_Bool` object's clause carries the fact about its byte
+            // (`object_boolean_facts`).
+            let element_type = matches!(
+                &surface_base,
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) if self.names.boolean_objects.contains(name)
+            )
+            .then_some(ProgramType::Bool);
             let base = match base {
                 ProgramExpression::TypedLoad { pointer, .. } => *pointer,
                 ProgramExpression::Value(literal_value)
@@ -14476,7 +14502,7 @@ impl Parser {
                 _ => SyntaxTerm::ProgramExpression(address),
             };
             return Ok(vec![ContractSegment {
-                element_type: None,
+                element_type,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -20087,6 +20113,9 @@ fn object_boolean_facts(clause: &ResourceClause) -> Vec<SyntaxProposition> {
                 .map(|start| boolean_byte_fact(segment.base.clone(), start))
                 .into_iter()
                 .collect();
+        }
+        ContractSegmentSurface::Range { .. } if segment.element_type == Some(ProgramType::Bool) => {
+            return vec![boolean_byte_fact(segment.base.clone(), 0)];
         }
         _ => return Vec::new(),
     };

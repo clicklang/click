@@ -723,6 +723,14 @@ impl GlobalDeclarations {
             })
     }
 
+    /// The `_Bool` objects visible under source spellings.
+    pub fn boolean_names(&self) -> impl Iterator<Item = String> + '_ {
+        (self.0.declarations.iter()).filter_map(|(name, declaration)| {
+            let boolean = matches!(declaration, StorageDeclaration::Complete(ProgramType::Bool));
+            boolean.then(|| name.named().map(str::to_owned))?
+        })
+    }
+
     /// Mirrors a scalar GlobalObject binding in the execution state.
     pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
         match *self.0.declarations.get(name)? {
