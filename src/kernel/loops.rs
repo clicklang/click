@@ -7901,22 +7901,20 @@ pub(super) fn loop_effect_segment_contains_range(
     if range.element_width() != segment.element_width {
         return false;
     }
-    let Some(base_index) = range
-        .base()
-        .shared_element_index_from_base_with_width(&segment.base, segment.element_width)
-    else {
+    let Some(base_index) = assumptions.exact_element_index_from_base(
+        range.base(),
+        &segment.base,
+        segment.element_width,
+    ) else {
         return false;
     };
-    let range_start = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
+    let Some([range_start, range_end]) = crate::kernel::primitives::exact_shifted_range(
         base_index.operand_view(),
-        range.retained_bounds().0.operand_view(),
-    );
-    let range_end = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        base_index.operand_view(),
-        range.retained_bounds().1.operand_view(),
-    );
+        [range.start_operand(), range.end_operand()],
+        assumptions,
+    ) else {
+        return false;
+    };
     condition_is_decided_true(
         assumptions,
         &crate::kernel::assumptions::index_comparison(
