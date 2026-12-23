@@ -1761,7 +1761,7 @@ impl CppExport {
         let mut referenced_constants = BTreeSet::new();
         for source in self.all_functions() {
             if source.is_pure_virtual() {
-                source.span.validate(logical_source)?;
+                source.span.validate_in(&declaration_sources)?;
                 source.validate_pure_virtual(&records)?;
                 if functions
                     .insert(source.declaration_id.clone(), source)
