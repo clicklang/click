@@ -5529,8 +5529,17 @@ pub(super) fn prepare_loop_top_state(
         .ok()
         .map(|(_, withheld)| withheld)
     };
+    // An enclosing loop reads this loop's writes from the head's step.
+    let mut havoc_entry = entry_state.clone();
+    if let Some(ranges) = &loop_havoc_ranges {
+        super::functions::record_writes_through_local_aliases(
+            &mut havoc_entry,
+            ranges,
+            assumptions,
+        );
+    }
     let mut top_state = havoc_loop_modified_locals(
-        entry_state,
+        &havoc_entry,
         body,
         &escaped,
         variables,
