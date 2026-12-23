@@ -32,5 +32,5 @@ int32 f(int32 n) {
 ```
 
 ```expect
-fail: implies x == 1` remained open
+fail: `x == 1` remained open
 ```
