@@ -7,8 +7,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | FIXED, PR #7576 merged |
 | 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | PR #7589 |
 | 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | lane 2 fixing |
-| 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | lane 3, PR A |
-| 5 | 3 | unary `+` does not promote | small | lane 3, PR A |
+| 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | PR #7587 |
+| 5 | 3 | unary `+` does not promote | small | PR #7587 |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
 | 8 | 17, 6, 8 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
@@ -78,12 +78,13 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 72 | 25 | SEVERE: `separate`/`contains` facts about a named resource outlive a change in what it covers; proves `0 == 1` | LARGE | needs user decision; lane 25 sending code locations |
 | 73 | 17 | the leak check at function exit skips allocations inside a resource left folded; a list destructor that frees only the head verifies (`functions.rs`, `project_exit_allocations`) | size not settled | lane 17 measuring what a refusal breaks |
 | 74 | 4 | pointers to locals whose lifetime has ended compare as distinct; the gcc program disagrees | size not settled; related to 8 and 57 | lane 16 to assess with 57 |
-| 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined | small, with 6 | lane 3, PR B |
+| 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined; so do `q[n++]` with `q == &n`, `p = p++` and `x = (p->a = 3) + 1` with `p` at `x` | small, with 6 | lane 3, PR B |
 | 76 | 5 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | LARGE | needs user decision |
 | 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | LARGE | needs user decision |
 | 78 | 10 | a lambda parameter named like the measure defeats the recursion check and proves `0 == 1` (`surface/validation/expression_analysis.rs`, `RecursionValidator`) | small | PR #7585 |
 | 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
+| 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, with PR B |
 
 ## Large findings
 
