@@ -1102,6 +1102,7 @@ fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSo
             continue;
         };
         let number = index + 1;
+        in_comment = opens_block_comment(content);
         if let Some(text) = content.strip_prefix('#') {
             let directive = parse_directive(source_path, number, text.trim_start())?;
             let pragma = matches!(directive, SourceDirective::PragmaOnce);
@@ -1555,8 +1556,9 @@ fn splice_source_lines(source: &str) -> String {
         let content = line.strip_suffix('\n');
         if let Some(content) = content
             && let Some(prefix) = content
-                .strip_suffix('\r')
-                .unwrap_or(content)
+                // GCC and Clang also splice when white space separates the
+                // backslash from the end of the line.
+                .trim_end_matches([' ', '\t', '\r', '\x0b', '\x0c'])
                 .strip_suffix('\\')
         {
             result.push_str(prefix);
@@ -2268,6 +2270,32 @@ fn leading_content<'a>(mut line: &'a str, in_block_comment: &mut bool) -> Option
         }
         return (!line.is_empty() && !line.starts_with("//")).then_some(line);
     }
+}
+
+/// Whether a block comment that starts on `content` is still open at its end.
+fn opens_block_comment(content: &str) -> bool {
+    // Most lines have no comment and need no scan of their literals.
+    if !content.contains("/*") {
+        return false;
+    }
+    let chars = content.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    while let Some(&ch) = chars.get(index) {
+        match (ch, chars.get(index + 1)) {
+            ('/', Some('/')) => return false,
+            ('/', Some('*')) => match block_comment_end(&chars, index + 2) {
+                Some(end) => index = end,
+                None => return true,
+            },
+            ('"' | '\'', _) => match quoted_literal_end(&chars, index, ch) {
+                Some(end) => index = end,
+                // An unmatched quote takes the rest of its line.
+                None => return false,
+            },
+            _ => index += 1,
+        }
+    }
+    false
 }
 
 fn resolve_include_path(
@@ -3502,5 +3530,44 @@ int selected_if;
     fn comments_do_not_turn_text_into_preprocessor_directives() {
         let source = "/*\n#include \"missing.h\"\n*/\n// #include \"missing.h\"\n";
         assert!(local_include_paths("main.c", source).unwrap().is_empty());
+    }
+
+    /// A comment may open after other text on its line, and hides the lines up
+    /// to its end.
+    #[test]
+    fn a_comment_opened_after_text_hides_directives() {
+        for (opening, hides) in [
+            ("int x; /* text", true),
+            ("#define A 1 /* text", true),
+            ("int x; /* closed */ /* text", true),
+            ("int x; /* closed */", false),
+            ("int x; // /* text", false),
+            ("char *s = \"/* text\";", false),
+            ("char *s = \"\\\"/* text\";", false),
+        ] {
+            let source = format!("{opening}\n#include \"missing.h\"\n/* */\n");
+            // A comment that continues a replacement may itself be refused.
+            if let Ok(paths) = local_include_paths("main.c", &source) {
+                assert_eq!(paths.is_empty(), hides, "{source}");
+            }
+        }
+        let source = "int a; /*\n#if 0\n*/\nint b;\n/*\n#endif\n*/\n";
+        let sources = BTreeMap::from([("main.c", source)]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert!(expanded.source().contains("int b;"));
+    }
+
+    /// GCC and Clang splice a line whose backslash is followed by white space.
+    #[test]
+    fn a_line_splice_allows_white_space_after_its_backslash() {
+        for ending in ["\\", "\\ ", "\\ \t", "\\\r", "\\ \r"] {
+            let source = format!("#define A 1 {ending}\n+ 2\nA\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(
+                expanded.source().split_whitespace().collect::<Vec<_>>(),
+                ["1", "+", "2"]
+            );
+        }
     }
 }
