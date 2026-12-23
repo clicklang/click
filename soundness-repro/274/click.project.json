@@ -1,0 +1,1 @@
+{"units":{"u":{"language":"c++","exceptions":true,"args":["-funsigned-char","-ffreestanding","-nostdinc","-nostdinc++","-Wno-reorder-ctor"],"sources":{"t.cpp":{"functions":["f"],"exception_behavior":"scalar_int32"}}}}}
