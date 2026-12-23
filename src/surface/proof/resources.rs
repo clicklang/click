@@ -4237,21 +4237,23 @@ fn fold_composite_resources_on_outcome_with_facts(
                                 render_resource_fact_diagnostic(&lowered, parameter_binding)
                             )));
                         }
-                        // A loop body reads what the function kept through
-                        // views no borrow backs, however deep the owner is
-                        // folded. It may store only a view it owns the memory
-                        // of, or one a resource it opened already held.
-                        let assumptions = pure_facts.assumptions();
-                        let resources = post_state.resources();
-                        if post_state.is_inside_withholding_loop()
-                            && resources
-                                .owner_supplying_view(&lowered, assumptions)
-                                .is_none()
-                            && !post_state.opened_resource_held_view(&lowered, assumptions)
+                        // Nothing keeps any other view with no borrow stable
+                        // either: its owner is somewhere in this function,
+                        // however deep it is folded or whichever loop keeps
+                        // it, and can write or free the memory after the
+                        // fold. A view may be stored without a borrow only if
+                        // an owned resource this path opened already held it,
+                        // or if its memory is a static constant or a literal,
+                        // which nothing can write or free.
+                        if !post_state.opened_resource_held_view(&lowered, assumptions)
+                            && !lowered.memory_view_range().is_some_and(|range| {
+                                post_state.memory().is_read_only_block(&range.base().base)
+                            })
+                            && post_state.resources().satisfies_fact(&lowered, assumptions)
                         {
                             let view = render_resource_fact_diagnostic(&lowered, parameter_binding);
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory this loop only reads: no borrow keeps `{view}` live, so the function around the loop could write or free that memory while the resource still views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
+                                "`{claim_label}` path {path_index}: `fold({})` body views memory no borrow holds: no borrow keeps `{view}` live, so this function could still write or free that memory while the resource views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
                                 describe_resource_clause(resource),
                             )));
                         }

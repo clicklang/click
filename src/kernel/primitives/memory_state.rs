@@ -10422,7 +10422,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts: [(&str, bool); 23] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10448,10 +10448,6 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
-            ),
-            (
-                "the loops withholding resources",
-                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",
@@ -12604,6 +12600,8 @@ impl ExecutionState {
         // The path goes on from the producer's, so it carries the mints that
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
+        // The resources come from that path too, with the views it opened.
+        self.opened_resource_views = from.opened_resource_views.clone();
         self.with_resource_context(resources)
     }
 

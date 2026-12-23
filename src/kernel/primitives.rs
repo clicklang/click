@@ -11647,11 +11647,6 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
-    /// How many loops this state is inside whose resource clauses hold part
-    /// of the function's resources back from the body. Such a body reads the
-    /// memory it was not given through views no borrow backs, so it may not
-    /// leave one in a resource.
-    pub(super) loops_withholding: u32,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Live child completion rights travel with the C path through ordinary
@@ -11717,12 +11712,6 @@ pub struct ExecutionState {
 }
 
 impl ExecutionState {
-    /// Whether this state is in the body of a loop whose resource clauses
-    /// hold part of the function's resources back.
-    pub fn is_inside_withholding_loop(&self) -> bool {
-        self.loops_withholding != 0
-    }
-
     /// Records the `occurrences` an owned resource had for its views when it
     /// was opened. Cost is those occurrences.
     pub fn record_opened_resource_views(
@@ -11764,7 +11753,6 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
-            loops_withholding,
             opened_resource_views,
             thread_ledger,
             mutex_ledger,
@@ -11795,7 +11783,6 @@ impl ExecutionState {
                 resources,
                 borrow_ledger,
                 borrow_participant,
-                loops_withholding,
                 opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
