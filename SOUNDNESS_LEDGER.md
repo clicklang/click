@@ -162,7 +162,7 @@ local libc++ copy, which is not included.
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
 | 67 | 22, 21 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, fixed locally |
-| 68 | 22, 11 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | recursion (`0 == 1`): expected small; wrong override used: LARGE | recursion: lane 11, after 124; the rest needs user decision, listing "unseen overrides of M" as an assumption recommended now |
+| 68 | 22, 11 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | recursion (`0 == 1`): expected small; wrong override used: LARGE | recursion: lane 11, after 124; the rest needs user decision, listing "unseen overrides of M" as an assumption recommended now; lane 22 prototyping the export of overrides a file never calls, without which the recursion stays open |
 | 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | PR #7589 |
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
 | 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
@@ -246,6 +246,7 @@ local libc++ copy, which is not included.
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5 measuring with lane 1 |
 | 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | duplicate of 7 |
 | 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | being counted | lane 10, after 141 and 143 |
+| 152 | 3 | the strict-aliasing check skips function-pointer members, so a store through one into a `long` is accepted; a two-function version returns 0 at -O0 and 1 at -O2, no false result proved (`effective_type.rs`, `CAccessClass::may_access`) | about 5 lines | lane 3, after 53, 81 and 6 |
 
 ## Large findings
 
