@@ -5084,6 +5084,7 @@ fn synthesize_surface_atomic_proposition(
             .flatten()
     });
     let unsigned_equality = wide_equality
+        && !compares_signed_distance([left, right])
         && wide_equality_is_unsigned([0, 1].map(|index| {
             named[index].as_ref().map_or_else(
                 || wide_operand_sign([left, right][index], parameter_binding, state),
@@ -9159,6 +9160,28 @@ fn synthesize_signed_wide_operand(
 /// are spelled at one signedness and C converts neither.
 fn wide_equality_is_unsigned(signs: [WideOperandSign; 2]) -> bool {
     signs.contains(&WideOperandSign::Unsigned) && !signs.contains(&WideOperandSign::Signed)
+}
+
+/// Whether an equality compares the distance `e - p` of two pointers with an
+/// `int64` literal. The distance subtracts the pointers' `uint64` addresses,
+/// but the source wrote a signed comparison: an unsigned one keeps a `uint64`
+/// literal.
+fn compares_signed_distance(operands: [MachineOperandView<'_>; 2]) -> bool {
+    let distance = |term: MachineOperandView<'_>| {
+        matches!(
+            term.binary(),
+            Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, sides))
+                if sides.iter().all(|side| side.integer_address().is_some())
+        )
+    };
+    let signed_literal = |term: MachineOperandView<'_>| {
+        matches!(
+            term.written_literal_bits(),
+            Some((MachineIntegerType::Int64, _))
+        )
+    };
+    let [left, right] = operands;
+    (distance(left) && signed_literal(right)) || (signed_literal(left) && distance(right))
 }
 
 /// An operand of an unsigned 64-bit equality, spelled unsigned: a read as
