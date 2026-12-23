@@ -828,6 +828,15 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Sweep of values that lose their moment (lane 10): done, no new hole on master +
+  #7658 + 103's branch. Untested for lack of a working control: 9 of 42 forms, 7
+  of the first 20 refinement pairs, nested loops past one pass. 156's branch is merged with
+  master (77b4077e); its two C++ failures came from #7650 and pass now; the full
+  gate on that head hasn't been rerun.
+- Internal error, not a hole: a contract clause `at(function.entry, P)` makes
+  refinement fail ("named contract ... cannot be applied opaquely").
+- 8 kinds of function or predicate reading (a function using `*a`, predicates with
+  `exists`/`forall`, ...) lose true facts after any store, even one that misses.
 - #7684 refuses one true claim (lane 29): a contract with two guarded clauses for
   the result, `n > 0` and `m > 0`, called with `(1, 0)`. Its text covers this.
 - Crash, no false claim (lane 26, sent to lane 27): a struct assignment from `?:`
