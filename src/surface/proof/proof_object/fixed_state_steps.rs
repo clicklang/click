@@ -3307,7 +3307,7 @@ mod outcome_case_tests {
     fn repeated_execution_decisions_keep_exact_routes_with_logarithmic_lookup() {
         let condition = SyntaxProposition::PredicateCall {
             name: "repeated_guard".to_string(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
         };
         for size in [8usize, 32, 128, 512] {
             let mut decisions = ExecutionBranchDecisions::default();
@@ -3341,11 +3341,11 @@ mod outcome_case_tests {
     fn branch_decision_fingerprint_collisions_do_not_select_an_unrelated_case() {
         let selected = SyntaxProposition::PredicateCall {
             name: "selected".to_string(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
         };
         let unrelated = SyntaxProposition::PredicateCall {
             name: "unrelated".to_string(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
         };
         let mut decisions = ExecutionBranchDecisions::default();
         // Simulate a fingerprint collision: opposite values of a different
@@ -3412,7 +3412,7 @@ mod outcome_case_tests {
             let conditions = (0..size)
                 .map(|index| SyntaxProposition::PredicateCall {
                     name: format!("case_{index}"),
-                    arguments: Vec::new(),
+                    arguments: Vec::new().into(),
                 })
                 .collect::<Vec<_>>();
             let steps = nested_splits(&conditions, true);

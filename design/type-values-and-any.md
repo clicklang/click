@@ -144,8 +144,9 @@ of `type`. It introduces no quantification over universes.
 
 ## Generics and substitution
 
-Keep [the existing inference and theorem rules](../docs/reference/language/grammar.md).
-Infer type arguments from static argument types. Check the generic body
+Use the [generic call rules](../docs/reference/language/grammar.md#generic-calls).
+A call supplies all type arguments explicitly or infers them from the
+static types of its value arguments. Check the generic body
 under rigid binders and preserve the existing checks on concrete theorem
 instances. A type parameter in a quotation refers to its lexical binder.
 
@@ -212,11 +213,10 @@ A parameter `k: type` can select a branch, but a signature such as
 `read(k: type, a: any) -> k` would make the result type depend on a
 value. In particular, `k` might be a conditional decided by a proof.
 That would make type checking depend on evaluating arbitrary terms.
-Instead, a caller supplies an ordinary typed argument from which Click
-infers the result type, as in `recover` below. A caller that needs to
-choose a type without such an argument would benefit from explicit
-generic arguments in a separate language change. Do not infer them
-by reading the contents of a package or by searching for a tag equality.
+A caller can supply an ordinary typed argument from which Click infers
+the result type, as in `recover` below. A caller can also write a type
+argument directly, as in `empty<uint32>()`. Click never chooses an
+instance by reading a package or searching for a tag equality.
 
 ## Packing and elimination
 

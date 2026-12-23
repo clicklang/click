@@ -136,8 +136,9 @@ pub(super) fn library_declarations() -> &'static BTreeMap<&'static str, Vec<TopL
 /// The positions of the `Integer` parameters of each Click library function
 /// and theorem that has any, by the name a reference to it resolves to.
 /// Read from the library's tokens once per process.
-pub(super) fn library_integer_parameters() -> &'static BTreeMap<String, Vec<usize>> {
-    static POSITIONS: std::sync::OnceLock<BTreeMap<String, Vec<usize>>> =
+pub(super) fn library_integer_parameters()
+-> &'static BTreeMap<String, super::parser::IntegerParameters> {
+    static POSITIONS: std::sync::OnceLock<BTreeMap<String, super::parser::IntegerParameters>> =
         std::sync::OnceLock::new();
     POSITIONS.get_or_init(|| {
         let mut positions = BTreeMap::new();
@@ -145,13 +146,17 @@ pub(super) fn library_integer_parameters() -> &'static BTreeMap<String, Vec<usiz
             for declaration in top_level_declarations(tokens) {
                 if !matches!(
                     declaration.kind,
-                    DeclarationKind::Function | DeclarationKind::Theorem
+                    DeclarationKind::Function
+                        | DeclarationKind::Theorem
+                        | DeclarationKind::Predicate
                 ) {
                     continue;
                 }
-                if let Some(integers) =
-                    super::parser::written_integer_parameters(tokens, declaration.at + 1)
-                {
+                if let Some(integers) = super::parser::written_integer_parameters(
+                    tokens,
+                    declaration.at + 1,
+                    declaration.kind,
+                ) {
                     positions.insert(resolved_name(identity, &declaration.name), integers);
                 }
             }

@@ -710,7 +710,7 @@ fn a_conversion_to_integer_reads_its_operand_as_elaboration_types_it() {
     };
     let to_integer = |argument| SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![argument],
+        arguments: vec![argument].into(),
     };
     let surface = declared.elaborate_comparison(
         to_integer(c_variable("x")),
@@ -747,7 +747,7 @@ fn a_truncating_division_divides_integer_operands() {
     let surface = declared.elaborate_comparison(
         SyntaxTerm::Call {
             name: "truncating_quotient".into(),
-            arguments: vec![binder("n"), literal("2")],
+            arguments: vec![binder("n"), literal("2")].into(),
         },
         ComparisonOperator::Equal,
         binder("m"),
@@ -780,7 +780,7 @@ fn a_conversion_to_a_machine_integer_converts_its_integer_operand() {
     let surface = declared.elaborate_comparison(
         SyntaxTerm::Call {
             name: "to_int32".into(),
-            arguments: vec![binder("n")],
+            arguments: vec![binder("n")].into(),
         },
         ComparisonOperator::Equal,
         c_variable("x"),

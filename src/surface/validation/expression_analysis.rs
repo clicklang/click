@@ -153,9 +153,9 @@ impl<'a> AnalysisInput<'a> {
                 arguments,
                 ..
             } => has(function) || arguments.iter().any(has),
-            T::AlgebraicConstructor { arguments, .. }
-            | T::Call { arguments, .. }
-            | T::SequenceLiteral(arguments) => arguments.iter().any(has),
+            T::AlgebraicConstructor { arguments, .. } => arguments.iter().any(has),
+            T::Call { arguments, .. } => arguments.iter().any(has),
+            T::SequenceLiteral(arguments) => arguments.iter().any(has),
             T::AlgebraicMatch { scrutinee, arms } => {
                 has(scrutinee) || arms.iter().any(|arm| has(&arm.body))
             }

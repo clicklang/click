@@ -1420,7 +1420,7 @@ impl Parser {
             self.position += 4;
             return Ok(Some(SyntaxTerm::Call {
                 name: "click::rust::vec::len".to_string(),
-                arguments: vec![vector],
+                arguments: vec![vector].into(),
             }));
         }
         if self.peek() == Some(&Token::LBracket) {
@@ -1429,7 +1429,7 @@ impl Parser {
             self.expect(Token::RBracket)?;
             return Ok(Some(SyntaxTerm::Call {
                 name: "click::rust::vec::get".to_string(),
-                arguments: vec![vector, index],
+                arguments: vec![vector, index].into(),
             }));
         }
         Ok(None)
@@ -1588,7 +1588,7 @@ impl Parser {
             };
             return Some(SyntaxTerm::Call {
                 name: method.to_string(),
-                arguments: vec![SyntaxTerm::ProgramBinding(name.to_string())],
+                arguments: vec![SyntaxTerm::ProgramBinding(name.to_string())].into(),
             });
         }
         let slice = Box::new(ProgramExpression::Variable(name.into()));

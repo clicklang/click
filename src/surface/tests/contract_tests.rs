@@ -3658,11 +3658,8 @@ fn a_member_entry_count_raises_with_its_arguments() {
     }
 }
 
-/// A generic predicate's instance raises by its source name, as a generic
-/// function call does: unfolding `same(value, value)` holds
-/// `same::<int32>(value, value)`, which raises as `same(value, value)` and
-/// lowers back. The raiser used to spell the instance name, which Surface
-/// cannot parse ("unknown predicate `same::<int32>`").
+/// The source omits the type argument. Both the diagnostic and the raised
+/// proposition spell the selected instance in parsable Click syntax.
 #[test]
 fn a_generic_predicate_instance_raises_by_its_source_name() {
     let (source, programs) =
@@ -3671,9 +3668,10 @@ fn a_generic_predicate_instance_raises_by_its_source_name() {
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
+    let expected = "same<int32>(value, value)";
     let instances = lines
         .iter()
-        .filter(|line| line.contains("same::<int32>(value, value)"))
+        .filter(|line| line.split('\t').nth(6) == Some(expected))
         .collect::<Vec<_>>();
     assert!(
         !instances.is_empty(),
@@ -3682,9 +3680,7 @@ fn a_generic_predicate_instance_raises_by_its_source_name() {
     for line in &instances {
         let raised = line.split('\t').nth(7).unwrap_or_default();
         assert!(
-            line.starts_with("same\t")
-                && raised.contains("same(value, value)")
-                && !raised.contains("::<"),
+            line.starts_with("same\t") && raised == expected,
             "the predicate instance round-trips by its source name: {line}"
         );
     }
@@ -3980,13 +3976,11 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     );
 }
 
-/// A generic call raises by its source name, `count(old(p), ..)`, with its
-/// parameter argument raised by the parameter's declaration. Lowering infers
-/// the call's type argument from that declaration's type, as it does from
-/// the written name, and builds the same `count::<uint8>` instance.
+/// Raising retains the selected type argument and restores the parameter
+/// through its declaration. Lowering checks the two agree at the saved state.
 #[test]
 #[ignore = "nightly: 1.6s in the parallel gate"]
-fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
+fn a_generic_call_on_a_raised_parameter_retains_its_type_argument() {
     for path in [
         "mdtests/stdlib_permutation_count_over_bytes_rejects_overwrite.md",
         "mdtests/marked_pointer_valued_calls_keep_their_element_width.md",

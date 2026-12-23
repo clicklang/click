@@ -64,7 +64,7 @@ impl Proof<'_> {
                 selector,
             );
         }
-        let SyntaxProposition::PredicateCall { name, .. } = operand else {
+        let SyntaxProposition::PredicateCall { name, arguments } = operand else {
             return Err(
                 self.step_error("reveal requires one defined function or predicate application")
             );
@@ -73,9 +73,14 @@ impl Proof<'_> {
         let body_surface = self
             .unfold_predicate_surface(definitions.predicates, target, std::slice::from_ref(name))
             .map_err(|message| self.step_error(message))?;
-        let body =
-            reveal_predicate_application(definitions, name, &selected, self.facts().assumptions())
-                .map_err(|message| self.step_error(message))?;
+        let body = reveal_predicate_application(
+            definitions,
+            name,
+            arguments,
+            &selected,
+            self.facts().assumptions(),
+        )
+        .map_err(|message| self.step_error(message))?;
         let equivalence = Proposition::And(
             Box::new(Proposition::Implies(
                 Box::new(selected.clone()),

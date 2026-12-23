@@ -296,7 +296,7 @@ pub(super) fn to_integer(expression: &SyntaxTerm) -> SyntaxTerm {
     }
     SyntaxTerm::Call {
         name: "to_integer".to_string(),
-        arguments: vec![expression.clone()],
+        arguments: vec![expression.clone()].into(),
     }
 }
 

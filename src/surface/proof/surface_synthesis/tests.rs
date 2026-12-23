@@ -1071,7 +1071,8 @@ fn spelling_validation_cannot_defer_its_debts_to_a_statement_probe() {
                     "x".into(),
                 ))),
                 Box::new(SyntaxTerm::IntegerLiteral("1".into())),
-            )],
+            )]
+            .into(),
         },
         operator: ComparisonOperator::Equal,
         right: SyntaxTerm::IntegerLiteral("0".into()),
@@ -2841,7 +2842,7 @@ fn mixed_calls_raise_boxed_word_arguments_without_export() {
         raised_wrapper,
         SyntaxTerm::Call {
             name: "wrapper".into(),
-            arguments: vec![raised]
+            arguments: vec![raised].into()
         }
     );
     let (_, slots) = MachineOperandView::Shared(&wrapped).word_call().unwrap();
@@ -5349,48 +5350,77 @@ fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition(
 
 #[test]
 fn generic_call_spelling_reparses_to_the_same_concrete_and_nested_instance() {
-    let declarations = "spec enum Wrapped<T> { Value(T) } function holds<T>(wrapped: Wrapped<T>, value: T) -> Bool { true }";
-    for arguments in [
-        "Wrapped<int32>::Value(x), x",
-        "Wrapped<Wrapped<int32>>::Value(Wrapped<int32>::Value(x)), Wrapped<int32>::Value(x)",
-    ] {
-        let source = format!(
-            "{declarations} theorem probe(x: int32) {{ requires holds({arguments}); ensures true; }}"
-        );
-        let file = parser::parse(&source).unwrap();
-        let state = ExecutionState::new()
-            .with_local("x", crate::kernel::test_terms::int32_variable_value(99001));
-        let values = ProgramValueBindings::from([(
-            "x".to_string(),
-            crate::kernel::test_terms::int32_variable_value(99001),
-        )]);
-        let lower = |proposition: &SyntaxProposition| {
-            crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
-                proposition, &PureFactContext::new(), ContractEnvironment::new(&values, &BTreeMap::new()),
-                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-                SpecDefinitions::new(&PredicateEnvironment::new(&[]), &ClickFunctionEnvironment::with_algebraic_types(file.click_function_definitions(), file.algebraic_type_definitions())),
-                FixedStateLoweringOptions::default(),
-            ).unwrap().0
-        };
-        let Requirement::Proposition(written) = &file.theorem_definitions()[0].requires()[0] else {
+    let declarations = "
+        spec enum Wrapped<T> { Value(T) }
+        function holds<T>(wrapped: Wrapped<T>, value: T) -> Bool { true }
+        function chosen<T, U>() -> Bool { type(T) == type(U) }
+        predicate equal_kinds<T, U>() { type(T) == type(U) }
+    ";
+    let cases = [
+        ("holds(Wrapped<int32>::Value(x), x)", "holds<int32>"),
+        (
+            "holds(Wrapped<Wrapped<int32>>::Value(Wrapped<int32>::Value(x)), Wrapped<int32>::Value(x))",
+            "holds<Wrapped<int32>>",
+        ),
+        (
+            "chosen<Wrapped<uint32>, int>()",
+            "chosen<Wrapped<uint32>, int32>",
+        ),
+        ("equal_kinds<int, uint32>()", "equal_kinds<int32, uint32>"),
+    ];
+    let parse = |clauses: &str| {
+        parser::parse(&format!(
+            "{declarations} theorem probe(x: int32) {{ {clauses} ensures true; }}"
+        ))
+        .unwrap()
+    };
+    let clauses = cases
+        .iter()
+        .map(|(call, _)| format!("requires {call}; "))
+        .collect::<String>();
+    let file = parse(&clauses);
+    let state = ExecutionState::new()
+        .with_local("x", crate::kernel::test_terms::int32_variable_value(99001));
+    let values = ProgramValueBindings::from([(
+        "x".to_string(),
+        crate::kernel::test_terms::int32_variable_value(99001),
+    )]);
+    let predicates = PredicateEnvironment::new(file.predicate_definitions());
+    let functions = ClickFunctionEnvironment::with_algebraic_types(
+        file.click_function_definitions(),
+        file.algebraic_type_definitions(),
+    );
+    let lower = |requirement: &Requirement| {
+        let Requirement::Proposition(written) = requirement else {
             panic!("requirement");
         };
+        crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
+            written, &PureFactContext::new(), ContractEnvironment::new(&values, &BTreeMap::new()),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            SpecDefinitions::new(&predicates, &functions), FixedStateLoweringOptions::default(),
+        ).unwrap().0
+    };
+
+    let requirements = file.theorem_definitions()[0].requires();
+    assert_eq!(requirements.len(), cases.len());
+    let mut originals = Vec::new();
+    let mut rendered = String::new();
+    for ((call, head), written) in cases.into_iter().zip(requirements) {
         let original = lower(written);
         let spelled =
             synthesize_surface_proposition(&original, ParameterBinding::default(), &state)
                 .expect("generic instance spelling");
         let text = crate::surface::printing::source_click_proposition(&spelled);
         assert!(!text.contains("::<"), "{text}");
-        let reparsed = parser::parse(&format!(
-            "{declarations} theorem probe(x: int32) {{ requires {text}; ensures true; }}"
-        ))
-        .unwrap();
-        let Requirement::Proposition(written_again) =
-            &reparsed.theorem_definitions()[0].requires()[0]
-        else {
-            panic!("requirement");
-        };
-        assert_eq!(lower(written_again), original, "{text}");
+        assert!(text.contains(head), "{call}: {text}");
+        rendered.push_str(&format!("requires {text}; "));
+        originals.push(original);
+    }
+    let reparsed = parse(&rendered);
+    let replay = reparsed.theorem_definitions()[0].requires();
+    assert_eq!(replay.len(), cases.len());
+    for (written, original) in replay.iter().zip(originals) {
+        assert_eq!(lower(written), original, "{rendered}");
     }
 }
 
@@ -8828,7 +8858,7 @@ fn shared_pointer_call_arguments_keep_exact_native_name_policy() {
                 call,
                 native.map(|argument| SyntaxTerm::Call {
                     name: "pointer_probe".into(),
-                    arguments: vec![argument],
+                    arguments: vec![argument].into(),
                 })
             );
         });
@@ -13568,7 +13598,7 @@ fn a_string_slice_raises_with_its_own_operations() {
     let name = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("s".into()));
     let call = |name: &str, arguments: Vec<SyntaxTerm>| SyntaxTerm::Call {
         name: name.to_string(),
-        arguments,
+        arguments: arguments.into(),
     };
     assert_eq!(raise(&text), Some(name.clone()));
     assert_eq!(
@@ -14112,7 +14142,7 @@ fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
     // and has no C form of its own.
     let call = || SyntaxTerm::Call {
         name: "depth".into(),
-        arguments: vec![local()],
+        arguments: vec![local()].into(),
     };
     let cast = synthesize_observation_operand(call(), ProgramType::Int32).unwrap();
     let SyntaxTerm::CUnary {

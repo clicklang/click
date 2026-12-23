@@ -1181,7 +1181,7 @@ impl Elaborator<'_> {
     pub(super) fn instantiate_click_function_for_call(
         &self,
         definition: &ClickFunctionDefinition,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Result<ClickFunctionDefinition, String> {
         if definition.type_parameters().is_empty() {
@@ -1196,7 +1196,7 @@ impl Elaborator<'_> {
     fn call_result_type(
         &self,
         definition: &ClickFunctionDefinition,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Result<ClickType, String> {
         if definition.type_parameters().is_empty() {
@@ -1209,7 +1209,7 @@ impl Elaborator<'_> {
     fn function_substitution(
         &self,
         definition: &ClickFunctionDefinition,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Result<generics::TypeSubstitution, String> {
         let substitution = self.infer_call_substitution(
@@ -1230,7 +1230,7 @@ impl Elaborator<'_> {
     pub(super) fn instantiate_predicate_for_call(
         &self,
         definition: &PredicateDefinition,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Result<PredicateDefinition, String> {
         if definition.type_parameters().is_empty() {
@@ -1255,7 +1255,7 @@ impl Elaborator<'_> {
         name: &str,
         type_parameters: &[String],
         parameters: &[FunctionParameter],
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Result<generics::TypeSubstitution, String> {
         let argument_types = parameters

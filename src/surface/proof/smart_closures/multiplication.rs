@@ -93,7 +93,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                                 application: TheoremApplication {
                                     name: "click::integer::multiply_commutative".into(),
-                                    arguments: vec![source.clone(), written.clone()],
+                                    arguments: vec![source.clone(), written.clone()].into(),
                                 },
                                 premises: vec![],
                             })?;
@@ -109,7 +109,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 "nonnegative"
                             }
                         ),
-                        arguments: vec![a.clone(), b.clone(), written.clone()],
+                        arguments: vec![a.clone(), b.clone(), written.clone()].into(),
                     },
                     premises: vec![(*order).clone(), (*sign).clone()],
                 })?;

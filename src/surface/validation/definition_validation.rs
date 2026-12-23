@@ -3390,7 +3390,7 @@ mod resource_function_composition_tests {
             for _ in 0..depth {
                 expression = SyntaxTerm::Call {
                     name: "identity".into(),
-                    arguments: vec![expression],
+                    arguments: vec![expression].into(),
                 };
             }
             let predicates = BTreeMap::new();

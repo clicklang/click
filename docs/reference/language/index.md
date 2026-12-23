@@ -1236,7 +1236,15 @@ divisor.
 | a `decreases` measure, and each component of a lexicographic one | Integer |
 | an untyped `let s = ...` | none: arithmetic on a machine value in its value is refused; the binding has its value's type, so one whose value is an Integer is an Integer |
 
-For `type_of(e)`, `pack(e)` and an argument `e` that determines a generic
+A [generic call](grammar.md#generic-calls) can supply all its types explicitly.
+For `identity<T>(x: T)`, `identity<uint8>(255 + 1)` computes at byte width
+and returns zero. `identity<Integer>(255 + 1)` gives 256. The same choice
+applies inside `apply` and `reveal`. A bare numeral must fit the chosen
+type. An independently typed argument must agree with it, so a `uint32`
+variable cannot supply `identity<uint64>` without a written conversion.
+See `mdtests/explicit_generic_arithmetic.md`.
+
+For `type_of(e)`, `pack(e)` and an argument `e` that determines an inferred
 parameter `T`, use the type of the expression on its own. An explicit
 `(e : Integer)` or `to_integer(e)` supplies `Integer`. A machine annotation
 such as `(e : uint8)` supplies that machine type. Ordinary machine
@@ -1493,8 +1501,8 @@ clauses. A theorem-only `.click` file does not need a `verifying "file.c";`
 declaration.
 
 A generic theorem or pure function can declare `p: T*`, and a pure function
-can return `T*`. Applications infer `T` from the argument's pointee type and
-require repeated occurrences to agree; a `T*` result is the instantiated
+can return `T*`. Applications check a written `T` or infer it from the
+argument's pointee type. Repeated occurrences must agree. A `T*` result is the instantiated
 pointer type, so `id(p) == p` compares `int32*` with `int32*`
 ([`a_generic_pointer_result_is_its_argument_pointer_type.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_pointer_result_is_its_argument_pointer_type.md)). Native
 scalar, pointer, and struct element types retain their identity when instantiated.

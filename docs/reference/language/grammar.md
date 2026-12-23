@@ -443,12 +443,46 @@ including an allocated object of another struct type, preserves its original
 class. This does not initialize `malloc` storage or grant additional access
 permissions.
 
-Pure functions, predicates, and theorems may declare Rust-like type parameters
-after their name. Calls and theorem applications infer each type argument from
-the concrete argument types; there is no separate call-site type-argument
-syntax. Each inferred function instance has a distinct typed kernel identity,
-and an explicit `reveal` instantiates the signature and body before exposing
-its defining equation:
+### Generic calls
+
+Pure functions, predicates and theorems can declare type parameters after
+their name. Write the complete list in declaration order, as in
+`identity<uint32>(x)`, `same<int, int32>()`, `apply(hidden<List<T>>())`
+or `reveal(kind<T>())`. With no list, Click infers the types from the
+value arguments. A result annotation, a `type` value or a proof about an
+`any` package cannot fill in a missing parameter.
+
+<!-- verified-example: mdtests/explicit_generic_calls.md -->
+```click
+function kind<T>() -> type { type(T) }
+
+theorem hidden<T>() {
+    ensures kind<T>() == type(T) by {
+        reveal(kind<T>());
+        close();
+    }
+}
+```
+
+Here `kind()` would leave `T` undetermined. The written `T` refers to
+the theorem's own parameter. Substituting `uint32` for that parameter
+selects `kind<uint32>()` throughout the proof. Each instance includes all
+the chosen types, including parameters absent from the value arguments
+and result. `int` and `int32` select the same instance. Argument order
+and signedness matter. An inferred call and a written call selecting
+the same types share an instance.
+
+Click recognizes type arguments on a call when the closing `>` is
+followed by a parenthesized argument list. Nested lists can end in `>>`.
+In `x < identity<uint32>(y >> 1)`, the outer `<` is a comparison and
+the inner `>>` is a shift.
+
+A type argument must name a type the parameter can stand for, even when
+the declaration never uses it. For example, `void*` is a pointer type and
+`void` alone cannot supply a value type. A call still checks every value
+argument and every declared bound.
+`reveal` instantiates the signature and body at the selected types before
+exposing the defining equation.
 
 <!-- verified-example: mdtests/algebraic_generic_functions.md -->
 ```click
@@ -465,11 +499,10 @@ Inference rejects both unconstrained parameters and conflicting arguments.
 Generic theorem declarations, including their proofs, are checked with rigid
 arbitrary type parameters. An unused invalid proof is rejected. A parameter
 supports typed symbolic values and equality, not arithmetic or constructor
-elimination. At `apply`, Click infers the type arguments,
-substitutes them through the theorem statement and proof, verifies that
-monomorph, and caches the checked instance. An invalid generic proof therefore
-grants no authority, and distinct applications such as `TestList<int32>` and
-`TestList<int32*>` are checked as distinct instances:
+elimination. At `apply`, Click checks the written or inferred types and
+substitutes them through the verified theorem's statement. Distinct
+applications such as `TestList<int32>` and `TestList<int32*>` select
+distinct instances.
 
 <!-- verified-example: mdtests/algebraic_generic_theorems.md -->
 ```click
@@ -509,7 +542,7 @@ that leaves out its type arguments takes them from one of two places:
   or arithmetic with a typed operand (`mdtests/generic_arithmetic.md`).
 - The type its position expects: a pure function's result type, the
   parameter of the function, predicate or theorem it is passed to (once the
-  call's other arguments fix that parameter's type arguments), the field of
+  call's written types or its other arguments fix the parameter type), the field of
   an enclosing constructor, the other side of `==` or `!=`, or a `let` with a
   written type. A `match`, `let` or `old(...)` passes the expected type on to
   its result.
@@ -522,10 +555,10 @@ the ordinary type check. When neither place fixes the arguments the
 constructor is refused with the written form to use, as in
 `mdtests/constructor_type_arguments_that_nothing_fixes_are_refused.md`,
 `mdtests/a_proof_constructor_whose_type_nothing_fixes_is_refused.md` and
-`mdtests/a_generic_call_on_constructors_nothing_types_is_refused.md`. In
-`reveal(list::append(List<int32>::Nil, List<int32>::Nil))` both arguments must
-be written: neither the call nor its arguments fix `T`. The written form is
-accepted everywhere.
+`mdtests/a_generic_call_on_constructors_nothing_types_is_refused.md`. For example,
+`reveal(list::append<int32>(List::Nil, List::Nil))` supplies the element
+type once for both constructors. Without `<int32>` the two empty lists
+alone leave the element type undetermined.
 
 <!-- verified-example: mdtests/constructor_type_arguments_are_inferred.md -->
 ```click

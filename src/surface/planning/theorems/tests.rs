@@ -171,7 +171,7 @@ fn theorem_matching_retains_typed_c_binding_identity() {
     };
     arguments[0] = local.clone();
     let application = match_theorem_conclusion(theorem, 0, &goal).next().unwrap();
-    assert_eq!(application.arguments, vec![local]);
+    assert_eq!(application.arguments, vec![local].into());
 }
 
 #[test]
@@ -236,6 +236,7 @@ fn nested_comparison_matching_preserves_shared_arguments() {
             SyntaxTerm::Binding("a".into()),
             SyntaxTerm::Binding("b".into())
         ]
+        .into()
     );
     let repeated = parser::parse("function image(x: Integer) -> Integer { x } theorem law(x: Integer) { ensures image(x) == x; } theorem target(a: Integer, b: Integer) { ensures b == image(a); }").unwrap();
     let Ensure::Proposition(goal) = repeated.theorem_definitions()[1].ensures()[0].ensure() else {

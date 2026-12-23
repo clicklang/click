@@ -138,7 +138,11 @@ pub(super) fn abstract_theorem_callbacks(
             .collect::<Vec<_>>();
         let call = SyntaxTerm::Call {
             name: name.clone(),
-            arguments: args.iter().map(|(arg, _)| arg.reference()).collect(),
+            arguments: args
+                .iter()
+                .map(|(arg, _)| arg.reference())
+                .collect::<Vec<_>>()
+                .into(),
         };
         let (body, return_type) = if **result == ClickType::Proposition {
             (

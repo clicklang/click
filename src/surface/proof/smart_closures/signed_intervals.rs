@@ -172,7 +172,7 @@ fn mul(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
 fn truncating(name: &str, n: SyntaxTerm, d: SyntaxTerm) -> SyntaxTerm {
     SyntaxTerm::Call {
         name: name.into(),
-        arguments: vec![n, d],
+        arguments: vec![n, d].into(),
     }
 }
 

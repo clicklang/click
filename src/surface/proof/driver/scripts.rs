@@ -1428,7 +1428,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step(ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: name.to_string(),
-                    arguments,
+                    arguments: arguments.into(),
                 },
                 premises: vec![premise],
             })

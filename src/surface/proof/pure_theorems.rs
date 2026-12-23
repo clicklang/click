@@ -150,8 +150,8 @@ pub(in crate::surface) fn verify_theorem_definition(
         })
         .collect();
     let instantiate = |substitution: &generics::TypeSubstitution| {
-        let mut symbolic =
-            generics::instantiate_theorem(theorem, substitution).map_err(ClickError::new)?;
+        let mut symbolic = generics::instantiate_theorem(theorem, substitution)
+            .map_err(|message| ClickError::new(message).with_kind(ClickErrorKind::Type))?;
         symbolic.name = theorem.name().to_string();
         verify_concrete_theorem_definition(
             &symbolic,
@@ -4732,12 +4732,12 @@ mod function_candidate_tests {
     fn unfolding_candidates_descend_through_integer_conversions() {
         let call = SyntaxTerm::Call {
             name: "count".into(),
-            arguments: vec![],
+            arguments: vec![].into(),
         };
         let goal = SyntaxProposition::Defined {
             expression: SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![call],
+                arguments: vec![call].into(),
             },
         };
         let applications = click_function_applications(&goal, &[]);
@@ -4936,8 +4936,10 @@ pub(super) fn application_point(
                 }
                 inner => in_expression(inner, application),
             },
-            SyntaxTerm::AlgebraicConstructor { arguments, .. }
-            | SyntaxTerm::Call { arguments, .. } => arguments
+            SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments
+                .iter()
+                .find_map(|argument| in_expression(argument, application)),
+            SyntaxTerm::Call { arguments, .. } => arguments
                 .iter()
                 .find_map(|argument| in_expression(argument, application)),
             SyntaxTerm::Proposition(proposition) => application_point(proposition, application),
@@ -4999,11 +5001,13 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
 fn with_constant_arguments(application: &ClickFunctionApplication) -> ClickFunctionApplication {
     ClickFunctionApplication {
         name: application.name.clone(),
-        arguments: application
-            .arguments
-            .iter()
-            .map(with_constant_fields)
-            .collect(),
+        arguments: application.arguments.with_values(
+            application
+                .arguments
+                .iter()
+                .map(with_constant_fields)
+                .collect(),
+        ),
     }
 }
 
@@ -5127,7 +5131,7 @@ fn with_constant_fields(expression: &SyntaxTerm) -> SyntaxTerm {
     match expression {
         SyntaxTerm::Call { name, arguments } if name != "to_integer" => SyntaxTerm::Call {
             name: name.clone(),
-            arguments: arguments.iter().map(with_constant_fields).collect(),
+            arguments: arguments.with_values(arguments.iter().map(with_constant_fields).collect()),
         },
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
@@ -5185,7 +5189,7 @@ fn with_call_replaced(
             arguments,
         } => SyntaxTerm::Call {
             name: called.clone(),
-            arguments: arguments.iter().map(replace).collect::<Option<_>>()?,
+            arguments: arguments.with_values(arguments.iter().map(replace).collect::<Option<_>>()?),
         },
         SyntaxTerm::Add(left, right) => {
             SyntaxTerm::Add(Box::new(replace(left)?), Box::new(replace(right)?))

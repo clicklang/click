@@ -112,7 +112,7 @@ fn nested_getter_arguments_are_not_revisited_for_each_enclosing_call() {
         for _ in 0..depth {
             argument = SyntaxTerm::Call {
                 name: "id".to_string(),
-                arguments: vec![argument],
+                arguments: vec![argument].into(),
             };
         }
         arguments.push(argument);

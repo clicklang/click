@@ -1133,7 +1133,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             words.steps.push(ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::integer::uint64_add_distinct".into(),
-                    arguments: vec![base, x.clone(), y.clone()],
+                    arguments: vec![base, x.clone(), y.clone()].into(),
                 },
                 premises: vec![SyntaxProposition::Comparison {
                     left: cast_word(x),

@@ -60,7 +60,7 @@ fn operation(n: SyntaxTerm, d: SyntaxTerm, rem: bool) -> SyntaxTerm {
             "truncating_quotient"
         }
         .into(),
-        arguments: vec![n, d],
+        arguments: vec![n, d].into(),
     }
 }
 fn apply(name: &str, args: Vec<SyntaxTerm>, mut premises: Vec<SyntaxProposition>) -> ProofStep {

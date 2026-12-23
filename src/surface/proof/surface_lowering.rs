@@ -75,12 +75,14 @@ pub(super) fn promote_integer_expression(
         ),
         SyntaxTerm::Call { name, arguments } => SyntaxTerm::Call {
             name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| {
-                    promote_integer_expression(argument, integer_values, surface_bindings)
-                })
-                .collect(),
+            arguments: arguments.with_values(
+                arguments
+                    .iter()
+                    .map(|argument| {
+                        promote_integer_expression(argument, integer_values, surface_bindings)
+                    })
+                    .collect(),
+            ),
         },
         SyntaxTerm::Old(inner) => SyntaxTerm::Old(Box::new(promote_integer_expression(
             inner,
@@ -1087,11 +1089,13 @@ impl<'a> Proof<'a> {
     ) -> Result<TheoremApplication, ClickError> {
         Ok(TheoremApplication {
             name: application.name.clone(),
-            arguments: application
-                .arguments
-                .iter()
-                .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
-                .collect::<Result<Vec<_>, _>>()?,
+            arguments: application.arguments.with_values(
+                application
+                    .arguments
+                    .iter()
+                    .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
         })
     }
 

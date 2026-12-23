@@ -2005,7 +2005,8 @@ fn surface_synthesis_omits_a_predicates_hidden_resource_state_argument() {
             name: "valid_pool".to_string(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 ("pool".to_string()).into(),
-            ))],
+            ))]
+            .into(),
         }
     );
 }
@@ -2043,7 +2044,8 @@ fn surface_synthesis_spells_reserved_predicates_by_their_click_names() {
             name: "ordered".to_string(),
             arguments: vec![SyntaxTerm::ProgramExpression(
                 ProgramExpression::FunctionAddress("compare".to_string(),)
-            )],
+            )]
+            .into(),
         })
     );
     assert_eq!(
@@ -2616,7 +2618,8 @@ fn parses_loadable_segment_proposition() {
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         ("n".to_string()).into()
                     )),
-                ],
+                ]
+                .into(),
             }),
         ]
     );

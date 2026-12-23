@@ -2851,7 +2851,7 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = self.surface_arguments(&definition.source, arguments, typing);
+            let arguments = self.surface_arguments(&definition.source, arguments.values, typing);
             return SurfaceTerm::Apply {
                 definition,
                 arguments,
@@ -3022,7 +3022,8 @@ impl Elaborator<'_> {
             SyntaxTerm::Call { name, arguments }
                 if is_integer_truncation(&name) && arguments.len() == 2 =>
             {
-                let [left, right] = <[SyntaxTerm; 2]>::try_from(arguments).expect("two arguments");
+                let [left, right] =
+                    <[SyntaxTerm; 2]>::try_from(arguments.values).expect("two arguments");
                 SurfaceTerm::Truncating {
                     remainder: name == "truncating_remainder",
                     left: boxed_integer(left),
@@ -3039,7 +3040,8 @@ impl Elaborator<'_> {
                         || self.is_nat_operand(&arguments[0], typing)
                         || self.native_operand(&arguments[0], typing).is_some()) =>
             {
-                let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+                let [argument] =
+                    <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
                 if self.contract_expression_is_integer(&argument, typing) {
                     SurfaceTerm::ToInteger {
                         operand: boxed_integer(argument),
@@ -3393,7 +3395,7 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+            let [argument] = <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
             return SurfaceTerm::ToMachine {
                 operand: Box::new(self.integer_surface_term(argument, typing)),
                 destination,
@@ -3407,7 +3409,8 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let [pointer, address] = <[SyntaxTerm; 2]>::try_from(arguments).expect("two arguments");
+            let [pointer, address] =
+                <[SyntaxTerm; 2]>::try_from(arguments.values).expect("two arguments");
             return SurfaceTerm::PointerWithAddress {
                 pointer: boxed_native(pointer),
                 address: boxed_native(address),
@@ -3421,7 +3424,7 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = self.surface_arguments(&definition.source, arguments, typing);
+            let arguments = self.surface_arguments(&definition.source, arguments.values, typing);
             return SurfaceTerm::NativeApply {
                 definition,
                 arguments,
@@ -5029,7 +5032,7 @@ impl Elaborator<'_> {
     fn value_application(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<Arc<SurfaceFunction>> {
         let functions = self.definitions.functions;
@@ -5062,7 +5065,7 @@ impl Elaborator<'_> {
     fn plain_native_application(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<Arc<SurfaceFunction>> {
         if integer_conversion_target(name).is_some() {
@@ -5083,7 +5086,7 @@ impl Elaborator<'_> {
     fn specialized_application(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SyntaxTerm> {
         if name == "to_integer" || is_integer_truncation(name) {
@@ -5108,7 +5111,7 @@ impl Elaborator<'_> {
     fn plain_integer_application(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<Arc<SurfaceFunction>> {
         if name == "to_integer" || is_integer_truncation(name) {
@@ -5237,7 +5240,7 @@ impl Elaborator<'_> {
     fn predicate_call(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition> {
         if let Some(definition) = self
@@ -5262,7 +5265,7 @@ impl Elaborator<'_> {
         {
             return self.contract_predicate(name, &signature, arguments, typing);
         }
-        match (name, arguments) {
+        match (name, arguments.as_slice()) {
             ("ieee_eq", [left, right]) => {
                 let left = self.native_operand(left, typing)?;
                 let right = self.native_operand(right, typing)?;
@@ -5338,7 +5341,7 @@ impl Elaborator<'_> {
     fn user_predicate(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition> {
         let definition = self.definitions.predicates.get(name)?;
@@ -5816,7 +5819,7 @@ impl Elaborator<'_> {
     fn slice_operation(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceTerm> {
         let definition = self.definitions.functions.get(name)?;
@@ -5830,7 +5833,7 @@ impl Elaborator<'_> {
                 requirement: Box::new(self.elaborate_clause(requirement, typing)),
                 value: Box::new(value),
             };
-        Some(match (name, arguments) {
+        Some(match (name, arguments.as_slice()) {
             (crate::surface::RUST_STR_LEN, [slice]) => SurfaceTerm::SliceLength {
                 slice: native(slice),
             },
@@ -6052,7 +6055,7 @@ impl Elaborator<'_> {
     fn plain_algebraic_application(
         &self,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         typing: &TypingEnvironment<'_>,
     ) -> Option<Arc<SurfaceFunction>> {
         if name == "to_nat" {
@@ -6335,7 +6338,7 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let [operand] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+            let [operand] = <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
             return SurfaceTerm::ToNat {
                 operand: Box::new(self.integer_surface_term(operand, typing)),
             };
@@ -6372,7 +6375,7 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = self.surface_arguments(&definition.source, arguments, typing);
+            let arguments = self.surface_arguments(&definition.source, arguments.values, typing);
             return SurfaceTerm::AlgebraicApply {
                 definition,
                 arguments,

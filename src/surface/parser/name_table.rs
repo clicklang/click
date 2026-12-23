@@ -64,7 +64,7 @@ impl ResourceTargets {
         }
         Some(SyntaxTerm::Call {
             name: name.clone(),
-            arguments: arguments.clone(),
+            arguments: arguments.clone().into(),
         })
     }
 

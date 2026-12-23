@@ -60,6 +60,18 @@ const AND: u8 = 3;
 const OR: u8 = 2;
 const IMPLIES: u8 = 1;
 
+/// Generic kernel names retain the full substitution. Use the same
+/// spelling as proof synthesis, including for an enclosing rigid binder.
+fn call_text(name: &str, arguments: &[String]) -> String {
+    let values = arguments.join(", ");
+    if name.contains("::<")
+        && let Some((head, instance)) = crate::surface::generics::raise_call(name, Vec::new())
+    {
+        return format!("{head}{}({values})", instance.type_suffix());
+    }
+    format!("{name}({values})")
+}
+
 fn atom(text: impl Into<String>) -> Spelled {
     Spelled {
         text: text.into(),
@@ -634,7 +646,7 @@ impl Printer<'_> {
                         .collect::<Vec<_>>();
                     spelled_arguments.push(format!("{{ {} }}", fields.join(", ")));
                 }
-                Some(atom(format!("{surface}({})", spelled_arguments.join(", "))))
+                Some(atom(call_text(surface, &spelled_arguments)))
             }
             Proposition::ForAll {
                 var,
@@ -3685,7 +3697,7 @@ impl Printer<'_> {
             return Some(atom(text));
         }
         let name = crate::surface::lambdas::callback_source_name(name).unwrap_or(name);
-        let text = format!("{name}({})", spelled_arguments.join(", "));
+        let text = call_text(name, spelled_arguments);
         (text.len() <= 2048 || self.source_mode()).then(|| atom(text))
     }
 
@@ -5041,6 +5053,21 @@ mod tests {
         let fact = predicate([current.memory(); 3]);
         assert_eq!(source(&fact, &mut labels), "same(cells, cells, cells)");
         assert_eq!(source(&fact, &mut labels), "same(cells, cells, cells)");
+    }
+
+    #[test]
+    fn explicit_generic_goals_spell_functions_and_predicates_as_click_calls() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut labels = MemoryStateLabels::default();
+        let fact = Proposition::Predicate {
+            name: "same::<List<[rigid T]>, uint32>".into(),
+            arguments: vec![],
+        };
+        assert_eq!(source(&fact, &mut labels), "same<List<T>, uint32>()");
+        let call = printer(&mut labels, Mode::Exact)
+            .spelled_call("kind::<int32>", &[])
+            .unwrap();
+        assert_eq!(call.text, "kind<int32>()");
     }
 
     #[test]

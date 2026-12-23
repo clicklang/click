@@ -2,10 +2,9 @@
 
 The inference cleanup started at `e85f9533c7`, after arithmetic inference
 in generic calls and type observations, inline type contexts and the
-[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). Steps 1 and 2
+[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). Steps 1 through 3
 of the [cleanup](#inference-cleanup-and-acceptance) are implemented.
-Explicit generic calls and the changes to ambiguity and defaults remain
-proposals.
+The changes to ambiguity and defaults remain proposals.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
 describes the current rules.
 
@@ -383,10 +382,13 @@ right place to test proof coverage across formats.
    policy. Keep the current unconstrained defaults and refusals during
    this refactoring. Test literals in both argument orders, conflicts,
    scopes, generic fields, static queries and evaluated packages.
-3. **Allow explicit generic calls.** Test an otherwise uninferable type
-   parameter, nested applications, aliases, both argument orders, conflicting
-   binders and expansion of `reveal` and `apply`. Preserve comparison syntax
-   and test cached instantiations in both orders.
+3. **Allow explicit generic calls.** A [written list](../mdtests/explicit_generic_calls.md)
+   supplies every parameter in declaration order, even one that appears
+   only in the body. [Calculations](../mdtests/explicit_generic_arithmetic.md)
+   at a direct parameter read its written domain. Keep the inference
+   defaults for omitted lists. Preserve comparisons, shifts, nested type
+   applications and proof replay. Check [both orders](../mdtests/explicit_generic_order.md)
+   when reusing instances.
 4. **Require an arithmetic choice at ambiguous sites.** Inventory old
    instances and insert explicit domains before changing inference. Defer
    context-dependent arguments until independent arguments have fixed the

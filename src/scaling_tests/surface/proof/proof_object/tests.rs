@@ -2055,7 +2055,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
     };
     let integer = |index| SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![scalar(index)],
+        arguments: vec![scalar(index)].into(),
     };
     let source_equal = |left, right| SyntaxProposition::Comparison {
         left,
@@ -2592,7 +2592,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     forms.record_lowering(&premise, &premise_kernel).unwrap();
     let application = TheoremApplication {
         name: "nonnegative".into(),
-        arguments: vec![SyntaxTerm::Binding("x".into())],
+        arguments: vec![SyntaxTerm::Binding("x".into())].into(),
     };
     let mut baseline = None;
     for size in [4u32, 16, 64] {
@@ -2702,7 +2702,7 @@ fn generated_application_presents_bare_without_preparing_it_again() {
         ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "nonnegative".into(),
-                arguments: vec![SyntaxTerm::Binding("x".into())],
+                arguments: vec![SyntaxTerm::Binding("x".into())].into(),
             },
             premises: vec![premise.clone()],
         }
@@ -2826,7 +2826,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         );
         let application = TheoremApplication {
             name: "identity".into(),
-            arguments: vec![SyntaxTerm::Binding("x".into())],
+            arguments: vec![SyntaxTerm::Binding("x".into())].into(),
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             root.check_theorem_with_selected_premises(
@@ -3083,7 +3083,8 @@ fn check_local_predicate_reveal_scaling(present: bool) {
         name: "selected".into(),
         arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
             int32(value),
-        ))],
+        ))]
+        .into(),
     };
     let lower = |surface: &SyntaxProposition| {
         lower_fixed_state_proposition_with_assumptions(

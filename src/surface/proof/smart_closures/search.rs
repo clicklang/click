@@ -100,7 +100,7 @@ fn exact_zero_count_member(goal: &SyntaxProposition) -> Option<&ResourceClause> 
 fn population_zero_application(member: &ResourceClause) -> TheoremApplication {
     TheoremApplication {
         name: "population_member_count_zero".into(),
-        arguments: vec![SyntaxTerm::ResourceCount(Box::new(member.clone()))],
+        arguments: vec![SyntaxTerm::ResourceCount(Box::new(member.clone()))].into(),
     }
 }
 
@@ -487,7 +487,7 @@ fn observed_reordered_indicator_sum(surface: &SyntaxProposition) -> Option<Synta
 
     let observe = |expression: Box<SyntaxTerm>| SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![*expression],
+        arguments: vec![*expression].into(),
     };
     Some(SyntaxProposition::Comparison {
         left: observe(left),
@@ -650,7 +650,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             arguments: [left, right, a, b]
                 .into_iter()
                 .map(|r| SyntaxTerm::Resource(Box::new(r.clone())))
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
         };
         let separated = proof
             .driver()
@@ -1140,7 +1141,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 {
                                     SyntaxTerm::Call {
                                         name: "to_integer".into(),
-                                        arguments: vec![written],
+                                        arguments: vec![written].into(),
                                     }
                                 } else {
                                     written
@@ -1220,7 +1221,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         "click::integer::product_{}_bound",
                         if lower { "lower" } else { "upper" }
                     ),
-                    arguments,
+                    arguments: arguments.into(),
                 },
                 premises: cited,
             },
@@ -3089,7 +3090,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     };
                     let written_operation = SyntaxTerm::Call {
                         name: "to_integer".into(),
-                        arguments: vec![native(&written_operation)],
+                        arguments: vec![native(&written_operation)].into(),
                     };
                     let observed = sources
                         .entry(observed.read_through())
@@ -3280,7 +3281,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     ProofStep::ApplyPlannedTheorem {
                         application: TheoremApplication {
                             name: "click::integer::uint64_add_to_integer".into(),
-                            arguments,
+                            arguments: arguments.into(),
                         },
                         premises: vec![upper.clone()],
                     }
@@ -4785,7 +4786,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: name.into(),
-                    arguments: vec![left, right],
+                    arguments: vec![left, right].into(),
                 },
                 premises: vec![source_surface.clone()],
             }
@@ -4895,7 +4896,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: format!("click::float_order::{name}"),
-                    arguments,
+                    arguments: arguments.into(),
                 },
                 premises: vec![intermediate, endpoint_order],
             },
@@ -5087,7 +5088,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let application = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: name.into(),
-                arguments: vec![literal, left, right],
+                arguments: vec![literal, left, right].into(),
             },
             premises: vec![less_equal, finite],
         };
@@ -5138,7 +5139,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let weakening = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: name.into(),
-                arguments: vec![left.clone(), right.clone()],
+                arguments: vec![left.clone(), right.clone()].into(),
             },
             premises: vec![source],
         };
@@ -5202,7 +5203,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let application = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: format!("click::float_order::{name}"),
-                arguments: vec![x, y, a.clone(), b.clone()],
+                arguments: vec![x, y, a.clone(), b.clone()].into(),
             },
             premises: vec![first, second, finite(a), finite(b)],
         };
@@ -5298,7 +5299,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let application = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: format!("click::float_order::{module_width}_{name}"),
-                arguments: vec![factor, x, endpoint],
+                arguments: vec![factor, x, endpoint].into(),
             },
             premises: vec![source_bound, finite, sign],
         };
@@ -5345,7 +5346,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let application = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: name.into(),
-                arguments: vec![left, right],
+                arguments: vec![left, right].into(),
             },
             premises: vec![source_surface.clone()],
         };
@@ -7536,7 +7537,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(applied) = attempt::candidate_outcome(proof.driver().apply_step(
                 ProofStep::ApplyTheorem(TheoremApplication {
                     name: "integer_range_fold_append".into(),
-                    arguments: vec![predecessor],
+                    arguments: vec![predecessor].into(),
                 }),
             ))?
             else {
@@ -8551,7 +8552,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         arguments: vec![SyntaxTerm::Add(
                             Box::new(base.clone()),
                             Box::new(one.clone()),
-                        )],
+                        )]
+                        .into(),
                     };
                     let conclusion_left = observed_sum(surface_lower);
                     let conclusion_right = observed_sum(lower_value);
@@ -10338,7 +10340,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             resource_arg(&b),
                             resource_arg(left),
                             resource_arg(right),
-                        ],
+                        ]
+                        .into(),
                     },
                     premises,
                 })?;
@@ -10401,7 +10404,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: "click::separation::separate_symm".into(),
-                        arguments: vec![resource_arg(other), resource_arg(child)],
+                        arguments: vec![resource_arg(other), resource_arg(child)].into(),
                     },
                     premises: vec![premise],
                 })?;
@@ -10411,7 +10414,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::separation::separate_star".into(),
-                arguments: vec![resource_arg(a), resource_arg(b), resource_arg(other)],
+                arguments: vec![resource_arg(a), resource_arg(b), resource_arg(other)].into(),
             },
             premises,
         })?;
@@ -10419,7 +10422,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             proof = proof.driver().apply_step(ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::separation::separate_symm".into(),
-                    arguments: vec![resource_arg(right), resource_arg(left)],
+                    arguments: vec![resource_arg(right), resource_arg(left)].into(),
                 },
                 premises: vec![separate(right, left)],
             })?;
@@ -12284,7 +12287,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .apply_step(ProofStep::ApplyPlannedTheorem {
                                 application: TheoremApplication {
                                     name: "click::integer::uint32_sub_pos_of_lt".to_string(),
-                                    arguments: vec![lower, upper],
+                                    arguments: vec![lower, upper].into(),
                                 },
                                 premises: vec![premise],
                             })
@@ -14423,7 +14426,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
                 let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![value.clone()],
+                    arguments: vec![value.clone()].into(),
                 };
                 let point = match contract_expression_as_program_expression(target_base) {
                     // A raised single-cell view uses (q + i)[0..1].
@@ -14510,7 +14513,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                         application: TheoremApplication {
                             name: law.into(),
-                            arguments: arguments.into_iter().cloned().collect(),
+                            arguments: arguments.into_iter().cloned().collect::<Vec<_>>().into(),
                         },
                         premises: bounds,
                     })
@@ -14529,7 +14532,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         arguments: [parent, child.clone()]
                             .into_iter()
                             .map(|resource| SyntaxTerm::Resource(Box::new(resource)))
-                            .collect(),
+                            .collect::<Vec<_>>()
+                            .into(),
                     },
                     premises: vec![source, containment],
                 })
@@ -14608,7 +14612,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let resource = |resource: ResourceSubject| SyntaxTerm::Resource(Box::new(resource));
                 let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![value.clone()],
+                    arguments: vec![value.clone()].into(),
                 };
                 let joined_proof = (|| {
                     let mut current = search_input
@@ -14619,7 +14623,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                             application: TheoremApplication {
                                 name: "click::separation::viewable_star".into(),
-                                arguments: vec![resource(left), resource(right)],
+                                arguments: vec![resource(left), resource(right)].into(),
                             },
                             premises: vec![left_source.clone(), right_source.clone()],
                         })
@@ -14645,7 +14649,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                             application: TheoremApplication {
                                 name: "click::separation::contains_joined_ranges".into(),
-                                arguments: vec![base.clone(), lo.clone(), mid.clone(), hi.clone()],
+                                arguments: vec![base.clone(), lo.clone(), mid.clone(), hi.clone()]
+                                    .into(),
                             },
                             premises: bounds,
                         })
@@ -14657,7 +14662,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                             application: TheoremApplication {
                                 name: "click::separation::viewable_restrict".into(),
-                                arguments: vec![resource(joined), resource(child)],
+                                arguments: vec![resource(joined), resource(child)].into(),
                             },
                             premises: vec![joined_view, containment],
                         })

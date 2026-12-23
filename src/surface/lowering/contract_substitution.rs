@@ -246,7 +246,7 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
 
 pub(in crate::surface) fn instantiate_click_predicate_definition(
     definition: &PredicateDefinition,
-    arguments: &[SyntaxTerm],
+    arguments: &CallArguments,
 ) -> Result<SyntaxProposition, String> {
     if arguments.len() != definition.parameters().len() {
         return Err(format!(
@@ -269,7 +269,8 @@ pub(in crate::surface) fn instantiate_click_predicate_definition(
             instantiated = value;
             &instantiated
         }
-        Err(_) => definition,
+        Err(_) if arguments.types.is_empty() => definition,
+        Err(error) => return Err(error),
     };
     let substitutions = definition
         .parameters()
@@ -501,10 +502,12 @@ fn substitute_click_proposition_nonlogical(
         SyntaxProposition::PredicateCall { name, arguments } => {
             Ok(SyntaxProposition::PredicateCall {
                 name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| substitute_contract_expression_in(argument, substitutions))
-                    .collect::<Result<Vec<_>, _>>()?,
+                arguments: arguments.with_values(
+                    arguments
+                        .iter()
+                        .map(|argument| substitute_contract_expression_in(argument, substitutions))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
             })
         }
         _ => unreachable!("logical proposition dispatched to nonlogical substitution"),
@@ -898,14 +901,16 @@ fn rewrite_click_proposition_expression(
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
             let mut changed = false;
-            let arguments = arguments
-                .iter()
-                .map(|argument| {
-                    let (argument, argument_changed) = expression(argument);
-                    changed |= argument_changed;
-                    argument
-                })
-                .collect();
+            let arguments = arguments.with_values(
+                arguments
+                    .iter()
+                    .map(|argument| {
+                        let (argument, argument_changed) = expression(argument);
+                        changed |= argument_changed;
+                        argument
+                    })
+                    .collect(),
+            );
             (
                 SyntaxProposition::PredicateCall {
                     name: name.clone(),
@@ -1525,14 +1530,16 @@ fn rewrite_contract_expression_exact(
         }
         SyntaxTerm::Call { name, arguments } => {
             let mut changed = false;
-            let arguments = arguments
-                .iter()
-                .map(|argument| {
-                    let (argument, argument_changed) = unary(argument);
-                    changed |= argument_changed;
-                    argument
-                })
-                .collect();
+            let arguments = arguments.with_values(
+                arguments
+                    .iter()
+                    .map(|argument| {
+                        let (argument, argument_changed) = unary(argument);
+                        changed |= argument_changed;
+                        argument
+                    })
+                    .collect(),
+            );
             (
                 SyntaxTerm::Call {
                     name: name.clone(),
@@ -2144,10 +2151,9 @@ fn apply_contract_let_expressions_inner(
         SyntaxProposition::PredicateCall { name, arguments } => {
             Ok(SyntaxProposition::PredicateCall {
                 name,
-                arguments: arguments
-                    .into_iter()
-                    .map(|argument| apply_contract_lets_to_expression(argument, bindings))
-                    .collect::<Result<Vec<_>, _>>()?,
+                arguments: arguments.try_map_values(|argument| {
+                    apply_contract_lets_to_expression(argument, bindings)
+                })?,
             })
         }
     }
@@ -3462,31 +3468,33 @@ pub(in crate::surface) fn elaborate_character_byte_views(
         SyntaxProposition::PredicateCall { name, arguments } => {
             let definition = predicates.get(name)?;
             let mut changed = false;
-            let arguments = arguments
-                .iter()
-                .zip(definition.parameters())
-                .map(|(argument, parameter)| {
-                    let named = match argument {
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                            crate::kernel::BindingName::Named(name),
-                        ))
-                        | SyntaxTerm::Binding(name)
-                        | SyntaxTerm::ProgramBinding(name) => Some(name),
-                        _ => None,
-                    };
-                    match (named, parameter.click_type()) {
-                        (Some(named), ClickType::Program(expected))
-                            if type_of(named).is_some_and(|actual| {
-                                needs_character_byte_view(actual, expected.to_kernel_type())
-                            }) =>
-                        {
-                            changed = true;
-                            character_byte_view(named)
+            let arguments = arguments.with_values(
+                arguments
+                    .iter()
+                    .zip(definition.parameters())
+                    .map(|(argument, parameter)| {
+                        let named = match argument {
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                crate::kernel::BindingName::Named(name),
+                            ))
+                            | SyntaxTerm::Binding(name)
+                            | SyntaxTerm::ProgramBinding(name) => Some(name),
+                            _ => None,
+                        };
+                        match (named, parameter.click_type()) {
+                            (Some(named), ClickType::Program(expected))
+                                if type_of(named).is_some_and(|actual| {
+                                    needs_character_byte_view(actual, expected.to_kernel_type())
+                                }) =>
+                            {
+                                changed = true;
+                                character_byte_view(named)
+                            }
+                            _ => argument.clone(),
                         }
-                        _ => argument.clone(),
-                    }
-                })
-                .collect::<Vec<_>>();
+                    })
+                    .collect::<Vec<_>>(),
+            );
             changed.then(|| SyntaxProposition::PredicateCall {
                 name: name.clone(),
                 arguments,
@@ -4049,10 +4057,12 @@ fn substitute_contract_expression_node(
         }),
         SyntaxTerm::Call { name, arguments } => Ok(SyntaxTerm::Call {
             name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| substitute_contract_expression_in(argument, substitutions))
-                .collect::<Result<Vec<_>, _>>()?,
+            arguments: arguments.with_values(
+                arguments
+                    .iter()
+                    .map(|argument| substitute_contract_expression_in(argument, substitutions))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
         }),
     }
 }
@@ -5007,7 +5017,7 @@ mod tests {
         };
         let target = SyntaxTerm::Call {
             name: "not_a_c_fragment".into(),
-            arguments: vec![],
+            arguments: vec![].into(),
         };
         let (rewritten, changed) =
             rewrite_contract_expression_exact(&expression, &source_base, &target);

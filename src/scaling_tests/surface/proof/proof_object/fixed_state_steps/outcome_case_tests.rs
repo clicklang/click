@@ -10,7 +10,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
         let conditions = (0..size)
             .map(|index| SyntaxProposition::PredicateCall {
                 name: format!("case_{index}"),
-                arguments: Vec::new(),
+                arguments: Vec::new().into(),
             })
             .collect::<Vec<_>>();
         let steps = nested_splits(&conditions, false);
@@ -81,7 +81,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
 fn branch_decision_lookup_does_not_scan_history_and_refuses_conflicts() {
     let selected = SyntaxProposition::PredicateCall {
         name: "selected".to_string(),
-        arguments: Vec::new(),
+        arguments: Vec::new().into(),
     };
     let mut previous_work = None;
     for size in [8, 32, 128, 512] {
@@ -98,7 +98,7 @@ fn branch_decision_lookup_does_not_scan_history_and_refuses_conflicts() {
                 fingerprint: std::sync::OnceLock::new(),
                 condition: SyntaxProposition::PredicateCall {
                     name: format!("unrelated_{index}"),
-                    arguments: Vec::new(),
+                    arguments: Vec::new().into(),
                 },
                 value: true,
             });
@@ -131,7 +131,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
             name: None,
             proposition: SyntaxProposition::PredicateCall {
                 name: "proved".into(),
-                arguments: vec![],
+                arguments: vec![].into(),
             },
             proof: SourceProof::Default,
         };
@@ -150,7 +150,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
             .collect::<Vec<_>>();
         let condition = SyntaxProposition::PredicateCall {
             name: "selected".into(),
-            arguments: vec![],
+            arguments: vec![].into(),
         };
         let mut split = nested_splits(std::slice::from_ref(&condition), true)
             .pop()

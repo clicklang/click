@@ -26,7 +26,7 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
             for _ in 0..width {
                 let call = T::Call {
                     name: "id".into(),
-                    arguments: vec![T::Binding("x".into())],
+                    arguments: vec![T::Binding("x".into())].into(),
                 };
                 sum = T::Add(Box::new(sum), Box::new(call));
             }

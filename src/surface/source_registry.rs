@@ -205,7 +205,7 @@ impl CallerRequirementIndex {
             });
             let source_proposition = elaborated.as_ref().unwrap_or(source_proposition);
             let source_arguments = match source_proposition {
-                SyntaxProposition::PredicateCall { arguments, .. } => arguments.clone(),
+                SyntaxProposition::PredicateCall { arguments, .. } => arguments.values.clone(),
                 _ => Vec::new(),
             };
             let source_selection = CallerRequirementSelection {
@@ -706,7 +706,8 @@ mod tests {
             name: name.to_string(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 (parameter.to_string()).into(),
-            ))],
+            ))]
+            .into(),
         })
     }
 
@@ -742,7 +743,7 @@ mod tests {
     fn proposition(name: &str) -> Requirement {
         Requirement::Proposition(SyntaxProposition::PredicateCall {
             name: name.to_string(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
         })
     }
 
@@ -1072,11 +1073,12 @@ mod tests {
                         name: "nested".to_string(),
                         arguments: vec![SyntaxTerm::ProgramExpression(
                             ProgramExpression::Variable(("p".to_string()).into()),
-                        )],
+                        )]
+                        .into(),
                     }),
                     Box::new(SyntaxProposition::PredicateCall {
                         name: "other".to_string(),
-                        arguments: vec![],
+                        arguments: vec![].into(),
                     }),
                 )),
                 Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {

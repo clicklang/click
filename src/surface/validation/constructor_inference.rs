@@ -270,7 +270,7 @@ impl ConstructorTypes {
                 if signature.type_parameters.is_empty() {
                     return Some(result.clone());
                 }
-                let substitution = self.call_substitution(signature, arguments);
+                let substitution = self.call_substitution(name, signature, arguments);
                 instantiate(result, &signature.type_parameters, &substitution)
             }
             _ => None,
@@ -281,9 +281,21 @@ impl ConstructorTypes {
     /// parameters. A conflict fixes nothing: validation reports it.
     fn call_substitution(
         &self,
+        name: &str,
         signature: &Signature,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
     ) -> TypeSubstitution {
+        if !arguments.types.is_empty() {
+            // resolve_call already checked this list. A known result can
+            // use it even if none of the value arguments has a known type.
+            return generics::explicit_substitution(
+                "function",
+                name,
+                &signature.type_parameters,
+                &arguments.types,
+            )
+            .unwrap_or_default();
+        }
         let allowed = signature
             .type_parameters
             .iter()
@@ -438,28 +450,59 @@ impl ConstructorTypes {
         }
     }
 
-    /// Push each parameter type of `name`'s signature into the call
-    /// arguments still unapplied, once the other arguments fix it.
-    pub(super) fn resolve_call(&self, kind: CallKind, name: &str, arguments: &mut [SyntaxTerm]) {
-        if !self.generic_datatypes || !arguments.iter().any(|argument| self.pending(argument)) {
-            return;
+    /// Resolve a written list against the declaration, even when no
+    /// constructor needs a hint. This also checks phantom parameters before
+    /// a use can erase them. Later validation still checks every operand.
+    pub(super) fn resolve_call(
+        &self,
+        kind: CallKind,
+        name: &str,
+        arguments: &mut CallArguments,
+    ) -> Result<(), ClickError> {
+        let explicit = !arguments.types.is_empty();
+        if !explicit && (!self.generic_datatypes || !arguments.iter().any(|arg| self.pending(arg)))
+        {
+            return Ok(());
         }
-        let signature = match kind {
-            CallKind::Definition => self
-                .predicates
-                .get(name)
-                .or_else(|| self.functions.get(name)),
-            CallKind::Function => self.functions.get(name),
-            CallKind::Predicate => self.predicates.get(name),
-            CallKind::Theorem => self.theorems.get(name),
+        let (kind, signature) = match kind {
+            CallKind::Definition if self.predicates.contains_key(name) => {
+                ("predicate", self.predicates.get(name))
+            }
+            CallKind::Definition | CallKind::Function => ("function", self.functions.get(name)),
+            CallKind::Predicate => ("predicate", self.predicates.get(name)),
+            CallKind::Theorem => ("theorem", self.theorems.get(name)),
         };
         let Some(signature) = signature else {
-            return;
+            return if explicit {
+                Err(ClickError::new(format!("unknown generic {kind} `{name}`")))
+            } else {
+                Ok(())
+            };
         };
-        let substitution = if signature.type_parameters.is_empty() {
+
+        let substitution = if explicit {
+            let substitution = generics::explicit_substitution(
+                kind,
+                name,
+                &signature.type_parameters,
+                &arguments.types,
+            )
+            .map_err(ClickError::new)?;
+            if signature.parameters.len() != arguments.len() {
+                return Err(ClickError::new(format!(
+                    "{kind} `{name}` expects {} argument(s), got {}",
+                    signature.parameters.len(),
+                    arguments.len()
+                )));
+            }
+            for ty in &arguments.types {
+                self.validate_type_argument(ty, name)?;
+            }
+            substitution
+        } else if signature.type_parameters.is_empty() {
             TypeSubstitution::new()
         } else {
-            self.call_substitution(signature, arguments)
+            self.call_substitution(name, signature, arguments)
         };
         for (parameter, argument) in signature.parameters.iter().zip(arguments.iter_mut()) {
             if self.pending(argument)
@@ -468,6 +511,21 @@ impl ConstructorTypes {
             {
                 self.push_expected(argument, &expected);
             }
+        }
+        Ok(())
+    }
+
+    fn validate_type_argument(&self, ty: &ClickType, name: &str) -> Result<(), ClickError> {
+        match ty {
+            ClickType::Algebraic(app) => validate_type_application(app, &self.datatypes, name),
+            ClickType::Resource
+            | ClickType::Proposition
+            | ClickType::Function { .. }
+            | ClickType::Program(InterfaceType::Void) => Err(ClickError::new(format!(
+                "`{}` is not a value type for a type argument of `{name}`",
+                describe_click_type(ty)
+            ))),
+            _ => Ok(()),
         }
     }
 
@@ -554,7 +612,7 @@ impl ConstructorTypes {
             {
                 return Ok(SyntaxTerm::Call {
                     name: "click::rust::vec::get".to_string(),
-                    arguments: vec![receiver, index.clone()],
+                    arguments: vec![receiver, index.clone()].into(),
                 });
             }
             // Any other method is the library function of that name over
@@ -563,7 +621,10 @@ impl ConstructorTypes {
             {
                 return Ok(SyntaxTerm::Call {
                     name: function.to_string(),
-                    arguments: std::iter::once(receiver).chain(arguments).collect(),
+                    arguments: std::iter::once(receiver)
+                        .chain(arguments)
+                        .collect::<Vec<_>>()
+                        .into(),
                 });
             }
         }
@@ -628,7 +689,7 @@ impl ConstructorTypes {
             let operand = std::mem::replace(machine, SyntaxTerm::ResourceWildcard);
             *machine = SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![operand],
+                arguments: vec![operand].into(),
             };
         }
     }
@@ -822,7 +883,7 @@ fn str_method(receiver: SyntaxTerm, method: &str, arguments: &[SyntaxTerm]) -> O
     };
     Some(SyntaxTerm::Call {
         name: name.to_string(),
-        arguments: vec![receiver],
+        arguments: vec![receiver].into(),
     })
 }
 
@@ -844,8 +905,14 @@ fn slice_method(
     let (pointer, length) = match slice_parts(&receiver) {
         Some((pointer, length)) => (pointer.clone(), length.clone()),
         None => (
-            call(crate::surface::RUST_SLICE_AS_PTR, vec![receiver.clone()]),
-            call(crate::surface::RUST_SLICE_LEN, vec![receiver.clone()]),
+            call(
+                crate::surface::RUST_SLICE_AS_PTR,
+                vec![receiver.clone()].into(),
+            ),
+            call(
+                crate::surface::RUST_SLICE_LEN,
+                vec![receiver.clone()].into(),
+            ),
         ),
     };
     // A bound is a `usize`, as in Rust.
@@ -881,7 +948,7 @@ fn slice_method(
     let zero = SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(0));
     Some(call(
         crate::surface::RUST_SUBSLICE,
-        vec![receiver, start.unwrap_or(zero), end.unwrap_or(length)],
+        vec![receiver, start.unwrap_or(zero), end.unwrap_or(length)].into(),
     ))
 }
 

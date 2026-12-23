@@ -428,7 +428,8 @@ fn a_fixed_state_anywhere_in_a_measure_is_found() {
         arguments: vec![SyntaxTerm::At {
             selector: loop_entry.clone(),
             expression: Box::new(current),
-        }],
+        }]
+        .into(),
     };
     let found = fixed_measure_state(&at).expect("a state in a call argument is a state");
     let FixedMeasureState::At(selector) = &found else {
@@ -582,7 +583,7 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
     for name in ["truncating_quotient", "truncating_remainder"] {
         let call = |divisor| SyntaxTerm::Call {
             name: name.into(),
-            arguments: vec![*binding(), divisor],
+            arguments: vec![*binding(), divisor].into(),
         };
         let pure = lowerer
             .lower_written_integer_term(&call(*one()), &context)
@@ -853,7 +854,7 @@ fn a_value_call_shares_its_concrete_declaration_and_selects_each_generic_instanc
     let select = |name: &str, argument: &str| {
         let call = SyntaxTerm::Call {
             name: name.into(),
-            arguments: vec![SyntaxTerm::Binding(argument.into())],
+            arguments: vec![SyntaxTerm::Binding(argument.into())].into(),
         };
         let selected = elaborator.native_surface_term(call, &typing);
         let SurfaceTerm::NativeApply { definition, .. } = selected else {
@@ -926,7 +927,7 @@ fn generic_addition_retains_the_observed_format_and_its_obligations() {
     );
     let identity = SyntaxTerm::Call {
         name: "identity".into(),
-        arguments: vec![sum.clone()],
+        arguments: vec![sum.clone()].into(),
     };
     for (operand, result, checked) in [
         // A promoted byte add emits the int32 bounds, even though they follow from the input widths.

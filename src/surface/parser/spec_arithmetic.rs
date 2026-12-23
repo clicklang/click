@@ -490,10 +490,16 @@ impl Parser {
 
     fn integer_leaf(&self, expression: &SyntaxTerm) -> bool {
         match expression {
-            SyntaxTerm::Call { name, .. } => {
+            SyntaxTerm::Call { name, arguments } => {
                 name == "to_integer"
                     || crate::surface::integer_truncation::is_integer_truncation(name)
                     || self.integer_function_names.contains(name)
+                    || (!arguments.types.is_empty()
+                        && self
+                            .integer_parameters_of(name)
+                            .and_then(|positions| positions.result)
+                            .and_then(|index| arguments.types.get(index))
+                            == Some(&ClickType::Integer))
             }
             SyntaxTerm::ProgramBinding(_) => false,
             SyntaxTerm::Binding(name)
@@ -782,7 +788,7 @@ impl Parser {
             leaf if self.integer_operand_in_scope(&leaf, scope) => leaf,
             leaf => SyntaxTerm::Call {
                 name: "to_integer".to_string(),
-                arguments: vec![leaf],
+                arguments: vec![leaf].into(),
             },
         }
     }
@@ -1010,37 +1016,108 @@ fn has_result_operation(expression: &SyntaxTerm, narrow: bool) -> bool {
     }
 }
 
-/// The positions of a declaration's written `name: Integer` parameters,
-/// for the parameter list that opens at or after `start`, when it has any.
-/// Reads tokens only.
+/// An Integer formal always selects exact arithmetic. A formal consisting
+/// of one type parameter selects its domain only when a call writes it.
+/// Keep positions, not expressions or a copy of the declaration.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct IntegerParameters {
+    exact: Vec<usize>,
+    arity: (usize, usize),
+    generic: Vec<(usize, usize)>,
+    result: Option<usize>,
+}
+
+impl IntegerParameters {
+    /// Build the same position index for already parsed imports.
+    pub(in crate::surface) fn imported(
+        kind: names::DeclarationKind,
+        binders: &[String],
+        parameters: &[FunctionParameter],
+        result: Option<&ClickType>,
+    ) -> Option<Self> {
+        let indices = binders
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name, i))
+            .collect::<BTreeMap<_, _>>();
+        let mut positions = Self::default();
+        for (index, parameter) in parameters.iter().enumerate() {
+            match parameter.click_type() {
+                ClickType::Integer => positions.exact.push(index),
+                ClickType::Parameter(name) if let Some(&binder) = indices.get(name) => {
+                    positions.generic.push((index, binder))
+                }
+                _ => {}
+            }
+        }
+        if let Some(ClickType::Parameter(name)) = result {
+            positions.result = indices.get(name).copied();
+        }
+        positions.finish(kind, binders.len(), parameters.len())
+    }
+
+    fn finish(mut self, kind: names::DeclarationKind, types: usize, values: usize) -> Option<Self> {
+        self.arity = (types, values);
+        // Predicate calls had no implicit arithmetic context. Only a
+        // written argument for a direct type parameter adds one here.
+        if kind == names::DeclarationKind::Predicate {
+            self.exact.clear();
+        }
+        (!self.exact.is_empty() || !self.generic.is_empty() || self.result.is_some())
+            .then_some(self)
+    }
+}
+
+/// Index only direct formals. Nested type arguments and callback parameters
+/// do not put an integer context on the expression passed to the call.
 pub(in crate::surface) fn written_integer_parameters(
     tokens: &[Token],
     start: usize,
-) -> Option<Vec<usize>> {
+    kind: names::DeclarationKind,
+) -> Option<IntegerParameters> {
     let open = start
         + tokens
             .get(start..)?
             .iter()
             .position(|token| *token == Token::LParen)?;
+    let mut binders = BTreeMap::new();
+    for i in start..open {
+        if matches!(tokens[i], Token::LessThan | Token::Comma)
+            && let Some(Token::Ident(name)) = tokens.get(i + 1)
+        {
+            binders.insert(name, binders.len());
+        }
+    }
     let mut depth = 0usize;
     let mut index_in_list = 0usize;
     let mut parameter_start = Some(open + 1);
-    let mut integers = Vec::new();
+    let mut positions = IntegerParameters::default();
     for index in open + 1..tokens.len() {
         let token = &tokens[index];
         if parameter_start == Some(index) && *token != Token::RParen {
             if matches!(token, Token::Ident(_))
                 && tokens.get(index + 1) == Some(&Token::Colon)
-                && matches!(tokens.get(index + 2), Some(Token::Ident(name)) if name == "Integer")
+                && let Some(Token::Ident(name)) = tokens.get(index + 2)
                 && matches!(tokens.get(index + 3), Some(Token::Comma | Token::RParen))
             {
-                integers.push(index_in_list);
+                if name == "Integer" {
+                    positions.exact.push(index_in_list);
+                } else if let Some(&binder) = binders.get(name) {
+                    positions.generic.push((index_in_list, binder));
+                }
             }
             index_in_list += 1;
         }
         match token {
             Token::LParen | Token::LBracket | Token::LessThan => depth += 1,
-            Token::RParen if depth == 0 => break,
+            Token::RParen if depth == 0 => {
+                if let Some([Token::Arrow, Token::Ident(name)]) = tokens.get(index + 1..index + 3)
+                    && tokens.get(index + 3) != Some(&Token::Star)
+                {
+                    positions.result = binders.get(name).copied();
+                }
+                break;
+            }
             Token::RParen | Token::RBracket | Token::GreaterThan => depth = depth.saturating_sub(1),
             // `List<Box<T>>` closes two argument lists.
             Token::ShiftRight => depth = depth.saturating_sub(2),
@@ -1048,40 +1125,68 @@ pub(in crate::surface) fn written_integer_parameters(
             _ => {}
         }
     }
-    (!integers.is_empty()).then_some(integers)
+    positions.finish(kind, binders.len(), index_in_list)
 }
 
 impl Parser {
-    /// The positions of the `Integer` parameters of the pure function or
-    /// theorem `name`: one this module declares or imports, a library one,
-    /// or a built-in Integer function.
-    fn integer_parameters_of(&self, name: &str) -> Option<&[usize]> {
-        if crate::surface::integer_truncation::is_integer_truncation(name) {
-            return Some(&[0, 1]);
-        }
+    fn integer_parameters_of(&self, name: &str) -> Option<&IntegerParameters> {
         self.integer_parameter_positions
             .get(name)
             .or_else(|| names::library_integer_parameters().get(name))
-            .map(Vec::as_slice)
     }
 
-    /// The written arguments of a call to `name`, each one passed for an
-    /// `Integer` parameter read at an Integer position.
+    /// Read each written argument in the same context as a typed binding.
+    /// Independent arguments keep their own type for the unification check.
     pub(super) fn observe_integer_arguments(
         &self,
         name: &str,
+        types: &[ClickType],
         mut arguments: Vec<SyntaxTerm>,
-    ) -> Vec<SyntaxTerm> {
-        let Some(positions) = self.integer_parameters_of(name) else {
-            return arguments;
+    ) -> Result<Vec<SyntaxTerm>, ClickError> {
+        let positions = self.integer_parameters_of(name);
+        let exact = if crate::surface::integer_truncation::is_integer_truncation(name) {
+            &[0, 1][..]
+        } else if let Some(positions) = positions {
+            positions.exact.as_slice()
+        } else {
+            return Ok(arguments);
         };
-        for &position in positions {
+        for &position in exact {
             if let Some(argument) = arguments.get_mut(position) {
                 let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
                 *argument = self.at_integer_position(written);
             }
         }
-        arguments
+        // Declaration expansion reports arity before any argument can
+        // be checked against a wrongly selected parameter.
+        if !types.is_empty()
+            && let Some(positions) = positions
+            && positions.arity == (types.len(), arguments.len())
+        {
+            for &(position, binder) in &positions.generic {
+                let (Some(argument), Some(ty)) = (arguments.get_mut(position), types.get(binder))
+                else {
+                    continue;
+                };
+                if (ty == &ClickType::Integer
+                    || matches!(ty, ClickType::Program(t) if integer_conversions::machine_integer_source_type(*t)))
+                    && (integer_inference::is_bare_numeral(argument)
+                        || has_narrow_arithmetic_spine(argument)
+                        || matches!(
+                            argument,
+                            SyntaxTerm::If { .. }
+                                | SyntaxTerm::AlgebraicMatch { .. }
+                                | SyntaxTerm::Let { .. }
+                                | SyntaxTerm::Old(_)
+                                | SyntaxTerm::At { .. }
+                        ))
+                {
+                    let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
+                    *argument = self.integer_type_context(written, ty.clone())?;
+                }
+            }
+        }
+        Ok(arguments)
     }
 
     /// The arguments of a datatype constructor, each one for an `Integer`
@@ -1114,7 +1219,8 @@ mod tests {
 
     fn integer_parameters(source: &str) -> Option<Vec<usize>> {
         let (tokens, _) = tokenizer::tokenize(source, None).expect("tokenize");
-        written_integer_parameters(&tokens, 0)
+        written_integer_parameters(&tokens, 0, names::DeclarationKind::Function)
+            .map(|parameters| parameters.exact)
     }
 
     #[test]
