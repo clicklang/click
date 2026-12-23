@@ -56,7 +56,7 @@ fn function_return_lifetime_cleanup_ignores_value_only_parameters() {
         assert!(after.memory().is_ended_local_block(&block));
 
         let (inline, inline_work) = crate::instrumentation::measure_deterministic_work(|| {
-            end_inline_frame_automatic_lifetimes(&state).unwrap()
+            end_inline_frame_automatic_lifetimes(&state, &SymbolicMemory::new()).unwrap()
         });
         assert_eq!(inline.retired_local_blocks, vec![block]);
         samples.push((count, return_work, inline_work));
