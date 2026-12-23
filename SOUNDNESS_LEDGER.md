@@ -144,7 +144,7 @@ local libc++ copy, which is not included.
 | 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | with 132 about 100 lines; alone it breaks 6 of 6,180 mdtests, 1 of 60 examples and 1 unit test; 3 of them should come back once a constant size is discharged | needs user decision, "refuse compiler promises" with 132 (recommended); 38 can also go alone; or document `-fno-delete-null-pointer-checks`; C2y allows null with a zero count, but gcc 13 and glibc's prototypes don't |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | FIXED, PR #7589 merged |
-| 41 | 18, 8 | also with no mutex or thread (`41/f_give_back`): a function writes memory it got from a call and gave back, its contract doesn't say so, and the caller keeps an old fact about it; facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | lane 18 prototyping design A (a call forgets what the contract neither owns nor views); refuses all false programs; the first count (56) is withdrawn because the prototype lost declared writes; recount of 3,932 mdtests expected about 15:00 UTC; must also keep facts about owned `p[k]`, which master already loses after a call with a recursive resource; then the user |
+| 41 | 18, 8 | also with no mutex or thread (`41/f_give_back`): a function writes memory it got from a call and gave back, its contract doesn't say so, and the caller keeps an old fact about it; facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | lane 18 prototyping design A (a call forgets what the contract neither owns nor views); refuses all false programs; the first count (56) is withdrawn because the prototype lost declared writes; recount of 3,932 mdtests expected about 15:00 UTC; must also keep facts about owned `p[k]`, which master already loses after a call with a recursive resource; then the user; 13:31 UTC, corrected prototype: 46 of 3,932 mdtests stop verifying (full run going), but only 2 or 3 because the author must say more (`views` of a global); in the rest the caller does hold the memory and Click doesn't recognize it (`p[k]`, a field through a pointer, inside a folded resource). Not ready; that recognition isn't sized; numbers 15:00 UTC |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | small, under 50 lines expected, not built | needs user decision (changes a trusted rule); proposal below |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old bytes, misses aliases, and leaves a scalar local's old value readable (`copy_aggregate_fields_from`) | small | FIXED, PR #7596 merged |
 | 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | two small fixes, if each stands alone | FIXED, PR #7685 merged |
@@ -840,6 +840,14 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Correction, 13:32 UTC: lane 8's b2358ed5 ALONE accepts a false claim
+  (`178/lost_declared_write`: `owns *p; produces q[0..1];` loses the write to `*p`);
+  lane 29's program took another path. Lane 8 is fixing it. Master refuses it.
+- #7699 cleared by the reviewer (95 programs), captures missing in CI.
+- Nightly fixture `authority_mixed_birth_arbitrary_entry` fails since #7680 (lane 26).
+- Queue builds of #7677 and #7700 cancelled at the 15-minute limit of `prepare`
+  (normally 5 to 7 minutes): slow GitHub runners.
+- Crash: a C++ template method taking `Box<T>& o` panics at `symbolic_layout.rs:146`.
 - Slow ranges: fixed on `claude/soundness-17-cell-runs` (53 s to 0.3 s), merges only
   after #222. Second slowdown, open: a call with `owns b[0..n]` names every element
   (10^5: 6 s; 10^6: over 60 s; 2*10^9 panics "load interner capacity exhausted"),
