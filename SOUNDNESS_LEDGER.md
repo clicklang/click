@@ -805,6 +805,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Nightly: `resource_field_memory_endpoint_rejects_out_of_bounds_fold` fails
+  since #7590 (lane 19 built both sides): still refused, less helpful message.
+  Lane 14 restores the message or updates the fixture, with 65 and 96.
 - 178 can prove anything (lane 2's fuzzer): two contradictory clauses survive a
   take and a give. The fuzzer finds 177, 178, 188 and 194 unaided; not 182.
 - Two crashes in heap code (lane 17), `eval/statements.rs:3632` and `:3748`:
