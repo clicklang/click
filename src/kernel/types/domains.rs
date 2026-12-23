@@ -43,8 +43,16 @@ impl KernelType {
     /// referenced object may be a whole record or row, even though only
     /// individual cells of that storage can be read as program values.
     pub fn array_reference(element: ProgramType) -> Option<Self> {
-        (element.is_value() || element.is_aggregate() || element.ptr().is_slice_pointer())
-            .then_some(Self::ArrayRef(element))
+        (element.is_value() || element.is_aggregate()).then_some(Self::ArrayRef(element))
+    }
+
+    /// A slice paired with its point of observation: its type is that of the
+    /// view itself, `slice`, whose elements the point fixes.
+    pub(in crate::kernel) fn slice_reference(slice: ProgramType) -> Option<Self> {
+        slice
+            .ptr()
+            .is_slice_pointer()
+            .then_some(Self::ArrayRef(slice))
     }
 
     pub fn array_reference_element(&self) -> Option<ProgramType> {
@@ -362,6 +370,11 @@ mod tests {
             );
         }
         assert!(KernelType::array_reference(node.slice()).is_none());
+        assert_eq!(
+            KernelType::slice_reference(node.slice()),
+            Some(KernelType::ArrayRef(node.slice()))
+        );
+        assert!(KernelType::slice_reference(node).is_none());
     }
 
     #[test]
