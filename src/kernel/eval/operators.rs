@@ -2492,23 +2492,26 @@ pub(in crate::kernel) fn pointer_order_condition(
     right: &Address,
     byte_width: u32,
     operator: ComparisonOperator,
-) -> Option<StoredConditionTerm> {
-    if left.base == right.base {
-        let (left, right) = pointer_element_indices(left, right, byte_width)?;
-        return Some(int32_order_condition(
+) -> StoredConditionTerm {
+    // Use relative order only when both coordinates have a 32-bit
+    // representation. A wide displacement must retain all its address bits.
+    if left.base == right.base
+        && let Some((left, right)) = pointer_element_indices(left, right, byte_width)
+    {
+        return int32_order_condition(
             MachineOperandView::Shared(&left),
             MachineOperandView::Shared(&right),
             operator,
-        ));
+        );
     }
     let [left, right] = [left, right].map(|address| {
         KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, address, None)
     });
-    Some(StoredConditionTerm::unsigned_word64_order_views(
+    StoredConditionTerm::unsigned_word64_order_views(
         order_relation(operator),
         MachineOperandView::Shared(&left),
         MachineOperandView::Shared(&right),
-    ))
+    )
 }
 
 fn int32_order_condition(
@@ -3011,17 +3014,7 @@ pub(super) fn apply_program_comparison(
                 obligations,
                 assumptions,
                 move |left, right, facts, obligations| {
-                    let Some(condition) =
-                        pointer_order_condition(&left, &right, byte_width, operator)
-                    else {
-                        return vec![ExpressionPath {
-                            outcome: ExpressionOutcome::RuntimeError(
-                                RuntimeError::UnsupportedPointerComparisonOffsets,
-                            ),
-                            facts,
-                            obligations,
-                        }];
-                    };
+                    let condition = pointer_order_condition(&left, &right, byte_width, operator);
                     condition_as_program_int32_paths(condition, facts, obligations, assumptions)
                 },
             )
