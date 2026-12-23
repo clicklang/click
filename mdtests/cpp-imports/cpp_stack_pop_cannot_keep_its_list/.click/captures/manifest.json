@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/stack.cpp.click-cpp.json",
               "sha256": "ec28809c1a4d6e62311c45005ef52d4d6a9798fef3690fd4415b5630201ff6e9"
             },
-            "identity": "33557907c3554a9f15641052434a83a8febc9d7a801307ef62bec02d21b6afa4",
+            "identity": "912c250d9edaf9e7249614bbb46d0383b0c91160100af2d77013e794fc21f410",
             "inputs": {
               "$unit/stack.cpp": "d60acac85461ba32ec1a42b339622860209754d4f6e4bc0e3bfe618ff5154bcf"
             }

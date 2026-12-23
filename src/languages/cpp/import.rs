@@ -1541,9 +1541,6 @@ pub(crate) fn load_unit<'a>(
 ) -> Result<Vec<PreparedCppImport>, String> {
     let parsed = std::cell::LazyCell::new(|| -> Result<_, String> {
         let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
-        let section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
-            .map_err(|error| format!("parse the C++ lock section: {error}"))?;
-        let matches_unit = entry.unit == unit.unit_digest || entry.unit == unit.capture_digest();
         // The exporter decides what C++ it refuses, so a capture by an earlier
         // one is read again even when no input changed.
         if entry.frontend.identity != super::schema::frontend_profile_identity() {
@@ -1552,6 +1549,9 @@ pub(crate) fn load_unit<'a>(
                 unit.unit_name
             ));
         }
+        let section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
+            .map_err(|error| format!("parse the C++ lock section: {error}"))?;
+        let matches_unit = entry.unit == unit.unit_digest || entry.unit == unit.capture_digest();
         Ok((entry, section, matches_unit))
     });
     sources
