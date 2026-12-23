@@ -199,3 +199,69 @@ on purpose around the kernel's core.
     supported subset, with contracts stating a concrete result or a nearby
     wrong one. Compare Click's verdict with the compiled, sanitized program.
     Send every accepted wrong claim through the finding procedure.
+
+## Second wave
+
+Lanes 27 to 40 follow everything above, with these changes:
+
+- Read `SOUNDNESS_LEDGER.md` on this branch first, and again every hour or so
+  (`git fetch` it). Don't report a hole whose root cause is listed. A new route
+  to a listed cause is worth one short message only if the planned fix would
+  miss it.
+- Do not open PRs. The first wave already has many fixes in flight. Report each
+  finding with its reproduction, control, root cause and a suggested fix. You
+  may push a prototype fix to your own branch and say so. The coordinator
+  assigns the fix.
+- Rebuild from `origin/master` every few hours, since fixes are landing.
+
+27. **arithmetic-in-the-verifier**: ledger #2, #44 and #51 are one mistake: the
+    verifier computes an offset, size, count or bound in a fixed width and then
+    treats the result as exact. Find every other place, in the kernel, the
+    front ends and lowering: ranges, spans, strides, `sizeof`, layouts, array
+    extents, quantities, permissions, ranks, enumeration, constant folding.
+28. **stale-facts**: ledger #40, #41, #69 and #72 are one mistake: a fact or
+    index survives a state change that makes it false. List every kind of fact
+    and cache the kernel keeps, and every operation that changes state (store,
+    call, fold, unfold, lock, join, loop head, scope exit, free, publication,
+    copy). Check each pair.
+29. **c-against-compilers**: ordinary C against gcc and clang. Declarators,
+    initializers, scopes, tags, enums, bit-fields, `typeof`, macros, literal
+    types, string concatenation, storage classes, and idioms from real code
+    such as Linux and cJSON. Compare verdicts on concrete results at scale.
+30. **resource-definitions**: what a resource, predicate or contract may say
+    when declared. Reads, recursion, generics, fields, `if` arms, facts,
+    `views` against `owns`, abstract tokens, named instances, and contracts
+    that promise more than a body can give.
+31. **combinations**: programs that combine two or three features that are each
+    checked alone: loops with calls and heap, callbacks that free, structs
+    holding borrowed pointers, recursion with resources, early exits with
+    folded state, unions through helpers.
+32. **pure-false**: prove `false` or `0 == 1` with no program at all, using only
+    theorems, functions, datatypes, tactics and the shipped library.
+33. **checked-proofs**: the simple checker and expansion. Written steps that a
+    simple tactic accepts wrongly, `--checked-only`, user-defined tactics,
+    `deduce`, `rewrite`, `apply`, `instantiate`, `cases`, `obtain` with odd but
+    legal arguments, and proof scripts that skip or duplicate obligations.
+34. **rust-against-rustc**: generate safe Rust in the supported subset, with
+    concrete claims, and compare with compiled debug and release behavior.
+35. **cpp-against-clang**: the same for the supported C++ subset.
+36. **review-front-end-fixes**: review every soundness PR, open or merged, that
+    touches `src/languages`, `tools/cpp-exporter` or `src/surface`. Build it and
+    try to get the same false claim past it by another route. Also check that
+    it refuses no true claim that verified before, beyond what the PR says.
+    Report to the coordinator; do not comment on GitHub or push to PR branches.
+37. **review-kernel-fixes**: the same for PRs that touch `src/kernel` or
+    `library`.
+38. **concurrency-again**: a second, independent attack on mutexes, threads,
+    publication and thread confinement, after reading lane 18's findings.
+39. **shipped-proofs**: for `examples/`, `integrations/` and the documentation's
+    examples, find any verified claim that is false of the real program, or
+    whose proof depends on a hole in the ledger. State which proofs would need
+    repair after each fix, including the large ones.
+40. **reproduce-everything**: independently reproduce every finding in the
+    ledger from its description on a clean `origin/master`, running the compiled
+    program where the claim is about code. Keep each one as a small directory
+    (`repro/NN/`) on your own branch, with a script that runs them all and
+    reports which still verify. Add new findings as they appear, and rerun
+    against `origin/master` as fixes merge. Tell the coordinator about any that
+    do not reproduce, and send a table of the results every three hours.
