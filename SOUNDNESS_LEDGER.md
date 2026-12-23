@@ -48,6 +48,7 @@ finding has a row in the table, don't trace it again.
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
+| 157 | 16; first |
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
 | 151, 156 | 10; after 141 and 143 |
@@ -188,7 +189,7 @@ local libc++ copy, which is not included.
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | PR #7597 |
-| 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, PR going up (174 source lines) |
+| 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | PR #7617 |
 | 93 | 13, 17 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
@@ -217,7 +218,7 @@ local libc++ copy, which is not included.
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | PR #7605 |
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, fix ready, after #7596 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
-| 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13: no false claim so far; one more test |
+| 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | not a hole: eight attempts to use the old value refused; only the read is allowed, against the docs |
 | 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, fixed, PR after #7616 |
 | 123 | 29 | C++: a default argument using `__builtin_LINE()` or similar is evaluated where it is written, not at the call; 3 at run time where 1 is proved; still open with #7588 applied | small | lane 21, with 70 |
 | 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
@@ -252,7 +253,8 @@ local libc++ copy, which is not included.
 | 153 | 29 | with #7609 applied, a loop that writes a RANGE (`memset`, `memcpy`, a call) of a local array through a pointer equal to it only by a fact keeps the old value; 0 at run time where 1 is proved (`kernel/loops.rs`, `unabstracted_loop_write`) | expected small | lane 12, after #7609 |
 | 154 | 12 | SEVERE: a loop can write a global that its function's contract never mentions, if the function owns something else; the caller then keeps the old value (1 proved, 7 at run time) | about 15 lines | lane 12, after #7609 |
 | 155 | 5 | a function given `views *p` may read the struct's padding bytes, which its caller never had to initialize; 0 with clang -O1 and up where 1 is proved (`functions/call_initialization.rs`) | changes a documented rule | lane 5 prototyping, no PR; user decides |
-| 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`) | being sized | lane 10 |
+| 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`); also with only the shipped `str::u32_start` | LARGE: slices need a recorded point like arrays; refusing breaks documented Rust code | lane 10 prototyping after 141, 143 and 151, no PR |
+| 157 | 16 | SEVERE: a plain call inside `with(R(p)) { ... }` can break the resource's fact and the scope still closes; proves `ensures false`, and hands callers a false resource | being traced | lane 16 |
 
 ## Large findings
 
