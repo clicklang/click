@@ -3107,6 +3107,13 @@ view has the same lowered range. See
 A newly produced composite that contains a view names its source with
 `produces cursor(...) from source;`. The source can be a `views ... as source;`
 requirement or an existing borrowing composite named by `consumes ... as source;`.
+The `views` must be in the produced resource's own body: a call refuses to
+return a resource that owns another one with a `views`, however deep, because
+`from` could not say what that borrow keeps lent
+(`mdtests/a_returned_resource_may_not_hide_a_borrow.md`). When the `views` is
+under an `if` in the body, the caller must have proved that condition true or
+false before the call
+(`mdtests/a_returned_guarded_borrow_needs_its_condition_decided.md`).
 `requires` and `ensures` accept pure propositions
 only.
 
