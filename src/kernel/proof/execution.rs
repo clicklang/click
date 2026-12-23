@@ -4530,7 +4530,7 @@ fn interface_view_source(
         .into_iter()
         .any(|occurrence| {
             resources.view_occurrence_is_principal(occurrence)
-                && !arm.view_borrow_may_end_here(occurrence)
+                && arm.view_is_lent_for_the_call(occurrence)
         })
         .then_some(InterfaceViewSource::Lent)
 }

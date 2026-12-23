@@ -766,11 +766,13 @@ arms establish. `owns name: resource(...);` in it exports an instance that
 carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
-A `views` entry must name memory lent to the function, memory the joined state
-already holds under that name, or memory an `owns` entry of the same interface
-supplies. A view of a cell the path still owns under another name is refused,
-since the path could write the cell beside it
-(`mdtests/a_branch_interface_may_not_view_a_cell_the_function_still_owns.md`).
+A `views` entry must name memory a `views` clause of the contract lent for the
+whole call, memory the joined state already holds under that name, or memory an
+`owns` entry of the same interface supplies. A view of a cell the path still
+owns under another name is refused, since the path could write the cell beside
+it (`mdtests/a_branch_interface_may_not_view_a_cell_the_function_still_owns.md`).
+So is a view opened from a resource the function holds, which it could give away
+(`mdtests/a_branch_interface_may_not_view_through_a_resource_the_function_gives_away.md`).
 
 Write `finish();` in a C branch arm. In a function proof or a loop's
 `maintain` block, you can also write it inside a nested proof `if`, `cases`,
