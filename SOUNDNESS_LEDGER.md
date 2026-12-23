@@ -22,6 +22,18 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 16 | 12 | a local whose address is held as an integer is not havocked by a loop (`kernel/loops.rs`, `address_escaped_locals`) | small | lane 12 fixing |
 | 17 | 19 | a program's own function named `iszero` is replaced by the builtin (`languages/c/syntax.rs`) | small | lane 19 fixing |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
+| 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | lane 13 fixing |
+| 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13 fixing |
+| 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | lane 4 fixing |
+| 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | lane 4 fixing |
+| 23 | 4 | a local that shadows a typedef name is still read as a type | small | lane 4 fixing |
+| 24 | 4 | a function-pointer local that shadows a function calls the function | small | lane 4 fixing |
+| 25 | 4 | preprocessor obeys directives inside some block comments | small | lane 4 fixing |
+| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4 fixing |
+| 27 | 4 | self-referential object macro expands twice as a macro argument | small | lane 4 fixing |
+| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
+| 29 | 4 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | size not settled; partly documented | lane 4 assessing |
+| 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | lane 7 fixing |
 
 ## Large findings
 
