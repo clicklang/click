@@ -11472,9 +11472,18 @@ fn apply_verified_heap_allocation_delta(
             continue;
         };
         let base = pointer.address();
-        if input.satisfies_fact(fact, &allocation_assumptions)
-            || memory.live_heap_block_size(base).is_some()
-        {
+        if input.satisfies_fact(fact, &allocation_assumptions) {
+            continue;
+        }
+        if memory.live_heap_block_size(base).is_some() {
+            // The block this call claimed with its value effects
+            // (`fresh_result_claim`) states its size at that point. The
+            // caller holds the returned token, so the block takes its form.
+            if matches!(base.base, AddressBase::Heap(identity)
+                if !entry_state.memory().heap_identity_allocated(identity))
+            {
+                memory = memory.with_restated_heap_allocation_claim(base, bytes);
+            }
             continue;
         }
         memory = memory
@@ -22975,15 +22984,19 @@ fn retire_automatic_lifetime_blocks(
     after
 }
 
+/// An inline body's own automatic objects end with its frame. A block the
+/// caller's memory lacks is one of them even under the plain `local:<name>`
+/// identity, which a frame called from one without locals hands out.
 fn end_inline_frame_automatic_lifetimes(
     state: &ExecutionState,
+    caller: &SymbolicMemory,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
     let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
         crate::instrumentation::record_deterministic_work(1);
-        if !block_is_frame_scoped_automatic_object(&slot.base) {
+        if !block_is_frame_scoped_automatic_object(&slot.base) && caller.has_block(&slot.base) {
             continue;
         }
         if !memory.has_block(&slot.base) {
@@ -23099,8 +23112,9 @@ fn end_function_body_automatic_lifetimes(
     })
 }
 
-/// Whether this block is an automatic object a call frame minted for itself,
-/// rather than the outermost frame's `local:<name>` or a pseudo-slot.
+/// Whether this block's identity alone shows that a call frame minted it for
+/// itself. A plain `local:<name>` belongs to the outermost frame, or to one
+/// called while no frame above it held locals.
 fn block_is_frame_scoped_automatic_object(block: &AddressBase) -> bool {
     block.starts_with("local:lifetime:") || block.starts_with("local:frame:")
 }
@@ -23217,6 +23231,11 @@ fn fresh_result_claim(
     }) else {
         return Ok(None);
     };
+    // The size may be one the call writes, `allocates(result, *n)`. Read it
+    // where those writes are complete: the claim itself is still to come, and
+    // changes no content.
+    let mut written = effect.clone();
+    written.complete_staged_memory_as_call_effect(Some(&base.base));
     for resource in interface.resource_ensures() {
         if resource.role() != ResourceTransferRole::Produce
             || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
@@ -23225,7 +23244,7 @@ fn fresh_result_claim(
         }
         if let Ok(allocation) = evaluate_function_resource_spec_with_entry(
             entry,
-            effect,
+            &written,
             resource,
             assumptions,
             budget,
@@ -24742,7 +24761,7 @@ pub(super) fn function_outcome_from_body(
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
         let retirement = if function.has_inline_body() {
-            end_inline_frame_automatic_lifetimes(&state)
+            end_inline_frame_automatic_lifetimes(&state, incoming_memory)
         } else {
             end_function_body_automatic_lifetimes(
                 &state,

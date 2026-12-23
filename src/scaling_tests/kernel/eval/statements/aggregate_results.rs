@@ -226,7 +226,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
                 let state = state.clone().with_borrow_ledger(Some(ledger.clone()));
                 let mut paths = execute_program_aggregate_copy_paths(
                     &state,
-                    &state.program_point(),
+                    &state,
                     &target_expression,
                     &source,
                     &layout,
@@ -308,7 +308,7 @@ fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
     for (target, source) in [(&pointer, &scalar), (&scalar, &pointer)] {
         let paths = execute_program_aggregate_copy_paths(
             &state,
-            &state.program_point(),
+            &state,
             target,
             source,
             &layout,
