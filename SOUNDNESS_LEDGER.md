@@ -385,6 +385,7 @@ local libc++ copy, which is not included.
 | 279 | 20 | an `#include` path that steps back over a symbolic link is shortened as text, so Click reads a different header than the compiler: C proves 7, gcc returns 5 (`279`); C++ records the wrong file, so an edit after the capture goes unnoticed | ~35 lines | lane 20, one PR with 277 and the `static` advice, ~60 lines |
 | 280 | 20 | a captured C unit keeps its old proof when a symlinked header is pointed at another file: 7 still proved, gcc returns 5 (`280/run.sh`); editing the header itself is noticed, and C++ already checks this | low, ~40 lines, adds an optional field to the C lock file | lane 20 writes a local commit; needs the user's yes (lock file format) |
 | 281 | 7 | Rust: a library type such as `Option<u8>` or `Vec<u8>` is taken as 8 bytes, so `address(p + 1) == address(p) + 8` is proved where the size is 2 or 24 (`281`, not rerun here); no compiled program shows it yet | step part small, untested; byte ranges large | lane 7 prototypes the step part on top of #7750, separately; needs the user |
+| 282 | 20 | Rust: capture drops `rustflags` from the project's `.cargo/config.toml`, so with `--cfg five` Click proves 7 for a body `cargo build` never compiles, which returns 5 (`282`, not rerun here) | likely over the limit | needs the user: refuse `--cfg` in configured rustflags (recommended), pass them on, or document; a `RUSTFLAGS` variable needs a docs sentence either way |
 
 ## Large findings
 
