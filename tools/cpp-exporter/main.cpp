@@ -7795,6 +7795,13 @@ private:
       const clang::FunctionDecl *declaration) {
     std::vector<const clang::FunctionDecl *> pending;
     std::set<const clang::FunctionDecl *> reached;
+    // `cleanup` on a local runs a function. `weak`, `gnu_inline` and `asm` on a
+    // function let a run-time call reach another definition.
+    const auto unmarked = [](const clang::Decl *declared) {
+      return llvm::all_of(declared->redecls(), [](const clang::Decl *redeclaration) {
+        return llvm::all_of(redeclaration->attrs(), is_neutral_attribute);
+      });
+    };
     // Whether calling `function` is understood; its body is checked in turn.
     const auto calls = [&](const clang::FunctionDecl *function) {
       const auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(function);
@@ -7804,8 +7811,10 @@ private:
       const clang::FunctionDecl *definition = nullptr;
       if (!function->hasBody(definition))
         return function->getTemplateInstantiationPattern() == nullptr;
-      if (definition->isConstexpr() && reached.insert(definition).second)
+      if (definition->isConstexpr() && reached.insert(definition).second) {
+        if (!unmarked(definition)) return false;
         pending.push_back(definition);
+      }
       // A parameter's destructor runs without appearing in the body.
       return llvm::none_of(definition->parameters(),
                            [](const clang::ParmVarDecl *parameter) {
@@ -7838,7 +7847,8 @@ private:
         return llvm::all_of(declared->decls(), [&](const clang::Decl *local) {
           const auto *variable = llvm::dyn_cast<clang::VarDecl>(local);
           return variable != nullptr && variable->isLocalVarDecl() &&
-                 plain(variable->getType()) && same(variable->getInit());
+                 plain(variable->getType()) && unmarked(variable) &&
+                 same(variable->getInit());
         });
       if (const auto *branch = llvm::dyn_cast<clang::IfStmt>(statement);
           branch != nullptr && branch->isConsteval())

@@ -150,9 +150,27 @@ fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
                 "const",
                 true,
             ),
+            // Another file's `h` may replace this one at run time.
+            (
+                "through a replaceable helper",
+                "constexpr __attribute__((weak)) int h() noexcept { return 2; } \
+                 constexpr int g() noexcept { return h(); }"
+                    .into(),
+                "const",
+                true,
+            ),
+            // The cleanup runs only at run time.
+            (
+                "through a local's cleanup",
+                "constexpr void h(int** p) noexcept { **p = 1; } \
+                 constexpr int g() noexcept { int r = 2; { int* p __attribute__((cleanup(h))) = &r; } return r; }"
+                    .into(),
+                "const",
+                true,
+            ),
             (
                 "no observation",
-                "constexpr int h(const int& a, int b) noexcept { return a < b ? a : b; } \
+                "[[nodiscard]] constexpr __attribute__((always_inline)) int h(const int& a, int b) noexcept { return a < b ? a : b; } \
                  constexpr int g() noexcept { int s = 0; for (int i = 0; i < 4; ++i) { if (i == 2) continue; s += h(i, 1); } \
                  switch (s) { case 2: return 1; default: return h(1, 9); } }"
                     .into(),

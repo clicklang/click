@@ -1250,7 +1250,9 @@ scalar locals retain initialized storage, but their initializers cannot observe
 constant-evaluation context directly or through reachable callees. A `constexpr`
 function trusted by its interface may initialize one only if its body, and those
 of the functions it calls, hold just scalar locals, ordinary control flow,
-scalar operators and direct non-virtual calls to functions that are not builtins
+scalar operators and direct non-virtual calls to functions that are not builtins,
+and none has an attribute that can change what runs, such as `weak`,
+`gnu_inline` or `cleanup`
 (`readonly_scalar_initialization_refuses_context_sensitive_interfaces` in
 `tests/cpp_import.rs`). Verify its body instead, or drop the `const`.
 `if consteval` is refused.
