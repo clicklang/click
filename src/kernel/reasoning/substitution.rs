@@ -3535,6 +3535,9 @@ fn collect_resource_field_bound_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some(moment) = fields.moment() {
+        collect_memory_bound_variables(moment.memory(), variables);
+    }
     for field in fields.roots() {
         collect_field_bound_variables(field, variables);
     }
