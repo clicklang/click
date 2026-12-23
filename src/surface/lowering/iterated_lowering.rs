@@ -54,28 +54,41 @@ fn cast_keeps_values(target_type: ProgramType, low: i64, high: i64) -> bool {
     })
 }
 
-/// Whether the shape reads `expression`, a cast, as its operand.
-fn cast_is_transparent(expression: &ProgramExpression, target_type: ProgramType) -> bool {
-    match program_expression_constant(expression) {
-        Some(value) => cast_keeps_values(target_type, value, value),
-        // The index is an `int32`.
-        None => cast_keeps_values(target_type, i32::MIN.into(), i32::MAX.into()),
+/// Whether casting `operand` to `target_type` keeps the value the shape reads.
+/// Only the index, an `int32`, and constants have known values here:
+/// arithmetic may have wrapped or left the target's range.
+fn cast_is_transparent(
+    operand: &ProgramExpression,
+    target_type: ProgramType,
+    index: &SurfaceBinder,
+) -> bool {
+    if let Some(value) = program_expression_constant(operand) {
+        return cast_keeps_values(target_type, value, value);
     }
+    let mut innermost = operand;
+    while let ProgramExpression::Cast { expression, .. } = innermost {
+        innermost = expression;
+    }
+    matches!(innermost, ProgramExpression::Variable(name) if name == &index.kernel_name())
+        && cast_keeps_values(target_type, i32::MIN.into(), i32::MAX.into())
 }
 
 /// The first cast in `expression` that may change a value the shape needs.
-fn value_changing_cast(expression: &ProgramExpression) -> Option<&ProgramExpression> {
+fn value_changing_cast<'a>(
+    expression: &'a ProgramExpression,
+    index: &SurfaceBinder,
+) -> Option<&'a ProgramExpression> {
     match expression {
         ProgramExpression::Cast {
             expression: operand,
             target_type,
             ..
-        } => value_changing_cast(operand)
-            .or_else(|| (!cast_is_transparent(operand, *target_type)).then_some(expression)),
+        } => value_changing_cast(operand, index)
+            .or_else(|| (!cast_is_transparent(operand, *target_type, index)).then_some(expression)),
         ProgramExpression::Add(left, right)
         | ProgramExpression::Subtract(left, right)
         | ProgramExpression::Multiply(left, right) => {
-            value_changing_cast(left).or_else(|| value_changing_cast(right))
+            value_changing_cast(left, index).or_else(|| value_changing_cast(right, index))
         }
         _ => None,
     }
@@ -115,7 +128,7 @@ fn affine_in(expression: &ProgramExpression, index: &SurfaceBinder) -> Option<Af
             expression,
             target_type,
             ..
-        } if cast_is_transparent(expression, *target_type) => affine_in(expression, index),
+        } if cast_is_transparent(expression, *target_type, index) => affine_in(expression, index),
         ProgramExpression::Add(left, right) => {
             let (left, right) = (affine_in(left, index)?, affine_in(right, index)?);
             Some(Affine {
@@ -336,9 +349,9 @@ pub(in crate::surface) fn iterated_clause_shape(
     }
     let affine = |expression: &ProgramExpression, which: &str| {
         affine_in(expression, index).ok_or_else(|| {
-            if let Some(cast) = value_changing_cast(expression) {
+            if let Some(cast) = value_changing_cast(expression, index) {
                 return format!(
-                    "the element range's {which} casts the index or a constant to a type that may not hold its value, `{}`; write it without the cast",
+                    "the element range's {which} has a cast that may change its value, `{}`; cast only the index or a constant, and only to a type that holds it",
                     crate::surface::diagnostics::describe_program_expression(cast)
                 );
             }
