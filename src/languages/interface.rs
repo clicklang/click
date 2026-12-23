@@ -55,6 +55,9 @@ impl Eq for LocalTypes {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
     pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
+    /// Another thread may use this function's static storage
+    /// (`ProgramFunction::with_shared_static_storage`).
+    pub(super) shared_static_storage: bool,
     /// The static storage of the functions this one calls directly, beyond
     /// its own, which its entry installs (`ProgramFunction::callee_static_storage`).
     /// Set once the program's functions are all imported.
@@ -807,6 +810,12 @@ impl ImportedFunction {
         Some(())
     }
 
+    /// Mark the static storage of a program that may start threads.
+    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
+        self.shared_static_storage = shared;
+        self
+    }
+
     pub fn set_callee_static_storage(&mut self, storage: Vec<crate::kernel::ProgramFunction>) {
         self.callee_static_storage = storage;
     }
@@ -1091,6 +1100,7 @@ impl ImportedFunction {
             cpp_virtual: false,
             receiver_calls: Vec::new(),
             program_entry_state: None,
+            shared_static_storage: false,
             callee_static_storage: Vec::new(),
             prelowered_kernel_function: None,
             opaque_exception_constructor: None,

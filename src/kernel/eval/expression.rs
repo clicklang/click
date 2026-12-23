@@ -4232,7 +4232,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 let is_external = is_external_memory_pointer(pointer)
-                    || state.memory().requires_explicit_scalar_ownership(pointer)
+                    || state.memory().requires_explicit_read_authority(pointer)
                     || lvalue.provenance.as_ref().is_some_and(|origin| {
                         !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
                             || !lvalue.bounds_known() && lvalue.bounds_owner().is_some()

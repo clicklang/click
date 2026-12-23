@@ -1389,6 +1389,11 @@ impl ProgramFunction {
         self
     }
 
+    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
+        self.shared_static_storage = shared;
+        self
+    }
+
     pub fn is_program_entry(&self) -> bool {
         self.program_entry
     }
@@ -1401,6 +1406,7 @@ impl ProgramFunction {
     ) -> Self {
         Self {
             program_entry: false,
+            shared_static_storage: false,
             name: name.into(),
             inline_body: false,
             source_body: body.clone(),
@@ -1507,7 +1513,8 @@ impl ProgramFunction {
             self.name.clone(),
             vec![],
             ProgramStatement::Skip,
-        );
+        )
+        .with_shared_static_storage(self.shared_static_storage);
         storage.global_variables = self.global_variables.clone();
         storage.global_arrays = self.global_arrays.clone();
         storage.static_variables = self.static_variables.clone();
@@ -1622,6 +1629,7 @@ impl ProgramFunction {
     pub(in crate::kernel) fn has_same_entry_and_source(&self, other: &Self) -> bool {
         let Self {
             program_entry,
+            shared_static_storage,
             name,
             inline_body,
             body: _,
@@ -1640,6 +1648,7 @@ impl ProgramFunction {
             natural_loop_source,
         } = self;
         *program_entry == other.program_entry
+            && *shared_static_storage == other.shared_static_storage
             && name == &other.name
             && *inline_body == other.inline_body
             && natural_loop_source == &other.natural_loop_source

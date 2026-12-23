@@ -1079,6 +1079,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
                 .collect(),
         ),
         contract_interface: std::sync::Arc::new(interface),
+        shared_static_storage: function.shared_static_storage,
         global_variables: function.global_variables.clone(),
         global_arrays: function.global_arrays.clone(),
         static_variables: function.static_variables.clone(),

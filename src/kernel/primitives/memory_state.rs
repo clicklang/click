@@ -3761,6 +3761,7 @@ impl MemoryBlock {
         Self {
             size: Self::allocation_size_of(size.into()),
             read_only: false,
+            shared: false,
             declared_scalar_type: None,
             declared_class: None,
         }
@@ -3774,6 +3775,7 @@ impl MemoryBlock {
         Self {
             size: Self::allocation_size_of(size.into()),
             read_only: true,
+            shared: false,
             declared_scalar_type: None,
             declared_class: None,
         }
@@ -3783,6 +3785,7 @@ impl MemoryBlock {
         Self {
             size,
             read_only: false,
+            shared: false,
             declared_scalar_type: None,
             declared_class: None,
         }
@@ -4837,6 +4840,15 @@ impl SymbolicMemory {
             .is_some_and(|block| block.declared_scalar_type.is_some())
     }
 
+    /// Whether a program read at `pointer` must find an owner or a view: a
+    /// declared automatic scalar, or static storage another thread may write.
+    pub(in crate::kernel) fn requires_explicit_read_authority(&self, pointer: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.blocks
+            .get(&pointer.base)
+            .is_some_and(|block| block.declared_scalar_type.is_some() || block.shared)
+    }
+
     /// The declared class of the object `pointer` lies in, when its block
     /// records one (`design/effective-types.md`).
     pub(in crate::kernel) fn declared_class(
@@ -4923,6 +4935,26 @@ impl SymbolicMemory {
         std::sync::Arc::make_mut(&mut memory.blocks).insert(block.clone(), declaration);
         record_memory_derivation(&mut memory, MemoryDerivation::BlockDeclared { base, block });
         memory
+    }
+
+    /// Declare one static object. `shared` marks storage another thread may
+    /// use; a constant object is never written, so it is never shared.
+    pub(in crate::kernel) fn with_static_block(
+        mut self,
+        block: AddressBase,
+        declared_class: Option<crate::kernel::effective_type::CAccessClass>,
+        size: u32,
+        read_only: bool,
+        shared: bool,
+    ) -> Self {
+        let base = intern_derivation_base(&mut self);
+        let mut declaration = MemoryBlock::new(size);
+        declaration.declared_class = declared_class;
+        declaration.read_only = read_only;
+        declaration.shared = shared && !read_only;
+        std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), declaration);
+        record_memory_derivation(&mut self, MemoryDerivation::BlockDeclared { base, block });
+        self
     }
 
     /// [`Self::with_classed_scalar_block`] with the class its kernel type
