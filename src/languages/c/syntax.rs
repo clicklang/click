@@ -6706,6 +6706,30 @@ fn is_builtin_type_start(name: &str) -> bool {
     shared_type_keyword(name) || matches!(name, "enum" | "ptrdiff_t" | "typeof" | "__typeof__")
 }
 
+/// The type starts that are C keywords, which no declaration can redefine.
+/// The remaining ones are library typedef names, or `bool`.
+fn is_type_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "void"
+            | "_Bool"
+            | "struct"
+            | "union"
+            | "enum"
+            | "int"
+            | "unsigned"
+            | "signed"
+            | "char"
+            | "short"
+            | "long"
+            | "float"
+            | "double"
+            | "volatile"
+            | "typeof"
+            | "__typeof__"
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Token {
     Ident(String),
@@ -8649,12 +8673,7 @@ impl Parser {
     }
 
     fn is_type_start(&self) -> bool {
-        self.peek_ident().is_some_and(|name| {
-            name == "const"
-                || name == "volatile"
-                || is_builtin_type_start(name)
-                || self.typedefs.contains_key(name)
-        })
+        self.is_type_start_at(0)
     }
 
     /// The source position of the next unconsumed token, or of the end of
@@ -10481,6 +10500,24 @@ impl Parser {
         Ok(signature.pointer_type())
     }
 
+    /// The type of a library type name Click knows without a declaration.
+    fn library_type_name(&self, name: &str) -> Option<InterfaceType> {
+        Some(match name {
+            "bool" => InterfaceType::Bool,
+            "int8" | "int8_t" => InterfaceType::Int8,
+            "int16" | "int16_t" => InterfaceType::Int16,
+            "int32" | "int32_t" => InterfaceType::Int32,
+            "uint8" | "uint8_t" => InterfaceType::UInt8,
+            "uint16" | "uint16_t" => InterfaceType::UInt16,
+            "uint32" | "uint32_t" => InterfaceType::UInt32,
+            "int64" | "ssize_t" | "ptrdiff_t" => InterfaceType::Int64(LongRank::Long),
+            "uint64" | "size_t" | "uintptr_t" => InterfaceType::UInt64(LongRank::Long),
+            "int64_t" => InterfaceType::Int64(self.int64_t_rank),
+            "uint64_t" => InterfaceType::UInt64(self.int64_t_rank),
+            _ => return None,
+        })
+    }
+
     fn parse_named_type(&mut self, name: String) -> Result<ParsedType, CSyntaxError> {
         if name == "long" && self.peek_ident() == Some("double") {
             self.position += 1;
@@ -10513,6 +10550,8 @@ impl Parser {
         let interface_type = if let Some((interface_type, count)) = integer {
             self.position += count - 1;
             interface_type
+        } else if let Some(interface_type) = self.library_type_name(&name) {
+            interface_type
         } else {
             match name.as_str() {
                 // Only a header bookkeeping slot: opaque_builtin forbids
@@ -10520,17 +10559,7 @@ impl Parser {
                 // infer a layout. This does not model the real va_list ABI.
                 "__builtin_va_list" => InterfaceType::Void.ptr(),
                 "void" => InterfaceType::Void,
-                "_Bool" | "bool" => InterfaceType::Bool,
-                "int8" | "int8_t" => InterfaceType::Int8,
-                "int16" | "int16_t" => InterfaceType::Int16,
-                "int32" | "int32_t" => InterfaceType::Int32,
-                "uint8" | "uint8_t" => InterfaceType::UInt8,
-                "uint16" | "uint16_t" => InterfaceType::UInt16,
-                "uint32" | "uint32_t" => InterfaceType::UInt32,
-                "int64" | "ssize_t" | "ptrdiff_t" => InterfaceType::Int64(LongRank::Long),
-                "uint64" | "size_t" | "uintptr_t" => InterfaceType::UInt64(LongRank::Long),
-                "int64_t" => InterfaceType::Int64(self.int64_t_rank),
-                "uint64_t" => InterfaceType::UInt64(self.int64_t_rank),
+                "_Bool" => InterfaceType::Bool,
                 "float" => InterfaceType::Float32,
                 "double" => InterfaceType::Float64,
                 "volatile" => {
@@ -18783,12 +18812,23 @@ impl Parser {
         matches!(token, Token::Ident(name) if name == "inline" || name == "__always_inline")
     }
 
+    /// Whether `name` currently names an object, function or enumeration
+    /// constant. C keeps these in one name space with typedef names, so such
+    /// a declaration hides a type of the same spelling.
+    fn names_ordinary_identifier(&self, name: &str) -> bool {
+        self.visible_bindings.contains_key(name)
+            || self.is_file_scope_object(name)
+            || self.enum_constants.contains_key(name)
+            || self.function_declarations.contains_key(name)
+    }
+
     fn is_type_start_at(&self, offset: usize) -> bool {
         match self.peek_n(offset) {
             Some(Token::Ident(name)) => {
                 matches!(name.as_str(), "const" | "volatile")
-                    || is_builtin_type_start(name)
-                    || self.typedefs.contains_key(name)
+                    || is_type_keyword(name)
+                    || (is_builtin_type_start(name) || self.typedefs.contains_key(name))
+                        && !self.names_ordinary_identifier(name)
             }
             _ => false,
         }

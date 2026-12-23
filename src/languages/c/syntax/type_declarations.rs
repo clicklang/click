@@ -135,6 +135,27 @@ impl Parser {
             self.expect(Token::RParen)?;
         }
         self.expect(Token::Semicolon)?;
+        if let Some(library_type) = self.library_type_name(&alias) {
+            // The sidecar and C read this name with the library's meaning, so
+            // a declaration may only repeat it. The rank of a 64-bit type is
+            // the target's choice and changes no value or layout.
+            let same_type = match (library_type, parsed_type.interface_type) {
+                (InterfaceType::Int64(_), InterfaceType::Int64(_))
+                | (InterfaceType::UInt64(_), InterfaceType::UInt64(_)) => true,
+                (library_type, declared) => library_type == declared,
+            };
+            if !same_type
+                || parsed_type.is_constant
+                || parsed_type.is_volatile
+                || parsed_type.enum_name.is_some()
+                || parsed_type.long_double
+                || parsed_type.aligned_typedef
+            {
+                return Err(self.error_at_previous(format!(
+                    "typedef `{alias}` gives a library type name another type"
+                )));
+            }
+        }
         let ty = if function_alias {
             CTypeAlias::Function(parsed_type)
         } else {
