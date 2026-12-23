@@ -2099,6 +2099,7 @@ fn annotate_function(
         function = function.with_recursion_peers(function_block.recursion_peers().to_vec());
     }
     function = function
+        .with_divergence(function_block.signature().diverges())
         .with_recursion_binder(recursion_binder)
         .with_recursion_resource(recursion_resource);
     function = function.with_recursion_measure(recursion_measure);

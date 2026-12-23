@@ -677,14 +677,7 @@ fn write_program_lvalue_paths_for_initialization(
     } else {
         // The store is separated by what the writer owns now, not by every
         // composition stated earlier on the path.
-        let owner = state
-            .resources()
-            .observable_facts_assuming_valid(&effective_assumptions)
-            .into_iter()
-            .find_map(|fact| match fact {
-                Proposition::ResourceComposition(owner) => Some(owner),
-                _ => None,
-            });
+        let owner = current_store_owner(state, &effective_assumptions);
         effective_assumptions.with_store_owner(owner)
     };
     let mut facts = facts;
@@ -958,13 +951,7 @@ fn write_program_lvalue_paths_for_initialization(
                     obligations,
                 )]);
             }
-            if state
-                .memory()
-                .heap
-                .pending_reallocations
-                .values()
-                .any(|pending| pending.old_pointer.base == pointer.base)
-            {
+            if state.memory().is_in_reallocating_block(&pointer) {
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                     facts,
@@ -1744,6 +1731,10 @@ fn execute_program_aggregate_copy_paths(
             };
             let source_pointer = &source_value;
             let copy_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
+            // A copy writes only memory its writer owns now, so it is separated
+            // by the current ownership, attached as a scalar store's is.
+            let owner = current_store_owner(state, &copy_assumptions);
+            let copy_assumptions = copy_assumptions.with_store_owner(owner);
             if let Some(refusal) = subobject_access_refusal(
                 source_pointer.address(),
                 source_pointer,
@@ -1880,6 +1871,22 @@ fn execute_program_aggregate_copy_paths(
     Ok(paths)
 }
 
+/// The composition of what the writer owns at `state`, if it has one to
+/// state: the ownership a write at `state` is separated by.
+fn current_store_owner(
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
+    state
+        .resources()
+        .observable_facts_assuming_valid(assumptions)
+        .into_iter()
+        .find_map(|fact| match fact {
+            Proposition::ResourceComposition(owner) => Some(owner),
+            _ => None,
+        })
+}
+
 fn missing_aggregate_copy_write_resource(
     state: &ExecutionState,
     target: &Pointer,
@@ -1939,7 +1946,16 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
     if matches!(source.base, AddressBase::Temporary(_))
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && state.memory().access_in_bounds(source, layout.size_bytes())
+        && match layout.size().bytes() {
+            Some(bytes) => state.memory().access_in_bounds(source, bytes),
+            // A generic struct's size is a term: the block must have been
+            // created with that very size, and the copy start at its start.
+            None => {
+                source.offset.as_const() == Some(0)
+                    && state.memory().block_allocation_size(&source.base)
+                        == Some(&AllocationSize::of_layout(layout.size()))
+            }
+        }
     {
         return None;
     }
@@ -3077,7 +3093,7 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        if super::memory_loads::has_pending_reallocation_for_pointer(state.memory(), &old_pointer) {
+        if state.memory().is_in_reallocating_block(&old_pointer) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                 facts,
@@ -3525,13 +3541,7 @@ fn execute_program_heap_free_paths(
                 .equality_graph
                 .storage_address(pointer.address()),
         );
-        if state
-            .memory()
-            .heap
-            .pending_reallocations
-            .values()
-            .any(|pending| pending.old_pointer.base == pointer.base)
-        {
+        if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                 facts,
@@ -3562,7 +3572,10 @@ fn execute_program_heap_free_paths(
                 obligations,
             ));
             continue;
-        } else if let Some(bytes) = declared_allocation {
+        } else if let Some(bytes) =
+            // A zero-byte token names no block, so there is none to free.
+            declared_allocation.filter(|bytes| bytes.constant_bytes() != Some(0))
+        {
             let Some(memory) =
                 working_memory.with_heap_allocation_claim(pointer.address().clone(), bytes.clone())
             else {
@@ -5328,7 +5341,8 @@ fn execute_execution_statement_leaf_paths(
                             continue;
                         };
                         let pointer = pointer.address().clone();
-                        let size = result_layout.layout.size_bytes();
+                        // A generic struct's size is a term, not a number.
+                        let size = result_layout.layout.size();
                         // Modular calls finish the temporary as part of their exit.
                         // An inline body still needs this finalization here.
                         let frozen = state.memory().clone().freeze_aggregate_result(
@@ -5338,10 +5352,8 @@ fn execute_execution_statement_leaf_paths(
                         if !frozen.same_storage_roots(state.memory()) {
                             state.set_memory(frozen);
                         }
-                        let owner = ResourceFact::own_memory(MemoryRange::object(
-                            pointer.clone(),
-                            crate::kernel::LayoutSize::Bytes(size),
-                        ));
+                        let owner =
+                            ResourceFact::own_memory(MemoryRange::object(pointer.clone(), size));
                         if state.resources.exact_count(&owner) == 0 {
                             state.resources = state.resources.clone().unchecked_with_fact(owner);
                         }

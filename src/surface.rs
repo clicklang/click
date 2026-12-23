@@ -3317,6 +3317,16 @@ pub(crate) const RUST_STR_AS_BYTES: &str = "click::rust::str::as_bytes";
 pub(crate) const RUST_STR_FROM_UTF8_UNCHECKED: &str = "click::rust::str::from_utf8_unchecked";
 
 impl SyntaxTerm {
+    /// A scalar reference names the first element behind its carrier.
+    fn reference_read(carrier: crate::kernel::BindingName) -> Self {
+        Self::Index(
+            Box::new(Self::ProgramExpression(ProgramExpression::Variable(
+                carrier,
+            ))),
+            Box::new(Self::IntegerLiteral("0".to_owned())),
+        )
+    }
+
     fn signed_literal(value: impl Into<i128>) -> Self {
         let value = value.into();
         let magnitude = Self::IntegerLiteral(value.unsigned_abs().to_string());
@@ -8718,12 +8728,52 @@ impl SmartTactic {
     }
 }
 
+/// A step's implicit goal is available only when execution reaches it.
+/// The saved expansion environment belongs to the source location, not
+/// to the proof syntax compared, printed or recorded in certificates.
+#[derive(Clone)]
+pub struct StepBody {
+    tactics: Vec<ProofTactic>,
+    scope: Option<std::sync::Arc<validation::StepScope>>,
+}
+
+impl From<Vec<ProofTactic>> for StepBody {
+    fn from(tactics: Vec<ProofTactic>) -> Self {
+        Self {
+            tactics,
+            scope: None,
+        }
+    }
+}
+
+impl std::ops::Deref for StepBody {
+    type Target = [ProofTactic];
+
+    fn deref(&self) -> &Self::Target {
+        &self.tactics
+    }
+}
+
+impl std::fmt::Debug for StepBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.tactics.fmt(f)
+    }
+}
+
+impl PartialEq for StepBody {
+    fn eq(&self, other: &Self) -> bool {
+        self.tactics == other.tactics
+    }
+}
+
+impl Eq for StepBody {}
+
 /// The proofs written on a `step` for the obligations its fast path leaves
 /// open (`docs/reference/tactics/index.md`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StepProof {
     /// `step() by ...`: the body proves the one remaining obligation.
-    By(Vec<ProofTactic>),
+    By(StepBody),
     /// `step() { requires P by ...; }`: each entry proves the obligation `P`
     /// states.
     Requires(Vec<StepRequirement>),
