@@ -274,6 +274,7 @@ local libc++ copy, which is not included.
 | 169 | 5 | SEVERE: a callee's write to `calloc` memory is ignored when the pointer came back from another function, so the old zero is still provable; defined C, returns 5 where 0 is proved (`primitives/memory_state.rs` ~5500, `forget_zeroed_allocations_written_by`) | expected small | lane 5, first after #7621 |
 | 170 | 24 | Rust: a crate named `Box`, `mem` or similar whose generic function shares a library method's name gets the library's contract, so a function that always panics verifies (`rust/charon.rs`) | small, 3 lines | lane 24, with 122 |
 | 171 | 12 | SEVERE: a loop's last pass can write a global that the function doesn't own, and the caller still proves the old value (`surface/proof/execution_planning/loop_planning.rs` ~1655) | small, about 10 lines | lane 12, one PR with 125, 153 and 154 after #7609 |
+| 172 | 29 | C++: two linked sources may define the same class with different virtual methods, and nothing notices, so 1 is proved where clang gives 2; breaks C++'s one-definition rule, though Click already refuses differing fields and inline bodies | expected small | lane 22, before the converted-override change |
 
 ## Large findings
 
