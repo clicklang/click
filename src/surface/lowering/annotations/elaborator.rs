@@ -552,11 +552,39 @@ impl Elaborator<'_> {
         }
     }
 
+    /// A bare arithmetic operand can be a proof local or a let binding
+    /// hiding a pointer parameter. Once its lexical type is an integer,
+    /// looking for a stride by the same spelling would turn the sum or
+    /// difference into pointer arithmetic. A qualified name instead uses
+    /// the program's declaration, even under such a binder.
+    fn arithmetic_name_type(
+        &self,
+        expression: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<InterfaceType> {
+        match expression {
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => typing
+                .program_binding_click_type(name)?
+                .interface_type()
+                .filter(|ty| ty.is_c_integer()),
+            SyntaxTerm::ProgramBinding(name) => {
+                self.qualified_program_type(name, typing)?.interface_type()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn contract_pointer_element_type(
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
+        if let Some(ty) = self.arithmetic_name_type(expression, typing) {
+            return ty.to_kernel_type().subscript_type();
+        }
         match expression {
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
             // Use the body's pointer rules in the binding's scope. A cast
@@ -1069,6 +1097,11 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<u32>, String> {
+        if let Some(ty) = self.arithmetic_name_type(expression, typing) {
+            return self
+                .definitions
+                .element_width_if_pointer(ty.to_kernel_type().subscript_type());
+        }
         match expression {
             SyntaxTerm::RegionResult(region) => {
                 let Some(pointer) = self.retained_states.and_then(|states| {

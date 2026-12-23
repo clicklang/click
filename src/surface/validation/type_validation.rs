@@ -45,7 +45,7 @@ fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
 // A qualified reference keeps its full written name in the scalar type
 // environment. A lexical binder cannot shadow a qualified name. Retain
 // this distinction when projecting the free names of a nested scope.
-fn qualified_program_name(name: &str) -> SurfaceBinder {
+pub(super) fn qualified_program_name(name: &str) -> SurfaceBinder {
     SurfaceBinder::Written(format!("program::{name}"))
 }
 

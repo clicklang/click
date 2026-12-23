@@ -9,9 +9,6 @@ use crate::surface::scoped_names::Scope;
 struct AlgebraicVariables {
     interface_types: ScopedBinders<InterfaceType>,
     nominal_types: ScopedBinders<ClickType>,
-    /// A qualified program reference bypasses lexical bindings, including
-    /// the return value introduced in a postcondition.
-    program_types: BTreeMap<String, ClickType>,
     checking_observation: bool,
     explicit_integer_context: bool,
 }
@@ -26,15 +23,29 @@ impl std::ops::Deref for AlgebraicVariables {
 impl AlgebraicVariables {
     fn function(signature: &FunctionSignature, include_result: bool) -> Self {
         let mut variables = Self::parameters(signature.parameters());
-        variables.program_types = signature
-            .parameters()
-            .iter()
-            .map(|p| (p.name().to_owned(), p.click_type().clone()))
-            .collect();
+        for parameter in signature.parameters() {
+            variables.bind(
+                qualified_program_name(parameter.name()),
+                parameter.click_type().clone(),
+            );
+        }
         if include_result && signature.return_type() != InterfaceType::Void {
             variables.bind("result", signature.return_click_type());
         }
         variables
+    }
+
+    /// Put program names in the same scope as scalar arithmetic so
+    /// observing a qualified name and observing an offset of that name
+    /// see the same type, even under a binder of the same spelling.
+    fn program_type(&self, name: &str) -> Option<ClickType> {
+        let key = qualified_program_name(name);
+        self.nominal_types.get(&key).cloned().or_else(|| {
+            self.interface_types
+                .get(&key)
+                .copied()
+                .map(ClickType::Program)
+        })
     }
 
     fn parameters(parameters: &[FunctionParameter]) -> Self {
@@ -184,7 +195,7 @@ impl AlgebraicVariables {
                     return Ok(Some(result));
                 }
             }
-            SyntaxTerm::ProgramBinding(name) => return Ok(self.program_types.get(name).cloned()),
+            SyntaxTerm::ProgramBinding(name) => return Ok(self.program_type(name)),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
@@ -1348,7 +1359,7 @@ pub(in crate::surface) fn validate_query(
         if let AnalysisInput::Term(SyntaxTerm::ProgramBinding(name)) = input
             && let Some(ty) = program(name)
         {
-            variables.program_types.insert(name.clone(), ty);
+            variables.bind(qualified_program_name(name), ty);
         }
         // Pre-resolved algebraic variables carry their own type even when
         // the theorem checker has no corresponding program binding.
@@ -1378,7 +1389,7 @@ pub(in crate::surface) fn validate_query(
     for name in names {
         crate::instrumentation::record_deterministic_work(1);
         let ty = binding(&name)
-            .or_else(|| variables.program_types.get(name.written()?).cloned())
+            .or_else(|| variables.program_type(name.written()?))
             .or_else(|| {
                 resolved
                     .get(&name)
@@ -2867,9 +2878,8 @@ impl AlgebraicValidator<'_> {
             }
             // A C name of a Rust enum's type holds that enum's value.
             SyntaxTerm::ProgramBinding(name) => Ok(variables
-                .program_types
-                .get(name)
-                .and_then(ClickType::interface_type)
+                .program_type(name)
+                .and_then(|ty| ty.interface_type())
                 .and_then(AlgebraicTypeApplication::of_enum_interface_type)),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(

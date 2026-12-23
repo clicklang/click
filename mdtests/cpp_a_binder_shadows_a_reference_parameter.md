@@ -26,6 +26,7 @@ int set_seven(int32& v) {
         step_until(function.exit);
         intro() {
             have type_of(first(v, v + 1)) == type(uint8);
+            have tag(pack(first(v + 1, v))) == type(uint8);
             have type_of(outer.v) == type(int32*);
             close();
         }
