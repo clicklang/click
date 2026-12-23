@@ -1093,6 +1093,35 @@ pub(super) fn copy_aggregate_fields(
     )
 }
 
+/// The bytes of `layout` that belong to no field and no union, as offsets and
+/// lengths in order.
+pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32)> {
+    let Some(size) = layout.size().bytes() else {
+        return Vec::new();
+    };
+    let unions = layout
+        .unions()
+        .iter()
+        .map(|union| (union.offset_bytes(), union.size_bytes()));
+    let mut spans = layout
+        .fields()
+        .iter()
+        .map(|field| (field.offset_bytes(), field.program_type().byte_width()))
+        .chain(unions)
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    spans.push((size, 0));
+    let mut end = 0;
+    let mut gaps = Vec::new();
+    for (start, width) in spans {
+        if start > end {
+            gaps.push((end, start - end));
+        }
+        end = end.max(start + width);
+    }
+    gaps
+}
+
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
 ///
@@ -1114,6 +1143,13 @@ pub(super) fn copy_aggregate_fields_from(
     // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
+    // The copy may leave any value in the padding. One write of the whole
+    // object says so, and the fields are stored over it.
+    if let Some(size) = layout.size().bytes()
+        && !padding_gaps(layout).is_empty()
+    {
+        memory = memory.forget_object_values(destination, size, assumptions);
+    }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
