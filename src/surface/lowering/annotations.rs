@@ -7522,7 +7522,12 @@ impl AnnotationLowerer<'_> {
                         .address_type(),
                 )))
             }
-            None if let Some(value_type) = self.entry_state.global_object_type(&name) => {
+            // A contract's parameter hides the global of its name.
+            None if let Some(value_type) = self
+                .entry_state
+                .global_object_type(&name)
+                .filter(|_| !self.is_contract_parameter(&name, environment)) =>
+            {
                 let pointer = match self.hidden_global_address(&name, environment) {
                     Some(pointer) => SpecExpression::value(pointer),
                     None => SpecExpression::ProgramExpression(ProgramExpression::AddressOf(
@@ -7547,6 +7552,19 @@ impl AnnotationLowerer<'_> {
                 ProgramExpression::Variable(name.clone()),
             )),
         }
+    }
+
+    /// Whether `name` is a parameter of the function whose contract
+    /// `environment` reads.
+    fn is_contract_parameter(
+        &self,
+        name: &crate::kernel::BindingName,
+        environment: &SpecElaborationContext,
+    ) -> bool {
+        environment.function_contract
+            && name
+                .named()
+                .is_some_and(|name| self.program_parameter_types.contains_key(name))
     }
 
     /// The address of the scalar global `name` means at an earlier point,
