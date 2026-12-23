@@ -819,6 +819,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 21, not holes, both also in plain C, one PR after #7672: a proof that
+  never ends (`c - c / b`, mixed signedness; the equality graph keeps building
+  conversions, `machine_relations.rs`), and an internal error on
+  `(c - 1L) / 2` with a narrow `c` (`driver/obligations.rs`).
 - Reviewer: no bypass and nothing lost in #7667 (43 false claims; blocks that
   arrive through a contract not covered) and #7669 (52 false claims; `goto` and
   a throw inside the loop not covered).
