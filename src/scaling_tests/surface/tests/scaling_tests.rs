@@ -13484,3 +13484,59 @@ fn resource_definitions_compile_once_per_file_not_per_function_or_step() {
         "definition compiles grew with the number of functions: {compiles:?}"
     );
 }
+
+/// A caller cannot keep a cell the call may write. Finding that out must not
+/// try to separate the cell from every other cell the call may write.
+#[test]
+fn refusing_to_frame_a_written_cell_is_linear_in_the_cells_the_call_writes() {
+    let samples = [4usize, 8, 16].map(|size| {
+        let owned = (0..size)
+            .map(|cell| format!("    owns a[{}];\n", 2 * cell))
+            .collect::<String>();
+        let stores = (0..size)
+            .map(|cell| format!("    a[{}] = 1;\n", 2 * cell))
+            .collect::<String>();
+        let c =
+            format!("void put(int32* a) {{\n{stores}}}\nvoid run(int32* a) {{\n    put(a);\n}}\n");
+        let last = 2 * (size - 1);
+        let source = format!(
+            r#"verifying "probe.c";
+void put(int32* a) {{
+{owned}}}
+void run(int32* a) {{
+{owned}}} by {{
+    step(put);
+    have a[{last}] == at(statement(0).entry, a[{last}]) by {{
+        close();
+    }}
+}}
+"#
+        );
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&source, &[("probe.c", &c)])
+        });
+        let error = verified.expect_err("the call may write the cell");
+        assert!(
+            error.message().contains("`close()` failed"),
+            "{size} cells: {}",
+            error.message()
+        );
+        let refused = tactics
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "close")
+            .collect::<Vec<_>>();
+        assert_eq!(refused.len(), 1, "{size} cells: {tactics:?}");
+        (size, refused[0].inclusive_work)
+    });
+    eprintln!("written cells and refusal work: {samples:?}");
+    for pair in samples.windows(2) {
+        let [(_, smaller), (size, larger)] = pair else {
+            unreachable!()
+        };
+        // Twice the cells: linear work at most doubles.
+        assert!(
+            *larger <= 2 * smaller + smaller / 4,
+            "refusal work grew faster than the written cells at {size}: {samples:?}"
+        );
+    }
+}
