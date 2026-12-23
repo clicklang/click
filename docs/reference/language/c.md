@@ -1111,6 +1111,9 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  When the operand makes several calls, each must leave the value unchanged,
+  because the read may fall between two of them
+  (`mdtests/a_global_restored_by_a_second_call_may_be_read_between_them.md`).
   An automatic local whose address a loop or `goto` cycle takes only later
   gets the same check, by exact representation if it is a float. The operand
   may compute anything from such a local, as long as nothing else it reads can
