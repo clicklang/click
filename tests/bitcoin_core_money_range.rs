@@ -5997,7 +5997,27 @@ uint32_t probe(SpanReader& reader) { return ser_readdata32(reader); }
     let source = include_str!("../integrations/bitcoin-core-money-range/SpanReaderRead32.click");
     let path = root.join("SpanReaderRead32.click");
     fs::write(&path, source).unwrap();
+    // The capture `SpanReaderRead.click` is verified with shows that this
+    // program's `SpanReader::read` is the one its contract was proved for.
+    let (reader_root, reader_import) = pinned_streams_selected_fixture(
+        "read32-reader",
+        "bitcoin-src/src/streams.h",
+        "SpanReader::read",
+        SPANREADER_IGNORE_CPP,
+        &[],
+    );
     let project = read_click_project(&path, source).unwrap();
+    let error = verify_program_prepared_project(&project, &import).unwrap_err();
+    assert!(
+        error.report().contains("no project unit captures its sources"),
+        "{}",
+        error.report()
+    );
+    let project = project.with_imported_captures([(
+        "SpanReaderRead.click".to_string(),
+        Ok(click::project::UnitSelection::Program((&reader_import).into())),
+    )]);
+    fs::remove_dir_all(reader_root).unwrap();
     verify_program_prepared_project(&project, &import)
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
