@@ -30,7 +30,21 @@ fn bind_type_argument(
 ) -> Result<(), String> {
     normalize_argument(&mut actual);
     if let Some(previous) = substitution.get(name) {
-        if previous != &actual {
+        // While checking the declaration, a written T is still lexical,
+        // but the pointee in T* already has a program carrier. Once the
+        // theorem is instantiated, both positions use the carrier.
+        let same = match (previous, &actual) {
+            (
+                ClickType::Parameter(binder),
+                ClickType::Program(InterfaceType::Parameter(element)),
+            )
+            | (
+                ClickType::Program(InterfaceType::Parameter(element)),
+                ClickType::Parameter(binder),
+            ) => element.has_abstract_size() && element.name() == binder,
+            _ => previous == &actual,
+        };
+        if !same {
             return Err(format!(
                 "type parameter `{name}` is both {} and {}",
                 validation::describe_click_type(previous),
@@ -129,18 +143,53 @@ pub(super) fn validate_type_parameter_list(
     Ok(())
 }
 
+/// Seed the same substitution that inference checks against the operands.
+/// A written list is complete, in declaration order, even for parameters
+/// absent from every value argument.
+pub(super) fn explicit_substitution(
+    kind: &str,
+    name: &str,
+    parameters: &[String],
+    types: &[ClickType],
+) -> Result<TypeSubstitution, String> {
+    let mut substitution = TypeSubstitution::new();
+    if types.is_empty() {
+        return Ok(substitution);
+    }
+    if types.len() != parameters.len() {
+        return Err(format!(
+            "{kind} `{name}` expects {} type argument{}, got {}",
+            parameters.len(),
+            if parameters.len() == 1 { "" } else { "s" },
+            types.len()
+        ));
+    }
+    for (parameter, ty) in parameters.iter().zip(types) {
+        crate::instrumentation::record_deterministic_work(1);
+        let actual = primitive_instance_value_type(ty).unwrap_or_else(|| ty.clone());
+        bind_type_argument(parameter, actual, &mut substitution)?;
+    }
+    Ok(substitution)
+}
+
 pub(super) fn infer_type_substitution<'a>(
     kind: &str,
     name: &str,
     type_parameters: &[String],
     parameters: impl Iterator<Item = &'a ClickType>,
-    arguments: &[SyntaxTerm],
+    arguments: &CallArguments,
     argument_types: impl IntoIterator<Item = Option<ClickType>>,
 ) -> Result<TypeSubstitution, String> {
     let allowed = type_parameters.iter().map(String::as_str).collect();
-    let mut substitution = BTreeMap::new();
+    let mut substitution = explicit_substitution(kind, name, type_parameters, &arguments.types)?;
     let mut literals = Vec::new();
-    let error = |message| format!("cannot infer type arguments for {kind} `{name}`: {message}");
+    let error = |message| {
+        if arguments.types.is_empty() {
+            format!("cannot infer type arguments for {kind} `{name}`: {message}")
+        } else {
+            format!("invalid arguments for {kind} `{name}`: {message}")
+        }
+    };
     for (index, (parameter, actual)) in parameters.zip(argument_types).enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         if parameter == &ClickType::Integer {
@@ -321,7 +370,11 @@ pub(super) fn unify_click_type(
                         validation::describe_click_type(actual)
                     )
                 })?;
-            bind_type_argument(name.name(), slice_element_click_type(element), substitution)
+            // A rigid pointee in a checked theorem is a program type.
+            // Keep its carrier just as an explicit argument from the
+            // enclosing theorem does. Reopening it as a lexical parameter
+            // would make `ptr<T>(p)` disagree with `ptr(p)` for p: T*.
+            bind_type_argument(name.name(), ClickType::Program(element), substitution)
         }
         ClickType::Program(expected) => match actual {
             ClickType::Program(actual)
@@ -433,14 +486,6 @@ pub(super) fn instantiate_click_type(
     }
 }
 
-/// The type inferred for `T` in `Slice<T>`.
-pub(in crate::surface) fn slice_element_click_type(element: InterfaceType) -> ClickType {
-    match element {
-        InterfaceType::Parameter(parameter) => ClickType::Parameter(parameter.name().to_owned()),
-        element => ClickType::Program(element),
-    }
-}
-
 pub(in crate::surface) fn program_element_type(element: &ClickType) -> Option<InterfaceType> {
     Some(match element {
         ClickType::Parameter(parameter) => {
@@ -507,29 +552,59 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
     }
 }
 
+fn type_identity(ty: &ClickType) -> String {
+    match ty {
+        // A theorem's abstract pointer element has a program carrier.
+        // Keep it distinct from a datatype of the same name on replay.
+        ClickType::Program(InterfaceType::Parameter(element)) if element.has_abstract_size() => {
+            format!("[element {}]", element.name())
+        }
+        ClickType::Program(InterfaceType::Pointer(
+            interned!(InterfaceType::Parameter(element)),
+        )) if element.has_abstract_size() => {
+            format!("[element {}]*", element.name())
+        }
+        ClickType::Algebraic(application) if application.rigid => {
+            format!("[rigid {}]", application.name)
+        }
+        ClickType::Algebraic(application) if !application.arguments.is_empty() => format!(
+            "{}<{}>",
+            application.name,
+            application
+                .arguments
+                .iter()
+                .map(type_identity)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => validation::describe_click_type(ty),
+    }
+}
+
+/// Synthesis and diagnostics read retained names back into syntax. A name without
+/// a Surface spelling cannot select a different instance on replay.
+pub(super) fn raise_call(name: &str, values: Vec<SyntaxTerm>) -> Option<(String, CallArguments)> {
+    let Some((source, suffix)) = name.split_once("::<") else {
+        return Some((name.to_owned(), values.into()));
+    };
+    let suffix = suffix.strip_suffix('>')?;
+    let types = parser::instance_arguments(suffix)?;
+    let canonical = types
+        .iter()
+        .map(type_identity)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if canonical != suffix {
+        return None;
+    }
+    Some((source.to_owned(), CallArguments { types, values }))
+}
+
 pub(super) fn instance_name(
     name: &str,
     type_parameters: &[String],
     substitution: &TypeSubstitution,
 ) -> Result<String, String> {
-    fn type_identity(ty: &ClickType) -> String {
-        match ty {
-            ClickType::Algebraic(application) if application.rigid => {
-                format!("[rigid {}]", application.name)
-            }
-            ClickType::Algebraic(application) if !application.arguments.is_empty() => format!(
-                "{}<{}>",
-                application.name,
-                application
-                    .arguments
-                    .iter()
-                    .map(type_identity)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            _ => validation::describe_click_type(ty),
-        }
-    }
     if type_parameters.is_empty() {
         return Ok(name.to_string());
     }
@@ -585,7 +660,7 @@ fn infer_surface_call(
     name: &str,
     type_parameters: &[String],
     parameters: &[FunctionParameter],
-    arguments: &[SyntaxTerm],
+    arguments: &CallArguments,
     argument_type: &dyn Fn(&SyntaxTerm) -> Option<ClickType>,
 ) -> Result<TypeSubstitution, String> {
     let argument_types = parameters
@@ -610,8 +685,9 @@ fn infer_surface_call(
 
 pub(super) fn instantiate_function_for_surface_call(
     definition: &ClickFunctionDefinition,
-    arguments: &[SyntaxTerm],
+    arguments: &CallArguments,
     argument_type: &dyn Fn(&SyntaxTerm) -> Option<ClickType>,
+    definitions: SpecDefinitions<'_>,
 ) -> Result<ClickFunctionDefinition, String> {
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
@@ -624,6 +700,7 @@ pub(super) fn instantiate_function_for_surface_call(
         arguments,
         argument_type,
     )?;
+    definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
     instantiate_function(definition, &substitution)
 }
 
@@ -779,7 +856,7 @@ pub(super) fn instantiate_predicate(
 
 pub(super) fn instantiate_predicate_for_surface_call(
     definition: &PredicateDefinition,
-    arguments: &[SyntaxTerm],
+    arguments: &CallArguments,
 ) -> Result<PredicateDefinition, String> {
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
@@ -1043,6 +1120,21 @@ fn instantiate_source_proof(
     })
 }
 
+fn instantiate_arguments(
+    arguments: &CallArguments,
+    substitution: &TypeSubstitution,
+    expression: impl FnMut(&SyntaxTerm) -> Result<SyntaxTerm, String>,
+) -> Result<CallArguments, String> {
+    Ok(CallArguments {
+        types: arguments
+            .types
+            .iter()
+            .map(|ty| instantiate_click_type(ty, substitution))
+            .collect::<Result<_, _>>()?,
+        values: arguments.iter().map(expression).collect::<Result<_, _>>()?,
+    })
+}
+
 fn instantiate_theorem_application(
     application: &TheoremApplication,
     substitution: &TypeSubstitution,
@@ -1050,16 +1142,12 @@ fn instantiate_theorem_application(
 ) -> Result<TheoremApplication, String> {
     Ok(TheoremApplication {
         name: application.name.clone(),
-        arguments: application
-            .arguments
-            .iter()
-            .map(|argument| {
-                substitute_contract_expression(
-                    &instantiate_expression(argument, substitution)?,
-                    algebraic_parameters,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?,
+        arguments: instantiate_arguments(&application.arguments, substitution, |argument| {
+            substitute_contract_expression(
+                &instantiate_expression(argument, substitution)?,
+                algebraic_parameters,
+            )
+        })?,
     })
 }
 
@@ -1454,10 +1542,7 @@ fn instantiate_expression(
         },
         SyntaxTerm::Call { name, arguments } => SyntaxTerm::Call {
             name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(recurse)
-                .collect::<Result<Vec<_>, _>>()?,
+            arguments: instantiate_arguments(arguments, substitution, recurse)?,
         },
         expression => expression.clone(),
     })
@@ -1563,13 +1648,85 @@ fn instantiate_proposition(
         },
         SyntaxProposition::PredicateCall { name, arguments } => SyntaxProposition::PredicateCall {
             name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(expression)
-                .collect::<Result<Vec<_>, _>>()?,
+            arguments: instantiate_arguments(arguments, substitution, expression)?,
         },
         proposition => proposition.clone(),
     })
+}
+
+#[cfg(test)]
+mod explicit_call_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_generic_instances_raise_every_argument_in_declaration_order() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let binders = vec!["Z".to_owned(), "A".to_owned()];
+        let word = ClickType::Program(InterfaceType::UInt32);
+        let element = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("X"));
+        let rigid = ClickType::Algebraic(AlgebraicTypeApplication {
+            name: "X".into(),
+            arguments: vec![],
+            rigid: true,
+        });
+        let nested = ClickType::Algebraic(AlgebraicTypeApplication {
+            name: "List".into(),
+            arguments: vec![rigid.clone()],
+            rigid: false,
+        });
+        for other in [
+            ClickType::Program(InterfaceType::Int32),
+            ClickType::Integer,
+            ClickType::Program(InterfaceType::UInt8.ptr()),
+            ClickType::Program(element),
+            ClickType::Program(element.ptr()),
+            ClickType::type_value(),
+            rigid,
+            nested.clone(),
+            tuples::click_type(vec![nested, word.clone()]),
+        ] {
+            let mut keys = Vec::new();
+            for types in [[word.clone(), other.clone()], [other, word.clone()]] {
+                let substitution =
+                    explicit_substitution("function", "pick", &binders, &types).unwrap();
+                let key = instance_name("pick", &binders, &substitution).unwrap();
+                let (source, raised) =
+                    raise_call(&key, Vec::new()).unwrap_or_else(|| panic!("{key}"));
+                assert_eq!(source, "pick");
+                assert_eq!(raised.types.as_ref(), &types);
+                keys.push(key);
+            }
+            assert_ne!(keys[0], keys[1]);
+        }
+    }
+
+    #[test]
+    fn explicit_and_inferred_generic_calls_share_the_normalized_key() {
+        use crate::languages::c::target::LongRank;
+        let _session = crate::kernel::VerificationSession::enter();
+        let binders = ["T".to_owned()];
+        let parameter = ClickType::Parameter("T".into());
+        let arg = ClickType::Program(InterfaceType::Int64(LongRank::Long));
+        let alias = ClickType::Program(InterfaceType::Int64(LongRank::LongLong));
+        let mut keys = Vec::new();
+        for types in [vec![], vec![alias], vec![arg.clone()]] {
+            let arguments = CallArguments {
+                types: types.into(),
+                values: vec![SyntaxTerm::Binding("x".into())],
+            };
+            let substitution = infer_type_substitution(
+                "function",
+                "identity",
+                &binders,
+                [&parameter].into_iter(),
+                &arguments,
+                [Some(arg.clone())],
+            )
+            .unwrap();
+            keys.push(instance_name("identity", &binders, &substitution).unwrap());
+        }
+        assert!(keys.iter().all(|key| key == "identity::<int64>"));
+    }
 }
 
 #[cfg(test)]

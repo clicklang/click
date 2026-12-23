@@ -1724,7 +1724,8 @@ pub(super) fn viewability_restriction_steps(
                             arguments: [base, lo, hi, inner_lo, inner_hi]
                                 .into_iter()
                                 .cloned()
-                                .collect(),
+                                .collect::<Vec<_>>()
+                                .into(),
                         },
                         premises: bounds.to_vec(),
                     },
@@ -1740,7 +1741,8 @@ pub(super) fn viewability_restriction_steps(
             arguments: vec![
                 SyntaxTerm::Resource(Box::new(parent)),
                 SyntaxTerm::Resource(Box::new(child)),
-            ],
+            ]
+            .into(),
         },
         premises: vec![source.clone(), containment],
     });
@@ -1823,7 +1825,7 @@ pub(super) fn rebased_viewability_restriction_steps(
     // subtraction in a comparison parses as mathematical integer arithmetic.
     let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![value.clone()],
+        arguments: vec![value.clone()].into(),
     };
     let bound = |left: &SyntaxTerm, right: &SyntaxTerm| SyntaxProposition::Comparison {
         left: observe(left),
@@ -1874,7 +1876,8 @@ pub(super) fn rebased_viewability_restriction_steps(
                     hi.clone(),
                     offset.clone(),
                     hi.clone(),
-                ],
+                ]
+                .into(),
                 cited.clone(),
             ),
         ),
@@ -1883,7 +1886,7 @@ pub(super) fn rebased_viewability_restriction_steps(
             &rebased,
             apply(
                 "contains_rebase",
-                vec![base.clone(), offset, hi.clone()],
+                vec![base.clone(), offset, hi.clone()].into(),
                 cited.clone(),
             ),
         ),
@@ -1898,7 +1901,8 @@ pub(super) fn rebased_viewability_restriction_steps(
                     remaining,
                     zero.clone(),
                     requested.clone(),
-                ],
+                ]
+                .into(),
                 cited.clone(),
             ),
         ),
@@ -1909,7 +1913,7 @@ pub(super) fn rebased_viewability_restriction_steps(
             viewable(b),
             apply(
                 "viewable_restrict",
-                vec![arg(a), arg(b)],
+                vec![arg(a), arg(b)].into(),
                 vec![viewable(a), containment],
             ),
         ));
@@ -1996,7 +2000,7 @@ pub(super) fn computed_viewability_restriction_steps(
     };
     let observe = |value: SyntaxTerm| SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![value],
+        arguments: vec![value].into(),
     };
     let exact_left = Box::new(observe(SyntaxTerm::ProgramExpression((*left).clone())));
     let exact_right = Box::new(observe(SyntaxTerm::ProgramExpression((*right).clone())));
@@ -2048,7 +2052,8 @@ pub(super) fn computed_viewability_restriction_steps(
                     arguments: vec![
                         SyntaxTerm::ProgramExpression(*left),
                         SyntaxTerm::ProgramExpression(*right),
-                    ],
+                    ]
+                    .into(),
                 },
                 premises: vec![defined],
             },
@@ -2080,7 +2085,8 @@ pub(super) fn computed_viewability_restriction_steps(
                     arguments: [base, lo, hi, inner_lo, inner_hi]
                         .into_iter()
                         .cloned()
-                        .collect(),
+                        .collect::<Vec<_>>()
+                        .into(),
                 },
                 premises: cited.clone(),
             },
@@ -2097,7 +2103,8 @@ pub(super) fn computed_viewability_restriction_steps(
                     arguments: vec![
                         SyntaxTerm::Resource(Box::new(parent)),
                         SyntaxTerm::Resource(Box::new(child)),
-                    ],
+                    ]
+                    .into(),
                 },
                 premises: cited,
             },
@@ -3040,7 +3047,7 @@ pub(super) fn uint64_increment_upper_bound_application(
     Some(ProofStep::ApplyPlannedTheorem {
         application: TheoremApplication {
             name: "click::integer::uint64_add_one_le_of_lt".into(),
-            arguments: vec![value, upper],
+            arguments: vec![value, upper].into(),
         },
         premises: vec![guard.clone()],
     })
@@ -3657,7 +3664,7 @@ pub(super) fn plan_int32_increment_definedness_theorem(
                 ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: "click::integer::sum_commute".to_string(),
-                        arguments: vec![value_plus_one.clone(), observed, one],
+                        arguments: vec![value_plus_one.clone(), observed, one].into(),
                     },
                     premises: vec![equal(value_plus_one.clone(), value_plus_one.clone())],
                 }
@@ -3677,7 +3684,7 @@ fn int32_increment_definedness_application(
     ProofStep::ApplyPlannedTheorem {
         application: TheoremApplication {
             name: "click::integer::int32_add_one_defined_of_lt_max".to_string(),
-            arguments: vec![value],
+            arguments: vec![value].into(),
         },
         premises: vec![premise.clone()],
     }
@@ -3754,7 +3761,7 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
         ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::integer::int32_add_defined_of_nonneg_of_le_max_sub".to_string(),
-                arguments: vec![surface_value, surface_amount],
+                arguments: vec![surface_value, surface_amount].into(),
             },
             premises: vec![nonnegative_surface.clone(), headroom_surface.clone()],
         }
@@ -3775,7 +3782,7 @@ fn int32_definedness_by_integer_bounds(
 ) -> Vec<ProofTactic> {
     let observe = |operand: SyntaxTerm| SyntaxTerm::Call {
         name: "to_integer".to_string(),
-        arguments: vec![operand],
+        arguments: vec![operand].into(),
     };
     let literal = |text: &str| SyntaxTerm::IntegerLiteral(text.to_string());
     let less_equal = |left, right| SyntaxProposition::Comparison {
@@ -3907,7 +3914,7 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
         ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::integer::int32_sub_one_le_of_nonneg_of_le".into(),
-                arguments: vec![value, upper],
+                arguments: vec![value, upper].into(),
             },
             premises: vec![nonnegative.clone(), surface.clone()],
         }
@@ -4042,7 +4049,7 @@ pub(super) fn plan_explicit_le_and_not_lt_implies_eq(
         ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::integer::int32_eq_of_le_of_not_lt".into(),
-                arguments: vec![left, right],
+                arguments: vec![left, right].into(),
             },
             premises,
         }

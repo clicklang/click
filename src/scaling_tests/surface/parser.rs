@@ -60,6 +60,26 @@ fn comparison_lookahead_stops_at_its_proposition() {
 }
 
 #[test]
+fn explicit_generic_call_lookahead_is_linear_in_the_written_types() {
+    let calls = [16, 32, 64, 128, 256].map(|size| {
+        let chain = vec!["x < f<List<uint32>>(y >> 1)"; size].join(" and ");
+        let source =
+            format!("theorem many(x: uint32, y: uint32) {{ requires {chain}; ensures x == x; }}");
+        constructor_lookahead_tokens(&source)
+    });
+    assert!(calls[0] > 0);
+    assert_linear(&calls);
+
+    let arguments = [16, 32, 64, 128, 256].map(|size| {
+        let types = vec!["List<Option<uint32>>"; size].join(", ");
+        let source = format!("theorem wide() {{ ensures f<{types}>() == 0; }}");
+        constructor_lookahead_tokens(&source)
+    });
+    assert!(arguments[0] > 0);
+    assert_linear(&arguments);
+}
+
+#[test]
 fn literal_reference_parsing_shares_the_source_index_as_other_literals_grow() {
     let mut samples = Vec::new();
     for count in [1, 16, 256] {

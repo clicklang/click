@@ -75,7 +75,8 @@ fn an_expression_form_names_itself_its_cell_and_its_repair() {
                 access_class: None,
                 source: Default::default(),
             },
-        )],
+        )]
+        .into(),
     };
     let site = StatedSite::new(StatedForm::Expression(&expression), &state, &values);
     let message = refuse_unproved_conversion_bounds(
@@ -310,7 +311,8 @@ fn fold_defining_equation() -> SyntaxProposition {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                     ("index".to_string()).into(),
                 )),
-            ],
+            ]
+            .into(),
         },
         operator: ComparisonOperator::Equal,
         right: SyntaxTerm::RangeFold {
@@ -325,7 +327,7 @@ fn fold_defining_equation() -> SyntaxProposition {
                 Box::new(SyntaxTerm::Binding("acc".to_string())),
                 Box::new(SyntaxTerm::Call {
                     name: "to_integer".to_string(),
-                    arguments: vec![read],
+                    arguments: vec![read].into(),
                 }),
             )),
         },

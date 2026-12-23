@@ -2169,7 +2169,7 @@ impl ClauseLowering<'_> {
                             &crate::surface::diagnostics::describe_contract_expression(
                                 &SyntaxTerm::Call {
                                     name: name.clone(),
-                                    arguments: arguments.clone(),
+                                    arguments: arguments.clone().into(),
                                 },
                             ),
                         ),

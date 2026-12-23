@@ -125,6 +125,7 @@ fn requirement_source_bindings(
         .as_deref()
         .filter(|written| {
             written.name == application.name
+                && written.arguments.types == application.arguments.types
                 && written.arguments.len() == application.arguments.len()
         })
         .unwrap_or(application);
@@ -951,7 +952,8 @@ fn instantiate_generic_theorem_application_definition(
             if matches!(
                 parameter.click_type(),
                 ClickType::Integer | ClickType::Resource
-            ) {
+            ) || integer_inference::deferred_numeral(parameter.click_type(), argument).is_some()
+            {
                 return Ok(None);
             }
             theorem_application_argument_type(argument, assumptions, context, spec_definitions)
@@ -1059,7 +1061,10 @@ fn theorem_application_argument_type(
                 .iter()
                 .zip(function.parameters())
                 .map(|(argument, parameter)| {
-                    if parameter.click_type() == &ClickType::Integer {
+                    if parameter.click_type() == &ClickType::Integer
+                        || integer_inference::deferred_numeral(parameter.click_type(), argument)
+                            .is_some()
+                    {
                         return Ok(None);
                     }
                     theorem_application_argument_type(
@@ -2080,8 +2085,9 @@ theorem nested_count(value: int32) {
                 name: "reflexive".into(),
                 arguments: vec![SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![argument],
-                }],
+                    arguments: vec![argument].into(),
+                }]
+                .into(),
             };
             let (_, _, _, bound) = theorem_application_bindings(
                 theorem,
@@ -2119,11 +2125,11 @@ mod diagnostic_source_tests {
     fn application_diagnostic_source_restores_after_nested_failures() {
         let outer = TheoremApplication {
             name: "outer".into(),
-            arguments: vec![SyntaxTerm::Binding("r".into())],
+            arguments: vec![SyntaxTerm::Binding("r".into())].into(),
         };
         let inner = TheoremApplication {
             name: "inner".into(),
-            arguments: vec![],
+            arguments: vec![].into(),
         };
         assert!(APPLICATION_SOURCE.with(|source| source.borrow().is_none()));
         with_application_source(&outer, || {
@@ -2228,7 +2234,7 @@ pub(in crate::surface::proof) fn observe_machine_parameters(
         } else {
             SyntaxTerm::Call {
                 name: "to_integer".to_string(),
-                arguments: vec![side.clone()],
+                arguments: vec![side.clone()].into(),
             }
         }
     };

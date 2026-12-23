@@ -1934,16 +1934,14 @@ fn expand_declared_resource_tactic_with_expressions(
 ) -> Result<ProofTactic, ClickError> {
     match tactic {
         ProofTactic::ApplyTheorem(mut application) => {
-            application.arguments = application
-                .arguments
-                .into_iter()
-                .map(|argument| expand_declared_resource_expression(argument, resource_definitions))
-                .collect::<Result<_, _>>()?;
+            application.arguments = application.arguments.try_map_values(|argument| {
+                expand_declared_resource_expression(argument, resource_definitions)
+            })?;
             resource_definitions.constructors.resolve_call(
                 CallKind::Theorem,
                 &application.name,
                 &mut application.arguments,
-            );
+            )?;
             Ok(ProofTactic::ApplyTheorem(application))
         }
         ProofTactic::Witness(witness) => {
@@ -1993,12 +1991,10 @@ fn expand_reveal_target(
         }),
         SyntaxProposition::PredicateCall { name, arguments } => {
             let mut arguments = arguments
-                .into_iter()
-                .map(|argument| expand_declared_resource_expression(argument, scope))
-                .collect::<Result<Vec<_>, _>>()?;
+                .try_map_values(|argument| expand_declared_resource_expression(argument, scope))?;
             scope
                 .constructors
-                .resolve_call(CallKind::Definition, &name, &mut arguments);
+                .resolve_call(CallKind::Definition, &name, &mut arguments)?;
             Ok(SyntaxProposition::PredicateCall { name, arguments })
         }
         target => expand_declared_resource_proposition(target, scope),
@@ -2331,7 +2327,9 @@ fn classify_function_decrease(
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<FunctionDecrease, ClickError> {
     match &expression {
-        SyntaxTerm::Call { name, arguments } if resource_definitions.contains_key(name) => {
+        SyntaxTerm::Call { name, arguments }
+            if arguments.types.is_empty() && resource_definitions.contains_key(name) =>
+        {
             Ok(FunctionDecrease::Resource(expand_declared_resource_clause(
                 ResourceClause::Declared {
                     type_schema: None,
@@ -2340,7 +2338,7 @@ fn classify_function_decrease(
                     access: ResourceAccessMode::View,
                     kind: ResourceKind::Token,
                     name: name.clone(),
-                    arguments: arguments.clone(),
+                    arguments: arguments.values.clone(),
                     parameter_types: Vec::new(),
                 },
                 resource_definitions,
@@ -3268,15 +3266,14 @@ fn expand_declared_resource_proposition_one(
             )?),
         }),
         SyntaxProposition::PredicateCall { name, arguments } => {
-            let mut arguments = arguments
-                .into_iter()
-                .map(|argument| expand_declared_resource_expression(argument, resource_definitions))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut arguments = arguments.try_map_values(|argument| {
+                expand_declared_resource_expression(argument, resource_definitions)
+            })?;
             resource_definitions.constructors.resolve_call(
                 CallKind::Predicate,
                 &name,
                 &mut arguments,
-            );
+            )?;
             Ok(SyntaxProposition::PredicateCall { name, arguments })
         }
         proposition => Ok(proposition),
@@ -3418,14 +3415,15 @@ fn expand_declared_resource_expression_node(
             expand_declared_resource_subject(*subject, resource_definitions)?,
         ))),
         SyntaxTerm::Call { name, arguments }
-            if resource_definitions.definitions.contains_key(&name) =>
+            if arguments.types.is_empty()
+                && resource_definitions.definitions.contains_key(&name) =>
         {
             Ok(SyntaxTerm::Resource(Box::new(
                 expand_declared_resource_subject(
                     ResourceSubject::Declared {
                         kind: ResourceKind::Token,
                         name,
-                        arguments,
+                        arguments: arguments.values,
                         parameter_types: vec![],
                         whole_iterated: false,
                     },
@@ -3843,15 +3841,12 @@ fn expand_declared_resource_expression_children(
             }
         }
         SyntaxTerm::Call { name, arguments } => {
-            let mut arguments = arguments
-                .into_iter()
-                .map(recurse)
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut arguments = arguments.try_map_values(recurse)?;
             resource_definitions.constructors.resolve_call(
                 CallKind::Function,
                 &name,
                 &mut arguments,
-            );
+            )?;
             SyntaxTerm::Call { name, arguments }
         }
         SyntaxTerm::MethodCall {

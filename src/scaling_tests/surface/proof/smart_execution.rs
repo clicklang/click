@@ -23,7 +23,8 @@ fn prepared_pure_application_ignores_unrelated_facts() {
                 Box::new(SyntaxTerm::Binding("x".into())),
                 Box::new(SyntaxTerm::IntegerLiteral("1".into())),
             )],
-        }],
+        }]
+        .into(),
     };
     let guard = SyntaxProposition::Defined {
         expression: match &application.arguments[0] {

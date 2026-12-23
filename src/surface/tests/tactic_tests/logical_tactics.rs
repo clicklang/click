@@ -1178,6 +1178,7 @@ fn unfolds_predicate_requirement_to_prove_consequence() {
                     arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         "p".into()
                     ))]
+                    .into()
                 }),
                 ProofTactic::Close,
             ]

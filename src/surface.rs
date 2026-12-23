@@ -71,9 +71,11 @@ pub(crate) mod claim_labels;
 pub use claim_labels::{ClaimId, strip_printed_owner};
 #[cfg(test)]
 pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_inputs};
+mod call_arguments;
 mod datatype_declarations;
 mod diagnostics;
 mod expansion;
+pub use call_arguments::CallArguments;
 mod generics;
 mod integer_conversions;
 mod integer_inference;
@@ -2683,7 +2685,7 @@ pub enum SyntaxProposition {
     },
     PredicateCall {
         name: String,
-        arguments: Vec<SyntaxTerm>,
+        arguments: CallArguments,
     },
     /// `is_a<T>(p)`: the object `p` points to is a `T`. It holds exactly
     /// where the proof has type evidence for `p`, such as a resource body's
@@ -3566,7 +3568,7 @@ pub enum SyntaxTerm {
     },
     Call {
         name: String,
-        arguments: Vec<SyntaxTerm>,
+        arguments: CallArguments,
     },
 }
 
@@ -9304,13 +9306,13 @@ pub enum ProofAssertion {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TheoremApplication {
     name: String,
-    arguments: Vec<SyntaxTerm>,
+    arguments: CallArguments,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFunctionApplication {
     name: String,
-    arguments: Vec<SyntaxTerm>,
+    arguments: CallArguments,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]

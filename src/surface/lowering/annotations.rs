@@ -188,9 +188,10 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
         | SyntaxTerm::CUnary { .. }
         | SyntaxTerm::MemoryLoad { .. }
         | SyntaxTerm::ResourceWildcard => None,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } | SyntaxTerm::Call { arguments, .. } => {
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
             arguments.iter().find_map(fixed_measure_state)
         }
+        SyntaxTerm::Call { arguments, .. } => arguments.iter().find_map(fixed_measure_state),
         SyntaxTerm::MethodCall {
             receiver,
             arguments,
@@ -680,7 +681,7 @@ pub(in crate::surface) fn entry_model_field_origins(
             };
             crate::surface::diagnostics::describe_contract_expression(&SyntaxTerm::Call {
                 name: name.clone(),
-                arguments: arguments.clone(),
+                arguments: arguments.clone().into(),
             })
         } else {
             binding.name.clone()
@@ -5230,7 +5231,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let observed = SyntaxTerm::Call {
                     name: "to_integer".to_string(),
-                    arguments: vec![expression.clone()],
+                    arguments: vec![expression.clone()].into(),
                 };
                 let lowered = self
                     .lower_written_integer_term(&observed, &context)
@@ -8270,7 +8271,7 @@ fn subslice_parts(
 ) -> (SyntaxProposition, SyntaxTerm, SyntaxTerm) {
     let component = |name: &str| SyntaxTerm::Call {
         name: name.to_string(),
-        arguments: vec![slice.clone()],
+        arguments: vec![slice.clone()].into(),
     };
     let at_most = |left: &SyntaxTerm, right: &SyntaxTerm| SyntaxProposition::Comparison {
         left: left.clone(),

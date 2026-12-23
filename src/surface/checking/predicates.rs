@@ -3,6 +3,7 @@ use super::*;
 pub(in crate::surface) fn reveal_predicate_application(
     spec_definitions: SpecDefinitions<'_>,
     source_name: &str,
+    source_arguments: &CallArguments,
     proposition: &Proposition,
     assumptions: &PureFactContext,
 ) -> Result<Proposition, String> {
@@ -22,7 +23,11 @@ pub(in crate::surface) fn reveal_predicate_application(
                 crate::surface::validation::library_import_hint(source_name)
             )
         })?;
-    let definition = instantiate_lowered_predicate_definition(definition, arguments)?;
+    let definition =
+        instantiate_lowered_predicate_definition(definition, source_arguments, arguments)?;
+    if definition.name() != name {
+        return Err(format!("cannot reveal `{name}` as `{}`", definition.name()));
+    }
     instantiate_predicate_definition(&definition, arguments, assumptions, spec_definitions)
 }
 
@@ -35,6 +40,7 @@ fn predicate_instance_name_matches(instance: &str, source: &str) -> bool {
 
 fn instantiate_lowered_predicate_definition(
     definition: &PredicateDefinition,
+    source_arguments: &CallArguments,
     arguments: &[Term],
 ) -> Result<PredicateDefinition, String> {
     if definition.type_parameters().is_empty() {
@@ -71,7 +77,7 @@ fn instantiate_lowered_predicate_definition(
             .parameters()
             .iter()
             .map(|parameter| parameter.click_type()),
-        &[],
+        source_arguments,
         argument_types,
     )?;
     generics::instantiate_predicate(definition, &substitution)
@@ -243,7 +249,12 @@ mod tests {
         );
         let exports = KernelTermExport::algebraic_export_count();
         let arguments = [frame, retained, written];
-        let instance = instantiate_lowered_predicate_definition(definition, &arguments).unwrap();
+        let instance = instantiate_lowered_predicate_definition(
+            definition,
+            &CallArguments::default(),
+            &arguments,
+        )
+        .unwrap();
         let expected = generics::click_type_from_algebraic_value_type(&ty.value_type());
         for parameter in instance.parameters() {
             assert_eq!(parameter.click_type(), &expected);

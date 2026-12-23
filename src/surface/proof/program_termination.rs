@@ -210,9 +210,9 @@ pub(super) fn spelling(scope: &OrdinaryTerminationScope, goal: &Proposition) -> 
         return SyntaxProposition::PredicateCall {
             name: kind.spelling().to_string(),
             arguments: if kind == crate::kernel::TerminationAtomKind::Callbacks {
-                vec![]
+                vec![].into()
             } else {
-                vec![SyntaxTerm::Binding(name)]
+                vec![SyntaxTerm::Binding(name)].into()
             },
         };
     }
@@ -343,9 +343,9 @@ pub(in crate::surface) fn predicate_spelling(name: &str) -> Option<SyntaxProposi
     Some(SyntaxProposition::PredicateCall {
         name: kind.spelling().into(),
         arguments: if kind == crate::kernel::TerminationAtomKind::Callbacks {
-            vec![]
+            vec![].into()
         } else {
-            vec![SyntaxTerm::Binding(function.to_string())]
+            vec![SyntaxTerm::Binding(function.to_string())].into()
         },
     })
 }

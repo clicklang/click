@@ -8236,7 +8236,7 @@ mod tests {
     fn deferred_cases_retain_prefixes_closers_and_duplicate_execution_paths() {
         let condition = SyntaxProposition::PredicateCall {
             name: "P".into(),
-            arguments: vec![],
+            arguments: vec![].into(),
         };
         let mut paths = [true, true, false, false].map(|value| {
             let mut path = post_path(

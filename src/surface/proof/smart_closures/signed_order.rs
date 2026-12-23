@@ -335,7 +335,7 @@ impl Bounds {
     fn transitive(goal: &Link, middle: SyntaxTerm) -> TheoremApplication {
         TheoremApplication {
             name: "click::integer::int32_le_trans".into(),
-            arguments: vec![goal.left.clone(), middle, goal.right.clone()],
+            arguments: vec![goal.left.clone(), middle, goal.right.clone()].into(),
         }
     }
 
@@ -369,7 +369,7 @@ impl Bounds {
         if strict {
             return Some(TheoremApplication {
                 name: "click::integer::int32_le_of_lt".into(),
-                arguments: vec![goal.left.clone(), goal.right.clone()],
+                arguments: vec![goal.left.clone(), goal.right.clone()].into(),
             });
         }
         if let Some(middle) = lower {

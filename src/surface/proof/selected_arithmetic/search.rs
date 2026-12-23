@@ -1295,18 +1295,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // only in the second.
             let mut readings = vec![(arguments.clone(), fact.clone(), None)];
             let mut rewrites = Vec::new();
-            let restated = arguments
-                .iter()
-                .map(
-                    |argument| match constructors.iter().find(|(value, _, _)| value == argument) {
-                        Some((_, application, equation)) => {
-                            rewrites.push(ProofStep::Rewrite(equation.clone()));
-                            application.clone()
+            let restated = arguments.with_values(
+                arguments
+                    .iter()
+                    .map(|argument| {
+                        match constructors.iter().find(|(value, _, _)| value == argument) {
+                            Some((_, application, equation)) => {
+                                rewrites.push(ProofStep::Rewrite(equation.clone()));
+                                application.clone()
+                            }
+                            None => argument.clone(),
                         }
-                        None => argument.clone(),
-                    },
-                )
-                .collect::<Vec<_>>();
+                    })
+                    .collect::<Vec<_>>(),
+            );
             if !rewrites.is_empty() {
                 let restated_call = SyntaxTerm::Call {
                     name: name.clone(),
@@ -1387,7 +1389,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         plan: &DefinitionPlan,
         surface_goal: &SyntaxProposition,
         name: &str,
-        arguments: &[SyntaxTerm],
+        arguments: &CallArguments,
         fact: SyntaxProposition,
         call_left: bool,
         truth: bool,
@@ -1401,7 +1403,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let refutation = DefinitionRefutation {
             application: ClickFunctionApplication {
                 name: name.to_string(),
-                arguments: arguments.to_vec(),
+                arguments: arguments.clone(),
             },
             // A `bool` fact is refuted by its negation, which lowers to the
             // exact opposite polarity `contradiction` reads.
@@ -1559,10 +1561,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 if definition.parameters().len() != arguments.len() {
                     return None;
                 }
-                let arguments = arguments
-                    .iter()
-                    .map(|argument| substitute_contract_expression(argument, environment).ok())
-                    .collect::<Option<Vec<_>>>()?;
+                let arguments = arguments.with_values(
+                    arguments
+                        .iter()
+                        .map(|argument| substitute_contract_expression(argument, environment).ok())
+                        .collect::<Option<Vec<_>>>()?,
+                );
                 let inner = definition
                     .parameters()
                     .iter()

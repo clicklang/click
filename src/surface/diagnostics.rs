@@ -3945,8 +3945,8 @@ fn unheld_model_field_access<'a>(
                 pending.push(left);
                 pending.push(right);
             }
-            SyntaxTerm::AlgebraicConstructor { arguments, .. }
-            | SyntaxTerm::Call { arguments, .. } => pending.extend(arguments),
+            SyntaxTerm::AlgebraicConstructor { arguments, .. } => pending.extend(arguments),
+            SyntaxTerm::Call { arguments, .. } => pending.extend(arguments),
             SyntaxTerm::SequenceLiteral(elements) => pending.extend(elements),
             // Every other shape either names no model field or reaches one
             // only through a form this bounded walk does not enter.
@@ -9021,11 +9021,15 @@ fn describe_expression_in_context(
             }
         }
         SyntaxTerm::Call { name, arguments } => {
+            let suffix = arguments.type_suffix();
             let arguments = arguments
                 .iter()
                 .map(describe_contract_expression)
                 .collect::<Vec<_>>();
             let name = lambdas::callback_source_name(name).unwrap_or(name);
+            if !suffix.is_empty() {
+                return format!("{name}{suffix}({})", arguments.join(", "));
+            }
             slice_call_spelling(name, &arguments)
                 .unwrap_or_else(|| format!("{name}({})", arguments.join(", ")))
         }
@@ -9091,7 +9095,7 @@ pub(in crate::surface) fn rust_integer_name(type_name: &str) -> &str {
 }
 
 /// A `let` annotation as the file's language spells it.
-fn describe_let_type(click_type: &ClickType) -> String {
+pub(super) fn describe_let_type(click_type: &ClickType) -> String {
     let name = describe_click_type(click_type);
     if !rust_spelling() {
         return name;

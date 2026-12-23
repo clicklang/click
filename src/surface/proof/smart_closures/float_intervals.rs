@@ -150,7 +150,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let application = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: format!("click::float_order::{name}"),
-                arguments,
+                arguments: arguments.into(),
             },
             premises,
         };
@@ -216,7 +216,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: format!("click::integer::{law}"),
-                        arguments: vec![left, right],
+                        arguments: vec![left, right].into(),
                     },
                     premises: vec![strict],
                 },
@@ -287,7 +287,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let step = ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: name.into(),
-                arguments: vec![x, lo.clone(), hi.clone()],
+                arguments: vec![x, lo.clone(), hi.clone()].into(),
             },
             premises: vec![lower.clone(), upper.clone(), finite(&lo), finite(&hi)],
         };
@@ -526,7 +526,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         vec![
                             SyntaxProposition::PredicateCall {
                                 name: "ieee_eq".into(),
-                                arguments: vec![source_bound, zero.clone()],
+                                arguments: vec![source_bound, zero.clone()].into(),
                             },
                             source_surface.clone(),
                         ],
@@ -542,7 +542,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let application = ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: format!("click::float_order::{float}_{law}"),
-                    arguments,
+                    arguments: arguments.into(),
                 },
                 premises,
             };

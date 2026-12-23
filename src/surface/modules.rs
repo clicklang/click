@@ -267,31 +267,44 @@ fn parse_module(
         })
         .map(|function| function.name().to_string())
         .collect::<BTreeSet<_>>();
-    // An argument for an imported `Integer` parameter is read at an
-    // Integer position, as one for a local parameter is.
-    let integer_positions = |parameters: &[FunctionParameter]| {
-        let positions = parameters
-            .iter()
-            .enumerate()
-            .filter(|(_, parameter)| *parameter.click_type() == ClickType::Integer)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        (!positions.is_empty()).then_some(positions)
-    };
+    // Imported and local headers put each argument in the same context.
     let imported_integer_parameters = files
         .clone()
         .flat_map(|file| {
+            use names::DeclarationKind as Kind;
             file.click_function_definitions()
                 .iter()
-                .map(|function| (function.name(), function.parameters()))
-                .chain(
-                    file.theorem_definitions()
-                        .iter()
-                        .map(|theorem| (theorem.name(), theorem.parameters())),
-                )
+                .map(|f| {
+                    (
+                        f.name(),
+                        Kind::Function,
+                        f.type_parameters(),
+                        f.parameters(),
+                        Some(f.return_type()),
+                    )
+                })
+                .chain(file.theorem_definitions().iter().map(|t| {
+                    (
+                        t.name(),
+                        Kind::Theorem,
+                        t.type_parameters(),
+                        t.parameters(),
+                        None,
+                    )
+                }))
+                .chain(file.predicate_definitions().iter().map(|p| {
+                    (
+                        p.name(),
+                        Kind::Predicate,
+                        p.type_parameters(),
+                        p.parameters(),
+                        None,
+                    )
+                }))
         })
-        .filter_map(|(name, parameters)| {
-            integer_positions(parameters).map(|positions| (name.to_string(), positions))
+        .filter_map(|(name, kind, binders, parameters, result)| {
+            parser::IntegerParameters::imported(kind, binders, parameters, result)
+                .map(|positions| (name.to_string(), positions))
         })
         .collect::<BTreeMap<_, _>>();
     let imported_callees = files

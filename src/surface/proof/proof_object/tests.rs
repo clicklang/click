@@ -1434,7 +1434,7 @@ fn both_raises_each_child_from_its_kernel_goal_whatever_the_carried_spelling() {
         equality(3),
         SyntaxProposition::PredicateCall {
             name: "missing".to_string(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
         },
     ] {
         let root = Proof::for_pure_surface_goal(
@@ -2400,7 +2400,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
     let missing_body = [
         ProofTactic::ApplyTheorem(TheoremApplication {
             name: "missing".to_string(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
         }),
         ProofTactic::Solve,
     ];
@@ -2939,7 +2939,8 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         name: "selected".to_string(),
         arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
             int32_value(7),
-        ))],
+        ))]
+        .into(),
     };
     // Unfolding preserves the declared int32 parameter conversion in source.
     let converted_argument = SyntaxTerm::CUnary {
@@ -3016,6 +3017,7 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
                     arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         int32_value(7)
                     ))]
+                    .into()
                 }))
                 .is_err(),
             "an unknown predicate must reject transactionally"
@@ -3027,7 +3029,8 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
             name: "selected".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32_value(7),
-            ))],
+            ))]
+            .into(),
         });
         let before = fact_node_allocations();
         let unfolded = root
@@ -3095,7 +3098,8 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
         name: "selected".to_string(),
         arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
             int32_value(7),
-        ))],
+        ))]
+        .into(),
     };
     let goal_surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(7))),
@@ -3134,7 +3138,8 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
             name: "selected".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32_value(7),
-            ))],
+            ))]
+            .into(),
         }),
         ProofStep::CloseByFact,
     ])
@@ -3171,6 +3176,7 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
                     arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         int32_value(7)
                     ))]
+                    .into()
                 }))
                 .is_err()
         );
@@ -3180,7 +3186,8 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
             name: "selected".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32_value(7),
-            ))],
+            ))]
+            .into(),
         });
         let before = fact_node_allocations();
         let unfolded = root
@@ -4833,11 +4840,18 @@ fn execution_apply_uses_only_named_evidence_and_forks_persistently() {
         arguments: vec![
             SyntaxTerm::ProgramExpression(ProgramExpression::value(left)),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(right)),
-        ],
+        ]
+        .into(),
     };
     let missing_application = TheoremApplication {
         name: "less_than_implies_less_equal".to_string(),
-        arguments: application.arguments.iter().cloned().rev().collect(),
+        arguments: application
+            .arguments
+            .iter()
+            .cloned()
+            .rev()
+            .collect::<Vec<_>>()
+            .into(),
     };
     for size in [16_u32, 64, 256, 1024, 4096] {
         let mut pure_facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
@@ -5681,11 +5695,18 @@ fn nested_have_closes_with_known_after_apply() {
         arguments: vec![
             SyntaxTerm::ProgramExpression(ProgramExpression::value(left)),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(right)),
-        ],
+        ]
+        .into(),
     };
     let missing_application = TheoremApplication {
         name: "less_than_implies_less_equal".to_string(),
-        arguments: application.arguments.iter().cloned().rev().collect(),
+        arguments: application
+            .arguments
+            .iter()
+            .cloned()
+            .rev()
+            .collect::<Vec<_>>()
+            .into(),
     };
     let pure_facts = vec![kernel_premise.clone()];
     let mut surface_propositions = SurfacePropositionMap::default();
@@ -5833,11 +5854,18 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
         arguments: vec![
             SyntaxTerm::ProgramExpression(ProgramExpression::value(left)),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(right)),
-        ],
+        ]
+        .into(),
     };
     let missing_application = TheoremApplication {
         name: application.name.clone(),
-        arguments: application.arguments.iter().cloned().rev().collect(),
+        arguments: application
+            .arguments
+            .iter()
+            .cloned()
+            .rev()
+            .collect::<Vec<_>>()
+            .into(),
     };
 
     let mut samples = Vec::new();
@@ -6152,11 +6180,18 @@ fn fixed_state_apply_search_uses_indexes_and_retains_its_checked_successor() {
         arguments: vec![
             SyntaxTerm::ProgramExpression(ProgramExpression::value(left)),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(right)),
-        ],
+        ]
+        .into(),
     };
     let missing_application = TheoremApplication {
         name: "less_than_implies_less_equal".to_string(),
-        arguments: application.arguments.iter().cloned().rev().collect(),
+        arguments: application
+            .arguments
+            .iter()
+            .cloned()
+            .rev()
+            .collect::<Vec<_>>()
+            .into(),
     };
     let mut surface_propositions = SurfacePropositionMap::default();
     surface_propositions
@@ -8838,7 +8873,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
     // exact difference's two bounds using the value's type range.
     let observe = |operand| SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![expression(operand)],
+        arguments: vec![expression(operand)].into(),
     };
     let difference = SyntaxTerm::Subtract(
         Box::new(observe(value.clone())),
@@ -9582,11 +9617,18 @@ fn pure_apply_search_instantiates_requirements_and_retains_its_successor() {
         arguments: vec![
             SyntaxTerm::ProgramExpression(ProgramExpression::value(left)),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(right)),
-        ],
+        ]
+        .into(),
     };
     let missing_application = TheoremApplication {
         name: "less_than_implies_less_equal".to_string(),
-        arguments: application.arguments.iter().cloned().rev().collect(),
+        arguments: application
+            .arguments
+            .iter()
+            .cloned()
+            .rev()
+            .collect::<Vec<_>>()
+            .into(),
     };
 
     for size in LOCAL_PROOF_FACT_SIZES {
@@ -9780,7 +9822,8 @@ fn planned_apply_selects_a_checked_conjunct_without_accepting_disjunctions() {
         arguments: vec![
             SyntaxTerm::ProgramExpression(ProgramExpression::value(left)),
             SyntaxTerm::ProgramExpression(ProgramExpression::value(right)),
-        ],
+        ]
+        .into(),
     };
     let closed = root
         .driver()
@@ -9827,7 +9870,7 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
     let arguments = vec![argument.clone()];
     let surface = SyntaxProposition::PredicateCall {
         name: "selected".to_string(),
-        arguments: vec![SyntaxTerm::ProgramExpression(argument)],
+        arguments: vec![SyntaxTerm::ProgramExpression(argument)].into(),
     };
     let predicate = Proposition::Predicate {
         name: "selected".to_string(),
@@ -9873,7 +9916,8 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
                 name: "selected".into(),
                 arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     int32_value(7),
-                ))],
+                ))]
+                .into(),
             }))
             .expect("the exact selected predicate should unfold");
         let allocations = fact_node_allocations() - before;
@@ -9899,6 +9943,7 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
                 arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     int32_value(7)
                 ))]
+                .into()
             })]
         );
         assert!(successor.facts().to_vec().len() > root.facts().to_vec().len());
@@ -12540,7 +12585,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
     )];
     let application = TheoremApplication {
         name: "int32_reflexive".to_string(),
-        arguments: vec![SyntaxTerm::ProgramExpression(arguments[0].clone())],
+        arguments: vec![SyntaxTerm::ProgramExpression(arguments[0].clone())].into(),
     };
     let reflexive = SyntaxProposition::Comparison {
         left: application.arguments[0].clone(),

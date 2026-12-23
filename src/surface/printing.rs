@@ -741,12 +741,14 @@ pub(super) fn print_proposition(
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
             if mode == PropositionSpelling::Source
+                && arguments.types.is_empty()
                 && let Some(application) = source_contract_application(name, arguments)
             {
                 return application;
             }
             format!(
-                "{name}({})",
+                "{name}{}({})",
+                arguments.type_suffix(),
                 arguments
                     .iter()
                     .map(describe_contract_expression)
@@ -1770,8 +1772,9 @@ fn describe_induction_arguments(arguments: &[SyntaxTerm]) -> String {
 
 fn format_theorem_application(application: &TheoremApplication) -> String {
     format!(
-        "{}({})",
+        "{}{}({})",
         application.name,
+        application.arguments.type_suffix(),
         application
             .arguments
             .iter()

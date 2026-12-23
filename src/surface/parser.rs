@@ -24,7 +24,7 @@ mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
-pub(super) use spec_arithmetic::written_integer_parameters;
+pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
 pub(in crate::surface) use spec_arithmetic::{
     has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic,
 };
@@ -787,7 +787,7 @@ pub(super) fn parse_file_items_for_module(
     imported_integer_functions: &BTreeSet<String>,
     imported_proposition_functions: &BTreeSet<String>,
     imported_pointer_functions: &BTreeSet<String>,
-    imported_integer_parameters: &BTreeMap<String, Vec<usize>>,
+    imported_integer_parameters: &BTreeMap<String, IntegerParameters>,
     imported_c_library_values: BTreeMap<String, CLibraryValue>,
     layouts: ProgramLayouts,
     catalog: Option<&str>,
@@ -1436,6 +1436,8 @@ struct Parser {
     certificate_operand_boundary: bool,
     contract_if_nesting: usize,
     algebraic_type_nesting: usize,
+    /// Only the inverse of generic instance naming reads private type names.
+    reading_instance: bool,
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
     /// Whether the unary expression being parsed is the operand of a prefix
@@ -1481,7 +1483,7 @@ struct Parser {
     /// The positions of the `Integer` parameters of each pure function and
     /// theorem this module declares or imports, where an argument's
     /// arithmetic is exact.
-    integer_parameter_positions: BTreeMap<String, Vec<usize>>,
+    integer_parameter_positions: BTreeMap<String, IntegerParameters>,
     /// What each `let` in scope is as an arithmetic operand, so a later
     /// binding's arithmetic on it has a meaning.
     let_operands: spec_arithmetic::LetOperands,
@@ -1973,6 +1975,19 @@ impl ContractLetBinding {
     }
 }
 
+/// Parse the parameters carried by a monomorphic kernel name using the
+/// ordinary type grammar. The caller checks the entire canonical spelling.
+#[inline(never)]
+pub(super) fn instance_arguments(source: &str) -> Option<Box<[ClickType]>> {
+    let mut parser = Parser::new(&format!("<{source}>")).ok()?;
+    parser.reading_instance = true;
+    let arguments = parser.parse_type_arguments(false).ok()?;
+    parser
+        .peek()
+        .is_none()
+        .then(|| arguments.into_boxed_slice())
+}
+
 impl Parser {
     fn new(source: &str) -> Result<Self, ClickError> {
         Self::new_with_layouts(source, BTreeMap::new(), BTreeMap::new())
@@ -2423,6 +2438,7 @@ impl Parser {
             certificate_operand_boundary: false,
             contract_if_nesting: 0,
             algebraic_type_nesting: 0,
+            reading_instance: false,
             position: 0,
             struct_layouts,
             struct_value_types: BTreeMap::new(),
@@ -2569,17 +2585,20 @@ impl Parser {
                     if names::declares_pointer_result(&self.tokens, parameters) {
                         self.pointer_result_functions.insert(name.clone());
                     }
-                    if let Some(positions) =
-                        spec_arithmetic::written_integer_parameters(&self.tokens, parameters)
-                    {
+                    if let Some(positions) = spec_arithmetic::written_integer_parameters(
+                        &self.tokens,
+                        declaration.at + 1,
+                        declaration.kind,
+                    ) {
                         self.integer_parameter_positions
                             .insert(name.clone(), positions);
                     }
                 }
-                names::DeclarationKind::Theorem => {
+                names::DeclarationKind::Theorem | names::DeclarationKind::Predicate => {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
+                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(declaration.name, positions);
@@ -7198,6 +7217,51 @@ impl Parser {
     }
 
     fn parse_click_type(&mut self) -> Result<(ClickType, Option<ParsedType>), ClickError> {
+        if self.reading_instance {
+            match self.tokens.get(self.position..self.position + 4) {
+                Some(
+                    [
+                        Token::LBracket,
+                        Token::Ident(tag),
+                        Token::Ident(name),
+                        Token::RBracket,
+                    ],
+                ) if tag == "rigid" || tag == "element" => {
+                    self.position += 4;
+                    if tag == "element" {
+                        let mut ty = InterfaceType::Parameter(
+                            crate::kernel::TypeParameterName::intern(name),
+                        );
+                        if self.peek() == Some(&Token::Star) {
+                            self.position += 1;
+                            ty = ty.ptr();
+                        }
+                        return Ok((ClickType::Program(ty), None));
+                    }
+                    return Ok((
+                        ClickType::Algebraic(AlgebraicTypeApplication {
+                            rigid: true,
+                            name: name.clone(),
+                            arguments: Vec::new(),
+                        }),
+                        None,
+                    ));
+                }
+                Some(
+                    [
+                        Token::LParen,
+                        Token::Ident(tag),
+                        Token::RParen,
+                        Token::Number(arity),
+                    ],
+                ) if tag == "tuple" => {
+                    let name = tuples::type_name(*arity as usize);
+                    self.position += 3;
+                    self.tokens[self.position] = Token::Ident(name);
+                }
+                _ => {}
+            }
+        }
         // A tuple type, `(A, B)`, `(A,)` or `()` (`design/tuples.md`).
         if self.peek() == Some(&Token::LParen) {
             if self.algebraic_type_nesting >= MATCH_NESTING_LIMIT {
@@ -8062,7 +8126,9 @@ impl Parser {
                 _ => Err(self.error("authority expects one declared resource type")),
             };
         }
-        let (name, arguments) = self.parse_call_arguments("resource subject name")?;
+        let name = self.expect_reference_name("resource subject name")?;
+        let values = self.parse_call_argument_list()?;
+        let arguments = self.observe_integer_arguments(&name, &[], values)?.into();
         let whole_iterated = self.peek() == Some(&Token::LBracket);
         if whole_iterated {
             self.position += 1;
@@ -8097,7 +8163,7 @@ impl Parser {
         Ok(ResourceSubject::Declared {
             kind: ResourceKind::Token,
             name,
-            arguments,
+            arguments: arguments.values,
             parameter_types: Vec::new(),
             whole_iterated,
         })
@@ -9203,11 +9269,12 @@ impl Parser {
         // `exact(x)` alone cannot be an implication fact.
         if let Some(name) = self.peek_ident()
             && !matches!(name, "at" | "old" | "forall" | "exists")
-            && self.peek_next() == Some(&Token::LParen)
-            && self.matching_parentheses[self.position + 1]
+            && let Some(open) = self.call_open()
+            && self.matching_parentheses[open]
                 .is_some_and(|end| self.tokens.get(end + 1) == Some(&Token::RParen))
         {
-            if self.names.contains(NameKind::InductionHypothesis, name) {
+            if open == self.position + 1 && self.names.contains(NameKind::InductionHypothesis, name)
+            {
                 let hypothesis = self.expect_ident("induction hypothesis")?;
                 let arguments = self.parse_call_argument_list()?;
                 return Ok(ProofTactic::ApplyInduction {
@@ -9299,7 +9366,7 @@ impl Parser {
         {
             self.names.open_composite_call(SyntaxTerm::Call {
                 name: name.clone(),
-                arguments: arguments.clone(),
+                arguments: arguments.clone().into(),
             });
         }
         Ok(ProofTactic::UnfoldResource(resource))
@@ -9979,7 +10046,9 @@ impl Parser {
                         | "float64_from_bits"
                 )
             )
-            && self.peek_next() == Some(&Token::LParen)
+            && !self.at_typed_load()
+            && !(self.peek_ident() == Some("unpack") && self.peek_next() == Some(&Token::LessThan))
+            && let Some(open) = self.call_open()
             && !self.looks_like_region_result()
             && self.object_resource_field_selector().is_none()
         {
@@ -10006,12 +10075,42 @@ impl Parser {
                 };
                 self.expect(Token::RParen)?;
                 return Ok(PropositionOrCall::Proposition(
-                    SyntaxProposition::PredicateCall { name, arguments },
+                    SyntaxProposition::PredicateCall {
+                        name,
+                        arguments: arguments.into(),
+                    },
                 ));
             }
-            let start = self.position;
+            if let Some(end) = self.matching_parentheses[open]
+                && matches!(
+                    self.tokens.get(end + 1),
+                    Some(
+                        Token::Plus
+                            | Token::Minus
+                            | Token::Star
+                            | Token::Slash
+                            | Token::Percent
+                            | Token::ShiftLeft
+                            | Token::ShiftRight
+                            | Token::Amp
+                            | Token::Pipe
+                            | Token::Caret
+                            | Token::Dot
+                            | Token::LBracket,
+                    )
+                )
+            {
+                return self
+                    .parse_proposition_comparison()
+                    .map(PropositionOrCall::Proposition);
+            }
             let (name, arguments) = self.parse_call_arguments("predicate or function name")?;
             if let Some(classification) = syntax::CFloatClassification::from_name(&name) {
+                if !arguments.types.is_empty() {
+                    return Err(self.error(format!(
+                        "floating-point classification `{name}` takes no type arguments"
+                    )));
+                }
                 let [expression] = arguments.as_slice() else {
                     return Err(self.error(format!(
                         "floating-point classification `{name}` expects one argument"
@@ -10042,25 +10141,6 @@ impl Parser {
                             right,
                         ),
                     ));
-                }
-                Some(
-                    Token::Plus
-                    | Token::Minus
-                    | Token::Star
-                    | Token::Slash
-                    | Token::Percent
-                    | Token::ShiftLeft
-                    | Token::ShiftRight
-                    | Token::Amp
-                    | Token::Pipe
-                    | Token::Caret
-                    | Token::Dot
-                    | Token::LBracket,
-                ) => {
-                    self.position = start;
-                    return self
-                        .parse_proposition_comparison()
-                        .map(PropositionOrCall::Proposition);
                 }
                 _ => {
                     return Ok(PropositionOrCall::Call(ClickFunctionApplication {
@@ -10126,7 +10206,10 @@ impl Parser {
                 ))
             })?);
         }
-        Ok(SyntaxProposition::PredicateCall { name, arguments })
+        Ok(SyntaxProposition::PredicateCall {
+            name,
+            arguments: arguments.into(),
+        })
     }
 
     fn parse_quantifier_chain(&mut self) -> Result<SyntaxProposition, ClickError> {
@@ -10434,12 +10517,32 @@ impl Parser {
     fn parse_call_arguments(
         &mut self,
         expected_name: &str,
-    ) -> Result<(String, Vec<SyntaxTerm>), ClickError> {
+    ) -> Result<(String, CallArguments), ClickError> {
+        // A bound value on each side of `<` can make the same tokens
+        // read as a comparison and an application. Do not silently choose.
+        if self.peek_next() == Some(&Token::LessThan)
+            && let Some(name) = self.peek_ident()
+            && self.names.is_bound(name)
+            && let Some(Token::Ident(value)) = self.tokens.get(self.position + 2)
+            && self.names.is_bound(value)
+            && self.tokens.get(self.position + 3) == Some(&Token::GreaterThan)
+        {
+            return Err(self.error(format!(
+                "ambiguous comparison or generic call `{name}<{value}>(...)`"
+            )));
+        }
         let name = self.expect_reference_name(expected_name)?;
+        let types = if self.peek() == Some(&Token::LessThan) {
+            if self.peek_next() == Some(&Token::GreaterThan) {
+                return Err(self.error(format!("empty type argument list for `{name}`")));
+            }
+            self.parse_type_arguments(false)?.into_boxed_slice()
+        } else {
+            Box::default()
+        };
         let arguments = self.parse_call_argument_list()?;
-        let arguments = self.observe_integer_arguments(&name, arguments);
-
-        Ok((name, arguments))
+        let values = self.observe_integer_arguments(&name, &types, arguments)?;
+        Ok((name, CallArguments { types, values }))
     }
 
     fn parse_call_argument_list(&mut self) -> Result<Vec<SyntaxTerm>, ClickError> {
@@ -17317,7 +17420,7 @@ impl Parser {
                         RUST_SLICE_AS_PTR
                     }
                     .into(),
-                    arguments: vec![SyntaxTerm::RegionResult(region)],
+                    arguments: vec![SyntaxTerm::RegionResult(region)].into(),
                 });
             }
             return Ok(if allocation {
@@ -17815,8 +17918,7 @@ impl Parser {
             }
         }
 
-        if matches!(self.peek(), Some(Token::Ident(_))) && self.peek_next() == Some(&Token::LParen)
-        {
+        if self.peek_ident().is_some() && self.call_open().is_some() {
             let (name, arguments) = self.parse_call_arguments("function name")?;
             if self.names.contains(NameKind::ContractBinding, &name)
                 || matches!(
@@ -17824,9 +17926,14 @@ impl Parser {
                     Some(spec_arithmetic::SpecificationBinding::Function { .. })
                 )
             {
+                if !arguments.types.is_empty() {
+                    return Err(
+                        self.error(format!("a callback `{name}` does not take type arguments"))
+                    );
+                }
                 return Ok(SyntaxTerm::Apply {
                     function: Box::new(SyntaxTerm::Binding(name)),
-                    arguments,
+                    arguments: arguments.values,
                 });
             }
             let call = SyntaxTerm::Call {
@@ -18264,8 +18371,28 @@ impl Parser {
         if self.peek_next() == Some(&Token::ColonColon) {
             return true;
         }
+        self.after_type_arguments()
+            .is_some_and(|next| self.tokens.get(next) == Some(&Token::ColonColon))
+    }
+
+    /// The opening parenthesis of a call, with or without type arguments.
+    /// Look ahead without splitting a shift or consuming a comparison.
+    fn call_open(&self) -> Option<usize> {
+        match self.peek_next()? {
+            Token::LParen => Some(self.position + 1),
+            Token::LessThan => {
+                let open = self.after_type_arguments()?;
+                (self.tokens.get(open) == Some(&Token::LParen)
+                    && self.matching_parentheses[open].is_some())
+                .then_some(open)
+            }
+            _ => None,
+        }
+    }
+
+    fn after_type_arguments(&self) -> Option<usize> {
         if self.peek_next() != Some(&Token::LessThan) {
-            return false;
+            return None;
         }
         // A type argument list ends before anything that ends the
         // proposition around it, so the scan stops there: an ordinary
@@ -18279,9 +18406,9 @@ impl Parser {
             CONSTRUCTOR_LOOKAHEAD_TOKENS.with(|count| count.set(count.get() + 1));
             match token {
                 Token::LParen | Token::LBracket => enclosed += 1,
-                Token::RParen | Token::RBracket if enclosed == 0 => return false,
+                Token::RParen | Token::RBracket if enclosed == 0 => return None,
                 Token::RParen | Token::RBracket => enclosed -= 1,
-                Token::Semicolon if enclosed == 0 => return false,
+                Token::Semicolon if enclosed == 0 => return None,
                 Token::LBrace
                 | Token::RBrace
                 | Token::FatArrow
@@ -18289,33 +18416,34 @@ impl Parser {
                 | Token::EqualEqual
                 | Token::BangEqual
                 | Token::LessEqual
-                | Token::GreaterEqual => return false,
+                | Token::GreaterEqual => return None,
                 Token::Ident(word)
                     if matches!(
                         word.as_str(),
                         "and" | "or" | "implies" | "by" | "using" | "else" | "if" | "produces"
                     ) =>
                 {
-                    return false;
+                    return None;
                 }
                 Token::LessThan => nested += 1,
                 Token::GreaterThan => {
                     nested -= 1;
                     if nested == 0 {
-                        return self.tokens.get(index + 1) == Some(&Token::ColonColon);
+                        return Some(index + 1);
                     }
                 }
-                Token::ShiftRight if nested >= 2 => {
+                Token::ShiftRight if nested == 1 => return None,
+                Token::ShiftRight => {
                     nested -= 2;
                     if nested == 0 {
-                        return self.tokens.get(index + 1) == Some(&Token::ColonColon);
+                        return Some(index + 1);
                     }
                 }
                 _ => {}
             }
             index += 1;
         }
-        false
+        None
     }
 
     fn parse_algebraic_type_application(&mut self) -> Result<AlgebraicTypeApplication, ClickError> {
@@ -18378,32 +18506,26 @@ impl Parser {
         &mut self,
         name: String,
     ) -> Result<AlgebraicTypeApplication, ClickError> {
+        Ok(AlgebraicTypeApplication {
+            rigid: false,
+            name,
+            arguments: self.parse_type_arguments(true)?,
+        })
+    }
+
+    fn parse_type_arguments(&mut self, datatype: bool) -> Result<Vec<ClickType>, ClickError> {
         self.position += 1;
         let mut arguments = Vec::new();
         loop {
             // A Rust sidecar writes the library's `Option` of a shared
             // reference to a scalar as Rust does, `Option<&u8>`: the item a
             // slice iterator yields. The value is that reference's pointer.
-            if let Some(reference) = self.take_rust_reference_type_argument() {
-                arguments.push(reference);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        continue;
-                    }
-                    Some(Token::GreaterThan) => {
-                        self.position += 1;
-                        break;
-                    }
-                    Some(Token::ShiftRight) => {
-                        self.tokens[self.position] = Token::GreaterThan;
-                        break;
-                    }
-                    _ => return Err(self.error("expected `,` or `>` after datatype argument")),
-                }
-            }
-            let (argument, parsed_c_type) = self.parse_click_type()?;
-            if let Some(parsed) = parsed_c_type
+            let (argument, parsed_c_type) = match self.take_rust_reference_type_argument() {
+                Some(reference) => (reference, None),
+                None => self.parse_click_type()?,
+            };
+            if datatype
+                && let Some(parsed) = parsed_c_type
                 && !algebraic_field_c_type_supported(parsed.interface_type)
             {
                 return Err(self.error("algebraic datatype arguments must be value types"));
@@ -18428,11 +18550,7 @@ impl Parser {
                 None => return Err(self.error("expected `>` after datatype arguments")),
             }
         }
-        Ok(AlgebraicTypeApplication {
-            rigid: false,
-            name,
-            arguments,
-        })
+        Ok(arguments)
     }
 
     /// Refuses `result` in a state that precedes the return; see
@@ -19932,6 +20050,50 @@ mod integer_quantifier_parser_tests {
         };
         assert!(matches!(argument(0), SyntaxTerm::Binding(name) if name == "path"));
         assert!(matches!(argument(1), SyntaxTerm::Resource(_)));
+    }
+
+    #[test]
+    fn explicit_generic_calls_leave_comparisons_and_shifts_intact() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let comparison = |source: &str| {
+            let mut parser = Parser::new(source).unwrap();
+            let SyntaxProposition::Comparison {
+                left,
+                right,
+                operator: ComparisonOperator::LessThan,
+            } = parser.parse_proposition().unwrap()
+            else {
+                panic!("expected comparison: {source}");
+            };
+            assert!(parser.peek().is_none(), "{source}");
+            (left, right)
+        };
+        let (left, right) = comparison("x < y >> (1)");
+        assert!(!matches!(left, SyntaxTerm::Call { .. }));
+        assert!(matches!(right, SyntaxTerm::ShiftRight(..)));
+        let (left, right) = comparison("x < f<List<uint32>>(y >> 1)");
+        assert!(!matches!(left, SyntaxTerm::Call { .. }));
+        let SyntaxTerm::Call { arguments, .. } = right else {
+            panic!("missing call")
+        };
+        assert_eq!(arguments.type_suffix(), "<List<uint32>>");
+        assert!(matches!(arguments.as_slice(), [SyntaxTerm::ShiftRight(..)]));
+        let (left, _) = comparison("f<List<uint32>>(y) + 1 < z");
+        assert!(matches!(left, SyntaxTerm::Add(..)));
+        let (left, _) = comparison("f<List<uint32>>(y) >> 1 < z");
+        assert!(matches!(left, SyntaxTerm::ShiftRight(..)));
+    }
+
+    #[test]
+    fn explicit_generic_calls_require_complete_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for partial in ["f < x", "f<T>", "f<T>(x", "x < y >> (1)", "f<T>::C(x)"] {
+            let parser = Parser::new(partial).unwrap();
+            assert_eq!(parser.call_open(), None, "{partial}");
+        }
+        let mut parser = Parser::new("f<>(x)").unwrap();
+        let message = parser.parse_contract_expression().unwrap_err();
+        assert!(message.message().contains("empty type argument list"));
     }
 
     #[test]

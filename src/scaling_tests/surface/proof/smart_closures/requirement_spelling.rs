@@ -34,7 +34,7 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
         for _ in 0..depth {
             operand = SyntaxTerm::Call {
                 name: "flag".into(),
-                arguments: vec![operand],
+                arguments: vec![operand].into(),
             };
         }
         let surface = SyntaxProposition::Comparison {

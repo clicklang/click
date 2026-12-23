@@ -651,6 +651,7 @@ fn parses_unfold_proof_tactic() {
                         SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into())),
                         SyntaxTerm::IntegerLiteral("2".into())
                     ]
+                    .into()
                 }),
                 ProofTactic::Close,
             ]
@@ -676,7 +677,7 @@ fn parses_apply_theorem_proof_tactic() {
                 ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT),
                 ProofTactic::ApplyTheorem(TheoremApplication {
                     name: "nonnegative".to_string(),
-                    arguments: vec![current_var("result")],
+                    arguments: vec![current_var("result")].into(),
                 }),
                 ProofTactic::Close,
             ]
@@ -747,7 +748,7 @@ fn parses_and_classifies_simple_and_smart_tactics() {
     ));
     let application = TheoremApplication {
         name: "rewritten".to_string(),
-        arguments: vec![current_int(0), current_int(0)],
+        arguments: vec![current_int(0), current_int(0)].into(),
     };
     assert!(matches!(
         ProofTactic::ApplyTheorem(application.clone()).class(),

@@ -18,6 +18,45 @@ fn expansion_imports_theorem_names_but_not_module_prefixes() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_api_batch_05")]
+fn explicit_generic_apply_and_reveal_survive_expansion() {
+    let source = r#"
+function kind<T>() -> type { type(T) }
+function outer<T>() -> type { kind<T>() }
+
+theorem known<T>() {
+    ensures kind<T>() == type(T) by {
+        reveal(kind<T>());
+        close();
+    }
+}
+
+theorem caller() {
+    ensures outer<List<uint32>>() == type(List<uint32>) by {
+        reveal(outer<List<uint32>>());
+        apply(known<List<uint32>>());
+        close();
+    }
+}
+"#;
+    let expanded = expand_pure_theorem_source(source, &[], "caller", 0)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("reveal(outer<List<uint32>>());"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("apply(known<List<uint32>>());"),
+        "{expanded}"
+    );
+    let claim = crate::surface::claim_labels::claim(&expanded, &[], "ensures outer");
+    crate::surface::check_audit_claim(&claim, true, || {
+        verify_click_theorems(&expanded).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 fn revealed_null_comparisons_replay_as_pointer_comparisons() {
     for (ty, guard) in [
         ("int32*", "p == 0"),
@@ -378,6 +417,7 @@ crate::surface::tests::test_batches! {
         expands_one_grouped_tactic_without_running_the_suffix,
     ],
     expansion_api_batch_05: [
+        explicit_generic_apply_and_reveal_survive_expansion,
         expands_grouped_immutable_read_with_multiple_claim_successors,
         expands_nested_branch_tactic_by_source_location,
         source_positions_include_tactics_nested_in_open_blocks,

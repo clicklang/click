@@ -4522,17 +4522,11 @@ fn synthesize_surface_atomic_proposition(
                 }
             }
         }
-        // A generic predicate's instance is spelled by its source name, as a
-        // generic function call is: Surface has no explicit type arguments,
-        // and the arguments infer them again.
-        return Some(SyntaxProposition::PredicateCall {
-            name: generic_instance_source_name(
-                crate::kernel::predicate_source_name(name)
-                    .or_declined(|| format!("predicate {name}: no source name"))?,
-            )
-            .to_string(),
-            arguments: call_arguments,
-        });
+        let source = crate::kernel::predicate_source_name(name)
+            .or_declined(|| format!("predicate {name}: no source name"))?;
+        let (name, arguments) = generics::raise_call(source, call_arguments)
+            .or_declined(|| format!("predicate {name}: no source type arguments"))?;
+        return Some(SyntaxProposition::PredicateCall { name, arguments });
     }
     if let Proposition::ResourceViewable {
         memory, resource, ..
@@ -5293,7 +5287,7 @@ fn synthesize_surface_atomic_proposition(
             observed.set(true);
             Some(SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![expression],
+                arguments: vec![expression].into(),
             })
         } else if (signed_word && is_signed_variable_arithmetic32(term, &expression))
             || (signed_order
@@ -5335,7 +5329,7 @@ fn synthesize_surface_atomic_proposition(
             if !is_integer_observation(expression) {
                 *expression = SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![expression.clone()],
+                    arguments: vec![expression.clone()].into(),
                 };
             }
         }
@@ -5641,7 +5635,7 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
                     if !is_integer_observation(expression) {
                         *expression = SyntaxTerm::Call {
                             name: "to_integer".into(),
-                            arguments: vec![expression.clone()],
+                            arguments: vec![expression.clone()].into(),
                         };
                     }
                 }
@@ -5945,13 +5939,12 @@ fn raise_call(
     arguments: &[crate::kernel::KernelTerm],
     inputs: SynthesisInputs<'_>,
 ) -> Option<SyntaxTerm> {
-    Some(SyntaxTerm::Call {
-        name: generic_instance_source_name(name).into(),
-        arguments: arguments
-            .iter()
-            .map(|argument| raise_call_argument(argument, inputs))
-            .collect::<Option<Vec<_>>>()?,
-    })
+    let values = arguments
+        .iter()
+        .map(|argument| raise_call_argument(argument, inputs))
+        .collect::<Option<Vec<_>>>()?;
+    let (name, arguments) = generics::raise_call(name, values)?;
+    Some(SyntaxTerm::Call { name, arguments })
 }
 
 /// A parameter is named as source writes it, by its plain name; its local
@@ -5976,7 +5969,7 @@ fn surface_float_comparison(
     if matches!(operator, C::Equal | C::NotEqual) {
         let equal = SyntaxProposition::PredicateCall {
             name: "ieee_eq".into(),
-            arguments: vec![left, right],
+            arguments: vec![left, right].into(),
         };
         return if operator == C::Equal {
             equal
@@ -7453,7 +7446,7 @@ fn raise_integer_operation(
                 "truncating_remainder"
             }
             .into(),
-            arguments: vec![left, arguments.next()?],
+            arguments: vec![left, arguments.next()?].into(),
         },
     })
 }
@@ -7578,7 +7571,8 @@ fn raise_machine_word_arguments(
                 MachineOperandView::Shared(root) => inputs.term(root),
             }
         })
-        .collect::<Option<_>>()?;
+        .collect::<Option<Vec<_>>>()?
+        .into();
     Some(SyntaxTerm::Call {
         name: name.into(),
         arguments,
@@ -8130,7 +8124,7 @@ fn raise_kernel_term_dispatch(
             } else {
                 SyntaxTerm::Call {
                     name: integer_conversion_name(*destination).into(),
-                    arguments: vec![recurse(operand)?],
+                    arguments: vec![recurse(operand)?].into(),
                 }
             }
         }
@@ -8196,7 +8190,8 @@ fn raise_kernel_term_dispatch(
                         expression
                     }
                     _ => synthesize_observation_operand(expression, format.program_type())?,
-                }],
+                }]
+                .into(),
             }
         }
         Node::ProgramParameter { .. } => unreachable!("parameter envelope was peeled"),
@@ -9371,7 +9366,7 @@ fn synthesize_unsigned_comparison(
                 }) {
                     return Some(SyntaxTerm::Call {
                         name: "to_integer".into(),
-                        arguments: vec![expression],
+                        arguments: vec![expression].into(),
                     });
                 }
                 // A state-relative operand is the uint32 word itself, spelled
@@ -9389,7 +9384,7 @@ fn synthesize_unsigned_comparison(
             if !is_integer_observation(side) {
                 *side = SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![side.clone()],
+                    arguments: vec![side.clone()].into(),
                 };
             }
         }
@@ -11473,7 +11468,7 @@ fn synthesize_cell_place(
         );
         let address = SyntaxTerm::Call {
             name: crate::surface::WITH_ADDRESS.into(),
-            arguments: vec![untyped, word],
+            arguments: vec![untyped, word].into(),
         };
         return Some((synthesize_memory_load(address, value_type), value_type));
     }
@@ -12732,10 +12727,8 @@ fn synthesize_surface_call_with_inputs<T>(
             )
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(SyntaxTerm::Call {
-        name: generic_instance_source_name(name).into(),
-        arguments,
-    })
+    let (name, arguments) = generics::raise_call(name, arguments)?;
+    Some(SyntaxTerm::Call { name, arguments })
 }
 
 /// Name the originating view when the argument retained a recorded point.
@@ -14773,7 +14766,7 @@ fn synthesize_pointer_equality_operand(
         if let Some(word) = word {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
-                arguments: vec![source, word],
+                arguments: vec![source, word].into(),
             });
         }
     }
@@ -14841,7 +14834,7 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
-                arguments: vec![SyntaxTerm::ProgramExpression(pointer), word],
+                arguments: vec![SyntaxTerm::ProgramExpression(pointer), word].into(),
             });
         }
         let cast_reads = read.as_ref().and_then(|(numeric, cell, kind)| {
@@ -14931,7 +14924,7 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
-                arguments: vec![source, word],
+                arguments: vec![source, word].into(),
             });
         }
         let exact_nested_word = !has_record_evidence
@@ -14977,7 +14970,7 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
-                arguments: vec![source, word],
+                arguments: vec![source, word].into(),
             });
         }
         if mask_on_left.is_none()
@@ -14992,7 +14985,7 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
-                arguments: vec![source, word],
+                arguments: vec![source, word].into(),
             });
         }
         // A masked cast can retain a complete read from a different cell.
@@ -15015,7 +15008,7 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(SyntaxTerm::Call {
                 name: crate::surface::WITH_ADDRESS.into(),
-                arguments: vec![source, word],
+                arguments: vec![source, word].into(),
             });
         }
         let cast = if let Some(origin) = &split_origin
@@ -15076,7 +15069,7 @@ fn synthesize_pointer_equality_operand(
     {
         return Some(SyntaxTerm::Call {
             name: crate::surface::WITH_ADDRESS.into(),
-            arguments: vec![source, address],
+            arguments: vec![source, address].into(),
         });
     }
     // A binder or pure call can name the rewritten address of a pointer
@@ -15100,7 +15093,7 @@ fn synthesize_pointer_equality_operand(
     {
         return Some(SyntaxTerm::Call {
             name: crate::surface::WITH_ADDRESS.into(),
-            arguments: vec![source, word],
+            arguments: vec![source, word].into(),
         });
     }
     let address_read = value
@@ -15172,7 +15165,8 @@ fn synthesize_pointer_equality_operand(
                             false,
                             false,
                         ),
-                    ],
+                    ]
+                    .into(),
                 });
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {

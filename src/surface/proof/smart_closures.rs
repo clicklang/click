@@ -43,7 +43,7 @@ fn integer_application(
     ProofStep::ApplyPlannedTheorem {
         application: TheoremApplication {
             name: format!("click::integer::{name}"),
-            arguments,
+            arguments: arguments.into(),
         },
         premises,
     }
@@ -525,7 +525,8 @@ pub(super) fn observed_native_surface_comparison(
                     native_int32_split_operand(operand.clone())
                 } else {
                     written_literal_type(operand)
-                }],
+                }]
+                .into(),
             },
         }
     }
@@ -1053,7 +1054,7 @@ fn with_operation_operands(written: &[SyntaxTerm]) -> Vec<SyntaxTerm> {
         };
         let observed = SyntaxTerm::Call {
             name: "to_integer".into(),
-            arguments: vec![operand],
+            arguments: vec![operand].into(),
         };
         if !extended.contains(&observed) {
             extended.push(observed);
@@ -1117,7 +1118,7 @@ fn written_integer_observations_with_entry<'s>(
                 } else {
                     SyntaxTerm::Call {
                         name: "to_integer".into(),
-                        arguments: vec![side],
+                        arguments: vec![side].into(),
                     }
                 };
                 if !written.contains(&observed) {
@@ -1181,7 +1182,7 @@ fn written_integer_observations_with_entry<'s>(
                     .into_iter()
                     .map(|operand| SyntaxTerm::Call {
                         name: "to_integer".into(),
-                        arguments: vec![operand],
+                        arguments: vec![operand].into(),
                     })
                     .collect()
             }
@@ -1221,7 +1222,7 @@ fn written_integer_observations_with_entry<'s>(
             );
             (!retained_state).then(|| SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![SyntaxTerm::Old(Box::new(arguments[0].clone()))],
+                arguments: vec![SyntaxTerm::Old(Box::new(arguments[0].clone()))].into(),
             })
         })
         .collect();
@@ -1543,7 +1544,7 @@ fn native_observation(operand: SyntaxTerm) -> SyntaxTerm {
                 SyntaxTerm::Call {
                     name,
                     mut arguments,
-                } if name == "to_integer" && arguments.len() == 1 => arguments.remove(0),
+                } if name == "to_integer" && arguments.len() == 1 => arguments.values.remove(0),
                 operand => operand,
             }),
             op: CUnaryOp::Cast(CastShape::new(
@@ -1996,7 +1997,7 @@ impl<'a> Proof<'a> {
                 SyntaxTerm::Call {
                     name: "to_integer".into(),
                     // Observe the promoted operand used by the signed certificate.
-                    arguments: vec![native_int32_split_operand(operand)],
+                    arguments: vec![native_int32_split_operand(operand)].into(),
                 }
             }
         };
@@ -2705,7 +2706,7 @@ impl<'a> Proof<'a> {
                 }
                 let observed = SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![side],
+                    arguments: vec![side].into(),
                 };
                 if !written.contains(&observed) {
                     written.push(observed);
@@ -2807,7 +2808,8 @@ impl<'a> Proof<'a> {
                         native_uint32_split_operand(value)
                     } else {
                         native_int32_split_operand(value)
-                    }],
+                    }]
+                    .into(),
                 });
             }
         }
@@ -5254,8 +5256,9 @@ mod native_observation_tests {
             name: "to_integer".into(),
             arguments: vec![SyntaxTerm::Call {
                 name: "v".into(),
-                arguments: Vec::new(),
-            }],
+                arguments: Vec::new().into(),
+            }]
+            .into(),
         }
     }
 
@@ -5349,7 +5352,7 @@ mod synthesized_literal_tests {
         let value =
             crate::surface::proof::surface_synthesis::integer_typed_expression(SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![SyntaxTerm::Binding("x".into())],
+                arguments: vec![SyntaxTerm::Binding("x".into())].into(),
             });
         let written = SyntaxProposition::Comparison {
             left: SyntaxTerm::At {

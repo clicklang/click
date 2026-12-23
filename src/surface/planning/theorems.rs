@@ -655,7 +655,8 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
                     .parameters()
                     .iter()
                     .map(|p| arguments[p.name()].clone())
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
             }));
         }
         if found_application || crate::instrumentation::deadline_exceeded_with_work(0) {

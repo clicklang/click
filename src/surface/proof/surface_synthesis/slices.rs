@@ -21,7 +21,7 @@ use super::*;
 fn slice_call(name: &str, arguments: Vec<SyntaxTerm>) -> SyntaxTerm {
     SyntaxTerm::Call {
         name: name.to_string(),
-        arguments,
+        arguments: arguments.into(),
     }
 }
 

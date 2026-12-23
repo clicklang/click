@@ -1273,7 +1273,7 @@ pub(crate) fn print_comparison(
         debug_assert_eq!(operator, ComparisonOperator::Equal);
         return super::SyntaxProposition::PredicateCall {
             name: "ieee_eq".into(),
-            arguments: vec![left, right],
+            arguments: vec![left, right].into(),
         };
     }
     let left = if kind == ComparisonKind::Integer

@@ -10,7 +10,7 @@ fn initialize_selection_walks_the_script_once_and_copies_only_selected_paths() {
             body = vec![ProofTactic::If(ProofIf {
                 condition: SyntaxProposition::PredicateCall {
                     name: "guard".into(),
-                    arguments: vec![],
+                    arguments: vec![].into(),
                 },
                 ensuring: None,
                 then_tactics: body,

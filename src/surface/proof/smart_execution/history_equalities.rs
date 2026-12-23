@@ -654,7 +654,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::separation::separate_elements".into(),
-                    arguments: vec![base.clone(), write_index.clone(), read_index.clone()],
+                    arguments: vec![base.clone(), write_index.clone(), read_index.clone()].into(),
                 },
                 premises: vec![distinct.clone()],
             },
@@ -935,7 +935,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if parent == child {
             return Some(ProofStep::ApplyTheorem(TheoremApplication {
                 name: "click::separation::contains_refl".into(),
-                arguments: vec![SyntaxTerm::Resource(Box::new(parent.clone()))],
+                arguments: vec![SyntaxTerm::Resource(Box::new(parent.clone()))].into(),
             }));
         }
         let ResourceSubject::SavedMemory {
@@ -961,7 +961,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Some(ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::separation::contains_element".into(),
-                arguments: vec![base.clone(), lo.clone(), hi.clone(), index.clone()],
+                arguments: vec![base.clone(), lo.clone(), hi.clone(), index.clone()].into(),
             },
             premises: vec![
                 SyntaxProposition::Comparison {

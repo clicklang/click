@@ -15,8 +15,9 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
             name: "reflexive".into(),
             arguments: vec![SyntaxTerm::Call {
                 name: "to_integer".into(),
-                arguments: vec![SyntaxTerm::Binding("x".into())],
-            }],
+                arguments: vec![SyntaxTerm::Binding("x".into())].into(),
+            }]
+            .into(),
         };
         let mut state = ExecutionState::new().with_local("x", int32(7u32));
         let mut values = ProgramValueBindings::new();

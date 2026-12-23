@@ -98,7 +98,8 @@ fn literal(value: &BigInt) -> SyntaxTerm {
             name: "to_integer".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 crate::kernel::ProgramValue::uint64_literal(magnitude),
-            ))],
+            ))]
+            .into(),
         };
         return observed;
     }

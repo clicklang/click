@@ -1296,7 +1296,8 @@ fn annotate_surface_at_program_point(
             SyntaxProposition::PredicateCall { name, arguments } => {
                 SyntaxProposition::PredicateCall {
                     name: name.clone(),
-                    arguments: arguments.iter().map(expression_at_program_point).collect(),
+                    arguments: arguments
+                        .with_values(arguments.iter().map(expression_at_program_point).collect()),
                 }
             }
             SyntaxProposition::Separate { .. }
@@ -4720,7 +4721,7 @@ mod cursor_sequence_tests {
     fn state_annotation_leaves_the_int64_minimum_unanchored() {
         let observed = SyntaxTerm::Call {
             name: "to_integer".into(),
-            arguments: vec![SyntaxTerm::ProgramBinding("q".into())],
+            arguments: vec![SyntaxTerm::ProgramBinding("q".into())].into(),
         };
         let minimum = SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral(
             "9223372036854775808".into(),

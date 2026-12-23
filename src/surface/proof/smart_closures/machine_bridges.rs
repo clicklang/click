@@ -58,7 +58,7 @@ fn number(value: impl Into<BigInt>) -> SyntaxTerm {
 fn observe(value: SyntaxTerm) -> SyntaxTerm {
     SyntaxTerm::Call {
         name: "to_integer".into(),
-        arguments: vec![value],
+        arguments: vec![value].into(),
     }
 }
 fn compare(left: SyntaxTerm, operator: ComparisonOperator, right: SyntaxTerm) -> SyntaxProposition {

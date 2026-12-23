@@ -27,7 +27,7 @@ fn mul(a: SyntaxTerm, b: SyntaxTerm) -> SyntaxTerm {
 fn quotient(n: SyntaxTerm, d: SyntaxTerm) -> SyntaxTerm {
     SyntaxTerm::Call {
         name: "truncating_quotient".into(),
-        arguments: vec![n, d],
+        arguments: vec![n, d].into(),
     }
 }
 fn arguments(e: &SyntaxTerm) -> Option<(&SyntaxTerm, &SyntaxTerm)> {
@@ -192,7 +192,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         ProofStep::ApplyPlannedTheorem {
                             application: TheoremApplication {
                                 name: "click::integer::nonnegative_quotient_shift".into(),
-                                arguments: vec![x.clone(), d.clone(), k.clone()],
+                                arguments: vec![x.clone(), d.clone(), k.clone()].into(),
                             },
                             premises: guards,
                         },

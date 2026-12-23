@@ -403,7 +403,7 @@ fn lowering_prepared_calls_and_constructors_reuses_the_selected_declaration() {
         );
         let term = SyntaxTerm::Call {
             name,
-            arguments: vec![SyntaxTerm::IntegerLiteral("1".into())],
+            arguments: vec![SyntaxTerm::IntegerLiteral("1".into())].into(),
         };
         let SurfaceTerm::Apply {
             definition,
@@ -481,7 +481,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
-        let infer_sum = |size| {
+        let infer_sum = |size, explicit: bool| {
             let mut sum = SyntaxTerm::Binding("x".into());
             for _ in 0..size {
                 sum = SyntaxTerm::Add(
@@ -491,7 +491,14 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
             }
             let call = SyntaxTerm::Call {
                 name: "identity".into(),
-                arguments: vec![sum],
+                arguments: CallArguments {
+                    types: if explicit {
+                        vec![word.clone()].into()
+                    } else {
+                        Box::default()
+                    },
+                    values: vec![sum],
+                },
             };
             let (ty, work) =
                 measure_deterministic_work(|| elaborator.infer_value_type(&call, &typing));
@@ -500,7 +507,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         };
         let identity = functions.get("identity").unwrap();
         let parameters = vec![identity.parameters()[0].clone(); width];
-        let unify = |arguments: &[SyntaxTerm]| {
+        let unify = |arguments: &CallArguments| {
             measure_deterministic_work(|| {
                 let actual = parameters.iter().zip(arguments).map(|(parameter, term)| {
                     elaborator
@@ -517,7 +524,8 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
                 )
             })
         };
-        let mut arguments = vec![SyntaxTerm::IntegerLiteral("1".into()); width];
+        let mut arguments =
+            CallArguments::from(vec![SyntaxTerm::IntegerLiteral("1".into()); width]);
         let (defaults, all_literals) = unify(&arguments);
         assert_eq!(defaults.unwrap()["T"], signed);
         arguments[width - 1] = SyntaxTerm::Binding("x".into());
@@ -527,20 +535,34 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         arguments[width - 1] = SyntaxTerm::Binding("last".into());
         let (conflict, last_conflict) = unify(&arguments);
         assert!(conflict.unwrap_err().contains("both uint32 and int32"));
+        arguments.types = vec![word.clone()].into();
+        let (conflict, written_conflict) = unify(&arguments);
+        assert!(conflict.unwrap_err().contains("both uint32 and int32"));
+        let binders = (0..width).map(|i| format!("T{i}")).collect::<Vec<_>>();
+        let types = vec![word.clone(); width];
+        let (instance, written_types) = measure_deterministic_work(|| {
+            generics::explicit_substitution("function", "wide", &binders, &types).unwrap()
+        });
+        assert_eq!(instance.len(), width);
         samples.push((
-            infer_sum(4),
-            infer_sum(width),
-            all_literals,
-            last_binder,
-            last_conflict,
+            [infer_sum(4, false), infer_sum(4, true)],
+            [
+                infer_sum(width, false),
+                infer_sum(width, true),
+                written_conflict,
+                written_types,
+                all_literals,
+                last_binder,
+                last_conflict,
+            ],
         ));
     }
     for pair in samples.windows(2) {
-        let [(a, b, c, d, e), (v, w, x, y, z)] = pair else {
+        let [(fixed, small), (other, large)] = pair else {
             unreachable!()
         };
-        assert_eq!(a, v);
-        for (&smaller, &larger) in [(b, w), (c, x), (d, y), (e, z)] {
+        assert_eq!(fixed, other);
+        for (&smaller, &larger) in small.iter().zip(large) {
             assert!(
                 smaller > 0 && smaller < larger && larger <= 5 * smaller,
                 "{samples:?}"

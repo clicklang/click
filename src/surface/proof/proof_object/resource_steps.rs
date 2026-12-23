@@ -1643,7 +1643,7 @@ impl<'a> Proof<'a> {
         let law = if last { "last" } else { "empty" };
         steps.push(ProofStep::ApplyTheorem(TheoremApplication {
             name: format!("click::fold::{prefix}_{law}"),
-            arguments: vec![bound(start), bound(end), *initial.clone(), step],
+            arguments: vec![bound(start), bound(end), *initial.clone(), step].into(),
         }));
         let Some(conclusion) =
             self.named_range_fold_equation_surface(application, &prefix_call, definition, last)?
@@ -1837,11 +1837,13 @@ impl<'a> Proof<'a> {
                     application.name
                 ))
             })?;
-        let checked_arguments = application
-            .arguments
-            .iter()
-            .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
-            .collect::<Result<Vec<_>, _>>()?;
+        let checked_arguments = application.arguments.with_values(
+            application
+                .arguments
+                .iter()
+                .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
         let argument_type = |argument: &SyntaxTerm| {
             generics::syntactic_expression_type(
                 argument,
@@ -1860,6 +1862,7 @@ impl<'a> Proof<'a> {
             definition,
             &checked_arguments,
             &argument_type,
+            spec_definitions,
         )
         .map_err(|message| self.step_error(message))?;
         let Some(definition_body) = definition.body() else {
