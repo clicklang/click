@@ -1278,7 +1278,8 @@ Supported C surface includes:
   rejected. Canonical whole-header guards
   using `#ifndef NAME`/`#define NAME`/`#endif` and `#pragma once` are supported,
   so a shared header may be reached through multiple include paths without
-  being expanded twice; other function definitions in headers remain
+  being expanded twice; a second name for a `#pragma once` header, or a copy of
+  it, is refused, because compilers may skip it; other function definitions in headers remain
   unsupported
 - object-like macros in C sources and local headers, including integer and
   string literals, keyword aliases, and multi-token expressions; these are

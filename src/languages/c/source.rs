@@ -310,7 +310,8 @@ pub fn expand_includes_for_target<'a>(
     })?;
     let mut dependencies = BTreeSet::new();
     let mut stack = Vec::new();
-    let mut expanded_once = BTreeSet::new();
+    // The path of each `#pragma once` file expanded so far, by its text.
+    let mut expanded_once = BTreeMap::new();
     let mut macros = target_macros(target);
     let mut expanded = String::new();
     let mut line_map = ExpandedLineMap::empty();
@@ -465,7 +466,7 @@ fn expand_source<'a>(
     target: super::target::CTarget,
     stack: &mut Vec<String>,
     dependencies: &mut BTreeSet<String>,
-    expanded_once: &mut BTreeSet<String>,
+    expanded_once: &mut BTreeMap<String, String>,
     macros: &mut BTreeMap<String, MacroDefinition>,
     include_site: Option<(&str, usize)>,
     builtin_pthread: bool,
@@ -475,8 +476,20 @@ fn expand_source<'a>(
 ) -> Result<(), CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    if expanded_once.contains(source_path) {
-        return Ok(());
+    // Compilers skip a second name of the same file, and GCC a copy of it.
+    match expanded_once.get(&source) {
+        Some(first) if first == source_path => return Ok(()),
+        Some(first) => {
+            let (error_path, error_line) = include_site.unwrap_or((source_path, 1));
+            return Err(CSourceError::new(
+                error_path,
+                error_line,
+                format!(
+                    "`{source_path}` has the same text as `{first}`, whose `#pragma once` may make a compiler skip it; include the header by one name"
+                ),
+            ));
+        }
+        None => {}
     }
     if let Some(cycle_start) = stack.iter().position(|path| path == source_path) {
         let mut cycle = stack[cycle_start..].to_vec();
@@ -665,7 +678,7 @@ fn expand_source<'a>(
                 }
             }
             SourceDirective::PragmaOnce => {
-                expanded_once.insert(source_path.to_string());
+                expanded_once.insert(source.to_string(), source_path.to_string());
             }
             SourceDirective::Unsupported(message) => {
                 return Err(CSourceError::unsupported(source_path, line_number, message));
@@ -772,7 +785,7 @@ fn collect_local_include_paths(
                                 target,
                                 &mut Vec::new(),
                                 &mut BTreeSet::new(),
-                                &mut BTreeSet::new(),
+                                &mut BTreeMap::new(),
                                 &mut macros,
                                 Some((source_path, line_number)),
                                 false,
@@ -2616,6 +2629,29 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    /// Compilers apply `#pragma once` to the file, whatever name reaches it.
+    #[test]
+    fn a_pragma_once_header_is_included_by_one_name() {
+        let root = "#include \"x.h\"\n#undef V\n#define V 5\n#include \"y.h\"\nint f(void) { return V; }\n";
+        let once = "#pragma once\n#undef V\n#define V 7\n";
+        let expand = |x, y| {
+            expand_includes(
+                "main.c",
+                &BTreeMap::from([("main.c", root), ("x.h", x), ("y.h", y)]),
+            )
+        };
+        let error = expand(once, once).unwrap_err().to_string();
+        assert!(
+            error.contains("`y.h` has the same text as `x.h`"),
+            "{error}"
+        );
+        let other = "#pragma once\n#undef V\n#define V 9\n";
+        assert!(expand(once, other).unwrap().source().contains("return 9;"));
+        let unguarded = "#undef V\n#define V 7\n";
+        let expanded = expand(unguarded, unguarded).unwrap();
+        assert!(expanded.source().contains("return 7;"));
     }
 
     #[test]
