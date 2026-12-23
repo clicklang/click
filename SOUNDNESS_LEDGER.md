@@ -207,7 +207,7 @@ local libc++ copy, which is not included.
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | FIXED, PR #7616 merged |
 | 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | lane 4, reproduced; after 24 to 28 |
 | 103 | 28, 10 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | lane 28 prototyping |
-| 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | needs user decision |
+| 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | lane 20, with `finite`, `isascii` and others as a table of names; an ordinary PR if nothing checked in defines one |
 | 105 | 28 | `memcpy` from unwritten bytes over an initialized scalar local leaves it readable as initialized; clang gives a different result (`eval/statements.rs` ~7178, `refresh_scalar_local_binding`) | small if ordinary locals keep verifying | FIXED, PR #7615 merged |
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | PR #7638 |
 | 107 | 12 | in a loop, `at(loop(0).entry, x)` is read as the current `x` when a resource's match arm is chosen, so a null load verifies (`kernel/loops.rs` ~5922, ~6016) | small | FIXED, PR #7609 merged |
@@ -273,7 +273,7 @@ local libc++ copy, which is not included.
 | 167 | 5 | SEVERE: unwritten locals and `malloc` memory may be read through any pointer a function returned (`int *q = id(&a); *q`), with no special contract; clang returns 0 where 1 is proved | being sized, one fix with 93 | written by lane 5, one fix for 93, 167 and 180; needs user decision on cost (each read gets slower with every unwritten range of the same pointer); being measured |
 | 168 | 26 | low: a pointer may cross from one row of a two-dimensional array to the next, undefined by C11 6.5.6p8; gcc and clang still give the proved value | gap in `design/pointer-subobject-bounds.md`, which doesn't mention rows | needs user decision: refuse, or say in the docs that rows aren't checked |
 | 169 | 5 | SEVERE: a callee's write to `calloc` memory is ignored when the pointer came back from another function, so the old zero is still provable; defined C, returns 5 where 0 is proved (`primitives/memory_state.rs` ~5500, `forget_zeroed_allocations_written_by`) | expected small | lane 5, done and pushed; PR after the #7596 repair |
-| 170 | 24 | Rust: a crate named `Box`, `mem` or similar whose generic function shares a library method's name gets the library's contract, so a function that always panics verifies (`rust/charon.rs`) | small, 3 lines | PR #7633 |
+| 170 | 24 | Rust: a crate named `Box`, `mem` or similar whose generic function shares a library method's name gets the library's contract, so a function that always panics verifies (`rust/charon.rs`) | small, 3 lines | half fixed by PR #7633: a crate that never calls the real function still gets its contract; lane 24 |
 | 171 | 12 | SEVERE: a write in a loop's last pass is missing from `loop(0).footprint`, so a proof can keep the old value; 7 at run time where 1 is proved (`surface/proof/execution_planning/loop_planning.rs` ~1655); the form that writes a global the function doesn't own was closed by #7601 | small, about 10 lines | PR #7645 |
 | 172 | 29 | C++: two linked sources may define the same class with different virtual methods, and nothing notices, so 1 is proved where clang gives 2; breaks C++'s one-definition rule, though Click already refuses differing fields and inline bodies | expected small | lane 22, one PR with 67; projects with one source need no new capture |
 | 173 | 11 | SEVERE: a theorem can prove itself by applying a user tactic that applies the theorem, so a plain terminating C program proves `0 == 1` with no assumptions listed (`surface/modules.rs`, `reject_theorem_justification_cycles`; `surface/verification.rs`, `collect_applied_theorems`) | expected small | lane 11, first after #7623 |
@@ -776,6 +776,13 @@ written and timed.
 
 ## Other notes
 
+- REGRESSION from #7601 (merged), found by the reviewer: a copy into a generic
+  Rust local is refused for missing ownership (`whole_object_held`,
+  `eval/statements.rs:619`), so `generic-stack`, `owned-generics` and
+  `generic-container` stay refused even with #7642. Lane 5 adding it to #7642.
+- Reviewer, 09:19 UTC: no bypass in #7629, #7630, #7636, #7637, #7639, #7641.
+  #7632 leaves `finite` and others open (104, lane 20); #7633 leaves part of
+  170 open (lane 24).
 - The standard-library theorem test is no slower than at the hunt's start:
   18.6 s of CPU against 18.7 s, measured interleaved (lane 15).
 - Both Clippy failures on master are repaired in #7634 (6e8acd3c). #7631 and
