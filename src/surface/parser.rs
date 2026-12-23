@@ -2984,10 +2984,11 @@ impl Parser {
             else {
                 continue;
             };
-            if let Some(block) = function_blocks
-                .iter_mut()
-                .find(|block| !block.is_external() && block.signature().name() == implementation)
-            {
+            // An `extern` contract of a C++ override another source defines
+            // carries the interface too: the definition must keep it.
+            if let Some(block) = function_blocks.iter_mut().find(|block| {
+                (cpp || !block.is_external()) && block.signature().name() == implementation
+            }) {
                 // The importer established the override. Read the base
                 // interface on the derived receiver, just as for methods
                 // with object state. Keep all other types and qualifiers

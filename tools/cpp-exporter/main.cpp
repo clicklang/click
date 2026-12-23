@@ -1089,6 +1089,8 @@ private:
       sema.PerformPendingInstantiations();
     }
     const clang::FunctionDecl *definition = method->getDefinition();
+    if (definition == nullptr && is_external(method))
+      return method->getCanonicalDecl();
     if (definition == nullptr)
       fail(method->getLocation(), "a C++ virtual method has no reachable definition");
     return definition;
@@ -7324,12 +7326,12 @@ private:
   // sidecar that also verifies the defining source proves.
   bool is_external(const clang::FunctionDecl *function) const {
     // A compiler builtin is declared implicitly where it is used; it is
-    // never another translation unit's function. A virtual method keeps
-    // dispatch's own rules: a pure one is only its interface.
+    // never another translation unit's function. A pure virtual method is
+    // only its interface, whichever source declares it.
     return function->getDefinition() == nullptr && !is_axiom(function) &&
            function->getBuiltinID() == 0 && !function->isImplicit() &&
            !(llvm::isa<clang::CXXMethodDecl>(function) &&
-             llvm::cast<clang::CXXMethodDecl>(function)->isVirtual()) &&
+             llvm::cast<clang::CXXMethodDecl>(function)->isPureVirtual()) &&
            function->isExternallyVisible() &&
            executable_source(source_manager_.getSpellingLoc(
                function->getLocation())).has_value();
@@ -7364,7 +7366,7 @@ private:
         declaration->getType()->getAs<clang::FunctionProtoType>();
     if (declaration->isDependentContext() || prototype == nullptr ||
         declaration->isVariadic() ||
-        (method != nullptr && (method->isVirtual() || method->isVolatile() ||
+        (method != nullptr && ((!external && method->isVirtual()) || method->isVolatile() ||
                                method->getRefQualifier() != clang::RQ_None)) ||
         (external && (constructor != nullptr || destructor != nullptr))) {
       fail(declaration->getLocation(),
@@ -7473,6 +7475,12 @@ private:
     result["declared_noexcept"] = prototype->isNothrow();
     result["span"] = span(declaration->getSourceRange());
     result["body"] = llvm::json::Array();
+    if (external && ordinary_method && method->isVirtual()) {
+      auto virtual_method = lower_virtual_method(method);
+      if (!virtual_method)
+        return std::nullopt;
+      result["virtual"] = std::move(*virtual_method);
+    }
     if (external)
       result["external"] = true;
     else

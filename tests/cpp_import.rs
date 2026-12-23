@@ -24341,3 +24341,59 @@ fn linked_cpp_sources_refuse_recursion_through_an_override() {
         assert!(!verified && stderr.contains("recurs"), "{claim}: {stderr}");
     }
 }
+
+/// An override may be declared in its class, in a header, and defined in a
+/// source of its own, whose proof or `extern` contract keeps the interface.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
+    let exporter = built_exporter();
+    let header = "struct Shape { virtual int area(int k) const noexcept = 0; };
+         struct Square : Shape { int area(int k) const noexcept override; };
+         int entry(const Shape& s) noexcept;";
+    let sidecar = |square: &str| {
+        format!(
+            "extern int Shape::area(int k) const {{ ensures 0 < result; }}
+             int entry(const Shape& s) {{ ensures 0 < result; }}
+             int caller(const Square& q) {{ ensures 0 < result; }}
+             {square}"
+        )
+    };
+    let stated = "int Square::area(int k) const { ensures 0 < result; }";
+    let both = &["entry", "Square::area"][..];
+    for (name, body, selected, square, refusal) in [
+        ("proved", "return 2;", both, stated, None),
+        ("unstated", "return 2;", both, "", Some("has no contract")),
+        ("broken", "return -5;", both, stated, Some("0 < result")),
+        (
+            "assumed",
+            "",
+            &["entry"][..],
+            "extern int Square::area(int k) const { ensures 0 < result; }",
+            None,
+        ),
+        (
+            "assumed of fewer calls",
+            "",
+            &["entry"][..],
+            "extern int Square::area(int k) const { requires k == 7; ensures 0 < result; }",
+            Some("does not refine"),
+        ),
+    ] {
+        let mut source = "int entry(const Shape& s) noexcept { return s.area(1); }".to_string();
+        if !body.is_empty() {
+            source += &format!("\nint Square::area(int k) const noexcept {{ {body} }}");
+        }
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            header,
+            (&source, selected),
+            "int caller(const Square& q) noexcept { return entry(q); }",
+            &sidecar(square),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}

@@ -2954,7 +2954,6 @@ impl CppFunction {
     fn validate_external(&self, records: &RecordIndex<'_>) -> Result<(), String> {
         if !self.body.is_empty()
             || !self.declared_noexcept
-            || self.virtual_method.is_some()
             || self.generic_instance.is_some()
             || !matches!(
                 self.function_kind,

@@ -6328,10 +6328,13 @@ fn check_trait_method_implementations(
         };
         // An implementation without its own contract is never verified, so
         // no interface may stand for it.
-        if !function_blocks
-            .iter()
-            .any(|block| !block.is_external() && block.signature().name() == function.source_name())
-        {
+        // A C++ override another source defines, which no source here
+        // verifies, is assumed by its `extern` contract as any function is.
+        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        if !function_blocks.iter().any(|block| {
+            (declared_only || !block.is_external())
+                && block.signature().name() == function.source_name()
+        }) {
             return Err(ClickError::new(if rust {
                 format!(
                     "`{}` implements the trait method interface `{interface}` but has no \
