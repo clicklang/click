@@ -291,6 +291,7 @@ local libc++ copy, which is not included.
 | 185 | 11 | SEVERE: a pure function whose inner variable reuses the name of its `decreases` measure is accepted though it never ends, and its definition proves `0 == 1` (`validation/expression_analysis.rs`, `RecursionValidator`) | small, about 40 lines | DUPLICATE of 118, closed by #7605 (found on an older build) |
 | 186 | 26 | when two arms of a `branch` join, a heap block that one arm still owns can be dropped, so a function that never frees or returns it verifies (`kernel/proof/execution.rs` ~4337, `interface_join_resources`) | likely 20 to 50 lines | lane 26, after #7640 |
 | 187 | 6 | two string literals are proved `separate`, though `c.md` says they may share storage; 1 with gcc and clang where 0 is proved (`primitives/resource_algebra.rs` ~2079 and ~5482, `memory_reasoning.rs` ~3826) | expected about 20 lines | lane 6, after 88 |
+| 188 | 24 | SEVERE: a call that copies `q->v` is taken to copy `q->u`, when `q`'s struct is held in a folded resource and opened automatically for the call; 2 at run time where 5 is proved, and the true claim is refused; also plain Rust with `Box` | cause unknown | lane 24 tracing |
 
 ## Large findings
 
