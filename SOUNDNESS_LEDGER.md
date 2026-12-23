@@ -822,6 +822,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 41 (lane 18, 11:57 UTC): the locks-and-threads draft with an index
+  (30b5a1ad) passes 8,934 of 8,935 tests, all verdicts on 304 pthread mdtests
+  and 296 examples unchanged, no measurable slowdown, +2.3% work units with 64
+  locks beside 64 globals. A per-store version makes branches about four times
+  cheaper, untested. Design A (forget unowned memory at every call) is a
+  23-line prototype on lane 8's 178 branch, breakage being counted.
 - Reviewer, 11:48 UTC: no bypass in #7682 (210 false claims), #7683 (47), #7675
   (252 random programs) or #7674 (31). Untested: a pointer out of a datatype
   (215), the Rust `impl` form and a resource that only `views` (210).
