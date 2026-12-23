@@ -7609,6 +7609,70 @@ impl Parser {
         }
     }
 
+    /// The end of the loop whose keyword, or whose header inside
+    /// `open_parens` parentheses, is at `self.position`. A loop without a
+    /// braced body has no cheap end, so this returns the end of the file.
+    fn loop_end(&self, open_parens: usize) -> usize {
+        let is_do = self.peek_ident() == Some("do");
+        let mut depth = open_parens;
+        let mut in_body = is_do;
+        for position in self.position + 1..self.tokens.len() {
+            match &self.tokens[position] {
+                Token::LBrace if in_body && depth == 0 => {
+                    depth = 1;
+                    for (offset, token) in self.tokens[position + 1..].iter().enumerate() {
+                        match token {
+                            Token::LBrace => depth += 1,
+                            Token::RBrace => depth -= 1,
+                            _ => {}
+                        }
+                        if depth == 0 && (!is_do || *token == Token::Semicolon) {
+                            return position + 1 + offset;
+                        }
+                    }
+                    break;
+                }
+                _ if in_body => break,
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth -= 1;
+                    in_body = depth == 0;
+                }
+                _ => {}
+            }
+        }
+        self.tokens.len()
+    }
+
+    /// Records the visible names whose address is taken in the statement at
+    /// `self.position`, which control can reach again: a loop or a label.
+    /// The address outlives the pass that takes it, so on a later pass a call
+    /// anywhere in the statement may write the name. Names declared in the
+    /// body are new objects on each pass.
+    ///
+    /// The scan stops at token `end` or the end of the enclosing block.
+    fn mark_addresses_taken_before(&mut self, end: usize) {
+        let mut braces = 0usize;
+        for position in self.position..end {
+            match &self.tokens[position] {
+                Token::LBrace => braces += 1,
+                Token::RBrace if braces == 0 => break,
+                Token::RBrace => braces -= 1,
+                Token::Amp => {
+                    let operand = self.tokens[position + 1..]
+                        .iter()
+                        .find(|token| **token != Token::LParen);
+                    if let Some(Token::Ident(name)) = operand
+                        && let Some((_, binding)) = self.visible_bindings.get(name.as_str())
+                    {
+                        self.address_taken_variables.insert(binding.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn resolve_name(&self, source_name: &str) -> BindingName {
         self.visible_bindings
             .get(source_name)
@@ -11382,6 +11446,7 @@ impl Parser {
                 let position = self.here();
                 let name = self.expect_ident("label")?;
                 self.expect(Token::Colon)?;
+                self.mark_addresses_taken_before(self.tokens.len());
                 let direct_function_body =
                     self.function_block_depth == 1 && self.controlled_statement_depth == 0;
                 self.controlled_statement_depth += 1;
@@ -11452,6 +11517,7 @@ impl Parser {
                     })
                 }
                 Some("while") => {
+                    self.mark_addresses_taken_before(self.loop_end(0));
                     self.loop_source_bindings.insert(
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -11489,6 +11555,7 @@ impl Parser {
                     })
                 }
                 Some("do") => {
+                    self.mark_addresses_taken_before(self.loop_end(0));
                     self.loop_source_bindings.insert(
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -11524,6 +11591,7 @@ impl Parser {
                     // consecutive loops may each declare `int32 i`.
                     self.push_scope();
                     let init = self.parse_for_initializer()?;
+                    self.mark_addresses_taken_before(self.loop_end(1));
                     self.loop_source_bindings.insert(
                         loop_start,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -14852,8 +14920,7 @@ impl Parser {
                 } else if let Some(static_local) = self.static_locals.get(name) {
                     static_local.is_volatile()
                 } else if self.address_taken_variables.contains(name) {
-                    // An address-taken local's qualifiers are not tracked here.
-                    return None;
+                    self.variable_object_volatiles.contains(name)
                 } else {
                     return Some(Vec::new());
                 };
