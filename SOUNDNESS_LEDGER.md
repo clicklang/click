@@ -821,6 +821,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7682 (215) refuses one true program master verifies (`215/control`): a loop
+  that writes a local through a pointer equal to its address only by a fact.
+  Lane 12 restores it together with 16/d in its next PR.
 - #7658 (merged): all 101 Rust Adler tests lane 24 ran pass on the PR head;
   `_tools_` and `expand` tests not run, speed not compared.
 - Lane 22, 11:32 UTC: a C++ project captured before an exporter fix keeps
