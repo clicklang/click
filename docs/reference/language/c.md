@@ -143,6 +143,12 @@ Click does not check for deadlock. Two threads that take the same two mutexes
 in opposite order verify, and each is claimed to return, although the program
 can hang; keep a fixed lock order yourself.
 
+Another thread may write a global or `static` object at any time. Under this
+runtime a function that reads one needs `owns` or `views` for it in its
+contract, as it would for memory reached through a pointer
+(`mdtests/threaded_global_read_without_authority_is_refused.md`). A constant
+object needs neither (`mdtests/threaded_global_reads_with_authority_verify.md`).
+
 ### One-shot release/acquire publication
 
 Under the modeled-pthread runtime, Click's `<stdatomic.h>` operations model
