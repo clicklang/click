@@ -1377,6 +1377,7 @@ pub(super) fn bind_contract_arguments(
                 &slot,
                 layout,
                 Some(&caller_point),
+                &PureFactContext::new(),
             ));
             callee_state.set_memory(
                 callee_state

@@ -8217,6 +8217,17 @@ impl SymbolicMemory {
         )
     }
 
+    /// [`Self::store_invalidating_with_context`] for a value that keeps its
+    /// retained execution form.
+    pub(in crate::kernel) fn store_retained_invalidating_with_context(
+        self,
+        pointer: Address,
+        value: ExecutionValue,
+        context: &PureFactContext,
+    ) -> Self {
+        self.store_with_effective_type(pointer, value.into(), context, None, true, None)
+    }
+
     pub(in crate::kernel) fn store_retained_with_context(
         self,
         pointer: Address,
@@ -12371,12 +12382,23 @@ impl ExecutionState {
 
     /// Resume the caller with the callee's memory and the checked return
     /// partition together. Resource recovery has already constructed the new
-    /// frame, so there is no old-frame projection to invalidate here.
+    /// frame, so there is no old-frame memory projection to invalidate here.
+    /// An open iterated fact is no such projection: the recovered frame still
+    /// holds it, and the call may have written its guard cells.
     pub(in crate::kernel) fn with_call_return(
         self,
         callee: &Self,
         resources: ResourceContext,
+        assumptions: &PureFactContext,
     ) -> Self {
+        let nothing = SymbolicMemory::new();
+        let before = self.at.as_ref().map_or(&nothing, |at| &at.memory);
+        let resources = resources.invalidate_iterated_facts(
+            before,
+            &callee.state_at().memory,
+            false,
+            Some((&self.resources, assumptions)),
+        );
         self.with_memory_and_resources_continuing(
             callee,
             callee.state_at().memory.clone(),
@@ -12422,7 +12444,7 @@ impl ExecutionState {
             .resources
             .clone()
             .invalidate_memory_support(before, &memory)
-            .invalidate_iterated_facts(before, &memory, stores_checked);
+            .invalidate_iterated_facts(before, &memory, stores_checked, None);
         self.install_memory(memory);
     }
 

@@ -360,12 +360,21 @@ fn release_store(
                     assumptions,
                 )
             });
-        next.set_memory_directly(state.memory().clone().with_call_memory_havoc(
+        let memory = state.memory().clone().with_call_memory_havoc(
             budget.allocate_kernel_variable()?,
             &ranges,
             assumptions,
             kept.as_ref(),
-        ));
+        );
+        // The payload may hold the guard cells of an iterated fact this
+        // context keeps. Its reader may change them and hand them back.
+        next.resources = next.resources.invalidate_iterated_facts(
+            state.memory(),
+            &memory,
+            false,
+            Some((&state.resources, assumptions)),
+        );
+        next.set_memory_directly(memory);
     }
     Ok(Ok(next))
 }
