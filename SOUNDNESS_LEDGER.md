@@ -830,6 +830,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- PR #7697 (lane 12) is open: restores 16/d and `215/control`; two of five changed
+  messages no longer name the variable. Its mdtest sweep of negated claims: about
+  3,200 done, only expected contradictions.
 - Nightly import tests on c7ac498d (lane 19): Rust without Adler 341 of 341; Adler
   134 of 136, both failures from #7657 at one step of the small-batch proof; C++
   601 of 603, both environment-only. Nine `rejects` tests of that proof pass but
