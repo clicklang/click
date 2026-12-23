@@ -1215,8 +1215,8 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual void set(int half) noexcept = 0",
-        "virtual void grow(int delta) noexcept = 0"
+        "virtual void set(int half) noexcept = 0 // 193235df0cf21c819af3d65f74a496752680d3cac2b62d88f596798fe3874f2a",
+        "virtual void grow(int delta) noexcept = 0 // 4a0204b91272cd4640b0888aabc6cfee3c06f0ce00b3f673c4d7b9acb6c0c2bd"
       ]
     },
     {
@@ -1277,8 +1277,8 @@
         "start_line": 5
       },
       "virtual_methods": [
-        "void set(int half) noexcept override {\n    this->side = half + half;\n}\n",
-        "void grow(int delta) noexcept override {\n    this->side = this->side + delta;\n}\n"
+        "void set(int half) noexcept override {\n    this->side = half + half;\n}\n // 20049e26c78efe037cfa95c7f5eabb587eea9bcb14ee2ec1975c98d1b2b809bc",
+        "void grow(int delta) noexcept override {\n    this->side = this->side + delta;\n}\n // 9da021ab66fd3066156392ed6c4a2b1b984eb7ca7e7d689a3214a9b8a76f34c5"
       ]
     }
   ],

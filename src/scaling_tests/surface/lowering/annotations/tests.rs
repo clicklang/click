@@ -462,7 +462,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         }
         let file = parser::parse_file_items(&source).unwrap();
         let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
-        let (lowerer, context) = fixed_state_elaboration(
+        let (mut lowerer, context) = fixed_state_elaboration(
             BTreeMap::new(),
             BTreeMap::new(),
             &state,
@@ -473,6 +473,11 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
         );
+        lowerer.program_parameter_types = std::sync::Arc::new(
+            (0..width)
+                .map(|i| (format!("p{i}"), ProgramType::Int32.ptr()))
+                .collect(),
+        );
         let elaborator = lowerer.elaborator();
         let mut typing = TypingEnvironment::of(&context);
         typing.declare("x", word.clone());
@@ -481,6 +486,35 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
+        // A binder hides a pointer for arithmetic. Its program-qualified
+        // offset still has the source type, with one lookup per name.
+        typing.declare("p0", word.clone());
+        let unqualified = SyntaxTerm::Binding("p0".into());
+        let qualified = SyntaxTerm::ProgramBinding("p0".into());
+        let stride = |term| {
+            elaborator
+                .contract_pointer_element_width(term, &typing)
+                .unwrap()
+        };
+        assert_eq!(stride(&unqualified), None);
+        assert_eq!(stride(&qualified), Some(4));
+        let offset = SyntaxTerm::Add(
+            Box::new(qualified),
+            Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+        );
+        let (observed, query_work) = measure_deterministic_work(|| {
+            crate::surface::validation::validate_query(
+                &offset,
+                elaborator.definitions,
+                |name| typing.binding_click_type(name),
+                |name| elaborator.qualified_program_type(name, &typing),
+            )
+        });
+        assert_eq!(
+            observed.unwrap(),
+            Some(ClickType::Program(InterfaceType::Int32.ptr())),
+        );
+        assert!(query_work > 0);
         // A native quotient needs its operands to infer a type. A sum
         // already has a domain by the time it reaches the elaborator.
         let infer_native = |size, explicit: bool| {
@@ -547,7 +581,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         });
         assert_eq!(instance.len(), width);
         samples.push((
-            [infer_native(4, false), infer_native(4, true)],
+            [infer_native(4, false), infer_native(4, true), query_work],
             [
                 infer_native(width, false),
                 infer_native(width, true),
