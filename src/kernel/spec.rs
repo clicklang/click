@@ -1030,6 +1030,20 @@ fn lower_spec_proposition_at_state_without_range_guards_in(
     // symbolic summary; the contained ranges supply its validity conditions.
     // Separation retains its range-validity conjuncts even in a resource
     // definition: folding establishes them and observing may expose them.
+    if let SpecProposition::ResourceViewable {
+        point: memory,
+        resource,
+    } = proposition
+    {
+        return lower_spec_resource_viewable_at_state_in(
+            SpecScope::unbound(state, loop_entry_state),
+            memory,
+            resource,
+            assumptions,
+            budget,
+            false,
+        );
+    }
     let SpecProposition::MemoryLoadable {
         point: memory,
         base,
@@ -1717,37 +1731,14 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
         SpecProposition::ResourceViewable {
             point: memory,
             resource,
-        } => {
-            let seen_memory;
-            let (memory, memory_point) = match memory {
-                SpecPoint::Current => (scope.state.memory(), scope.state.memory_point()),
-                SpecPoint::FunctionEntry | SpecPoint::LoopEntry => match scope.loop_entry_state {
-                    Some(entry) => (entry.memory(), entry.memory_point()),
-                    None => return Ok(Vec::new()),
-                },
-                SpecPoint::At(point) => {
-                    seen_memory = point.seen_memory();
-                    (seen_memory.memory(), point.path_link().clone())
-                }
-            };
-            let mut paths = Vec::new();
-            for (resource, facts, obligations) in
-                evaluate_spec_resource_at_state_in(scope, resource, assumptions, budget)?
-            {
-                paths.push(SpecPropositionPath {
-                    conjuncts: None,
-                    introductions: Vec::new(),
-                    proposition: crate::kernel::resource_viewable(
-                        memory,
-                        memory_point.clone(),
-                        resource,
-                    ),
-                    facts,
-                    obligations,
-                });
-            }
-            Ok(paths)
-        }
+        } => lower_spec_resource_viewable_at_state_in(
+            scope,
+            memory,
+            resource,
+            assumptions,
+            budget,
+            true,
+        ),
         SpecProposition::ResourceContains { parent, child } => {
             lower_spec_resource_relation_at_state_in(
                 scope,
@@ -5268,6 +5259,119 @@ fn lower_spec_resource_relation_at_state_in(
     Ok(paths)
 }
 
+/// `viewable(resource)` at one point. A memory descriptor lowers to the same
+/// fact as `viewable(p[a..b])`, so it owes the same span.
+fn lower_spec_resource_viewable_at_state_in(
+    scope: SpecScope<'_>,
+    memory: &SpecPoint,
+    resource: &SpecResource,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    enforce_range_guards: bool,
+) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    let seen_memory;
+    let (memory, memory_point) = match memory {
+        SpecPoint::Current => (scope.state.memory(), scope.state.memory_point()),
+        SpecPoint::FunctionEntry | SpecPoint::LoopEntry => match scope.loop_entry_state {
+            Some(entry) => (entry.memory(), entry.memory_point()),
+            None => return Ok(Vec::new()),
+        },
+        SpecPoint::At(point) => {
+            seen_memory = point.seen_memory();
+            (seen_memory.memory(), point.path_link().clone())
+        }
+    };
+    let mut paths = Vec::new();
+    for (resource, facts, mut obligations) in
+        evaluate_spec_resource_at_state_in(scope, resource, assumptions, budget)?
+    {
+        if enforce_range_guards
+            && let Resource::Memory(range) = &resource
+            && owe_memory_range_span(range, &mut obligations, assumptions, budget).is_none()
+        {
+            continue;
+        }
+        paths.push(SpecPropositionPath {
+            conjuncts: None,
+            introductions: Vec::new(),
+            proposition: crate::kernel::resource_viewable(memory, memory_point.clone(), resource),
+            facts,
+            obligations,
+        });
+    }
+    Ok(paths)
+}
+
+/// Owe what a stated range needs to denote memory: its ends are in order and
+/// its byte count is exact, not a residue of the count's width. Every spelling
+/// of `viewable` over a range owes this at its lowering, because the lowered
+/// fact holds only the start and the wrapping byte count. Nothing is returned
+/// when the span cannot hold, which drops the path.
+fn owe_memory_range_span(
+    range: &MemoryRange,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+) -> Option<()> {
+    if range.kind() == RangeIndexKind::UInt64 {
+        for guard in crate::kernel::memory_range_span_guards(range) {
+            add_proof_obligation(obligations, assumptions, guard)?;
+        }
+        return Some(());
+    }
+    let element_width = range.element_width();
+    let endpoints = [range.start_operand(), range.end_operand()];
+    match crate::kernel::memory_range_byte_count_span_views(
+        endpoints[0],
+        endpoints[1],
+        element_width,
+    ) {
+        crate::kernel::MemoryRangeSpan::ConstantValid => {}
+        // A constant range that is reversed or wider than a `u32` byte span
+        // prunes this path. Record why: the surviving path count alone said
+        // only "no path".
+        crate::kernel::MemoryRangeSpan::ConstantInvalid {
+            element_count,
+            byte_limit,
+        } => {
+            budget.record_dropped_range_span(element_count, element_width, byte_limit);
+            return None;
+        }
+        // The span half of the stated range. It is owed here like any other
+        // side condition of the lowering, and a site assuming the lowered
+        // proposition as a hypothesis proved elsewhere assumes it with the
+        // rest.
+        crate::kernel::MemoryRangeSpan::Guards(guards) => {
+            // Past one-byte elements the unsigned `fits` half is the signed
+            // count bound, which is the spelling a proof can write and a
+            // refusal can print.
+            let guards = if element_width > 1 {
+                crate::kernel::memory_range_span_guards(range)
+            } else {
+                guards
+            };
+            let ordered = Proposition::condition_is(
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    endpoints,
+                ),
+                true,
+            );
+            for guard in guards {
+                // A guard this context refutes prunes the path; record which,
+                // as the constant case does.
+                let reversed = guard == ordered;
+                if add_proof_obligation(obligations, assumptions, guard).is_none() {
+                    budget.record_dropped_refuted_range_span(reversed);
+                    return None;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_spec_memory_loadable_at_state_in(
     scope: SpecScope<'_>,
@@ -5337,9 +5441,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 RangeIndexKind::UInt64,
             );
             if enforce_range_guards {
-                for guard in crate::kernel::memory_range_span_guards(&range) {
-                    add_proof_obligation(&mut obligations, assumptions, guard)?;
-                }
+                owe_memory_range_span(&range, &mut obligations, assumptions, budget)?;
             }
             return Some(SpecPropositionPath {
                 conjuncts: None,
@@ -5349,7 +5451,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 obligations,
             });
         }
-        let (start, end) = range.retained_bounds();
+        let (start, _) = range.retained_bounds();
         let base = if start.operand_view().written_input_view().written_word32() == Some(0) {
             base
         } else {
@@ -5362,55 +5464,7 @@ fn lower_spec_memory_loadable_at_state_in(
             ))
         };
         if enforce_range_guards {
-            let endpoints = [start.operand_view(), end.operand_view()];
-            match crate::kernel::memory_range_byte_count_span_views(
-                endpoints[0],
-                endpoints[1],
-                element_width,
-            ) {
-                crate::kernel::MemoryRangeSpan::ConstantValid => {}
-                // A constant range that is reversed or wider than a `u32`
-                // byte span prunes this path. Record why: the surviving
-                // path count alone said only "no path".
-                crate::kernel::MemoryRangeSpan::ConstantInvalid {
-                    element_count,
-                    byte_limit,
-                } => {
-                    budget.record_dropped_range_span(element_count, element_width, byte_limit);
-                    return None;
-                }
-                // The span half of the stated range. It is owed here
-                // like any other side condition of the lowering, and a
-                // site assuming the lowered proposition as a hypothesis
-                // proved elsewhere assumes it with the rest.
-                crate::kernel::MemoryRangeSpan::Guards(guards) => {
-                    // Past one-byte elements the unsigned `fits` half is
-                    // the signed count bound, which is the spelling a
-                    // proof can write and a refusal can print.
-                    let guards = if element_width > 1 {
-                        crate::kernel::memory_range_span_guards(&range)
-                    } else {
-                        guards
-                    };
-                    let ordered = Proposition::condition_is(
-                        StoredConditionTerm::word32_compare_views(
-                            MachineIntegerType::Int32,
-                            CompareRelation::LessEqual,
-                            endpoints,
-                        ),
-                        true,
-                    );
-                    for guard in guards {
-                        // A guard this context refutes prunes the path;
-                        // record which, as the constant case does.
-                        let reversed = guard == ordered;
-                        if add_proof_obligation(&mut obligations, assumptions, guard).is_none() {
-                            budget.record_dropped_refuted_range_span(reversed);
-                            return None;
-                        }
-                    }
-                }
-            }
+            owe_memory_range_span(&range, &mut obligations, assumptions, budget)?;
         }
         Some(SpecPropositionPath {
             conjuncts: None,
