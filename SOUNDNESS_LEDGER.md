@@ -761,7 +761,8 @@ written and timed.
 ## Other notes
 
 - Crashes fixed by lane 2, one PR after #7618: `use(&k, 8)` as a first
-  statement, and any `owns *s` on a struct holding a two-dimensional array.
+  statement, and any `owns *s` on a struct holding a two-dimensional array, and
+  `views *q` on a struct holding a union.
 - Reviewer: no bypass in #7623, #7624 or #7625. #7623 newly refuses a true
   Rust program: a callback that passes another function to a generic one (C
   already refuses it). Not reached for #7624: a whole loop inside an open scope.
