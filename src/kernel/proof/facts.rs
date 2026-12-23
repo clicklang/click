@@ -1482,13 +1482,11 @@ impl PureFactStore {
             return self.clone();
         };
         if !self.contains(goal)
-            && self
-                .assumptions
-                .proves_held_resources_separate(
-                    state.resources(),
-                    &left.held_in(state.memory()),
-                    &right.held_in(state.memory()),
-                )
+            && self.assumptions.proves_held_resources_separate(
+                state.resources(),
+                &left.held_in(state.memory()),
+                &right.held_in(state.memory()),
+            )
         {
             self.with_fact(goal.clone())
         } else {

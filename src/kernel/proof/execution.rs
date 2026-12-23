@@ -3051,14 +3051,13 @@ impl CheckedResourceObservation {
             anonymous_witnesses,
             [observed.resource()],
         );
-        let containment =
-            observed_containment_facts(
-                observed.resource(),
-                &raw_children,
-                &witnesses,
-                function.composite_resource_definitions(),
-                &observed_at,
-            );
+        let containment = observed_containment_facts(
+            observed.resource(),
+            &raw_children,
+            &witnesses,
+            function.composite_resource_definitions(),
+            &observed_at,
+        );
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(

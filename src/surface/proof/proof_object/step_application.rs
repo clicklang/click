@@ -798,15 +798,13 @@ impl<'a> Proof<'a> {
             ProofContext::FixedState(context) => Some(context.fixed_state.state),
             ProofContext::Execution(_) => match self.focused_outcome_data() {
                 Some(outcome) => Some(&*outcome.core.state),
-                None => self
-                    .execution()
-                    .map(|execution| &*execution.core.state),
+                None => self.execution().map(|execution| &*execution.core.state),
             },
         };
         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
-            let facts = self
-                .facts()
-                .with_exact_partition_separation(goal, held.resources(), held.memory());
+            let facts =
+                self.facts()
+                    .with_exact_partition_separation(goal, held.resources(), held.memory());
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()
