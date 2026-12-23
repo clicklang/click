@@ -8020,6 +8020,13 @@ fn assembly_in_a_system_header_cannot_bind_a_symbol() {
                 Some("inline assembly is not modeled"),
             ),
             (inline("g = k"), Some("inline assembly is not modeled")),
+            (inline("jmp 1f; g: ret; 1:"), Some("inline assembly is not modeled")),
+            (inline("x1: ret"), Some("inline assembly is not modeled")),
+            (
+                "__asm__(\"g : jmp k\");".to_owned(),
+                Some("file-scope assembly is not modeled"),
+            ),
+            (inline("jmp 1f; 1: nop"), None),
             (inline("mov %fs:72, %eax\\n cpuid"), None),
             ("__asm__(\".globl k\");".to_owned(), None),
             (
