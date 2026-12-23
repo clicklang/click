@@ -98,13 +98,13 @@ local libc++ copy, which is not included.
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | FIXED, PR #7580 merged |
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | being sized | lane 3 sizing a version that uses the callee's contract |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | FIXED, PR #7585 merged |
-| 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | PR #7584 |
+| 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | FIXED, PR #7584 merged |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | lane 12, fix written, full suites running, PR after #7584 |
 | 17 | 19, 4, 20 | a program's own function or function-pointer parameter named `free`, `malloc`, `calloc`, `realloc`, `isnan`, `isinf`, `isfinite`, `iszero` or `issubnormal` is replaced by the builtin (`languages/c/syntax.rs` ~11547, ~17130) | small | PR #7600 |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
 | 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13 fixing |
-| 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | lane 4 fixing |
+| 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | PR #7603 |
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | lane 4 fixing |
 | 23 | 4 | a local that shadows a typedef name is still read as a type | small | lane 4 fixing |
 | 24 | 4 | a function-pointer local that shadows a function calls the function | small | lane 4 fixing |
