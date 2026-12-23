@@ -817,6 +817,13 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer on #7659 (ed26ff65): no bypass; 53 false claims, master accepts 20,
+  the PR none; 37 true kept. C++ reference parameters not tried.
+- For the user, "clearer let" (not a hole): `ensures let v = 1; 7 == v` reads as
+  `(let v = 1; 7) == v` with the outer `v`, so it verifies for `v == 7` and
+  `1 == v` is refused. Choices: refuse a name on the right that the `let`
+  reuses (recommended), let the body cover the whole proposition, or say so in
+  the reference.
 - Reviewer on #7658 (2455f158): no bypass; of 330 false claims master accepts 73
   and the PR none; 51 true claims kept. Not reached: struct pointers at
   `old(p)`, theorems that read a global, `defined`. 212 seems limited to `let`
