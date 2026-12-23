@@ -381,6 +381,7 @@ local libc++ copy, which is not included.
 | 275 | 6 | low: `p - q` on struct pointers is read as pointer minus integer, so an undefined program (`p - 0`) verifies with a value that gcc and clang don't return (`275`, reproduced on db0936f8); no defined program known wrong | 9 lines | lane 6, small PR coming |
 | 276 | 25 | SEVERE: `branch ensuring` may promise `views *p` and `owns *q` for one cell when one arm sets `q = p`, so a write through `q` leaves `*p` known; 0 proved, 1 returned, plain C (`276`, reproduced on db0936f8); sibling of 273 with its own rule (`interface_join_resources`, `kernel/proof/execution.rs` ~4353); wider: no `owns` needed in the interface (`*r = 1` after joining `p = r`), also `switch` and proof `if ... ensuring`, and a view read through a loan that ends after the join | with 273 | with 273, needs the user's yes |
 | 277 | 20 | C++: a `static` function in an `extern "C"` block keeps its plain name under g++, so `static __divti3` there takes over the compiler's own 128-bit division; 7 proved, g++ -O0 returns 5 (`277`); also `static memcpy` and struct copies | 10 lines | lane 20, with the `static` advice PR, auto-merge |
+| 278 | 4 | a loop invariant `p != 0` holds of a pointer to a dead local at the end of the body, and after the loop the program's own `p != 0` is proved 1; gcc returns 0 (`278`); same root as 265, 271 and maybe 130 | open, one shared rule being measured | lane 4 prototypes "a contract or invariant may not compare a dead pointer", numbers only |
 
 ## Large findings
 
