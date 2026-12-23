@@ -377,6 +377,28 @@ public:
     return true;
   }
 
+  // An object that links by the name of a function compilers call takes those
+  // calls, which then jump into its bytes. A global of the global namespace has
+  // a plain symbol, with or without `extern "C"`.
+  bool VisitVarDecl(clang::VarDecl *declaration) {
+    if (declaration->getIdentifier() == nullptr || !declaration->hasExternalFormalLinkage() ||
+        declaration->isThisDeclarationADefinition() == clang::VarDecl::DeclarationOnly ||
+        !(declaration->isExternC() ||
+          declaration->getDeclContext()->getRedeclContext()->isTranslationUnit()))
+      return true;
+    const llvm::StringRef name = declaration->getName();
+    const auto listed = compiler_builtins_.find(name.str());
+    if (name == "memcpy" || name == "memmove" || name == "memset" || name == "memcmp" ||
+        name.starts_with("__") ||
+        (listed != compiler_builtins_.end() && !context_.getLangOpts().Freestanding &&
+         llvm::is_contained(listed->second, "*")))
+      fail(declaration->getLocation(),
+           "a global named `" + name.str() +
+               "` is not supported: compiled code calls a function of that name, and the "
+               "linker would bind the call to this object; rename the global");
+    return true;
+  }
+
   // Assembly in any function can bind another function's symbol, as at file
   // scope, and a function nobody selected is never lowered.
   bool VisitAsmStmt(clang::AsmStmt *statement) {

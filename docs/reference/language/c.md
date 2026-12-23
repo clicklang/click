@@ -233,6 +233,11 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
+A global with external linkage may not be named after one of these functions, one
+that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
+would bind another file's use of the library's symbol to the object
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is the program's
+own.
 The same refusal covers an external definition with the name and type of
 another library function that GCC or Clang knows, such as `abs`, `isdigit`,
 `isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces

@@ -7628,8 +7628,18 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
         let error = export(definition).unwrap_err();
         assert!(error.contains("`__divti3` is a name reserved"), "{error}");
     }
+    // An object takes the calls too.
+    for definition in [
+        "int __divti3;",
+        "namespace n { extern \"C\" long memcpy = 4; }",
+    ] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("compiled code calls a function"), "{error}");
+    }
     for definition in [
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
+        "static int memcpy; namespace n { int __divti3; }",
+        "extern int __divti3;",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
         "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
         "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
