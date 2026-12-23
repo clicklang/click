@@ -404,6 +404,12 @@ pub(super) fn cast_reading(
         if ty.bits() == 32 && crate::kernel::is_sign_cast32(source, destination) {
             return Some(CastReading::Operand(ty));
         }
+        // `(x as uint64) as int64` keeps the cast to `uint64` and reads its
+        // bits as an `int64`. Where that holds every value of `x`, the
+        // extended bits are `x` at either sign.
+        if destination != ty && [ty, destination].iter().all(|ty| ty.bits() == 64) {
+            return ty.contains(source).then_some(CastReading::Operand(source));
+        }
         if destination != ty {
             return (ty.bits() <= 32 && ty.contains(destination))
                 .then_some(CastReading::Destination);

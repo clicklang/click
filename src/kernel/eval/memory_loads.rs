@@ -435,7 +435,7 @@ fn evaluate_retained_memory_load_cases(
     let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -574,7 +574,7 @@ pub(in crate::kernel) fn evaluate_spec_memory_load_paths(
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -1577,17 +1577,6 @@ enum LoadPurpose {
     VolatileProgram,
     Logical,
     Validity,
-}
-
-pub(super) fn has_pending_reallocation_for_pointer(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-) -> bool {
-    memory
-        .heap
-        .pending_reallocations
-        .values()
-        .any(|pending| pending.old_pointer.base == pointer.base)
 }
 
 /// The shared load evaluator behind both entry points above.
@@ -3967,7 +3956,9 @@ fn complete_registered_loaded_word(
     ))
 }
 
-fn complete_loaded_word(
+/// The value a C read of a 64-bit integer cell gives: its number, and the
+/// pointer those bytes represent if they hold one.
+pub(in crate::kernel) fn complete_loaded_word(
     value: ProgramValue,
     site: &ProgramPoint,
     address: &Address,
@@ -4660,7 +4651,7 @@ fn with_read_over_write_source<T>(
 }
 
 /// The value a comparison read is replaced by: the selected stored operand,
-/// as a machine term.
+/// as a machine term. A float is none.
 fn read_over_write_replacement(
     operand: MachineOperandView<'_>,
     kind: LoadKind,
@@ -4668,10 +4659,7 @@ fn read_over_write_replacement(
     if !matches!(kind.byte_width(), 1 | 2 | 4 | 8 | 16) {
         return None;
     }
-    Some(
-        StoredMachineTerm::from_operand(operand)
-            .expect("a selected stored operand is a machine word"),
-    )
+    StoredMachineTerm::from_operand(operand)
 }
 
 fn with_selected_read_over_write<T>(

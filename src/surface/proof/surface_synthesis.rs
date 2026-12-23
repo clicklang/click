@@ -4495,6 +4495,7 @@ fn synthesize_surface_atomic_proposition(
                         )?;
                         if let Some(root) = value.producer_root() {
                             raise_kernel_term(&root, parameter_binding, state, bound_variables)
+                                .map(|argument| typed_call_argument(argument, value.program_type()))
                                 .or_declined(|| {
                                     format!(
                                         "predicate {name}: argument {index}'s value is unspelled"
@@ -5844,8 +5845,33 @@ fn raise_call_argument(
 ) -> Option<SyntaxTerm> {
     // A literal argument is the unsuffixed number the parameter's type
     // reads, as source writes it.
-    raise_call_argument_value(term, inputs)
-        .map(|raised| unsuffixed_int32_literal(&raised).unwrap_or(raised))
+    let argument = raise_call_argument_value(term, inputs)?;
+    let argument = unsuffixed_int32_literal(&argument).unwrap_or(argument);
+    Some(match term.ty() {
+        crate::kernel::KernelType::Program(ty) => typed_call_argument(argument, *ty),
+        // A raised call bypasses the parser's parameter contexts. Keep
+        // the exact domain of a calculation such as first<Integer>(1 + 2, 0).
+        crate::kernel::KernelType::Integer
+            if !integer_inference::is_bare_numeral(&argument)
+                && integer_inference::contextual(&argument) =>
+        {
+            integer_typed_expression(argument)
+        }
+        _ => argument,
+    })
+}
+
+/// A raised call goes straight to lowering. Preserve a byte or short
+/// operation here, just as a written type argument would during parsing.
+fn typed_call_argument(argument: SyntaxTerm, ty: ProgramType) -> SyntaxTerm {
+    if let Some(format) = MachineIntegerType::from_program_type(ty)
+        && format.bits() < 32
+        && crate::surface::parser::has_narrow_arithmetic_spine(&argument)
+    {
+        typed_narrow_operation(argument, format)
+    } else {
+        argument
+    }
 }
 
 fn raise_call_argument_value(
@@ -6252,7 +6278,11 @@ fn raise_kernel_term_unaudited(
             return Some(difference);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
-            let expression = inputs.term(child)?;
+            let mut expression = inputs.term(child)?;
+            // The low-word cast decides the C type of the whole operation.
+            if *format == MachineIntegerType::Int32 {
+                spell_signed_low_word_operand(MachineOperandView::Shared(child), &mut expression);
+            }
             if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
                 synthesize_signed_wide_operand(expression, parameter_binding, state)
             } else {
@@ -7867,6 +7897,18 @@ fn raise_kernel_term_dispatch(
                             ));
                         }
                         value = synthesize_observation_operand(value, *ty)?;
+                    }
+                    if let Ty::Program(ty) = key
+                        && MachineIntegerType::from_program_type(*ty).is_some()
+                        && (integer_inference::contextual(&value)
+                            || matches!(
+                                value,
+                                SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                            ))
+                    {
+                        // A field has a declared type, but pack must carry the
+                        // machine domain even when a literal prints without a suffix.
+                        value = SyntaxTerm::MachineContext((*ty).into(), Box::new(value));
                     }
                     PackageForm::Pack.apply(value)
                 }
@@ -10463,21 +10505,45 @@ pub(super) fn synthesize_surface_resource_subject(
     // particular, naming the address of a cast parameter alone (a worker's
     // void * argument, for example) would drop the record type and stride.
     let owner = if !wide && !matches!(width, 1 | 2 | 4 | 8) {
+        // `m` for an `int *m` cannot name `struct s` elements. Another
+        // pointer to the same address, `struct s *p = (void *)m`, does.
+        let other_stride = || {
+            let mut displaced = &semantic_base;
+            while let ProgramExpression::Add(pointer, _) = displaced {
+                displaced = pointer.as_ref();
+            }
+            let displaced = SyntaxTerm::ProgramExpression(displaced.clone());
+            spelled_declared_type(&displaced, parameter_binding, state)
+                .and_then(ProgramType::pointee_type)
+                .is_some_and(|pointee| {
+                    !matches!(pointee, ProgramType::Void | ProgramType::Opaque)
+                        && pointee.byte_width() != width
+                })
+        };
+        let mut other_name = None;
         range_struct_owners(parameter_binding, state)
             .into_iter()
-            .find(|owner| {
-                let names_base = owner.base == semantic_base
-                    || matches!(&owner.base, ProgramExpression::Cast { expression, .. }
-                    if **expression == semantic_base);
-                names_base
-                    && owner.layout.size().bytes() == Some(width)
+            .find_map(|owner| {
+                let names_range = owner.layout.size().bytes() == Some(width)
                     && crate::kernel::MemoryRange::from_pointer_value(
                         &owner.pointer,
                         start_term,
                         end_term,
                         width,
-                    ) == *range
+                    ) == *range;
+                if !names_range {
+                    return None;
+                }
+                let names_base = owner.base == semantic_base
+                    || matches!(&owner.base, ProgramExpression::Cast { expression, .. }
+                    if **expression == semantic_base);
+                if names_base {
+                    return Some(owner);
+                }
+                other_name.get_or_insert(owner);
+                None
             })
+            .or_else(|| other_name.filter(|_| other_stride()))
     } else {
         None
     };
@@ -15737,26 +15803,32 @@ fn synthesize_pointer_equality_address(
             ProgramValue::Pointer(literal.clone().with_type(program_type)),
         )));
     }
-    // An array decays at its declared element type, and a parameter
-    // retains its declared pointer type. A comparison through a different
-    // view needs the conversion even when the address is unchanged.
-    if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression {
-        let declared = state
+    // A local or a saved call result can name the right address through
+    // a different pointer type. Inspect the name at the selected point,
+    // then put the conversion inside the original point selectors.
+    let mut inner = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+        inner = expression;
+    }
+    let declared = match inner {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => state
             .locals()
             .array_object_element_type(name)
             .map(ProgramType::ptr)
+            .or_else(|| name.program_type())
             .or_else(|| {
                 let (parameter, _) = parameter_binding.naming?.pointer_source(pointer)?;
                 (crate::surface::surface_parameter_binding(parameter.binding_name()) == *name)
                     .then(|| parameter.interface_type().to_kernel_type())
-            });
-        if declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type) {
-            return synthesize_observation_operand(expression, program_type);
-        }
-    }
-    let mut inner = &expression;
-    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
-        inner = expression;
+            }),
+        SyntaxTerm::RegionResult(region) => SYNTHESIS_RECORDED_POINTS.with(|points| {
+            let value = points.borrow().as_ref()?.region_result_value(region).ok()?;
+            Some(value.value().program_type())
+        }),
+        _ => None,
+    };
+    if declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type) {
+        return synthesize_observation_operand(expression, program_type);
     }
     if matches!(
         inner,

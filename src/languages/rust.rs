@@ -15,6 +15,7 @@ mod runtime;
 pub mod schema;
 pub mod source_statements;
 pub mod standard_library;
+mod symbols;
 pub(crate) use crate_inputs::CrateConfig;
 pub use import::PreparedRustImport;
 pub(crate) use import::{UnitConfig, load_unit, prepare_unit};
@@ -35,6 +36,7 @@ pub(crate) fn prepare_execution(
         library_contracts: enum_declarations(import.export()) + &contracts,
         library_models,
         record_spellings: Default::default(),
+        cpp_virtual_methods: Default::default(),
         cpp_record_paths: Default::default(),
         overload_paths: Default::default(),
         rust_binding_conversions: import

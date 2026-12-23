@@ -1,7 +1,9 @@
 use super::*;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
-use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
+use crate::kernel::{
+    IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64, RetainedWord64,
+};
 
 pub(super) mod division_domains;
 #[cfg(test)]
@@ -1092,7 +1094,20 @@ fn promote_uint64_operator_input(value: ProgramValue) -> Option<RetainedUInt64> 
         return None;
     }
     let format = MachineIntegerType::UInt64;
-    RetainedUInt64::from_operator_result(promote_program_path_root(&value, format)?).ok()
+    promoted_evaluated_word(promote_program_path_root(&value, format)?)
+}
+
+/// An operand after its usual arithmetic conversion. The operator consumes
+/// it, so an indexed read inside it registers here.
+fn promoted_evaluated_word<const SIGNED: bool>(root: KernelTerm) -> Option<RetainedWord64<SIGNED>> {
+    RetainedWord64::from_operator_result(root)
+        .or_else(|root| {
+            if !root.register_evaluated_reads() {
+                return Err(root);
+            }
+            RetainedWord64::from_operator_result(root)
+        })
+        .ok()
 }
 
 fn apply_retained_uint64_binary(
@@ -3191,6 +3206,9 @@ pub(in crate::kernel) fn apply_program_subtract(
             }]
         }
         (ProgramValue::Pointer(pointer), right @ (crate::kernel::int_promoted_c_value!(_))) => {
+            // `0 - INT_MIN` is not the step C takes; no narrower value is
+            // affected.
+            let may_overflow = matches!(right, ProgramValue::Int32(_));
             let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
@@ -3202,22 +3220,45 @@ pub(in crate::kernel) fn apply_program_subtract(
                 )];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
-            pointer_offset_by_elements_paths(
-                state,
-                pointer,
-                &KernelTerm::folded_word(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Subtract,
-                    &KernelTerm::machine_word(MachineIntegerType::Int32, 0),
-                    &right,
+            let zero = int32_literal(0);
+            let guards = may_overflow.then(|| PointerFormationGuard {
+                condition: StoredConditionTerm::signed_subtract_overflows(
+                    MachineOperandView::Shared(&zero),
+                    MachineOperandView::Shared(&right),
                 ),
-                byte_width,
-                false,
-                false,
+                value: false,
+            });
+            let negated = KernelTerm::folded_word(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Subtract,
+                &zero,
+                &right,
+            );
+            apply_pointer_formation_guards(
+                pointer,
+                guards.into_iter().collect(),
                 facts,
                 obligations,
                 assumptions,
             )
+            .into_iter()
+            .flat_map(|path| {
+                let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = path.outcome else {
+                    return vec![path];
+                };
+                pointer_offset_by_elements_paths(
+                    state,
+                    pointer,
+                    &negated,
+                    byte_width,
+                    false,
+                    false,
+                    path.facts,
+                    path.obligations,
+                    assumptions,
+                )
+            })
+            .collect()
         }
         (
             ProgramValue::Pointer(pointer),
@@ -5099,7 +5140,7 @@ fn apply_retained_int64_binary(
         }
         let root = promote_program_path_root(&value, format)?;
         Some(ExecutionValue::from(ProgramValue::Int64(
-            RetainedInt64::from_operator_result(root).ok()?,
+            promoted_evaluated_word(root)?,
         )))
     };
     let (Some(left), Some(right)) = (promote(left), promote(right)) else {

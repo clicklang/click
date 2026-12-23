@@ -291,10 +291,11 @@ for implementation details and remaining Phase B work.
 
 Alignment is evidence, not a property of the pointee type. `aligned(p, n)`
 holds when the address of `p` is a multiple of `n`; Click derives it from a
-heap allocation (16 bytes), from taking the address of a declared scalar
+`malloc` or `new` block (16 bytes), from taking the address of a declared scalar
 local (its type's alignment), or from an explicit contract or resource fact,
-and it propagates through constant byte displacements. See the language reference
-for the proposition.
+and it propagates through constant byte displacements. A block that a contract
+`allocates` has only the alignment that contract states. See the language
+reference for the proposition.
 
 For `int32**` and `uint8**`, pointer arithmetic advances by the eight-byte
 ABI width of each pointer-valued cell.
@@ -470,8 +471,11 @@ addresses add `i * sizeof(struct T)` before applying the field offset. This
 keeps the allocation size and field access aligned with the declared ABI,
 including structs whose size is not a multiple of four.
 
-A pending `realloc` keeps its old live block and resources in place until the
-result is refined. Failure removes only the pending result. Success records a
+A pending `realloc` keeps its old block live until the result is refined, but
+the call takes that block's allocation and memory resources, so nothing can use
+the block in between, and its pointers cannot be compared either (see
+[Undefined behavior](undefined-behavior.md#freed-pointers-are-indeterminate)).
+Failure removes the pending result and gives the old resources back. Success records a
 free edge for the old block, allocates a fresh block, copies the initialized
 cells whose complete byte ranges fit in the new size, and transfers the
 complete allocation and memory resources to the fresh block. The old and new

@@ -2984,6 +2984,7 @@ pub fn program_write_scalar_array_region(
 pub fn program_assert(condition: ProgramExpression) -> ProgramStatement {
     ProgramStatement::Assert {
         condition,
+        exact: false,
         label: None,
     }
 }
@@ -2994,6 +2995,20 @@ pub fn program_labeled_assert(
 ) -> ProgramStatement {
     ProgramStatement::Assert {
         condition,
+        exact: false,
+        label: Some(label.into()),
+    }
+}
+
+/// Assert that two expressions have the same value, by representation.
+pub fn program_labeled_assert_exact_equal(
+    left: ProgramExpression,
+    right: ProgramExpression,
+    label: impl Into<String>,
+) -> ProgramStatement {
+    ProgramStatement::Assert {
+        condition: crate::kernel::program_expression::equal(left, right),
+        exact: true,
         label: Some(label.into()),
     }
 }
@@ -8538,6 +8553,8 @@ pub enum OverrideInterface<'a> {
 pub enum OverrideRefusal {
     InterfaceUnavailable,
     UnprovedRequirement(usize),
+    /// The implementation is marked `diverges` and its interface is not.
+    Diverges,
     Incompatible,
 }
 
@@ -8558,6 +8575,9 @@ pub fn program_override_refinement_failure(
     let Some(contract) = contract else {
         return Ok(Some(OverrideRefusal::InterfaceUnavailable));
     };
+    if function.contract_interface().diverges() && !contract.interface().diverges() {
+        return Ok(Some(OverrideRefusal::Diverges));
+    }
     let mut unproved = None;
     let refines = super::functions::function_refines_named_contract_reporting(
         contract,
@@ -9074,8 +9094,17 @@ pub fn prove_executed_concrete_contract_refinement(
         .ok_or(ExecutedRefinementRefusal::MissingTarget)?;
     // The callee has to be a function this project has a rule for. An
     // unverified name would make the checked call vacuous.
-    project_function_interface(environment, callee_name)
+    let callee = project_function_interface(environment, callee_name)
         .ok_or(ExecutedRefinementRefusal::MissingCallee)?;
+    if callee.contract_interface().diverges() && !target.interface().diverges() {
+        return Err(ExecutedRefinementRefusal::Interface {
+            difference: crate::kernel::InterfaceDifference {
+                part: crate::kernel::InterfacePart::Divergence,
+                clause: None,
+            },
+            source_requirement: None,
+        });
+    }
     let target_values = executed_conclusion_values(&conclusion, target)
         .ok_or(ExecutedRefinementRefusal::ConclusionShape)?;
     let mut function = rule.function.clone();
