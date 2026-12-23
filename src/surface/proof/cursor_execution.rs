@@ -99,7 +99,7 @@ pub(super) fn check_concrete_branch_interface(
                 if !is_observed_core
                     && !state
                         .resources()
-                        .satisfies_fact(&expected, concrete_facts.assumptions())
+                        .supplies_fact_in_order(&expected, concrete_facts.assumptions())
                 {
                     return Err(ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `{interface_name}` did not establish resource fact: {}",
@@ -3862,6 +3862,20 @@ fn apply_certified_statement_successor(
                     ProgramPointKind::Exit,
                     (*next_state).clone(),
                 );
+                // Completing the switch completes the regions it ends.
+                for &exited in proof_context
+                    .constants
+                    .source_layout
+                    .exited_branch_regions(switch)
+                {
+                    record_statement_program_state(
+                        &mut execution.presentation.recorded_states,
+                        function_block,
+                        exited,
+                        ProgramPointKind::Exit,
+                        (*next_state).clone(),
+                    );
+                }
             }
             execution.core.state = (*next_state).into();
             if matches!(

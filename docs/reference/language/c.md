@@ -233,6 +233,10 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
+The same refusal covers an external definition of `int isinf(double)` or
+`int isnan(double)`, whose calls GCC compiles as its builtins
+(`mdtests/an_external_definition_of_isinf_is_refused.md`,
+`mdtests/an_external_definition_of_isnan_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
@@ -464,14 +468,18 @@ writes the alias or the array declarator, so either head form restates
 it. A head writes the C type of a union, volatile or aligned alias, of an
 array or function-pointer alias anywhere but as a parameter's whole type,
 and of a name two verified sources alias to different types. A standard name such as `size_t` or `uint32_t` keeps its
-meaning even when a source typedefs it. A specification position writes
+meaning even when a source typedefs it, so a source `typedef` that gives one
+another type is refused. A C object, function or enumeration constant hides a
+type name of the same spelling, as in C. A specification position writes
 Click's type, not a typedef name. See
 `mdtests/a_function_head_writes_the_source_typedef_names.md`,
 `mdtests/a_head_typedef_keeps_its_long_long_rank.md`,
 `mdtests/a_function_head_writes_pointer_typedef_names.md`,
 `mdtests/a_function_head_writes_function_pointer_typedef_names.md`,
 `mdtests/a_function_head_writes_array_typedef_names.md`,
-`mdtests/c_typedef_array_parameter_is_adjusted_to_a_pointer.md` and
+`mdtests/c_typedef_array_parameter_is_adjusted_to_a_pointer.md`,
+`mdtests/c_object_hides_a_type_name.md`,
+`mdtests/c_typedef_of_a_library_type_name_rejected.md` and
 `mdtests/a_specification_writes_click_types_not_typedef_names.md`.
 
 The GNU `__extension__` marker before a file-scope declaration suppresses a
@@ -1103,6 +1111,8 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  The same limits apply between a called function pointer and its arguments
+  (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
   scalars, pointer loads, field loads, and indexed loads, and any such read
   between function arguments, are still conservatively rejected because
@@ -3284,12 +3294,18 @@ A by-value struct parameter or result compared whole, `value` or
 `old(value)`, is its value too. A struct value is written by its fields with a
 compound literal, `(struct pair){ .x = a, .y = b }`, each field named once;
 Click prints a value as `*p` when its fields are `p`'s own and as a literal
-otherwise. An embedded struct field's value is its own struct value. A struct
+otherwise. An embedded struct field's value is its own struct value: `s->t`
+is the fields of `t`, and `&s->t` is its address. It is compared with `==`
+and `!=`; it cannot be an element of a list or tuple or be cast. An array
+field decays to a pointer to its first element, so `s->t == old(s->t)` on an
+array field compares addresses, not contents. A struct
 with an array, union, bit field or `long double` field has no value in a
 contract yet, and `*p` of one is refused.
 
 <!-- verified-example: mdtests/a_struct_equality_compares_every_field.md -->
 <!-- verified-example: mdtests/a_struct_equality_is_not_its_first_field.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_compares_its_fields.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_is_not_its_address.md -->
 
 ## Heap allocation
 

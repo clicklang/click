@@ -500,9 +500,14 @@ impl Elaborator<'_> {
             };
             return Some(ContractLetKind::Algebraic(declared));
         }
-        Some(ContractLetKind::Native(click_type.cloned().or_else(|| {
-            self.contract_expression_click_type(value, typing)
-        })))
+        let declared = click_type.cloned().or_else(|| {
+            // A bare numeral remains flexible in a contract alias.
+            if integer_inference::is_bare_numeral(value) {
+                return None;
+            }
+            self.infer_value_type(value, typing).ok().flatten()
+        });
+        Some(ContractLetKind::Native(declared))
     }
 
     /// The slice type of a comparison operand that reads a program slice,
@@ -1350,7 +1355,7 @@ impl AnnotationLowerer<'_> {
                 }
                 crate::surface::SurfaceLetValue::Integer(value) => {
                     let value = self.lower_surface_integer(value, environment)?;
-                    let mut body_environment = environment.clone();
+                    let mut body_environment = environment.under_lexical_binding();
                     body_environment.shadow(name);
                     body_environment.integer_values.insert(name.clone(), value);
                     self.lower_surface_native(body, &body_environment)
@@ -1428,9 +1433,14 @@ impl AnnotationLowerer<'_> {
                 ))
             }
             // Reads a C name the program binds.
-            SurfaceTerm::ProgramBinding { name, .. } => {
-                self.lower_program_binding_to_spec(name, environment)
-            }
+            SurfaceTerm::ProgramBinding { name, .. } => self.lower_binding_to_spec(
+                name.into(),
+                environment,
+                environment
+                    .program_values
+                    .as_ref()
+                    .unwrap_or(&environment.values),
+            ),
             // Reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1690,27 +1700,7 @@ impl AnnotationLowerer<'_> {
             // integer work, then the body with the name bound to the value.
             SurfaceTerm::IntegerLet { name, value, body } => {
                 check_integer_lowering_work(1)?;
-                let mut body_environment = environment.clone();
-                body_environment.shadow(name);
-                match &**value {
-                    crate::surface::SurfaceLetValue::Integer(value) => {
-                        let value = self.lower_surface_integer(value, environment)?;
-                        body_environment.integer_values.insert(name.clone(), value);
-                    }
-                    crate::surface::SurfaceLetValue::Native { term, click_type } => {
-                        let value = super::typed_let_program_value(
-                            self.lower_surface_native(term, environment)?,
-                            click_type.as_ref(),
-                        );
-                        body_environment.values.insert(name.clone(), value.into());
-                    }
-                    crate::surface::SurfaceLetValue::Algebraic(value) => {
-                        let value = self.lower_surface_algebraic(value, environment)?;
-                        body_environment
-                            .algebraic_values
-                            .insert(name.clone(), value);
-                    }
-                }
+                let body_environment = self.let_body_environment(name, value, environment)?;
                 self.lower_surface_integer(body, &body_environment)
             }
             // Reaches an Integer `match`: one unit of
@@ -2619,7 +2609,7 @@ impl AnnotationLowerer<'_> {
         value: &crate::surface::SurfaceLetValue,
         environment: &SpecElaborationContext,
     ) -> Result<SpecElaborationContext, String> {
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
         body_environment.shadow(name);
         match value {
             crate::surface::SurfaceLetValue::Integer(value) => {
@@ -4056,8 +4046,8 @@ impl Elaborator<'_> {
             // A C name the program binds, at the type its declaration
             // gives it.
             SyntaxTerm::ProgramBinding(name)
-                if let Some(interface_type) = typing
-                    .program_binding_click_type(name.as_str())
+                if let Some(interface_type) = self
+                    .qualified_program_type(&name, typing)
                     .and_then(|click_type| click_type.interface_type()) =>
             {
                 SurfaceTerm::ProgramBinding {
@@ -4579,7 +4569,7 @@ impl Elaborator<'_> {
     /// classifies it: an Integer, stated or inferred; else an algebraic
     /// value, stated or inferred; else a native value. With it, the type the
     /// body sees the name at: an Integer's, an algebraic value's type known
-    /// here, or a native value's stated type. `None` for a native value
+    /// here, or a native value's declared or inferred type. `None` for a native value
     /// with no native form here.
     fn algebraic_let_value(
         &self,
@@ -4632,12 +4622,17 @@ impl Elaborator<'_> {
                 integer_mode: crate::kernel::IntegerCastMode::CConversion,
             };
         }
+        // As in a native body, make an inferred local's type available
+        // to the static operand of type_of and the payload of pack.
+        let declared = click_type
+            .cloned()
+            .or_else(|| self.infer_value_type(value, typing).ok().flatten());
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
                 click_type: click_type.cloned(),
             },
-            click_type.cloned(),
+            declared,
         ))
     }
 

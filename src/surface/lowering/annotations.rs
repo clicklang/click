@@ -6501,7 +6501,7 @@ impl AnnotationLowerer<'_> {
                 "let binding `{name}` has an algebraic value of the wrong type"
             ));
         }
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
         body_environment.shadow(name);
         body_environment
             .algebraic_values
@@ -6538,7 +6538,7 @@ impl AnnotationLowerer<'_> {
                 crate::surface::validation::describe_interface_type(*interface_type)
             ));
         }
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
         let reference_type = click_type
             .and_then(ClickType::interface_type)
             .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()));
@@ -6623,7 +6623,7 @@ impl AnnotationLowerer<'_> {
         bindings: &[SurfaceBinder],
         field_types: &[AlgebraicValueType],
     ) -> Result<SpecElaborationContext, String> {
-        let mut scope = environment.clone();
+        let mut scope = environment.under_lexical_binding();
         for (binding, field_type) in bindings.iter().zip(field_types) {
             scope.shadow(binding);
             match field_type {
@@ -7284,7 +7284,15 @@ impl AnnotationLowerer<'_> {
         name: impl Into<crate::kernel::BindingName>,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
-        let name = name.into();
+        self.lower_binding_to_spec(name.into(), environment, &environment.values)
+    }
+
+    fn lower_binding_to_spec(
+        &self,
+        name: crate::kernel::BindingName,
+        environment: &SpecElaborationContext,
+        values: &PersistentBinderMap<SpecBinding>,
+    ) -> Result<SpecExpression, String> {
         crate::instrumentation::record_deterministic_work(1);
         if let Some(id) = name.static_id() {
             let metadata = id
@@ -7405,7 +7413,7 @@ impl AnnotationLowerer<'_> {
                 return self.lower_program_binding_to_spec(binding.clone(), environment);
             }
         }
-        match name.named_in(&environment.values) {
+        match name.named_in(values) {
             Some(SpecBinding::Variable(_)) => Ok(SpecExpression::ProgramExpression(
                 ProgramExpression::Variable(name),
             )),
@@ -9191,6 +9199,7 @@ fn point_environment(
     }
     Ok(Some(SpecElaborationContext {
         values,
+        program_values: None,
         integer_values: environment.integer_values.clone(),
         algebraic_values: environment.algebraic_values.clone(),
         array_refs: array_refs.into_iter().collect(),

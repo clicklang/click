@@ -159,6 +159,15 @@ authorities are held, `free` selects the one whose evaluated base pointer
 matches the argument; unrelated authorities remain available for later
 deallocation.
 
+A function that keeps an allocation at its exit leaks it, and Click refuses the
+exit. That includes a resource left folded when its body, or a resource it
+contains, may own an allocation. Return the resource, `unfold` it and free the
+block, or split on its guard so that Click sees the case in which it owns
+nothing
+(`mdtests/freeing_only_the_head_of_a_list_leaks_the_rest.md`,
+`mdtests/freeing_every_node_of_a_list_leaves_nothing_folded.md`,
+`mdtests/a_guarded_block_is_freed_or_shown_absent.md`).
+
 ## Owned memory
 
 An owned memory resource permits both loads and stores. An owner reads its own

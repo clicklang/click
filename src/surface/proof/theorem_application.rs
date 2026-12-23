@@ -491,9 +491,9 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                         crate::surface::diagnostics::value_naming_tables(context.values);
                     format!(
                         "theorem `{}` requirement {} `{}` states a memory range, so applying it \
-                         needs that range to be a valid 32-bit byte span here: `{}` is not an \
-                         available fact. A range's span is `(end - start) * width` in 32-bit \
-                         arithmetic, and without that bound it can wrap to fewer bytes than its \
+                         needs that range to be a valid byte span here: `{}` is not an \
+                         available fact. A range's span is `(end - start) * width` in its index \
+                         type's arithmetic, and without that bound it can wrap to fewer bytes than its \
                          element count names",
                         theorem.name(),
                         requirement_index + 1,
@@ -1031,8 +1031,10 @@ fn theorem_application_argument_type(
                 context.values,
                 context.algebraic_values,
                 context.integer_values,
+                context.result,
             )
         },
+        Some(context.values),
         Some(spec_definitions),
     ) && (ty == ClickType::Integer || matches!(ty, ClickType::Program(ty) if ty.is_c_integer()))
     {
@@ -1664,7 +1666,8 @@ mod observed_integer_argument_tests {
         let exports = KernelTermExport::machine_export_count();
         for (name, ty) in expected {
             assert_eq!(
-                generics::concrete_variable_type(&name, &values, &algebraic, &integers).as_ref(),
+                generics::concrete_variable_type(&name, &values, &algebraic, &integers, None)
+                    .as_ref(),
                 Some(&ty)
             );
             assert_eq!(

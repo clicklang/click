@@ -732,7 +732,13 @@ fn forget_released_protected_memory(
     let kept = ranges
         .iter()
         .any(crate::kernel::MemoryRange::is_unnamed_footprint)
-        .then(|| crate::kernel::functions::call_kept_ownership(residual, definitions, assumptions));
+        .then(|| {
+            crate::kernel::functions::call_kept_ownership(
+                &state.owners_kept_outside_open_members(residual, assumptions),
+                definitions,
+                assumptions,
+            )
+        });
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
