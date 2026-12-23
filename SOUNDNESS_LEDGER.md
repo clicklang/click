@@ -769,6 +769,10 @@ written and timed.
 
 ## Other notes
 
+- Reviewer, 08:42 UTC: merged master d02a6047 gives the same verdicts as each
+  PR alone on 439 cases, and no row marked fixed still verifies. #7609 and
+  #7613 to #7625 merged together: no conflict, about 6,560 cases unchanged but
+  for improvements. No bypass in #7624, #7623 (C) or #7625 (98 more cases).
 - Nightly-only C++ import tests on master 13caf17b (lane 22): 397 of 401 pass;
   against 8f808ba0 only the two known `fee_rounding_pattern` timeouts are new.
 - Clippy fails on master since #7602 (`assumptions/memory_reasoning.rs:5938`,
