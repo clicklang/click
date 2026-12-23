@@ -936,7 +936,9 @@ Supported C surface includes:
   initializers such as `int32 values[3] = {1, 2, 3};` or nested
   `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`
 - same-type local declaration lists such as `int32 i = 0, j = 1;`, with each
-  declarator lowered in source order
+  declarator lowered in source order; in any declaration list, a later
+  declarator that writes another number of pointer `*`s than the first is
+  refused (`mdtests/c_later_declarator_without_a_star_rejected.md`)
 - function-local scalar `static` declarations and fixed or inferred
   scalar `static` arrays such as `static int32 calls = 0;` and
   `static int32 values[3] = {1, 2};`; the object is initialized once at

@@ -11728,24 +11728,8 @@ impl Parser {
         let mut declarations = Vec::new();
         let mut first_declarator = true;
         loop {
-            // C writes each declarator's pointer `*` with the declarator, not
-            // with the type specifier, so `struct rb_node *parent, *gparent;`
-            // repeats the star the type specifier already carries. Accept a
-            // repetition of exactly that depth, which gives every declarator
-            // the type the first one has, and refuse any other depth by name
-            // rather than typing a later declarator from the first one's.
             if !first_declarator {
-                let mut declarator_depth: usize = 0;
-                while self.peek() == Some(&Token::Star) {
-                    declarator_depth += 1;
-                    self.position += 1;
-                }
-                if declarator_depth != parsed_type.declarator_stars {
-                    return Err(self.error_here(format!(
-                        "a declarator with {declarator_depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
-                        parsed_type.declarator_stars
-                    )));
-                }
+                self.consume_later_declarator_stars(&parsed_type)?;
             }
             first_declarator = false;
             let source_name = self.expect_ident("local name")?;
@@ -12100,6 +12084,36 @@ impl Parser {
         Ok(statement_sequence(declarations))
     }
 
+    /// Consumes the pointer `*`s of a declarator after the first one in a
+    /// declaration. C writes each `*`, and a qualifier after it, with the
+    /// declarator and not with the type specifier, so
+    /// `struct rb_node *parent, *gparent;` repeats the star that
+    /// `parsed_type` already carries. Accept a repetition of exactly that
+    /// depth, which gives every declarator the type the first one has, and
+    /// refuse any other rather than typing a later declarator from the first.
+    fn consume_later_declarator_stars(
+        &mut self,
+        parsed_type: &ParsedType,
+    ) -> Result<(), CSyntaxError> {
+        let mut depth: usize = 0;
+        while self.peek() == Some(&Token::Star) {
+            depth += 1;
+            self.position += 1;
+        }
+        if depth != parsed_type.declarator_stars {
+            return Err(self.error_here(format!(
+                "a declarator with {depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
+                parsed_type.declarator_stars
+            )));
+        }
+        if depth > 0 && parsed_type.is_constant {
+            return Err(self.error_here(
+                "a declarator after a `const` pointer declarator, which does not share its qualifier; declare it separately",
+            ));
+        }
+        Ok(())
+    }
+
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
         self.expect_ident_spelling("static")?;
         let parsed_type = self.parse_type()?;
@@ -12338,6 +12352,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
         }
         self.expect(Token::Semicolon)?;
 
@@ -12597,6 +12612,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
         }
         Ok(statement_sequence(initializers))
     }
