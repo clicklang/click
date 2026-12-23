@@ -371,6 +371,7 @@ local libc++ copy, which is not included.
 | 265 | 29 | leftover of 74 and 232 after #7719: a pointer to an ended local may still be passed to a function called through its contract; 1 is proved for `cnz(g())`, gcc returns 0 (`265`) | refuse it as an argument there; the cost in true programs is not measured | lane 4 |
 | 266 | 3 | SEVERE: a file-scope or `static` pointer set to `a + 4` points 4 bytes on, not 4 elements, so ordinary C proves a wrong value: 2 proved, 5 returned (`266`); `&a[4]` and `char` arrays are right (`static_address_expression` in `languages/c/syntax.rs`) | a few lines | lane 3 fixing, lane 2 opens the PR |
 | 267 | 18 | low severity: heap memory live when a call throws is leaked and the function still verifies if its contract has no `owns` or `views` (`267`); a leak only, no false value; what is left of 148 (`contract_claims/closing.rs:508`) | under 40 lines | lane 18 fixing |
+| 268 | 11 | SEVERE: `return *a;` of a struct needs no permission to read `*a`, so a proved function reads null or freed memory and crashes (`268`; also `return g;` for a global struct) (`complete_aggregate_return` in `kernel/functions/call_arguments.rs`) | looks small; contracts returning `*a` need `views *a` | lane 11 fixing |
 
 ## Large findings
 
