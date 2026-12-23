@@ -295,6 +295,7 @@ local libc++ copy, which is not included.
 | 189 | 21 | C++: `#pragma redefine_extname` or a file-scope `asm` binds a call to another function and Click ignores both; clang and g++ return 2 where 1 is proved (`tools/cpp-exporter/main.cpp`) | small | lane 21, after #7644 |
 | 190 | 10 | SEVERE: a theorem applied at `old(p)` reads `q[0]` in the old memory but `*q` in the current one, so a true theorem has a false instance; proves `0 == 1` with nothing assumed, and a stale value survives a write (`surface/lowering/annotations.rs` ~2288 and ~8084) | unknown | lane 10, next; may cover 103 |
 | 191 | 21 | C floats: `a * b + c` in one expression is proved with two roundings, but clang fuses it by default (`-ffp-contract=on`), even at plain -O1 on x86-64; 0 at run time where 1 is proved; gcc needs an FMA target | documentation, or a language change | needs user decision: say that float proofs need `-ffp-contract=off` (recommended), or leave such expressions unproved |
+| 192 | 16 | SEVERE: a mutex's protected resource can own one that holds a borrow, so a function can store a borrow behind the lock without saying so; the lender frees the memory and a later lock reads it (use after free under AddressSanitizer), no threads needed (`mutexes/invariant_interface.rs`, `check_definition`) | about 8 lines on 182's rule; 0 of 6,102 mdtests and 60 examples change | lane 16, in the PR for 182 |
 
 ## Large findings
 
