@@ -6775,6 +6775,24 @@ impl ProgramFunction {
             .0
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
+
+    /// The scalar and pointer parameters that own storage once the function
+    /// is entered: those whose address the body takes, and volatile ones,
+    /// whose accesses are events. Every other one is only a value.
+    pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
+        let address_taken = self.address_taken_locals();
+        self.parameters().iter().filter(move |parameter| {
+            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
+                && (parameter.program_type().is_thin_pointer()
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+        })
+    }
+
+    /// Whether entering the function gives a scalar or pointer parameter
+    /// storage that its caller's state does not have.
+    pub fn stores_a_scalar_parameter(&self) -> bool {
+        self.stored_scalar_parameters().next().is_some()
+    }
 }
 
 /// Source origin is planning metadata, not part of a function's checked
@@ -8698,6 +8716,17 @@ pub struct ExecutionBudget {
     /// why, and this is the why (a load of the wrong width, a read no
     /// resource permits). Diagnostic only: no evaluation reads it back.
     pub(super) dropped_runtime_error: Option<RuntimeError>,
+    /// How many evaluation paths a specification lowering dropped because
+    /// the kernel could not evaluate them: an operation it does not support
+    /// at a type, a fold body it cannot state, a comparison it cannot build.
+    /// Such a path is neither true nor false. A lowering that closes the
+    /// remaining paths into one proposition, as an existential and
+    /// `defined(...)` do, reads this count around its body and lowers to no
+    /// proposition when it grew: without the path, the proposition could be
+    /// `false` where the written one holds.
+    /// A path dropped because its operation is undefined, or because its
+    /// facts contradict each other, is not counted.
+    pub(super) unevaluated_spec_paths: u64,
     /// The first undefined behavior a specification evaluation dropped while
     /// every path of some sub-evaluation ended in it and none in a runtime
     /// error: a C operand whose operation is undefined wherever it is read,

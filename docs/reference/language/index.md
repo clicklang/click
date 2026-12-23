@@ -434,7 +434,9 @@ by {
 That frontier may be one a `branch` arm or a proof-level `if` arm reached, so a
 loop guarded by a C `if` declares its measure inside that arm. Termination is
 judged from the rule the arm constructed, and an arm that omits `decreases` is
-refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`).
+refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`). So is an
+arm whose loop never exits, although nothing after that loop is left to prove
+(`mdtests/unranked_loop_on_a_refuted_path_is_refused.md`).
 
 Recursive traversal of an inductive resource may instead use its hidden
 structural rank:
@@ -2420,6 +2422,13 @@ population is empty and no member custody remains outstanding. See
 member these operations preserve membership, require no population
 authority, and must restore the same member. An ordinary composite can
 also be folded directly from its body.
+While the body is open, the member itself cannot be lent, given to a worker,
+published, or put inside another resource, under any equal name: whoever took
+it could open the body a second time
+(`mdtests/an_open_member_cannot_be_folded_into_another_resource.md`,
+`mdtests/an_open_member_cannot_be_lent_under_an_equal_name.md`). Pass the
+exposed pieces, or `fold` the member first
+(`mdtests/a_closed_member_may_be_lent_under_an_equal_name.md`).
 `docs/concepts/resources.md` describes populations, controls, and worker and
 mutex custody in more detail.
 
@@ -3219,6 +3228,9 @@ written separately with `*base`. Allocation authority cannot be
 `views`-ed or duplicated, and a verified function may not silently drop it:
 the authority must be returned (possibly inside a composite resource) or
 consumed by an actual `free`.
+A join of proof or C arms cannot drop it either: an arm that still owns an
+allocation must hand it to the joined state, through the `ensuring` interface
+or by leaving it unchanged in every arm.
 
 A callee can consume `allocation(p, bytes)` and produce
 `allocation(result, bytes)` with `ensures result == p`. This returns the same
