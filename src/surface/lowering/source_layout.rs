@@ -1174,15 +1174,27 @@ impl SourceExecutionLayout {
                             arguments.iter().filter_map(kernel_argument_binding),
                         );
                     }
+                    // A call through a function-pointer variable is named by
+                    // that variable, as a direct call is by its function.
                     if let ProgramStatement::Call {
                         function_name,
                         reference_binding: None,
-                        callee: None,
+                        callee:
+                            None
+                            | Some(crate::kernel::Callee {
+                                pointer: ProgramExpression::Variable(_),
+                                ..
+                            }),
                         ..
                     }
                     | ProgramStatement::CallResult {
                         function_name,
-                        callee: None,
+                        callee:
+                            None
+                            | Some(crate::kernel::Callee {
+                                pointer: ProgramExpression::Variable(_),
+                                ..
+                            }),
                         ..
                     }
                     | ProgramStatement::CallConstruct { function_name, .. } = statement
@@ -1599,12 +1611,22 @@ impl SourceExecutionLayout {
             }
             if let syntax::CStatement::Call {
                 function_name,
-                callee: None,
+                callee:
+                    None
+                    | Some(syntax::CCallee {
+                        pointer: syntax::CExpression::Variable(_),
+                        ..
+                    }),
                 ..
             }
             | syntax::CStatement::CallResult {
                 function_name,
-                callee: None,
+                callee:
+                    None
+                    | Some(syntax::CCallee {
+                        pointer: syntax::CExpression::Variable(_),
+                        ..
+                    }),
                 ..
             } = statement
             {

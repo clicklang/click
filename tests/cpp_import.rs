@@ -24483,3 +24483,75 @@ int32 probe() { ensures result == 0; }
             .is_err()
     );
 }
+
+/// A project states a pure virtual method's contract in an interface file.
+/// Its class may be in the source or in a header, with or without the
+/// override, and the override's contract is still checked against it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn a_virtual_method_and_its_override_may_be_in_different_files() {
+    let shape = "struct Shape { virtual int area(int scale) const noexcept = 0; };\n";
+    let square = "struct Square : Shape {\n    int side;\n    \
+                  explicit Square(int s) noexcept : side(s) {}\n    \
+                  int area(int scale) const noexcept override { return scale + 1; }\n};\n";
+    let caller = "int measure(const Shape& shape) noexcept { return shape.area(1); }\n\
+                  int caller() noexcept { Square square(3); return measure(square); }\n";
+    let contracts = |area: &str| {
+        format!(
+            "verifying \"main.cpp\";\n\
+             import \"shape.interface.click\";\n\
+             Square::Square(int s) {{ owns *this; ensures this->side == s; }}\n\
+             int Square::area(int scale) const {{ requires scale == 1; ensures {area}; }}\n\
+             int measure(const Shape& shape) {{ ensures result == 2; }}\n\
+             int caller() {{ ensures result == 2; }}\n"
+        )
+    };
+    let include = "#include \"shape.h\"\n";
+    for (header, source) in [
+        (String::new(), format!("{shape}{square}{caller}")),
+        (shape.to_string(), format!("{include}{square}{caller}")),
+        (format!("{shape}{square}"), format!("{include}{caller}")),
+    ] {
+        let dependencies: &[&str] = if header.is_empty() { &[] } else { &["shape.h"] };
+        for (area, verifies) in [("result == 2", true), ("result == 3", false)] {
+            let project = scratch_copy("split-hierarchy");
+            for (file, text) in [
+                ("shape.h", header.clone()),
+                ("main.cpp", source.clone()),
+                ("shapes.click", contracts(area)),
+                (
+                    "shape.interface.click",
+                    "int Shape::area(int scale) const {\n    \
+                     requires scale == 1;\n    ensures result == 2;\n}\n"
+                        .to_string(),
+                ),
+                (
+                    click::project::FILE_NAME,
+                    serde_json::json!({"units": {"shapes": {
+                        "language": "c++",
+                        "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                        "sources": {"main.cpp": {
+                            "functions": ["caller"],
+                            "dependencies": dependencies,
+                        }},
+                    }}})
+                    .to_string(),
+                ),
+            ] {
+                fs::write(project.join(file), text).unwrap();
+            }
+            let output = Command::new(env!("CARGO_BIN_EXE_click"))
+                .args(["verify", "shapes.click"])
+                .current_dir(&project)
+                .output()
+                .unwrap();
+            let _ = fs::remove_dir_all(project);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.success(), verifies, "{source}\n{stderr}");
+            assert!(
+                verifies || stderr.contains("Square::area"),
+                "{source}\n{stderr}"
+            );
+        }
+    }
+}

@@ -4407,6 +4407,7 @@ impl Parser {
                 self.expect(Token::FatArrow)?;
                 let scope = self.names.scope();
                 for name in &bindings {
+                    self.names.shadow_outer_value(name);
                     self.names.set_scoped(NameKind::ContractBinding, name, true);
                 }
                 self.match_nesting += 1;
@@ -4629,6 +4630,8 @@ impl Parser {
         let integer_was_bound = self.names.remove(NameKind::IntegerParameter, &binder);
         let integer_let_was_bound = self.names.remove(NameKind::IntegerLet, &binder);
         let c_was_bound = self.names.remove(NameKind::ContractBinding, &binder);
+        let names = self.names.scope();
+        self.names.shadow_outer_value(&binder);
         let parsed = (|| {
             let range = self.parse_proposition()?;
             self.expect(Token::LBrace)?;
@@ -4666,6 +4669,7 @@ impl Parser {
             }
             Ok((range, guard, elements))
         })();
+        self.names.end(names);
         if integer_was_bound {
             self.names
                 .insert(NameKind::IntegerParameter, binder.clone());
@@ -6428,7 +6432,11 @@ impl Parser {
             if click_type.is_none() {
                 return Err(self.error("`let ... where` requires an explicit type annotation"));
             }
-            ContractLetBindingKind::Where(self.parse_proposition()?)
+            let names = self.names.scope();
+            self.names.shadow_outer_value(&name);
+            let condition = self.parse_proposition();
+            self.names.end(names);
+            ContractLetBindingKind::Where(condition?)
         } else if self.peek() == Some(&Token::Semicolon) && click_type.is_some() {
             ContractLetBindingKind::Parameter
         } else {
@@ -9872,7 +9880,11 @@ impl Parser {
                     "`let ... where` quantifies a C value; algebraic quantifiers are not supported yet",
                 ));
             };
-            let body = self.parse_proposition()?;
+            let names = self.names.scope();
+            self.names.shadow_outer_value(&binding.name);
+            let body = self.parse_proposition();
+            self.names.end(names);
+            let body = body?;
             return Ok(PropositionOrCall::Proposition(SyntaxProposition::Exists {
                 click_type: ClickType::Program(interface_type),
                 name: binding.name.into(),
@@ -10310,12 +10322,10 @@ impl Parser {
                         }
                         let previous_integer_context = self.integer_literal_context;
                         // Like a proof binder, the quantified variable hides
-                        // the fact and resource instance of its name, and the
-                        // field a resource body reads by it, until its body
-                        // ends.
+                        // the fact, resource instance, resource field and
+                        // datatype parameter of its name until its body ends.
                         let names = self.names.scope();
                         self.names.hide_for_proof_binder(&name, false);
-                        self.names.hide_resource_field(&name);
                         match &click_type {
                             ClickType::Resource => {
                                 return Err(self.error(
@@ -10495,6 +10505,8 @@ impl Parser {
         let item = self.expect_surface_binder("range item name")?;
         self.expect(Token::Pipe)?;
         let binder_scope = self.loop_proof_value_names.clone();
+        let names = self.names.scope();
+        self.names.shadow_outer_value(&item);
         if let Some(name) = item.written() {
             self.loop_proof_value_names = self.loop_proof_value_names.with_value(name.to_owned());
         }
@@ -10508,6 +10520,7 @@ impl Parser {
         };
         self.expect(Token::RParen)?;
 
+        self.names.end(names);
         self.loop_proof_value_names = binder_scope;
         match method.as_str() {
             "all" => Ok(SyntaxProposition::RangeAll {
@@ -11983,6 +11996,7 @@ impl Parser {
                 self.expect(Token::FatArrow)?;
                 let scope = self.names.scope();
                 for name in &bindings {
+                    self.names.shadow_outer_value(name);
                     self.names.set_scoped(NameKind::ContractBinding, name, true);
                 }
                 // A proof arm's struct-pointer binding is a memory base in the
@@ -17008,7 +17022,12 @@ impl Parser {
                         .insert(NameKind::ContractBinding, (*binding).clone())
                 })
                 .collect::<Vec<_>>();
+            let names = self.names.scope();
+            for binding in &bindings {
+                self.names.shadow_outer_value(binding);
+            }
             let body = self.parse_branch_value(bool_arms);
+            self.names.end(names);
             for binding in newly_bound {
                 self.names.remove(NameKind::ContractBinding, &binding);
             }
@@ -17615,6 +17634,7 @@ impl Parser {
             let scope = self.names.scope();
             let mut shadowed = Vec::new();
             for (name, ty) in &parameters {
+                self.names.shadow_outer_value(name);
                 self.names.set_scoped(NameKind::ContractBinding, name, true);
                 self.names
                     .set_scoped(NameKind::IntegerParameter, name, *ty == ClickType::Integer);
@@ -18233,6 +18253,7 @@ self.parse_tuple_components(|parser| {
         let bool_body = std::mem::take(&mut self.bool_value_context);
         let mut bindings = Vec::new();
         let mut shadowed_lets = Vec::new();
+        let names = self.names.scope();
         loop {
             if bindings.len() >= CONTRACT_LET_CHAIN_LIMIT {
                 return Err(self.error(format!(
@@ -18243,6 +18264,7 @@ self.parse_tuple_components(|parser| {
             let ContractLetBindingKind::Value(value) = binding.kind else {
                 return Err(self.error("let ... where is a proposition binding, not an expression"));
             };
+            self.names.shadow_outer_value(&binding.name);
             let binding_was_in_scope = !self
                 .names
                 .insert(NameKind::ContractBinding, binding.name.clone());
@@ -18268,6 +18290,7 @@ self.parse_tuple_components(|parser| {
 
         let body = self.parse_branch_value(bool_body);
         self.unbind_let_operands(shadowed_lets);
+        self.names.end(names);
         for (name, _, _, binding_was_in_scope, previous_integer_context) in bindings.iter().rev() {
             self.integer_literal_context = *previous_integer_context;
             if !*binding_was_in_scope {
@@ -18311,7 +18334,12 @@ self.parse_tuple_components(|parser| {
                     .insert(NameKind::ContractBinding, (*binding).clone())
             })
             .collect::<Vec<_>>();
+        let names = self.names.scope();
+        for binding in &bindings {
+            self.names.shadow_outer_value(binding);
+        }
         let body = self.parse_branch_value(bool_body);
+        self.names.end(names);
         for binding in newly_bound {
             self.names.remove(NameKind::ContractBinding, &binding);
         }
@@ -18797,6 +18825,9 @@ self.parse_tuple_components(|parser| {
         let item = self.expect_surface_binder("fold item name")?;
         self.expect(Token::Pipe)?;
         let binder_scope = self.loop_proof_value_names.clone();
+        let names = self.names.scope();
+        self.names.shadow_outer_value(&accumulator);
+        self.names.shadow_outer_value(&item);
         if let Some(name) = accumulator.written() {
             self.loop_proof_value_names = self.loop_proof_value_names.with_value(name.to_owned());
         }
@@ -18813,6 +18844,7 @@ self.parse_tuple_components(|parser| {
         };
         self.expect(Token::RParen)?;
 
+        self.names.end(names);
         self.loop_proof_value_names = binder_scope;
         Ok(SyntaxTerm::RangeFold {
             start: Box::new(start),
