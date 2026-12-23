@@ -2801,6 +2801,42 @@ fn iterator_move(statement: &S) -> Option<(IteratorKind, &MirLocalId, &MirLocalI
     }
 }
 
+/// The locals some borrow in the body names, so a reference may read them.
+fn borrowed_locals(blocks: &[MirBlock]) -> BTreeSet<MirLocalId> {
+    fn collect(expression: &E, inside: bool, borrowed: &mut BTreeSet<MirLocalId>) {
+        let inside = inside || matches!(expression, E::Borrow { .. } | E::ArrayToSlice { .. });
+        if inside && let E::Local { name } = expression {
+            borrowed.insert(name.clone());
+        }
+        for child in children(expression) {
+            collect(child, inside, borrowed);
+        }
+    }
+    let mut borrowed = BTreeSet::new();
+    for block in blocks {
+        for expression in block
+            .statements
+            .iter()
+            .flat_map(statement_expressions)
+            .chain(terminator_expressions(&block.terminator))
+        {
+            collect(expression, false, &mut borrowed);
+        }
+    }
+    borrowed
+}
+
+/// Whether `value` may read the storage of the record local `target`: it
+/// names the local, or `target` is `borrowed` and it reads through a
+/// reference.
+fn may_read_record(value: &E, target: &MirLocalId, borrowed: bool) -> bool {
+    match value {
+        E::Local { name } => name == target,
+        E::Deref { .. } | E::Index { .. } if borrowed => true,
+        _ => children(value).any(|child| may_read_record(child, target, borrowed)),
+    }
+}
+
 /// Builds each iterator in the local the program moves it into. MIR builds
 /// a `for` loop's iterator in a temporary and moves it, sometimes twice,
 /// into the loop's own: `t1 = 0..n; t2 = t1; iter = t2` is `iter = 0..n`.
@@ -2809,6 +2845,8 @@ fn iterator_move(statement: &S) -> Option<(IteratorKind, &MirLocalId, &MirLocalI
 /// that definition's place, and the temporary is gone. The definition may
 /// end a block that only jumps to the move's. A crate struct moves the same
 /// way: `t2 = Countdown { n }; t1 = t2; iter = t1` is `iter = Countdown { n }`.
+/// A constructor that reads the local it would then overwrite field by field,
+/// `t = P { x: p.y, y: p.x }; p = t`, keeps its temporary.
 pub(super) fn collapse_iterator_moves(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
@@ -2840,6 +2878,7 @@ pub(super) fn collapse_iterator_moves(
         }
         count_incoming_edges(&block.terminator, &mut predecessors);
     }
+    let borrowed = borrowed_locals(blocks);
     // The block that only jumps to `block`, when `block` has no other way in.
     let jumped_from = |blocks: &[MirBlock], block: usize| {
         if predecessors.get(block) != Some(&1) {
@@ -2903,7 +2942,16 @@ pub(super) fn collapse_iterator_moves(
                 iterator_definition(&mut blocks[from].statements[position]),
                 Some((defined, local)) if defined == kind && *local == source
             );
-            if !defines {
+            // The lowering prepares a constructor's first field before any
+            // write, and each later one after the writes before it.
+            let overwrites = matches!(
+                &blocks[from].statements[position],
+                S::Initialize { fields, .. } if fields
+                    .iter()
+                    .skip(1)
+                    .any(|value| may_read_record(value, &target, borrowed.contains(&target)))
+            );
+            if !defines || overwrites {
                 index += 1;
                 continue;
             }

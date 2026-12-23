@@ -1432,9 +1432,10 @@ fn region(
                         .clone(),
                 );
             }
-            // The pure condition denotes the value after the header's scalar
-            // assignments. Keep those assignments before each taken body and
-            // once on the final false test, without an artificial break exit.
+            // Without a `break`, the pure condition denotes the value after the
+            // header's scalar assignments over the values before them. Keep
+            // those assignments before each taken body and once on the final
+            // false test, without an artificial break exit.
             // A body that breaks leaves without running them again, so its
             // test exits by `break` too, right after them, as the MIR does.
             let lowered = if loop_.breaks {
