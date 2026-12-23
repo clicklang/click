@@ -3950,6 +3950,79 @@ mod tests {
     //! The run index against a per-cell model, and its cost against the
     //! number of runs.
 
+    /// The caught-up set of unowned cells is the one built from scratch,
+    /// after each change to the cells, their widths and their owners.
+    #[test]
+    fn the_unowned_cell_index_follows_cells_and_owners() {
+        use super::*;
+        use crate::kernel::test_terms::{
+            int32_literal_range, int32_literal_value, uint64_literal, uint64_value,
+        };
+        use crate::kernel::{PureFactContext, ResourceContext, ResourceFact};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let empty = PureFactContext::new();
+        let cell = |index: usize| {
+            Address::new(
+                format!("unowned-index-{index}").into(),
+                AddressOffset::constant(0),
+            )
+        };
+        let owner = |index| ResourceFact::own_memory(int32_literal_range(cell(index), 0, 1));
+        let check = |store: &CellStore, resources: &ResourceContext, expected: &[usize]| {
+            let expected = expected
+                .iter()
+                .map(|index| cell(*index))
+                .collect::<Vec<_>>();
+            let fresh = store.clone();
+            *fresh.unowned_object_index.lock().unwrap() = None;
+            for through_pointer in [false, true] {
+                for store in [store, &fresh] {
+                    let selected = store.unowned_object_cells(resources, through_pointer);
+                    assert_eq!(selected.keys().cloned().collect::<Vec<_>>(), expected);
+                }
+            }
+        };
+        let mut store = CellStore::new();
+        let mut resources = ResourceContext::new();
+        check(&store, &resources, &[]);
+        for index in 0..4 {
+            store.insert(cell(index), int32_literal_value(0));
+            if index != 3 {
+                resources = resources.unchecked_with_fact(owner(index));
+            }
+        }
+        check(&store, &resources, &[3]);
+        // Another value of the same width stays owned.
+        store.insert(cell(0), int32_literal_value(5));
+        check(&store, &resources, &[3]);
+        // An eight-byte value reaches past its four-byte owner.
+        store.insert(cell(1), uint64_value(uint64_literal(9)));
+        check(&store, &resources, &[1, 3]);
+        store.insert(cell(1), int32_literal_value(1));
+        check(&store, &resources, &[3]);
+        // An owner leaves with no change to the cells, and returns.
+        let without = resources
+            .clone()
+            .without_fact(&owner(2), &empty)
+            .expect("the owner is held");
+        check(&store, &without, &[2, 3]);
+        check(&store, &resources, &[3]);
+        // A cell goes, and a new one nobody owns arrives.
+        store.concrete.remove(&cell(3));
+        check(&store, &resources, &[]);
+        store.insert(cell(4), int32_literal_value(2));
+        check(&store, &resources, &[4]);
+        // Catching up charges for each changed cell.
+        for index in 0..3 {
+            store.insert(cell(index), int32_literal_value(8));
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            store.unowned_object_cells(&resources, true)
+        });
+        assert!(work >= 3, "three changed cells caught up in {work} units");
+    }
+
     #[test]
     fn uint64_run_admission_keeps_a_registered_read_and_refuses_other_kinds() {
         use super::*;
