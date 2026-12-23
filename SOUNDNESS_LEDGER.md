@@ -139,6 +139,8 @@ small: each PR must be a complete fix on its own.
 | 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | unassigned; lane 4 after its PRs |
 | 103 | 28 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | lane 28 prototyping |
 | 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | needs user decision |
+| 105 | 28 | `memcpy` from unwritten bytes over an initialized scalar local leaves it readable as initialized; clang gives a different result (`eval/statements.rs` ~7178, `refresh_scalar_local_binding`) | small if ordinary locals keep verifying | lane 28, after 99 |
+| 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | lane 17 |
 
 ## Large findings
 
