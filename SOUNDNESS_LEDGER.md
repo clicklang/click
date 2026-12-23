@@ -59,7 +59,7 @@ finding has a row in the table, don't trace it again.
 | 161, 162, recursion half of 68 | 11; one PR after #7595 |
 | 149 | 5; own PR after #7621, lane 1 builds 51 on it |
 | 148 | 17; after 73 |
-| 145 | 14; after 64 and 97 |
+| 165 and 145 | 14; one PR after #7611 |
 | 141, 143 | 10; one rule at the definition |
 | 118 | 10 |
 | 128 | 10; no PR |
@@ -266,6 +266,7 @@ local libc++ copy, which is not included.
 | 162 | 11 | C++: a class template method that calls another instance of itself isn't seen as recursion; proves `0 == 1`, still open with #7595 | expected small | lane 11, with 161 |
 | 163 | 27 | SEVERE: `viewable(memory(p[a..b]))` holds for any pointer when the range's byte count wraps to 0, so every pointer is provably non-null and `p == 0` proves `0 == 1` (`kernel/separation_laws.rs:384`, `resource_viewable`) | expected small | lane 27, after #7602 |
 | 164 | 14 | in a contract, a struct member that is itself a struct (`s->t`) means its address, so `ensures s->t == old(s->t)` holds however it changes; true comparisons are refused (`surface/parser.rs` ~16781); not documented | being measured | lane 23, no PR |
+| 165 | 14 | SEVERE: a function given an EMPTY range is told its end is within the address limit, though nobody proved it; a whole program with no requirements proves any result (`kernel/functions.rs` ~7485); also through fold and `branch ensuring` | being sized | lane 14, with 145 |
 
 ## Large findings
 
