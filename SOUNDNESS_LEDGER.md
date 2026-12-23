@@ -12,7 +12,8 @@ finding has a row in the table, don't trace it again.
 | Rows | Only this lane works on it |
 | --- | --- |
 | 8, 34, 74, 86, 130, 136 (which addresses may be equal) | 8; one design, no PR. Lane 5 measures 130 |
-| 51, 35 (distances and wraparound) | 1 |
+| 51, 35 (distances and wraparound) | 1; prototype, no PR |
+| 147 | 18; measuring, no PR |
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
@@ -235,6 +236,7 @@ local libc++ copy, which is not included.
 | 144 | 20 | C loads and stores never check alignment, so a verified program can crash: segfault at -O2 with gcc and clang where 5 is proved | LARGE for the complete fix | needs user decision; lane 20 measuring |
 | 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | lane 14, after 64 and 97 |
 | 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | lane 20, follow-up to #7600 |
+| 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | unknown; sequential proofs could stay as they are | needs user decision; lane 18 measuring |
 
 ## Large findings
 
@@ -685,8 +687,20 @@ that all five behave the same after that rewrite. Carrying the population in the
 call instead is estimated at well over 150 lines, is not constant time, and
 leaves some terms with no form a user could write.
 
+### 51. Cost of bounding pointer distances (lane 1)
+
+Refusing every difference between pointers with different bases, which is more
+than a real fix would refuse, changes 19 mdtests (13 of them should pass), no
+example project and 6 of 12 cJSON sidecars. The likely rule keeps
+`defined(q - p)` as a fact a contract states where it now states
+`same_allocation`. It doesn't settle 35. `index.md` ~2072 still says pointer
+coordinates are signed 32-bit, which is out of date.
+
 ## Other notes
 
+- Crash, not a hole (lane 18): with `static int g;`, the clause
+  `requires separate(memory(out[0..1]), memory(g))` fails an assertion in
+  `src/surface/lowering/annotations/elaborator.rs:95`.
 - #7591 needs new contracts for generic Rust functions that overwrite a value:
   `consumes T(*r); consumes T(x); produces T(*r);`. No bypass found.
 - #7595: no bypass found. It also changes a tracked `.pyc` file by accident.
