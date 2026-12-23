@@ -3820,7 +3820,8 @@ impl PureFactContext {
     /// Project one selected separation from the live ownership partition.
     /// Each operand must be a different exact owned member, or a memory
     /// range fully contained in a different owned member; views and two
-    /// slices of the same member provide no such evidence.
+    /// slices of the same member provide no such evidence, and neither do two
+    /// string literals, which may share storage.
     /// Member lookup uses exact resources or the queried bases and aliases,
     /// without publishing or scanning the whole frame.
     pub(crate) fn proves_held_resources_separate(
@@ -3829,7 +3830,10 @@ impl PureFactContext {
         left: &Resource,
         right: &Resource,
     ) -> bool {
-        if left == right || self.resource_separation_conflicts_with_equalities(left, right) {
+        if left == right
+            || left.is_string_literal() && right.is_string_literal()
+            || self.resource_separation_conflicts_with_equalities(left, right)
+        {
             return false;
         }
         // Two different resources the state owns exactly are separate,
@@ -3856,11 +3860,11 @@ impl PureFactContext {
         ) else {
             return false;
         };
+        let left_owner = Resource::Memory(left_owner.clone());
+        let right_owner = Resource::Memory(right_owner.clone());
         left_entry != right_entry
-            && !self.resource_separation_conflicts_with_equalities(
-                &Resource::Memory(left_owner.clone()),
-                &Resource::Memory(right_owner.clone()),
-            )
+            && !(left_owner.is_string_literal() && right_owner.is_string_literal())
+            && !self.resource_separation_conflicts_with_equalities(&left_owner, &right_owner)
     }
 
     fn held_member_covering_range<'a>(
