@@ -3048,6 +3048,7 @@ pub struct TermRewrite<'a> {
     /// selected complete-pointer value rewrite. Other rewrites keep load
     /// variables opaque, avoiding unrelated registry DAG expansion.
     resolve_registered_loads: bool,
+    fold_guard_indices: bool,
     /// Rewritten registered loads are memoized by load identity and lexical
     /// scope.  A changed address is re-minted as a load variable for the
     /// exact original state, so a branching registry DAG stays shared
@@ -3463,6 +3464,7 @@ impl<'a> TermRewrite<'a> {
             fresh_next: 0,
             replacement_carriers: None,
             resolve_registered_loads: false,
+            fold_guard_indices: false,
             registered_load_cache: HashMap::new(),
             registered_load_pointer_active: BTreeSet::new(),
             unsupported_integer_scope: false,
@@ -3540,6 +3542,14 @@ impl<'a> TermRewrite<'a> {
             }
         }
         operand.with_machine_observation_type(format)
+    }
+
+    /// A rewritten guard spells a newly constant subscript as a byte
+    /// displacement. Ordinary substitutions preserve the scaled address.
+    pub(crate) fn for_guard(from: &'a KernelTerm, to: &'a KernelTerm) -> Self {
+        let mut rewrite = Self::for_bits(from, to);
+        rewrite.fold_guard_indices = true;
+        rewrite
     }
 
     /// Expose registered read addresses for checked fold substitution or
@@ -7207,10 +7217,7 @@ impl<'a> TermRewrite<'a> {
         wide: Option<bool>,
     ) -> AddressOffset {
         let rewritten = self.index_bits(value);
-        // A newly literal index denotes the same byte displacement as
-        // the written subscript. Preserve unchanged and renamed offsets.
-        if !self.resolve_registered_loads
-            && !renaming()
+        if self.fold_guard_indices
             && rewritten.operand_view().written_literal_bits().is_some()
             && value.operand_view().written_literal_bits().is_none()
             && let Some(offset) = AddressOffset::fold_retained_literal_index(
