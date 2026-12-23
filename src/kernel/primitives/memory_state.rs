@@ -2483,6 +2483,12 @@ impl LocalEnvironment {
         self.automatic_slots.keys()
     }
 
+    /// The slots of the locals whose address the program takes, which are the
+    /// only ones a pointer value can designate. Costs the slots returned.
+    pub(in crate::kernel) fn pointer_reachable_slots(&self) -> impl Iterator<Item = &Address> {
+        self.pointer_reachable_slots.keys()
+    }
+
     pub(in crate::kernel) fn has_slot_in_block(&self, block: &AddressBase) -> bool {
         let first = Address::new(block.clone(), AddressOffset::constant(i64::MIN));
         self.slots.contains_key(&first)
@@ -3281,6 +3287,13 @@ fn can_designate_automatic_storage(slot: &Address) -> bool {
     slot.base.is_local_block() && !slot.base.starts_with("local:value-parameter:")
 }
 
+/// Whether a pointer value can designate the local at `slot`: its storage is
+/// automatic and the program takes its address. The declarations whose address
+/// is never taken are recorded before any local is bound.
+fn a_pointer_can_designate(slot: &Address) -> bool {
+    can_designate_automatic_storage(slot) && !block_is_never_address_taken_local(&slot.base)
+}
+
 impl LocalEnvironment {
     /// An environment of these bindings and slots, with its held-term index
     /// built from the bindings.
@@ -3313,10 +3326,16 @@ impl LocalEnvironment {
             .filter(|slot| can_designate_automatic_storage(slot))
             .map(|slot| (slot.clone(), ()))
             .collect();
+        let pointer_reachable_slots = slots
+            .keys()
+            .filter(|slot| a_pointer_can_designate(slot))
+            .map(|slot| (slot.clone(), ()))
+            .collect();
         let mut result = Self {
             bindings,
             slots,
             automatic_slots,
+            pointer_reachable_slots,
             held_terms,
             pointer_objects_by_block,
             pointer_objects_by_address,
@@ -3363,10 +3382,14 @@ impl LocalEnvironment {
             self.slots.remove(&old_slot);
             if can_designate_automatic_storage(&old_slot) {
                 self.automatic_slots.remove(&old_slot);
+                self.pointer_reachable_slots.remove(&old_slot);
             }
         }
         if can_designate_automatic_storage(&slot) && !self.slots.contains_key(&slot) {
             self.automatic_slots.insert(slot.clone(), ());
+            if a_pointer_can_designate(&slot) {
+                self.pointer_reachable_slots.insert(slot.clone(), ());
+            }
         }
         self.slots.insert(slot, name);
     }
@@ -3750,6 +3773,7 @@ impl LocalEnvironment {
         self.slots.remove(binding.slot());
         if can_designate_automatic_storage(binding.slot()) {
             self.automatic_slots.remove(binding.slot());
+            self.pointer_reachable_slots.remove(binding.slot());
         }
     }
 }
