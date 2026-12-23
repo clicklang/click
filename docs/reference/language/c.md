@@ -1873,7 +1873,7 @@ are exactly one of these forms, up to whitespace between tokens:
 - `likely(x)`: `__builtin_expect(!!(x), 1)`
 - `unlikely(x)`: `__builtin_expect(!!(x), 0)`
 - `rcu_assign_pointer(p, v)`:
-  `({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })`
+  `({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })`
 
 `READ_ONCE(x)` may instead be defined as `__READ_ONCE(x)` and `WRITE_ONCE(x,
 value)` as `__WRITE_ONCE(x, value)`, with the helper carrying the body above.
@@ -1882,7 +1882,10 @@ the recognized definition where the macro is used. The body is the evidence
 that the checked operation is the macro's meaning, so a macro with one of
 these names and any other body is expanded as written, like any macro: a
 `likely(x)` defined as `(x)` is its argument. So is a use whose argument names
-`__value`: the body's own `__value` hides the caller's. A call spelled with one of these
+a local its body declares, `__value`, or `__new` for `rcu_assign_pointer`: the
+body's own variable hides the caller's. For the same reason an
+`rcu_assign_pointer` body that names its own local `__value` is not recognized:
+the `WRITE_ONCE` in it would store its own uninitialized `__value`. A call spelled with one of these
 names that no definition expands is refused, including a call to a C function
 with that name. Units imported from a compiler's preprocessed output do not
 use this projection; their macros arrive already expanded.
@@ -1892,6 +1895,7 @@ use this projection; their macros arrive already expanded.
 <!-- verified-example: mdtests/a_function_named_write_once_is_refused.md -->
 <!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument.md -->
 <!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument_rejected.md -->
+<!-- verified-example: mdtests/c_rcu_assign_pointer_storing_its_own_local_rejected.md -->
 
 `READ_ONCE(x)` reads one supported scalar or object-pointer lvalue and
 `WRITE_ONCE(x, value)` writes one such cell. Both evaluate their lvalue and

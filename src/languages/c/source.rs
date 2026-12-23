@@ -1684,11 +1684,16 @@ const READ_ONCE_HELPER_CALL: &str = "__READ_ONCE(x)";
 const WRITE_ONCE_HELPER_CALL: &str = "__WRITE_ONCE(x, value)";
 const LIKELY_BODY: &str = "__builtin_expect(!!(x), 1)";
 const UNLIKELY_BODY: &str = "__builtin_expect(!!(x), 0)";
-const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })";
+const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })";
 
-/// The local variable the recognized `READ_ONCE`, `WRITE_ONCE` and
-/// `rcu_assign_pointer` bodies declare.
-const KERNEL_PRIMITIVE_LOCAL: &str = "__value";
+/// The local variables the recognized body of `name`, and the `WRITE_ONCE` an
+/// `rcu_assign_pointer` calls, declare.
+fn kernel_primitive_locals(name: &str) -> &'static [&'static str] {
+    match name {
+        "rcu_assign_pointer" => &["__new", "__value"],
+        _ => &["__value"],
+    }
+}
 
 /// Whether `text` has `name` as an ordinary identifier. The name of a member
 /// after `.` or `->` is not one.
@@ -2089,9 +2094,9 @@ fn expand_macro_text(
                 // means that local in C, so the body is expanded as written.
                 let modeled = grounded
                     && (arguments.len() != parameters.len()
-                        || !arguments
+                        || !kernel_primitive_locals(&name)
                             .iter()
-                            .any(|a| mentions_identifier(a, KERNEL_PRIMITIVE_LOCAL)));
+                            .any(|local| arguments.iter().any(|a| mentions_identifier(a, local))));
                 // The replacement is scanned again with the expanded
                 // arguments in it, which would replace a kept name.
                 if state.kept_name && !modeled {
@@ -2728,7 +2733,7 @@ mod tests {
 #define WRITE_ONCE(x, value) __WRITE_ONCE(x, value)
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
-#define rcu_assign_pointer(p, v) ({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })
+#define rcu_assign_pointer(p, v) ({ typeof(p) __new = (v); WRITE_ONCE(p, __new); })
 int32 run(int32 value) {
     value = WRITE_ONCE(value, likely(value) + 1);
     rcu_assign_pointer(value, value);
