@@ -4469,12 +4469,14 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|block| block.is_object_created_as(result_identity));
             post_state.complete_staged_memory_as_call_effect(created);
         }
-        // The callee may hand back a resource it closed with other witnesses.
-        if helper_effect.is_some()
-            || interface.contract_resource_specs().any(|spec| {
-                spec.family() != ResourceFamily::Memory && spec.access() == ResourceAccessMode::Own
-            })
-        {
+        // The callee may hand back a resource it closed with other witnesses,
+        // unless it was given and returns nothing but memory.
+        let only_memory = interface.contract_resource_specs().all(|spec| {
+            spec.family() == ResourceFamily::Memory || spec.access() != ResourceAccessMode::Own
+        });
+        if only_memory && helper_effect.is_none() {
+            post_state.keep_witness_names_of(caller_state);
+        } else {
             post_state.renew_witness_names();
         }
         // A `produces` binder owns nothing at entry: the call creates the
@@ -15672,7 +15674,7 @@ pub fn choose_fold_witnesses(
         None,
         None,
     )?;
-    state.keep_witness_choices_of(&evaluation);
+    state.keep_witness_names_of(&evaluation);
     Some(())
 }
 

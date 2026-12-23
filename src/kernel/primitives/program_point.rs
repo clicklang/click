@@ -115,6 +115,8 @@ pub(crate) struct StepLog {
     only_nonstatic_stores: bool,
     preserves_external_storage: bool,
     preserves_external_arrays: bool,
+    // Every step in this batch is one `keeps_folded_resources` lists.
+    keeps_folded_resources: bool,
 }
 
 /// The exact source of a suffix that only names existing cells. The log
@@ -189,6 +191,10 @@ impl StepLog {
                     crate::instrumentation::record_deterministic_work(1);
                     indexed_local(&range.base().base)
                 })));
+        let keeps_folded_resources = keeps_folded_resources(&step)
+            && previous
+                .as_ref()
+                .is_none_or(|old| old.keeps_folded_resources);
         Arc::new(Self {
             step,
             produced,
@@ -199,6 +205,7 @@ impl StepLog {
             only_nonstatic_stores,
             preserves_external_storage,
             preserves_external_arrays,
+            keeps_folded_resources,
         })
     }
 
@@ -247,6 +254,28 @@ impl StepLog {
         std::iter::successors(Some(self), |log| log.previous.as_deref())
             .map(|log| (log.step.as_ref(), &log.produced))
     }
+}
+
+/// Whether a folded resource is still the one it was before the step. A step
+/// not listed stands for code that may have replaced it, so it renews the
+/// witness names ([`WitnessNames`]).
+fn keeps_folded_resources(step: &MemoryDerivation) -> bool {
+    matches!(
+        step,
+        MemoryDerivation::Store { .. }
+            | MemoryDerivation::RepresentationWrite { .. }
+            | MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocated { .. }
+            | MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ContractAllocationRetired { .. }
+            | MemoryDerivation::HeapFreed { .. }
+            | MemoryDerivation::ObjectInitializationRecorded { .. }
+            | MemoryDerivation::CellsForgotten { .. }
+            | MemoryDerivation::CellObserved { .. }
+            | MemoryDerivation::LocalLifetimeEnded { .. }
+    )
 }
 
 /// Whether one recorded step leaves all caller-supplied storage unchanged.
@@ -384,7 +413,7 @@ pub(super) struct PointNode {
     /// direct and non-static. This is a path identity, never a memory id.
     nonstatic_origin: ProgramPointId,
     /// The witness names the path arrived with ([`PathLink::witnesses_since`]).
-    witnesses: WitnessNames,
+    witnesses: Option<Arc<WitnessNames>>,
     /// The number of points before this one on its longest path from the
     /// path's start: one more than its deepest predecessor. A walk back
     /// toward an ancestor stops once it reaches the ancestor's depth.
@@ -896,38 +925,41 @@ pub struct PathLink(
     Option<ProgramPointId>,
     IndexedView,
     EntrySetup,
-    WitnessNames,
+    Option<Arc<WitnessNames>>,
 );
 
 /// How a resource opened here names a witness its body does not determine.
 ///
-/// The name belongs to one stretch of the path: `since` identifies the last
-/// place where another owner could have replaced a folded resource (a call that
-/// returns resources, a lock, a thread's join, a loop head, or a branch join
-/// whose arms chose differently). `chosen`
-/// holds the pointers folds on this stretch closed a body with, by name.
+/// The name belongs to one stretch of the path, on which a folded resource is
+/// the one the path itself last folded. Its cells are owned, so nothing outside
+/// the path can write them, and its witnesses change only when it is replaced.
+/// That takes another owner, and one can act at only two kinds of place:
+///
+/// - Code this path does not execute step by step: a call, a loop's
+///   iterations, or arms that meet. A path keeps its names across a point only
+///   where every step is one [`keeps_folded_resources`] lists, so an effect
+///   nobody considered here gets new names, which can lose a proof but not
+///   accept a false one. A call takes the caller's names back only when its
+///   contract transfers nothing but memory.
+/// - A transfer that may record no memory step: a call by a proof, a lock, a
+///   thread's join and a published payload. Each renews the names where it adds
+///   the resource.
+///
+/// `since` identifies the start of the stretch. `chosen` holds the pointers
+/// folds on it closed a body with, by name. Links share one value until a fold
+/// chooses.
 #[derive(Clone, Default)]
 struct WitnessNames {
     since: Option<ProgramPointId>,
-    chosen: Option<Arc<imbl::HashMap<u64, super::Address>>>,
+    chosen: imbl::HashMap<u64, super::Address>,
 }
 
 impl WitnessNames {
-    fn starting_at(id: ProgramPointId) -> Self {
-        Self {
+    fn starting_at(id: ProgramPointId) -> Option<Arc<Self>> {
+        Some(Arc::new(Self {
             since: Some(id),
-            chosen: None,
-        }
-    }
-
-    /// Whether no fold made a choice in one and not in the other.
-    fn agrees(&self, other: &Self) -> bool {
-        self.since == other.since
-            && match (&self.chosen, &other.chosen) {
-                (None, None) => true,
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                _ => false,
-            }
+            chosen: imbl::HashMap::new(),
+        }))
     }
 }
 
@@ -1299,25 +1331,26 @@ impl PathLink {
 
     /// The stretch of the path a witness named here belongs to.
     pub(in crate::kernel) fn witnesses_since(&self) -> Option<ProgramPointId> {
-        self.3.since
+        self.3.as_ref()?.since
     }
 
     /// The pointer a fold on this stretch of the path closed a body with, for
     /// the witness `name` names.
     pub(in crate::kernel) fn chosen_witness(&self, name: u64) -> Option<&super::Address> {
-        self.3.chosen.as_deref()?.get(&name)
+        self.3.as_ref()?.chosen.get(&name)
     }
 
-    /// Take the choices made at `evaluation`, a copy of this link.
-    pub(super) fn keep_witness_choices_of(&mut self, evaluation: &Self) {
-        self.3.chosen.clone_from(&evaluation.3.chosen);
+    /// Take the names of `source`: a copy of this link, or the link before a
+    /// call that transferred nothing but memory.
+    pub(super) fn keep_witness_names_of(&mut self, source: &Self) {
+        self.3.clone_from(&source.3);
     }
 
     /// Record the pointer a fold closes a body with. Only a fold may: the
     /// body is checked for `pointer`, so opening it again finds `pointer`.
     pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: super::Address) {
-        let chosen = self.3.chosen.as_deref().cloned().unwrap_or_default();
-        self.3.chosen = Some(Arc::new(chosen.update(name, pointer)));
+        let names = Arc::make_mut(self.3.get_or_insert_default());
+        names.chosen.insert(name, pointer);
     }
 
     /// Whether this is a contract call's effect point.
@@ -1441,7 +1474,14 @@ impl PathLink {
                 .or_else(|| predecessor.as_read_anchor())
         });
         let witnesses = match predecessors.as_ref() {
-            [first, rest @ ..] if rest.iter().all(|arm| arm.3.agrees(&first.3)) => first.3.clone(),
+            // Arms where no fold chose still share the value they split with.
+            [first, rest @ ..]
+                if rest.iter().all(|arm| {
+                    arm.3.as_ref().map(Arc::as_ptr) == first.3.as_ref().map(Arc::as_ptr)
+                }) =>
+            {
+                first.3.clone()
+            }
             _ => WitnessNames::starting_at(id),
         };
         let node = Arc::new(PointNode {
@@ -1524,7 +1564,11 @@ impl PathLink {
         let external_read_start = external_read_start(&predecessors, steps.as_deref(), &memory);
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
-        let replaced = point_writes.is_some() || transition == PointTransition::LoopHead;
+        let replaced = point_writes.is_some()
+            || transition == PointTransition::LoopHead
+            || steps
+                .as_ref()
+                .is_some_and(|log| !log.keeps_folded_resources);
         let witnesses = match predecessors.as_ref() {
             [parent] if !replaced => parent.3.clone(),
             _ => WitnessNames::starting_at(id),

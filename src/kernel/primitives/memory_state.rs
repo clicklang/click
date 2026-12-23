@@ -12716,10 +12716,10 @@ impl ExecutionState {
 
     /// Take the witnesses a fold chose while evaluating its body in
     /// `evaluation`, a scratch state standing where this one stands.
-    pub(in crate::kernel) fn keep_witness_choices_of(&mut self, evaluation: &Self) {
+    pub(in crate::kernel) fn keep_witness_names_of(&mut self, evaluation: &Self) {
         self.state_at_mut()
             .point
-            .keep_witness_choices_of(&evaluation.state_at().point);
+            .keep_witness_names_of(&evaluation.state_at().point);
     }
 
     /// See [`super::program_point::PathLink::renew_witness_names`].
