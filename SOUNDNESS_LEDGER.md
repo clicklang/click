@@ -300,6 +300,7 @@ local libc++ copy, which is not included.
 | 194 | 23 | SEVERE: assigning a struct that contains a union leaves the destination's old union value readable; proves 2 where 1 is returned, and `0 == 1` with a true clause added; no written proof | unknown, being traced | lane 23, next |
 | 195 | 25 | when a loop is run pass by pass, `at(loop(i).entry, x)` reads the state at the last visit to the loop head, so `at(loop(0).entry, *p) == 3` verifies where `*p` is 0 before the loop, and the true claim is refused; also `statement(n).entry` (`surface/proof/cursor_execution.rs:868`, `RecordedStates::insert`) | being counted | needs user decision: refuse the name once the path has returned to the header, as `loop(i).head` is (recommended); or keep the first visit and add a name for where the `loop` rule started; or document the last visit |
 | 196 | 20 | `click verify <directory>` reports success although a sidecar imports a false contract or theorem from a hidden directory, `target` or a symlink, which the walk skips; the file is never checked and nothing is listed (`src/inputs.rs`, `sidecars_under`) | small | lane 20, writing it: imported files with claims are verified too |
+| 197 | 17 | SEVERE: after `q = realloc(p, n)` and before `q` is compared with null, a call may still use `p`; a write through it is a use after free (AddressSanitizer), and 0 or 1 is proved where 9 is returned (`pending_reallocations` is checked for direct accesses only) | being sized | lane 17, next PR; same cause as the `realloc` crash |
 
 ## Large findings
 
