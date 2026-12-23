@@ -523,6 +523,107 @@ fn collect_input_calls(input: AnalysisInput<'_>, calls: &mut BTreeSet<String>) {
     }
 }
 
+/// Every predicate a proposition applies, wherever it is written: under a
+/// connective or a binder, in a lambda, or in a resource subject's arguments.
+fn collect_applied_predicates<'a>(input: AnalysisInput<'a>, names: &mut BTreeSet<&'a str>) {
+    crate::instrumentation::record_deterministic_work(1);
+    match input {
+        AnalysisInput::Proposition(SyntaxProposition::PredicateCall { name, .. }) => {
+            names.insert(generic_instance_source_name(name));
+        }
+        AnalysisInput::Proposition(SyntaxProposition::Loadable { segment }) => {
+            for expression in segment_expressions(segment).into_iter().flatten() {
+                collect_applied_predicates(AnalysisInput::Term(expression), names);
+            }
+        }
+        AnalysisInput::Resource(subject) => {
+            let Ok(()) = try_for_each_resource_input(subject, &mut |input| {
+                match input {
+                    ResourceInput::Expression(argument) => {
+                        collect_applied_predicates(AnalysisInput::Term(argument), names);
+                    }
+                    ResourceInput::Segment(segment) => {
+                        for expression in segment_expressions(segment).into_iter().flatten() {
+                            collect_applied_predicates(AnalysisInput::Term(expression), names);
+                        }
+                    }
+                }
+                Ok::<_, std::convert::Infallible>(())
+            });
+        }
+        _ => {}
+    }
+    input.for_each_child(|child| collect_applied_predicates(child, names));
+}
+
+/// A predicate names the proposition its body states, and `reveal` equates
+/// the two. A body that reaches its own predicate, as in
+/// `predicate p(x: int32) { not p(x) }`, states no proposition, and its
+/// equivalence can be contradictory. A predicate has no `decreases` measure
+/// that could make such a cycle well founded, and a pure function cannot call
+/// a predicate, so predicate bodies alone must be acyclic.
+pub(super) fn reject_predicate_cycles<'a>(
+    definitions: impl Iterator<Item = &'a PredicateDefinition>,
+) -> Result<(), ClickError> {
+    let mut callees = BTreeMap::new();
+    for definition in definitions {
+        let mut names = BTreeSet::new();
+        collect_applied_predicates(AnalysisInput::Proposition(definition.body()), &mut names);
+        callees.insert(definition.name(), names);
+    }
+    // Discharge each predicate once every predicate it applies is discharged.
+    let mut callers = BTreeMap::<&str, Vec<&str>>::new();
+    let mut waiting = BTreeMap::new();
+    let mut ready = Vec::new();
+    for (name, names) in &callees {
+        let local = names.iter().filter(|callee| callees.contains_key(*callee));
+        let mut count = 0usize;
+        for callee in local {
+            callers.entry(callee).or_default().push(name);
+            count += 1;
+        }
+        if count == 0 {
+            ready.push(*name);
+        } else {
+            waiting.insert(*name, count);
+        }
+    }
+    while let Some(name) = ready.pop() {
+        for caller in callers.get(name).into_iter().flatten() {
+            crate::instrumentation::record_deterministic_work(1);
+            let count = waiting.get_mut(caller).expect("a caller waits on a callee");
+            *count -= 1;
+            if *count == 0 {
+                waiting.remove(caller);
+                ready.push(caller);
+            }
+        }
+    }
+    // Each remaining predicate applies another remaining one, so following
+    // them must come back to a predicate already seen.
+    let Some(mut name) = waiting.keys().next().copied() else {
+        return Ok(());
+    };
+    let mut path = Vec::new();
+    let mut positions = BTreeMap::new();
+    while !positions.contains_key(name) {
+        positions.insert(name, path.len());
+        path.push(name);
+        name = callees[name]
+            .iter()
+            .find(|callee| waiting.contains_key(*callee))
+            .expect("a remaining predicate applies a remaining one");
+    }
+    let cycle = &path[positions[name]..];
+    crate::surface::enter_ambient_declaration(cycle[0]);
+    Err(ClickError::new(format!(
+        "recursive predicate `{}`: {} -> {}; a predicate body may not apply its own predicate, directly or through another. State a recursive property with a `Bool` function that declares `decreases`",
+        cycle[0],
+        cycle.join(" -> "),
+        cycle[0],
+    )))
+}
+
 pub(super) enum ResourceInput<'a> {
     Expression(&'a SyntaxTerm),
     Segment(&'a ContractSegment),
@@ -530,9 +631,9 @@ pub(super) enum ResourceInput<'a> {
 
 /// Visit the inputs of a resource subject in source order. A segment's
 /// written bounds and lowered reads are distinct, so leave it intact.
-pub(super) fn try_for_each_resource_input<E>(
-    subject: &ResourceSubject,
-    visit: &mut impl FnMut(ResourceInput<'_>) -> Result<(), E>,
+pub(super) fn try_for_each_resource_input<'a, E>(
+    subject: &'a ResourceSubject,
+    visit: &mut impl FnMut(ResourceInput<'a>) -> Result<(), E>,
 ) -> Result<(), E> {
     match subject {
         ResourceSubject::At { resource, .. } => try_for_each_resource_input(resource, visit),
@@ -748,6 +849,21 @@ fn component_internal_call(
     caller == callee || click_function_reaches(callee, caller, function_calls, &mut BTreeSet::new())
 }
 
+/// The written base and bounds of a range segment. The other forms name a
+/// place, which applies no predicate.
+fn segment_expressions(segment: &ContractSegment) -> Option<[&SyntaxTerm; 3]> {
+    match &segment.surface {
+        ContractSegmentSurface::Range { base, start, end }
+        | ContractSegmentSurface::RecordRange {
+            base, start, end, ..
+        } => Some([base, start, end]),
+        ContractSegmentSurface::Field { .. }
+        | ContractSegmentSurface::FieldSpan { .. }
+        | ContractSegmentSurface::Object(_)
+        | ContractSegmentSurface::ObjectPlace { .. } => None,
+    }
+}
+
 struct RecursionValidator<'a> {
     caller: &'a str,
     definitions: &'a BTreeMap<&'a str, &'a ClickFunctionDefinition>,
@@ -937,12 +1053,8 @@ impl RecursionValidator<'_> {
                 // variable, so the body may not descend on it: `decreases n` with
                 // a `|acc, n|` binder would otherwise accept `f(n - 1)` as a
                 // descending edge while the parameter never changes.
-                let mut body_bounds = lower_bounds.clone();
-                let mut body_subterms = structural_subterms.clone();
-                for binder in [accumulator, item] {
-                    body_bounds.remove(binder);
-                    body_subterms.remove(binder);
-                }
+                let (body_bounds, body_subterms) =
+                    outside_binders(lower_bounds, structural_subterms, [accumulator, item]);
                 self.expression(body, &body_bounds, &body_subterms)
             }
             SyntaxTerm::Let {
@@ -957,6 +1069,18 @@ impl RecursionValidator<'_> {
                 if let Some(name) = name.written() {
                     body_subterms.remove(name);
                 }
+                self.expression(body, &body_bounds, &body_subterms)
+            }
+            // A parameter that reuses the measure's spelling is a different
+            // variable, whatever argument the application gives it.
+            SyntaxTerm::Lambda {
+                parameters, body, ..
+            } => {
+                let (body_bounds, body_subterms) = outside_binders(
+                    lower_bounds,
+                    structural_subterms,
+                    parameters.iter().map(|(name, _)| name),
+                );
                 self.expression(body, &body_bounds, &body_subterms)
             }
             // Resource terms are opaque here. Resource propositions below
@@ -982,14 +1106,44 @@ impl RecursionValidator<'_> {
         lower_bounds: &BinderMap<i64>,
         structural_subterms: &BinderMap<ClickType>,
     ) -> Result<(), ClickError> {
-        if let SyntaxProposition::Loadable { segment } = proposition {
-            return self.segment(segment, lower_bounds, structural_subterms);
+        match proposition {
+            SyntaxProposition::Loadable { segment } => {
+                self.segment(segment, lower_bounds, structural_subterms)
+            }
+            // A quantified variable that reuses the measure's spelling is a
+            // different variable, as in the fold case above.
+            SyntaxProposition::ForAll { name, body, .. }
+            | SyntaxProposition::Exists { name, body, .. } => {
+                let (body_bounds, body_subterms) =
+                    outside_binders(lower_bounds, structural_subterms, [name]);
+                self.proposition(body, &body_bounds, &body_subterms)
+            }
+            SyntaxProposition::RangeAll {
+                start,
+                end,
+                item,
+                body,
+                ..
+            }
+            | SyntaxProposition::RangeAny {
+                start,
+                end,
+                item,
+                body,
+                ..
+            } => {
+                self.expression(start, lower_bounds, structural_subterms)?;
+                self.expression(end, lower_bounds, structural_subterms)?;
+                let (body_bounds, body_subterms) =
+                    outside_binders(lower_bounds, structural_subterms, [item]);
+                self.proposition(body, &body_bounds, &body_subterms)
+            }
+            _ => self.children(
+                AnalysisInput::Proposition(proposition),
+                lower_bounds,
+                structural_subterms,
+            ),
         }
-        self.children(
-            AnalysisInput::Proposition(proposition),
-            lower_bounds,
-            structural_subterms,
-        )
     }
 
     fn children(
@@ -1031,21 +1185,27 @@ impl RecursionValidator<'_> {
         lower_bounds: &BinderMap<i64>,
         structural_subterms: &BinderMap<ClickType>,
     ) -> Result<(), ClickError> {
-        let expressions = match &segment.surface {
-            ContractSegmentSurface::Range { base, start, end }
-            | ContractSegmentSurface::RecordRange {
-                base, start, end, ..
-            } => [base, start, end],
-            ContractSegmentSurface::Field { .. }
-            | ContractSegmentSurface::FieldSpan { .. }
-            | ContractSegmentSurface::Object(_)
-            | ContractSegmentSurface::ObjectPlace { .. } => return Ok(()),
-        };
-        for expression in expressions {
+        for expression in segment_expressions(segment).into_iter().flatten() {
             self.expression(expression, lower_bounds, structural_subterms)?;
         }
         Ok(())
     }
+}
+
+/// What the path establishes about the measure, without the facts about
+/// names that `binders` rebind.
+fn outside_binders<'a>(
+    lower_bounds: &BinderMap<i64>,
+    structural_subterms: &BinderMap<ClickType>,
+    binders: impl IntoIterator<Item = &'a SurfaceBinder>,
+) -> (BinderMap<i64>, BinderMap<ClickType>) {
+    let mut bounds = lower_bounds.clone();
+    let mut subterms = structural_subterms.clone();
+    for binder in binders {
+        bounds.remove(binder);
+        subterms.remove(binder);
+    }
+    (bounds, subterms)
 }
 
 fn add_condition_lower_bounds(
