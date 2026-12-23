@@ -312,6 +312,9 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// (`old(a)`, `at(point, a)`) binds the parameter to that state's memory;
     /// one read at the lowering state is absent and reads through it.
     pub(in crate::surface) bound_array_memories: Option<&'a BTreeMap<String, SpecPoint>>,
+    /// The bound arrays stand at different states and `bound_array_memories`
+    /// names each one's, so a read through any other pointer is refused.
+    pub(in crate::surface) arrays_at_different_states: bool,
     /// The state every read of the proposition uses, when that is not the
     /// lowering state: a theorem applied to arrays of one earlier state.
     pub(in crate::surface) read_point: Option<&'a SpecPoint>,
@@ -517,6 +520,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         resource_values,
         local_values,
         bound_array_memories,
+        arrays_at_different_states,
         read_point,
         opaque_click_functions,
         obligation_assumptions,
@@ -558,6 +562,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                 .unwrap_or_default(),
             resource_values: resource_values.cloned().unwrap_or_default(),
             local_values: local_values.cloned().unwrap_or_default(),
+            arrays_at_different_states,
             read_point: read_point.cloned(),
         },
         elaborated,

@@ -2349,7 +2349,10 @@ impl adler2::Adler32 {
        have (byte as u32) == (at(tail_head, loop(5).iter.as_slice()[0]) as u32);
        apply(adler_helper_byte_observation(at(tail_head, loop(5).iter.as_slice()[0])));
        have at(tail_head, loop(5).iter.as_slice()[0]) == (at(tail_head, loop(5).iter.as_slice().as_ptr()))[0] by close();
-       apply(adler_equal_byte_read(at(tail_head, loop(5).iter.as_slice().as_ptr()), bytes.as_ptr() + (backing_length - loop(5).iter.len() - 1u64), 0));
+       have (at(tail_head, loop(5).iter.as_slice().as_ptr()))[0] == (bytes.as_ptr() + (backing_length - loop(5).iter.len() - 1u64))[0] by {
+        rewrite(at(tail_head, loop(5).iter.as_slice().as_ptr()), bytes.as_ptr() + (backing_length - loop(5).iter.len() - 1u64));
+        close();
+       }
        have to_integer(byte as u32) == to_integer(((bytes.as_ptr() + (backing_length - loop(5).iter.len() - 1u64))[0] as i32)) by {
         rewrite((byte as u32), (at(tail_head, loop(5).iter.as_slice()[0]) as u32));
         rewrite(to_integer((at(tail_head, loop(5).iter.as_slice()[0]) as u32)), to_integer((at(tail_head, loop(5).iter.as_slice()[0]) as i32)));
