@@ -1609,8 +1609,13 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             access_types: *access_types,
             label: label.clone(),
         },
-        ProgramStatement::Assert { condition, label } => ProgramStatement::Assert {
+        ProgramStatement::Assert {
+            condition,
+            exact,
+            label,
+        } => ProgramStatement::Assert {
             condition: s.program_expression(condition),
+            exact: *exact,
             label: label.clone(),
         },
         ProgramStatement::StepValue {

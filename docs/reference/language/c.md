@@ -1136,9 +1136,17 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  When the operand makes several calls, each must leave the value unchanged,
+  because the read may fall between two of them
+  (`mdtests/a_global_restored_by_a_second_call_may_be_read_between_them.md`).
   An automatic local whose address a loop or `goto` cycle takes only later
-  gets the same check
-  (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`).
+  gets the same check, by exact representation if it is a float. The operand
+  may compute anything from such a local, as long as nothing else it reads can
+  change (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`,
+  `mdtests/an_operand_may_compute_from_a_local_a_loop_addresses_later.md`,
+  `mdtests/a_float_an_earlier_call_may_reach_must_keep_its_sign.md`).
+  A float that only the callee's contract keeps is still refused
+  (`mdtests/a_float_kept_only_by_a_contract_is_not_read_beside_its_call.md`).
   The same limits apply between a called function pointer and its arguments
   (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
