@@ -4265,11 +4265,12 @@ fn string_literal_blocks_may_overlap_other_literals() {
     assert!(ok.observable_by_load(&merged));
     let global = AddressBase::Concrete("global:g".to_string());
     let local = AddressBase::Concrete("local:lifetime:0:tmp".to_string());
-    for declared in [&global, &local] {
-        assert!(ok.proven_distinct(declared), "{ok} vs {declared}");
-        assert!(declared.proven_distinct(&ok), "{declared} vs {ok}");
-        assert!(!ok.observable_by_load(declared));
-    }
+    assert!(ok.proven_distinct(&local));
+    assert!(local.proven_distinct(&ok));
+    assert!(!ok.observable_by_load(&local));
+    // clang stores a literal and a constant object with external linkage once.
+    assert!(!ok.proven_distinct(&global));
+    assert!(!global.proven_distinct(&ok));
     assert!(!ok.proven_distinct(&AddressBase::ExternalArgument));
     assert!(ok.observable_by_load(&AddressBase::ExternalArgument));
 }
