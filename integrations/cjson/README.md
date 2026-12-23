@@ -13,9 +13,11 @@ It also verifies the static `parse_string` for these cases.
   in-bounds starting byte other than a double quote, including the last
   byte in the buffer. The next offset must fit in `ptrdiff_t`.
 - [Unterminated string](cjson-parse-string-unterminated.click) covers an
-  opening quote followed by any number of bytes containing neither a quote
-  nor a backslash. The buffer length must fit in `ptrdiff_t`. Even a lone
-  opening quote is covered. The scan stops one past the buffer.
+  opening quote with no later quote byte in the buffer. The buffer length
+  must fit in `ptrdiff_t`. The scan skips backslash pairs and fails either
+  at the buffer end or on a trailing backslash. The proof handles the
+  ordinary loop exit in `otherwise` with `finish()`, leaving the jump to
+  `fail` for the proof after the loop.
   In both failure cases, the parser returns zero, sets the error offset to
   the starting offset plus one and preserves `item->type` and
   `item->valuestring`. Neither proof needs allocator hooks.
