@@ -811,6 +811,10 @@ impl ImportedFunction {
         self.callee_static_storage = storage;
     }
 
+    pub fn callee_static_storage(&self) -> &[crate::kernel::ProgramFunction] {
+        &self.callee_static_storage
+    }
+
     pub fn opaque_exception_constructor(&self) -> Option<&'static str> {
         self.opaque_exception_constructor
     }
