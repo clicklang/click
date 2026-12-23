@@ -38,3 +38,15 @@ version of it also found 188 and 194, with weights raised for them.
 `operations.py` counts `value proved`: programs whose exact result is proved.
 Only their refused false claims show that something was tested. `#203` and
 `#147` count hits it recognizes as those known holes.
+- `counted_members.py`: helpers that create and destroy members of a counted
+  resource, and callers of them.
+- `integer_edges.py`: mixed integer widths, bit-fields, enums and `_Bool` with
+  parameters near the limits of their types. gcc and clang judge it with the
+  undefined-behaviour sanitizer.
+- `pointer_routes.py CLICK [CLICK...]` and `pointer_routes_more.py`: fixed
+  tables, not random. A local's address goes through an object, a resource or a
+  global, 5 is written through it, and the old values must be refused. A row
+  shows the exit codes for 5, 2, 7 and 0.
+- `compare_builds.py`: pass it as the CLICK argument, with `NEW` and `OLD` set
+  to the absolute paths of two builds and `DIFF` to a directory. It answers as
+  `NEW` and saves each input on which the builds differ.
