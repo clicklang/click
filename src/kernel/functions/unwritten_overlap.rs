@@ -24,13 +24,66 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let bases = base_spellings(range.base(), assumptions);
-    objects.any(|(object, size)| {
-        bases.iter().any(|base| {
-            object.base == base.base
-                && object.object_base() == base.object_base()
-                && !proven_apart(base, range, object, size, assumptions)
-        })
+    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, assumptions))
+}
+
+fn object_may_meet(
+    bases: &[Address],
+    range: &MemoryRange,
+    object: &Address,
+    size: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    bases.iter().any(|base| {
+        object.base == base.base
+            && object.object_base() == base.object_base()
+            && !proven_apart(base, range, object, size, assumptions)
     })
+}
+
+/// Whether a read of `width` bytes at `pointer` may meet an unwritten object,
+/// by the address's own spelling or by what the facts say about it. One walk
+/// of the objects; the facts are asked once, when an object needs them.
+pub(in crate::kernel) fn read_may_meet_unwritten_object(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut read = None;
+    memory.any_unwritten_object_meets(pointer, width, |object, size| {
+        let (bases, range) = read.get_or_insert_with(|| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
+            (base_spellings(pointer, assumptions), range)
+        });
+        object_may_meet(bases, range, object, size, assumptions)
+    })
+}
+
+/// Whether the facts place a read at `pointer` in a local or heap block that
+/// never had those bytes written. A pointer a call returned has a block of
+/// its own, so the storage it names is found only through its other spellings.
+pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
+    memory: &SymbolicMemory,
+    written: &SymbolicMemory,
+    read_point: &crate::kernel::program_point::PathLink,
+    pointer: &Address,
+    value_type: ProgramType,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = value_type.byte_width();
+    base_spellings(pointer, assumptions)
+        .iter()
+        .skip(1)
+        .any(|alias| {
+            // An exact lookup: proving a containment here could evaluate a
+            // read, which would ask this question again.
+            memory.written_storage_may_be_uninitialized(alias, width)
+                && !written.has_initialized_bytes_under(alias, width, assumptions)
+                && !assumptions
+                    .has_memory_read_defined_evidence(written, read_point, alias, value_type)
+        })
 }
 
 /// Every spelling of `base` that a chain of exact equalities reaches, about

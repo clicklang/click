@@ -109,3 +109,74 @@ fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
         assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+enum UnwrittenPlace {
+    OtherParameter,
+    ConstantIndex,
+    SymbolicIndex,
+}
+
+/// Work of one read of `p[0]`, by the address's spelling alone and with the
+/// facts. `objects` unwritten cells lie at other parameters or past `p[0]`.
+fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = parameter_address(990_000);
+    let mut memory = SymbolicMemory::new();
+    let mut assumptions = PureFactContext::new();
+    for index in 1..=objects {
+        let variable = Variable(1_000_000 + u64::from(index));
+        let object = match place {
+            UnwrittenPlace::OtherParameter => parameter_address(variable.0),
+            UnwrittenPlace::ConstantIndex => pointer.offset_by_bytes(index * 4),
+            UnwrittenPlace::SymbolicIndex => {
+                let index = crate::kernel::test_terms::int32_var(variable);
+                assumptions = assumptions.assume_condition_field(
+                    crate::kernel::test_terms::root_condition::signed_less_equal(
+                        crate::kernel::test_terms::int32_literal(1),
+                        index.clone(),
+                    ),
+                    true,
+                );
+                pointer.with_offset(AddressOffset::add(
+                    pointer.offset.clone(),
+                    crate::kernel::test_terms::scale_int32(index, 4),
+                ))
+            }
+        };
+        memory = memory.with_uninitialized_object(object, 4);
+    }
+    let mut previous = pointer.clone();
+    for index in 0..chain {
+        let next = parameter_address(1_100_000 + u64::from(index));
+        assumptions = assumptions
+            .assume_condition_field(StoredConditionTerm::address_equal(&previous, &next), true);
+        previous = next;
+    }
+    let (spelled, before) = crate::instrumentation::measure_deterministic_work(|| {
+        memory.may_read_uninitialized_object(&pointer, 4)
+    });
+    let (meets, after) = crate::instrumentation::measure_deterministic_work(|| {
+        super::read_may_meet_unwritten_object(&memory, &pointer, 4, &assumptions)
+    });
+    assert!(!spelled && !meets);
+    [before, after]
+}
+
+#[test]
+fn reading_beside_unwritten_objects_asks_the_facts_once() {
+    let mut added = Vec::new();
+    for place in [
+        UnwrittenPlace::OtherParameter,
+        UnwrittenPlace::ConstantIndex,
+        UnwrittenPlace::SymbolicIndex,
+    ] {
+        for size in [1, 8, 64, 512] {
+            let [before, after] = unwritten_read_work(size, place, 1);
+            added.push(after - before);
+        }
+    }
+    assert!(added.iter().all(|&work| work == added[0]), "{added:?}");
+    let [before, after] = unwritten_read_work(0, UnwrittenPlace::OtherParameter, 8);
+    assert_eq!(before, after);
+}
