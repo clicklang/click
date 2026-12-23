@@ -56,6 +56,7 @@ int32 f() {
     fold(cells(&x + 1, 0));
     fold(cells(&x, 1));
     step();
+    unfold(cells(&x, 1));
     step_until(function.exit);
     close();
 }

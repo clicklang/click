@@ -10148,7 +10148,7 @@ pub fn put<'a>(head: &mut Head<'a>, rest: &'a [u32]) { head.rest = rest; }
 /// which is not borrowed there, keeps its value.
 #[test]
 fn writes_through_a_borrow_in_a_box_update_the_borrowed_local() {
-    let p = Project::new(
+    let p = Project::isolated(
         "pub struct Bx<'a> { p: &'a mut i32, v: i32 }
 pub fn s7(a: &mut i32) { *a = 7; }
 pub fn s5(a: &mut i32) { *a = 5; }
@@ -10156,16 +10156,24 @@ pub fn borrowed() -> i32 { let mut x = 2; { let mut d = Box::new(Bx { p: &mut x,
 pub fn beside() -> i32 { let mut x = 2; let mut y = 1; s7(&mut y); { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } y }
 ",
     );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"m": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "m", "edition": "2021", "features": [],
+                "roots": ["m::s7", "m::s5", "m::borrowed", "m::beside"],
+                "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
     p.refresh().unwrap();
     let prepared = p.prepared().unwrap();
     let verify = |borrowed: &str, beside: &str| {
         ProgramVerificationSession::new_program_prepared(
             &format!(
                 "verifying \"borrow.rs\";
-fn s7(a: &mut i32) {{ owns *a; ensures *a == 7; }}
-fn s5(a: &mut i32) {{ owns *a; ensures *a == 5; }}
-fn borrowed() -> i32 {{ ensures {borrowed}; }}
-fn beside() -> i32 {{ ensures {beside}; }}
+fn m::s7(a: &mut i32) {{ owns *a; ensures *a == 7; }}
+fn m::s5(a: &mut i32) {{ owns *a; ensures *a == 5; }}
+fn m::borrowed() -> i32 {{ ensures {borrowed}; }}
+fn m::beside() -> i32 {{ ensures {beside}; }}
 "
             ),
             &prepared,
