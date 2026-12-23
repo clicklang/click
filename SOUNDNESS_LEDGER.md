@@ -27,6 +27,7 @@ finding has a row in the table, don't trace it again.
 | 91 | done, PR #7597 |
 | 76, 77 (struct assignment) | 5; no PR |
 | 64 (`&` hides a read in a fact) | 14 |
+| 121 | 13; judge first |
 | 92, 93 (range checked by first byte; address spelled another way) | 13 |
 | 94 (grown `calloc`), 106 | 17; leave the general range check to 13 |
 | 16, 45 | 12 |
@@ -42,7 +43,8 @@ finding has a row in the table, don't trace it again.
 | 84, 120 | 7 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
-| 105, 108 | 28 |
+| 105 | 28 |
+| 108 | 12 |
 | 98 | 27 |
 | 101 | 24 |
 | 102 | 4, after its PRs |
@@ -176,7 +178,7 @@ local libc++ copy, which is not included.
 | 105 | 28 | `memcpy` from unwritten bytes over an initialized scalar local leaves it readable as initialized; clang gives a different result (`eval/statements.rs` ~7178, `refresh_scalar_local_binding`) | small if ordinary locals keep verifying | lane 28, after 99 |
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | lane 17 |
 | 107 | 12 | in a loop, `at(loop(0).entry, x)` is read as the current `x` when a resource's match arm is chosen, so a null load verifies (`kernel/loops.rs` ~5922, ~6016) | small | lane 12, with 16 and 45 |
-| 108 | 28 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | lane 28, with 105 |
+| 108 | 28, 12 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | lane 12, about 35 lines written |
 | 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | unknown | lane 18, measuring which payloads a refusal would break |
 | 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | lane 9, after its current fix |
 | 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
@@ -189,6 +191,7 @@ local libc++ copy, which is not included.
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | lane 10, with or right after #7585 |
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, one PR with 112 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; no route to `false` found (`surface/parser.rs` ~18028, ~10323) | small | lane 7, after 84 |
+| 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13 to judge |
 
 ## Large findings
 
