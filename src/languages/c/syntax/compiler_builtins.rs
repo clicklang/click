@@ -1,20 +1,21 @@
-//! Library functions that GCC or Clang substitutes for a program's own.
+//! Library functions that GCC or Clang takes a program's own function for.
 //!
-//! Each entry was seen in a build: GCC 13.3 or Clang 18.1 for x86-64 Linux, at
-//! one of -O0, -O1, -O2, -O3 and -Os, did not run the body of an external
-//! definition with this name and type as written. The candidates were the
-//! names and types in each compiler's "conflicting types for built-in
-//! function" diagnostics and the names Clang's optimizer knows. The library
-//! catalog refuses its own functions, such as `strlen`, before this table is
-//! read. `putchar` is here because a call to `printf` may run it. The other
-//! candidates either ran their own bodies in every build, such as `lgamma`, or
-//! have a type no Click definition can have, such as `fabsl`.
+//! A compiler recognizes these by name and lowered type. It may replace a call
+//! to one with its own code, or keep the call and assume what the library's
+//! function does: that `remove` reads its string and does not keep the pointer,
+//! so a value the program's own `remove(struct node *)` stored is not reloaded.
+//! Either way the body as written is not what a call does.
+//!
+//! The table holds what GCC 13.3 and Clang 18.1 for x86-64 Linux were seen to
+//! do at -O0 to -O3 and -Os. `docs/internals/compiler-library-names.md` says how
+//! to measure it again. The other candidates ran their own bodies in every
+//! build, such as `lgamma`, or have a type no Click definition can have.
 use super::{CFunctionHeader, InterfaceType};
 
 /// Functions by signature: the result, then the parameters, by machine class.
 /// `i` and `l` are 32-bit and 64-bit integers of either signedness, `f` and
-/// `d` are `float` and `double`, `p` is any pointer, and `v` is `void`. GCC
-/// disregards signedness: it replaces `unsigned abs(int)` too.
+/// `d` are `float` and `double`, `e` is either of those, `p` is any pointer,
+/// and `v` is `void`.
 const FUNCTIONS: &[(&str, &str)] = &[
     (
         "dd",
@@ -25,8 +26,8 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ),
     (
         "ddd",
-        "atan2 copysign drem fdim fmax fmin fmod hypot nextafter pow remainder \
-         scalb",
+        "atan2 copysign drem fdim fmax fmaxf fmaxl fmin fminf fminl fmod hypot \
+         nextafter pow remainder scalb",
     ),
     ("dddd", "fma"),
     ("dddp", "remquo"),
@@ -34,7 +35,17 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("ddl", "scalbln"),
     ("ddp", "frexp gamma_r lgamma_r modf"),
     ("did", "jn yn"),
-    ("dp", "nan"),
+    ("dp", "atof nan"),
+    ("dpp", "strtod"),
+    (
+        "ee",
+        "acoshl acosl asinhl asinl atanhl atanl cbrtl ceill coshl cosl exp2l expl \
+         expm1l fabsl floorl log10l log1pl log2l logbl logl nearbyintl rintl \
+         roundl sinhl sinl sqrtl tanhl tanl truncl",
+    ),
+    ("eee", "atan2l copysignl fmodl powl"),
+    ("eep", "frexpl modfl"),
+    ("epp", "strtold"),
     (
         "ff",
         "acosf acoshf asinf asinhf atanf atanhf cbrtf ceilf cosf coshf erfcf erff \
@@ -44,8 +55,8 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ),
     (
         "fff",
-        "atan2f copysignf dremf fdimf fmaxf fminf fmodf hypotf nextafterf powf \
-         remainderf scalbf",
+        "atan2f copysignf dremf fdimf fmax fmaxf fmaxl fmin fminf fminl fmodf \
+         hypotf nextafterf powf remainderf scalbf",
     ),
     ("ffff", "fmaf"),
     ("fffp", "remquof"),
@@ -54,49 +65,99 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("ffp", "frexpf gammaf_r lgammaf_r modff"),
     ("fif", "jnf ynf"),
     ("fp", "nanf"),
+    ("fpp", "strtof"),
     ("i", "fegetround"),
     ("id", "finite ilogb isinf isnan signbit"),
     ("if", "finitef ilogbf isinff isnanf signbitf"),
     (
         "ii",
-        "abs ffs ffsl isalnum isalpha isascii isblank iscntrl isdigit isgraph \
-         islower isprint ispunct isspace isupper iswalnum iswalpha iswblank \
-         iswcntrl iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper \
-         iswxdigit isxdigit putchar toascii tolower toupper towlower towupper",
+        "abs ffs ffsl htonl isalnum isalpha isascii isblank iscntrl isdigit \
+         isgraph islower isprint ispunct isspace isupper iswalnum iswalpha \
+         iswblank iswcntrl iswdigit iswgraph iswlower iswprint iswpunct iswspace \
+         iswupper iswxdigit isxdigit labs ntohl toascii tolower toupper towlower \
+         towupper",
     ),
-    ("iip", "fputc fputc_unlocked putc putc_unlocked"),
+    (
+        "iip",
+        "_IO_putc fputc_unlocked fstat fstat64 fstatvfs fstatvfs64 getitimer putc \
+         putc_unlocked ungetc",
+    ),
+    ("iipp", "setitimer"),
     ("il", "ffsimax ffsl ffsll"),
-    ("ip", "atoi puts puts_unlocked"),
-    ("ipll", "posix_memalign"),
-    ("ipp", "fputs fputs_unlocked strcasecmp wcscmp"),
-    ("ippl", "bcmp strncasecmp strncmp wcsncmp wmemcmp"),
+    (
+        "ip",
+        "_IO_getc atoi atol closedir fclose feof ferror fflush fgetc \
+         fgetc_unlocked fileno ftell ftello ftrylockfile getc getc_unlocked \
+         mktime pclose puts_unlocked remove rmdir system times uname unlink \
+         unsetenv",
+    ),
+    ("ipi", "access chmod mkdir"),
+    ("ipii", "chown fseek fseeko lchown"),
+    ("ipil", "chown lchown"),
+    ("ipl", "chmod getlogin_r mkdir"),
+    ("ipli", "chown fseek fseeko fseeko64 lchown"),
+    ("ipll", "chown lchown posix_memalign"),
+    ("iplpp", "vsnprintf"),
+    (
+        "ipp",
+        "fgetpos fputs_unlocked fsetpos gettimeofday lstat lstat64 rename stat \
+         stat64 statvfs statvfs64 strcasecmp strcmp strcoll utime utimes vprintf \
+         vscanf wcscmp",
+    ),
+    ("ippi", "strtol strtoul"),
+    ("ippil", "setvbuf"),
+    ("ippl", "memcmp strncasecmp strncmp wcsncmp wmemcmp"),
+    ("ippp", "vfprintf vfscanf vsprintf vsscanf"),
     ("ld", "llrint llround lrint lround"),
     ("lf", "llrintf llroundf lrintf lroundf"),
+    ("lipl", "read write"),
+    ("lipli", "pread pwrite"),
+    ("lipll", "pread pwrite"),
     ("ll", "imaxabs labs llabs"),
-    ("lp", "atol atoll wcslen"),
+    ("lp", "atol atoll ftell ftello ftello64 mktime times wcslen"),
     ("lpl", "strnlen"),
-    ("lpllp", "fwrite fwrite_unlocked"),
+    ("lpllp", "fread fread_unlocked fwrite_unlocked"),
     ("lpp", "strcspn strspn"),
     ("lppi", "strtol strtoll strtoul strtoull"),
-    ("lppl", "strlcpy"),
-    ("pl", "alloca"),
-    ("pll", "aligned_alloc"),
-    ("pp", "gettext strdup"),
+    ("lppl", "readlink strlcpy strxfrm"),
+    ("p", "tmpfile tmpfile64"),
+    ("pip", "fdopen"),
+    ("pl", "alloca malloc valloc"),
+    ("pll", "aligned_alloc memalign"),
+    (
+        "pp",
+        "__strdup ctermid getenv getpwnam gettext opendir strdup",
+    ),
     ("ppi", "index rindex strchr strrchr"),
-    ("ppil", "memchr memrchr"),
-    ("ppl", "strndup"),
-    ("ppp", "stpcpy strcat strcpy strpbrk strstr"),
+    ("ppil", "memchr memrchr memset"),
+    ("ppill", "__memset_chk"),
+    ("ppip", "fgets fgets_unlocked"),
+    ("ppl", "__strndup realloc reallocf strndup"),
+    (
+        "ppp",
+        "fopen fopen64 popen realpath stpcpy strcat strpbrk strstr strtok",
+    ),
     ("pppil", "memccpy"),
-    ("pppl", "memmove mempcpy stpncpy strncat strncpy"),
+    ("pppl", "memcpy memmove mempcpy stpncpy strncat strncpy"),
+    ("pppll", "__memcpy_chk"),
+    ("pppp", "__strtok_r strtok_r"),
     ("vdpp", "sincos"),
     ("vfpp", "sincosf"),
+    ("vp", "clearerr flockfile free funlockfile perror rewind"),
     ("vpl", "bzero"),
+    ("vpllp", "qsort"),
+    ("vpp", "setbuf"),
     ("vppl", "bcopy"),
 ];
 
-/// Clang takes a function of one of these names never to return, whatever its
-/// type.
-const NEVER_RETURN: &[&str] = &["_Exit", "_exit", "abort", "exit"];
+/// Names refused at any type. Clang takes the first group never to return. The
+/// compilers themselves call the second: `puts` and `putchar` for `printf`,
+/// `fputc`, `fputs` and `fwrite` for `fprintf`, `strcpy` for `snprintf`, `bcmp`
+/// for `memcmp`, `calloc` for `malloc` and `memset`, `strlen` for a loop.
+const ANY_TYPE: &[&str] = &[
+    "_Exit", "_exit", "abort", "exit", //
+    "bcmp", "calloc", "fputc", "fputs", "fwrite", "putchar", "puts", "strcpy", "strlen",
+];
 
 fn class(interface_type: InterfaceType) -> char {
     match interface_type {
@@ -106,6 +167,7 @@ fn class(interface_type: InterfaceType) -> char {
         InterfaceType::Float64 => 'd',
         InterfaceType::Void => 'v',
         InterfaceType::Pointer(_) => 'p',
+        InterfaceType::Struct(_) | InterfaceType::Union(_) => 's',
         _ => '?',
     }
 }
@@ -118,15 +180,46 @@ pub(crate) fn signed_names() -> String {
             .split_whitespace()
             .map(move |name| format!("{signature}:{name}"))
     });
-    let untyped = NEVER_RETURN.iter().map(|name| format!("*:{name}"));
+    let untyped = ANY_TYPE.iter().map(|name| format!("*:{name}"));
     typed.chain(untyped).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a function of these parameter classes can have a table entry's
+/// parameters once lowered. A record passed by value, `s`, becomes nothing, one
+/// or two scalars, or a pointer to a copy.
+fn parameters_fit(entry: &[u8], actual: &[u8]) -> bool {
+    match actual.split_first() {
+        None => entry.is_empty(),
+        Some((b's', rest)) => {
+            (0..=entry.len().min(2)).any(|taken| parameters_fit(&entry[taken..], rest))
+        }
+        Some((class, rest)) => entry.split_first().is_some_and(|(expected, others)| {
+            (expected == class || *expected == b'e' && matches!(class, b'f' | b'd'))
+                && parameters_fit(others, rest)
+        }),
+    }
+}
+
+/// Whether a function of this signature can have a table entry's signature
+/// once lowered. A record result is a scalar, or is returned through a pointer
+/// passed before the parameters.
+fn fits(entry: &str, actual: &str) -> bool {
+    let (entry, actual) = (entry.as_bytes(), actual.as_bytes());
+    if actual[0] == b's' {
+        return match entry {
+            [b'v', b'p', parameters @ ..] => parameters_fit(parameters, &actual[1..]),
+            [b'v', ..] => false,
+            _ => parameters_fit(&entry[1..], &actual[1..]),
+        };
+    }
+    parameters_fit(&entry[..1], &actual[..1]) && parameters_fit(&entry[1..], &actual[1..])
 }
 
 /// Whether a compiler may not run the body of an external definition with
 /// this header as written.
 pub(super) fn substituted(header: &CFunctionHeader) -> bool {
     let name = header.source_name.as_str();
-    if NEVER_RETURN.contains(&name) {
+    if ANY_TYPE.contains(&name) {
         return true;
     }
     let signature = std::iter::once(header.return_type)
@@ -135,6 +228,57 @@ pub(super) fn substituted(header: &CFunctionHeader) -> bool {
         .collect::<String>();
     FUNCTIONS
         .iter()
-        .filter(|(candidate, _)| *candidate == signature)
-        .any(|(_, names)| names.split_whitespace().any(|candidate| candidate == name))
+        .filter(|(_, names)| names.split_whitespace().any(|candidate| candidate == name))
+        .any(|(entry, _)| fits(entry, &signature))
+}
+
+/// Whether a `static` function of a refused name is the program's own to both
+/// compilers. Clang also replaces calls to a `static` `sqrt`, `labs` or
+/// `strdup`, and GCC's own calls to `puts` reach a `static` one in the file.
+pub(super) fn safe_when_static(name: &str) -> bool {
+    let takes_a_pointer = |signature: &str| signature[1..].contains('p');
+    !ANY_TYPE.contains(&name)
+        && !name.ends_with("strdup")
+        && !name.ends_with("strndup")
+        && FUNCTIONS.iter().any(|(signature, names)| {
+            takes_a_pointer(signature) && names.split_whitespace().any(|known| known == name)
+        })
+}
+
+/// The other unmangled names that Rust 1.98.1's precompiled `std` for x86-64
+/// Linux imports, besides reserved ones such as `_Unwind_Resume`.
+const RUST_STD_IMPORTS: &str = "accept4 bind chdir chroot clock_gettime clock_nanosleep close connect \
+    copy_file_range dirfd dl_iterate_phdr dlsym dup dup2 environ execvp fchmod \
+    fchown fcntl fdatasync fdopendir flock fork freeaddrinfo fstatat64 fsync \
+    ftruncate64 futimens gai_strerror getaddrinfo getauxval getcwd gethostname \
+    getpeername getpid getppid getpwuid_r getrandom getsockname getsockopt \
+    gettid getuid gnu_get_libc_version ioctl kill killpg linkat listen lseek64 \
+    mkfifo mmap64 mprotect munmap open64 openat64 pause pidfd_getpid \
+    pidfd_spawnp pipe2 poll posix_spawn_file_actions_addchdir \
+    posix_spawn_file_actions_addchdir_np posix_spawn_file_actions_adddup2 \
+    posix_spawn_file_actions_destroy posix_spawn_file_actions_init \
+    posix_spawnattr_destroy posix_spawnattr_init posix_spawnattr_setflags \
+    posix_spawnattr_setpgroup posix_spawnattr_setsigdefault posix_spawnp pread64 \
+    preadv pthread_attr_destroy pthread_attr_getguardsize pthread_attr_getstack \
+    pthread_attr_init pthread_attr_setstacksize pthread_create pthread_detach \
+    pthread_getattr_np pthread_join pthread_key_create pthread_key_delete \
+    pthread_self pthread_setname_np pthread_setspecific pwrite64 pwritev \
+    readdir64 readv recv recvfrom recvmsg rust_eh_personality sched_getaffinity \
+    sched_yield send sendfile64 sendmsg sendto setenv setgid setgroups setpgid \
+    setsid setsockopt setuid shutdown sigaction sigaddset sigaltstack \
+    sigemptyset signal socket socketpair splice statx symlink syscall sysconf \
+    unlinkat utimensat waitid waitpid writev";
+
+/// Whether a Rust function linked under this name takes calls that its crate
+/// does not write: the compiler's, for a copy or a comparison, or `std`'s.
+pub(crate) fn takes_unwritten_calls(symbol: &str) -> bool {
+    let reserved = symbol.strip_prefix('_').is_some_and(|rest| {
+        rest.starts_with(|first: char| first == '_' || first.is_ascii_uppercase())
+    });
+    let listed = |names: &str| names.split_whitespace().any(|name| name == symbol);
+    reserved
+        || matches!(symbol, "main" | "_start" | "_init" | "_fini")
+        || ANY_TYPE.contains(&symbol)
+        || FUNCTIONS.iter().any(|(_, names)| listed(names))
+        || listed(RUST_STD_IMPORTS)
 }

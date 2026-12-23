@@ -3630,6 +3630,10 @@ pub(super) fn decode_with_interfaces(
     {
         return Err("Charon artifact differs from the locked compiler profile".into());
     }
+    match sources {
+        Some(files) => super::symbols::check_files(files)?,
+        None => super::symbols::check([(source, source_bytes)].into_iter())?,
+    }
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
