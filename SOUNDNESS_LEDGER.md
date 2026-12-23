@@ -318,7 +318,7 @@ local libc++ copy, which is not included.
 | 212 | 29 | SEVERE: in a predicate, a `let` or match arm that gives a pointer a new name loses which moment the pointer belongs to, so `let c = b; c[0]` reads the old memory; proves `0 == 1` with nothing assumed; not closed by #7654 or #7658; the same body as a `function` is right | about 210 to 240 lines together with 137 and 140 | lane 28, building it in full for #7654; size and breakages to the coordinator before any push |
 | 213 | 25 | SEVERE: a local that shadows a global takes over the global's storage after a call that writes the global, so `int g = 7; seti(3); g = 4; return geti();` proves 4 where C returns 3; no special proof (`kernel/eval/statements.rs:7095`, `refresh_scalar_local_from_memory`, looks an exact key up again by source name) | 18 lines | lane 25, written, testing; PR after #7670 |
 | 214 | 8 | SEVERE: an `int` local whose address is held in a recursive resource keeps its old value across a call that writes it; `int y = 1; touch(&y); return y;` proves 1 where C returns 5 (`refresh_call_written_locals` skips footprints with no written range) | with 178 | lane 8, same branch as 178 |
-| 215 | 12 | SEVERE: a store through a pointer that a contract says equals `&x` and that carries its own ownership doesn't update the local `x`; `int *a = same(&x); a[0] = 7; return x;` proves 1 where C returns 7, straight-line C, no written proof (`215/plain`); also in a loop (`kernel/eval/statements.rs` ~1048, `write_program_lvalue_paths_for_initialization` respells the address) | one condition | FIXED, PR #7662 merged |
+| 215 | 12 | SEVERE: a store through a pointer that a contract says equals `&x` and that carries its own ownership doesn't update the local `x`; `int *a = same(&x); a[0] = 7; return x;` proves 1 where C returns 7, straight-line C, no written proof (`215/plain`); also in a loop (`kernel/eval/statements.rs` ~1048, `write_program_lvalue_paths_for_initialization` respells the address) | one condition | lane 12, written, gate next; PR now that #7662 has merged |
 | 216 | 29 | LOW, by the C standard only: the evaluation-order check compares a variable before and after the whole operand, so two calls in it that change and restore the variable pass; `x + (bump() && back())` proves 2, C also allows 6; gcc and clang always give 2 | require it unchanged after each call; not sized | lane 3, after the follow-up to 13, if small |
 
 ## Large findings
@@ -820,6 +820,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- PR #7662 merged (lane 12): `loop ensuring` was never checked on `do` loops and
+  loops whose guard has a side effect. Not a row: the unchecked fact wasn't
+  usable after the loop, so no false contract came from it.
 - Reviewer, 11:28 UTC: no bypass in #7680 (96 false claims) or #7663 (a function
   that gets its reference parameter back from a call must now state
   `requires viewable(memory(shape));`).
