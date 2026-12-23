@@ -272,39 +272,29 @@ fn parse_module(
     let imported_integer_parameters = files
         .clone()
         .flat_map(|file| {
-            use names::DeclarationKind as Kind;
             file.click_function_definitions()
                 .iter()
                 .map(|f| {
                     (
                         f.name(),
-                        Kind::Function,
                         f.type_parameters(),
                         f.parameters(),
                         Some(f.return_type()),
                     )
                 })
-                .chain(file.theorem_definitions().iter().map(|t| {
-                    (
-                        t.name(),
-                        Kind::Theorem,
-                        t.type_parameters(),
-                        t.parameters(),
-                        None,
-                    )
-                }))
-                .chain(file.predicate_definitions().iter().map(|p| {
-                    (
-                        p.name(),
-                        Kind::Predicate,
-                        p.type_parameters(),
-                        p.parameters(),
-                        None,
-                    )
-                }))
+                .chain(
+                    file.theorem_definitions()
+                        .iter()
+                        .map(|t| (t.name(), t.type_parameters(), t.parameters(), None)),
+                )
+                .chain(
+                    file.predicate_definitions()
+                        .iter()
+                        .map(|p| (p.name(), p.type_parameters(), p.parameters(), None)),
+                )
         })
-        .filter_map(|(name, kind, binders, parameters, result)| {
-            parser::IntegerParameters::imported(kind, binders, parameters, result)
+        .filter_map(|(name, binders, parameters, result)| {
+            parser::IntegerParameters::imported(binders, parameters, result)
                 .map(|positions| (name.to_string(), positions))
         })
         .collect::<BTreeMap<_, _>>();
@@ -1614,6 +1604,45 @@ tactic keep(x: int32) { ensures x == x; } by { have x == x by close(); }
         )
         .expect_err("an assumed contract still needs the correct signature");
         assert!(error.message().contains("signature mismatch"), "{error}");
+    }
+
+    /// The run that checks a callback only assumes the imported `apply`. That
+    /// `apply` returns says nothing about a callback that passes itself to it.
+    #[test]
+    fn an_imported_function_can_call_back_into_its_callback() {
+        let verify = |callback: &str| {
+            let project = ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new(
+                        "library.click",
+                        "verifying \"test.c\"; \
+                         contract int32 Seven(int32 n) { ensures result == 7; } \
+                         int32 apply(int32 (*f)(int32), int32 n) { requires Seven(f); ensures result == 7; }",
+                        [],
+                    ),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        "import \"library.click\"; verifying \"test.c\"; \
+                         int32 callback(int32 n) { ensures result == 7; } \
+                         int32 top(int32 n) { ensures result == 7; }",
+                        ["library.click".to_string()],
+                    ),
+                ],
+            );
+            let source = format!(
+                "int apply(int (*f)(int), int n) {{ return f(n); }} \
+                 int callback(int n) {{ {callback} }} \
+                 int top(int n) {{ return apply(&callback, n); }}"
+            );
+            verify_c_project(&project, &[("test.c", &source)])
+        };
+        verify("return 7;").unwrap();
+        let error = verify("return apply(&callback, n);").expect_err("the callback never returns");
+        assert!(
+            error.message().contains("the call to `apply` can execute"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -37,3 +37,10 @@ pub fn second(a: Option<i32>, b: Option<i32>) -> i32 {
         None => 0,
     }
 }
+
+/// The hidden parameter and the local that hides it are both slices.
+pub fn head(bytes: &[u8]) -> u32 {
+    let (bytes, _rest) = bytes.split_at(4);
+    let val = bytes[1] as u32;
+    val
+}

@@ -1489,6 +1489,8 @@ fn load_baseline_sources(
         roots,
         target,
         |name| load(&parent.join(name)).map_err(Some)?.ok_or(None),
+        // The current sources are loaded, and checked for links, first.
+        |_| false,
         |error| {
             Some(format!(
                 "failed to process baseline C source includes: {error}"

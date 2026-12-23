@@ -62,6 +62,7 @@ pub fn read_verifying_sources_for_target(
             None => fs::read_to_string(parent.join(name))
                 .map_err(|error| format!("failed to read `{name}`: {error}")),
         },
+        |name| parent.join(name).is_symlink(),
         |error| format!("failed to process C source includes: {error}"),
     )
 }
@@ -72,13 +73,15 @@ pub fn load_c_source_bundle<E>(
     roots: Vec<String>,
     target: crate::languages::c::target::CTarget,
     mut read: impl FnMut(&str) -> Result<String, E>,
+    is_symlink: impl Fn(&str) -> bool,
     include_error: impl Fn(c_source::CSourceError) -> E,
 ) -> Result<Vec<(String, String)>, E> {
     let mut loaded = Vec::new();
     walk_c_sources(roots, IncludeOrder::BreadthFirst, |name| {
         let source = read(&name)?;
-        let includes = c_source::local_include_paths_for_target(&name, &source, target)
-            .map_err(&include_error)?;
+        let includes =
+            c_source::local_include_paths_for_target(&name, &source, target, &is_symlink)
+                .map_err(&include_error)?;
         loaded.push((name, source));
         Ok::<_, E>(includes)
     })?;

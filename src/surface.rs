@@ -7356,6 +7356,16 @@ struct SpecElaborationContext {
     /// The shared index before entering this term's lexical bindings.
     /// A qualified program reference still reads the selected state's name.
     program_values: Option<PersistentBinderMap<SpecBinding>>,
+    /// The array references and array states of those same names, set with
+    /// `program_values`: a qualified pointer reads where its own array does.
+    program_arrays: Option<(
+        PersistentBinderMap<SpecArrayRef>,
+        PersistentBinderMap<SpecPoint>,
+    )>,
+    /// The names a specification `let`, match arm or C-valued fold around
+    /// this term binds by name when the kernel evaluates it. Such a binder
+    /// captures a program variable that is lowered to its bare name.
+    captured_names: PersistentBinderMap<()>,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
@@ -7372,6 +7382,12 @@ struct SpecElaborationContext {
     /// binding that names another state appears here, so an ordinary array
     /// name keeps reading at `current_point` and carries no state.
     array_points: PersistentBinderMap<SpecPoint>,
+    /// This is the body of a predicate opened from its recorded arguments,
+    /// whose arrays are at different states, or a predicate such a body
+    /// applies. Every array parameter then names its
+    /// state, and a read through a pointer that starts from none of them is
+    /// refused: the state its pointer belongs to is not known.
+    arrays_at_different_states: bool,
     current_point: SpecPoint,
     current_loop_entry: Option<usize>,
     function_contract: bool,
@@ -7409,11 +7425,14 @@ impl Default for SpecElaborationContext {
         Self {
             values: PersistentBinderMap::default(),
             program_values: None,
+            program_arrays: None,
+            captured_names: PersistentBinderMap::default(),
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
             resource_values: PersistentBinderMap::default(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: false,
             current_point: SpecPoint::Current,
             current_loop_entry: None,
             at_function_entry: false,
@@ -7436,8 +7455,15 @@ impl SpecElaborationContext {
         let mut inner = self.clone();
         if inner.program_values.is_none() {
             inner.program_values = Some(self.values.clone());
+            inner.program_arrays = Some((self.array_refs.clone(), self.array_points.clone()));
         }
         inner
+    }
+
+    /// Bind `name` as a binder the kernel evaluates by name.
+    fn bind_by_name(&mut self, name: &SurfaceBinder, ty: Option<InterfaceType>) {
+        self.values.insert(name, SpecBinding::Variable(ty));
+        self.captured_names.insert(name, ());
     }
 
     fn with_current_point(current_point: SpecPoint) -> Self {
@@ -7453,6 +7479,7 @@ impl SpecElaborationContext {
     /// context reads, as the predicate applied here would.
     fn state_only(&self) -> Self {
         Self {
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: self.current_point.clone(),
             current_loop_entry: self.current_loop_entry,
             function_contract: self.function_contract,
@@ -7482,6 +7509,48 @@ impl SpecElaborationContext {
         }
     }
 
+    /// Ends every outer meaning of `name`, in every per-name map: call it
+    /// before binding `name` inside this context, so that a binder that
+    /// reuses a name inherits nothing from it.
+    fn shadow(&mut self, name: &binders::SurfaceBinder) {
+        let Self {
+            values,
+            integer_values,
+            algebraic_values,
+            array_refs,
+            resource_values,
+            array_points,
+            proof_local_values,
+            // The program's own names from outside the binders. A qualified
+            // reference still reads them, so a binder does not end them.
+            program_values: _,
+            program_arrays: _,
+            // The kernel's own binders, which still enclose the term.
+            captured_names: _,
+            // Not keyed by name. A new map must be named here to compile.
+            arrays_at_different_states: _,
+            current_point: _,
+            current_loop_entry: _,
+            function_contract: _,
+            at_function_entry: _,
+            reference_state: _,
+            call_result_point: _,
+            contract_result_in_scope: _,
+            at_exceptional_exit: _,
+            contract_result: _,
+            contract_exception_type: _,
+            checking_definedness: _,
+            hides_declarations: _,
+        } = self;
+        values.remove(name);
+        integer_values.remove(name);
+        algebraic_values.remove(name);
+        array_refs.remove(name);
+        resource_values.remove(name);
+        array_points.remove(name);
+        proof_local_values.remove(name);
+    }
+
     fn for_function_contract() -> Self {
         Self {
             function_contract: true,
@@ -7498,11 +7567,14 @@ impl SpecElaborationContext {
             return Ok(Self {
                 values: self.values.clone(),
                 program_values: self.program_values.clone(),
+                program_arrays: self.program_arrays.as_ref().map(|_| Default::default()),
+                captured_names: self.captured_names.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
                 resource_values: self.resource_values.clone(),
                 array_points: PersistentBinderMap::default(),
+                arrays_at_different_states: self.arrays_at_different_states,
                 current_point: SpecPoint::FunctionEntry,
                 current_loop_entry: None,
                 function_contract: true,
@@ -7529,6 +7601,15 @@ impl SpecElaborationContext {
             })
             .collect::<BinderMap<_>>();
 
+        // `program::name` reads the entry's own bindings, without the binders
+        // around it.
+        let program_values = self.program_values.is_some().then(|| {
+            values
+                .iter()
+                .map(|(name, value)| (name, value.clone()))
+                .collect()
+        });
+
         // A `let` name the proof holds as an expression reads the same at
         // the entry. A name the entry records is a local, and a parameter's
         // binding in a proof is that local, not its argument: letting it win
@@ -7549,12 +7630,15 @@ impl SpecElaborationContext {
                 .iter()
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
-            program_values: None,
+            program_values,
+            program_arrays: self.program_arrays.as_ref().map(|_| Default::default()),
+            captured_names: self.captured_names.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
             resource_values: self.resource_values.clone(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: SpecPoint::At(entry.clone()),
             current_loop_entry: None,
             function_contract: false,
@@ -7743,7 +7827,12 @@ impl ContractSegment {
                 fields.first().map(|(_, ty)| ty.byte_width())
             }
             ContractSegmentSurface::RecordRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            // A type parameter's size is not the range's to give: the
+            // definitions in scope say whether its pointers step.
+            ContractSegmentSurface::Range { .. } => self
+                .element_type
+                .filter(|ty| !matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size()))
+                .map(ProgramType::byte_width),
             ContractSegmentSurface::Object(layout)
             | ContractSegmentSurface::ObjectPlace { layout, .. } => {
                 // The parser represents a zero-sized object as 0..0 in bytes.
@@ -10261,6 +10350,12 @@ struct SpecDefinitions<'a> {
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     packable_parameters: &'a BTreeSet<String>,
+    /// The type parameters whose pointers step by the stand-in width: those a
+    /// generic theorem being checked has a `T*` parameter for. The theorem's
+    /// uses at another width of these are restricted
+    /// ([`proof::element_size_use`]), so a pointer to any other type
+    /// parameter, such as one a datatype holds, has no stride.
+    stand_in_elements: &'a BTreeSet<String>,
     resources: Option<&'a ResourceEnvironment>,
     record_sizes: &'a BTreeMap<ProgramType, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
@@ -10273,6 +10368,7 @@ struct SpecDefinitions<'a> {
 /// The struct sizes of a context that declares no C structs.
 static NO_RECORD_SIZES: BTreeMap<ProgramType, u32> = BTreeMap::new();
 static NO_PACKABLE_PARAMETERS: BTreeSet<String> = BTreeSet::new();
+static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
     /// Check the domain before instantiating an explicit or inferred call.
@@ -10301,6 +10397,7 @@ impl<'a> SpecDefinitions<'a> {
     ) -> Self {
         Self {
             packable_parameters: &NO_PACKABLE_PARAMETERS,
+            stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
             record_sizes,
@@ -10324,6 +10421,7 @@ impl<'a> SpecDefinitions<'a> {
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             packable_parameters: &NO_PACKABLE_PARAMETERS,
+            stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
             record_sizes: &NO_RECORD_SIZES,
@@ -10396,6 +10494,15 @@ impl<'a> SpecDefinitions<'a> {
                         tag.name()
                     )
                 })?
+            }
+            ProgramType::Parameter(parameter)
+                if parameter.has_abstract_size()
+                    && !self.stand_in_elements.contains(parameter.name()) =>
+            {
+                return Err(format!(
+                    "a pointer to the type parameter `{}` has no known step: the size of `{0}` differs between its instances",
+                    parameter.name()
+                ));
             }
             _ => ty.byte_width(),
         };

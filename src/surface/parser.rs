@@ -2603,7 +2603,6 @@ impl Parser {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
-                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(name.clone(), positions);
@@ -2613,7 +2612,6 @@ impl Parser {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
-                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(declaration.name, positions);
@@ -6425,8 +6423,12 @@ impl Parser {
                             )
                         },
                     )?;
-                    if click_type == Some(ClickType::Integer) {
-                        self.at_integer_position(value)
+                    if click_type == Some(ClickType::Integer)
+                        && !matches!(value, SyntaxTerm::IntegerContext(_))
+                    {
+                        // Retain the inferred type on the value as well as
+                        // its name, including through old, at and nested lets.
+                        self.integer_type_context(value, ClickType::Integer)?
                     } else {
                         value
                     }
@@ -10649,8 +10651,9 @@ impl Parser {
     /// Whether `expression` is a value of a Click type whose methods the
     /// parser cannot place, because its type is known only once types are
     /// inferred: a binder, a pure function's result, a constructed value, a
-    /// method's result, or one of those at another point. A C object or a
-    /// resource instance is not: the parser resolves its fields.
+    /// method's result, a slice declaration's selector, or one of those at
+    /// another point. A C object or a resource instance is not: the parser
+    /// resolves its fields.
     fn is_click_valued_receiver(&self, expression: &SyntaxTerm) -> bool {
         match expression {
             SyntaxTerm::Binding(name) => {
@@ -10661,6 +10664,10 @@ impl Parser {
             | SyntaxTerm::AlgebraicConstructor { .. }
             | SyntaxTerm::MethodCall { .. }
             | SyntaxTerm::Call { .. } => true,
+            // A slice declaration named by its selector.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Local(_),
+            )) => name.program_type().is_some_and(|ty| ty.is_slice_pointer()),
             SyntaxTerm::Old(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
@@ -16441,6 +16448,23 @@ impl Parser {
         // Plain bindings do not need any field or array layout queries.
         if !self.has_contract_postfix() {
             return Ok(expression);
+        }
+        // Replay names a shadowed slice by its declaration, e.g.
+        // f.local(5).as_ptr(). Keep that exact binding when projecting it.
+        if let SyntaxTerm::ProgramExpression(
+            slice @ ProgramExpression::Variable(binding @ crate::kernel::BindingName::Local(_)),
+        ) = &expression
+            && binding
+                .program_type()
+                .is_some_and(ProgramType::is_slice_pointer)
+            && let Some(length) = self.take_slice_projection()
+        {
+            let slice = Box::new(slice.clone());
+            expression = SyntaxTerm::ProgramExpression(if length {
+                ProgramExpression::SliceLength(slice)
+            } else {
+                ProgramExpression::SliceData(slice)
+            });
         }
         let mut place_type = self.contract_place_type(&expression);
         let mut box_reference = if let Some(boxed) = self.rust_boxed_record(&expression) {

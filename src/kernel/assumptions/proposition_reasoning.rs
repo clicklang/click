@@ -912,7 +912,12 @@ impl PureFactContext {
                 let other =
                     StoredMachineTerm::from_operand(other).expect("machine equality operand");
                 let zero = KernelTerm::written_machine_literal(format, 0);
-                if substitute_bitvector_variable_in_word(&other, var, &zero) == other {
+                if crate::kernel::reasoning::try_substitute_bitvector_variable_in_word(
+                    &other, var, &zero,
+                )
+                .as_ref()
+                    == Some(&other)
+                {
                     witnesses.push(other);
                 }
             }
@@ -3219,11 +3224,11 @@ impl PureFactContext {
             record_implicit_consulted_premises(self, source);
             let value = if *reversed { left } else { right };
             return Some((
-                crate::kernel::reasoning::substitute_bitvector_variable_in_word(
+                crate::kernel::reasoning::try_substitute_bitvector_variable_in_word(
                     &StoredMachineTerm::new(MachineIntegerType::Int32, value.clone()),
                     **source_var,
                     &crate::kernel::proof::term_rewrite::machine_variable_root(var),
-                ),
+                )?,
                 truth,
             ));
         }
@@ -3294,11 +3299,13 @@ impl PureFactContext {
             bound: Variable,
             candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
-            if crate::kernel::reasoning::substitute_bitvector_variable_in_pointer_offset(
+            if crate::kernel::reasoning::try_substitute_bitvector_variable_in_pointer_offset(
                 pattern,
                 bound,
                 &KernelTerm::int32_literal(0),
-            ) == *target
+            )
+            .as_ref()
+                == Some(target)
             {
                 candidates.insert(0u32.into());
             }

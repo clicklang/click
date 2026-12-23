@@ -21,7 +21,7 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
         apply(click::separation::separate_star(memory((this as (uint8 *))[0..8]), memory((this as (uint8 *))[8..16]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])));
     }
     have contains(memory((this as (uint8 *))[0..8]) * memory((this as (uint8 *))[8..16]), memory((this as (uint8 *))[0..16])) by {
-        apply(click::separation::contains_joined_ranges(this as (uint8 *), 0, 8, 16));
+        apply(click::separation::contains_joined_ranges(this as (uint8 *), (0 : int32), 8, 16));
     }
     have contains(memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by { apply(click::separation::contains_refl(memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))]))); }
     have separate(memory((this as (uint8 *))[0..16]), memory(old(std_span_data(this->m_data))[0u64..old(std_span_size(this->m_data))])) by {
@@ -112,7 +112,7 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
         apply(separation::separate_star(memory(at(copied, ((&dst) as (uint8 *)))[0..8]), memory(at(copied, ((&dst) as (uint8 *)))[8..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size])));
     }
     have contains(memory(at(copied, ((&dst) as (uint8 *)))[0..8]) * memory(at(copied, ((&dst) as (uint8 *)))[8..16]), memory(at(copied, ((&dst) as (uint8 *)))[0..16])) by {
-        apply(separation::contains_joined_ranges(at(copied, ((&dst) as (uint8 *))), 0, 8, 16));
+        apply(separation::contains_joined_ranges(at(copied, ((&dst) as (uint8 *))), (0 : int32), 8, 16));
     }
     have separate(memory(at(copied, ((&dst) as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size])) by {
         apply(separation::separate_restrict(memory(at(copied, ((&dst) as (uint8 *)))[0..8]) * memory(at(copied, ((&dst) as (uint8 *)))[8..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory(at(copied, ((&dst) as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size])));
