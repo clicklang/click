@@ -3489,11 +3489,12 @@ fn summarized_loop_ranking_measures<'a>(
 
 /// A 32-bit measure as `sum(coefficient * atom) + constant`. Both 32-bit
 /// formats share wrapping arithmetic modulo 2^32, so either format's sums,
-/// differences and constant products are read.
+/// differences and constant products are read. Coefficients and the
+/// constant are residues modulo 2^32, each held as its `i32` representative.
 fn ranking_affine_form(
     format: MachineIntegerType,
     term: MachineOperandView<'_>,
-) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
+) -> (BTreeMap<crate::kernel::StoredMachineTerm, i32>, i32) {
     let atom = |term| {
         let mut atom = BTreeMap::new();
         atom.insert(
@@ -3503,19 +3504,19 @@ fn ranking_affine_form(
         (atom, 0)
     };
     let combine = |left, right, negate: bool| {
-        let (mut terms, constant): (BTreeMap<_, i64>, i64) = ranking_affine_form(format, left);
+        let (mut terms, constant): (BTreeMap<_, i32>, i32) = ranking_affine_form(format, left);
         let (right_terms, right_constant) = ranking_affine_form(format, right);
         let constant = if negate {
-            constant.saturating_sub(right_constant)
+            constant.wrapping_sub(right_constant)
         } else {
-            constant.saturating_add(right_constant)
+            constant.wrapping_add(right_constant)
         };
         for (term, coefficient) in right_terms {
             let current = terms.get(&term).copied().unwrap_or_default();
             let updated = if negate {
-                current.saturating_sub(coefficient)
+                current.wrapping_sub(coefficient)
             } else {
-                current.saturating_add(coefficient)
+                current.wrapping_add(coefficient)
             };
             if updated == 0 {
                 terms.remove(&term);
@@ -3525,22 +3526,21 @@ fn ranking_affine_form(
         }
         (terms, constant)
     };
-    let scale = |term, constant: i64| {
+    let scale = |term, constant: i32| {
         let (terms, term_constant) = ranking_affine_form(format, term);
         (
             terms
                 .into_iter()
-                .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
+                .map(|(term, coefficient)| (term, coefficient.wrapping_mul(constant)))
                 .filter(|(_, coefficient)| *coefficient != 0)
                 .collect(),
-            term_constant.saturating_mul(constant),
+            term_constant.wrapping_mul(constant),
         )
     };
     if let Some(value) = term.written_word32() {
-        return (BTreeMap::new(), i64::from(value as i32));
+        return (BTreeMap::new(), value as i32);
     }
-    let constant =
-        |view: MachineOperandView<'_>| view.word32_constant().map(|value| i64::from(value as i32));
+    let constant = |view: MachineOperandView<'_>| view.word32_constant().map(|value| value as i32);
     match term.binary() {
         Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -3575,7 +3575,7 @@ fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> Kern
                 format,
                 MachineBinaryOp::Multiply,
                 [
-                    MachineOperandView::Shared(&word(magnitude as u32)),
+                    MachineOperandView::Shared(&word(magnitude)),
                     term.operand_view(),
                 ],
             )
@@ -3592,7 +3592,7 @@ fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> Kern
             format,
             MachineBinaryOp::Subtract,
             &result,
-            &word(constant.unsigned_abs() as u32),
+            &word(constant.unsigned_abs()),
         )
     } else {
         KernelTerm::folded_word(
@@ -5301,6 +5301,36 @@ mod ranking_member_tests {
             )),
             Box::new(ProgramExpression::Variable(("x".to_string()).into())),
         )
+    }
+
+    /// A coefficient or constant of any size names its residue modulo 2^32:
+    /// `x * k * k * k` for `k = 2^31 + 1` is `x * k`, not `0`.
+    #[test]
+    fn a_measure_coefficient_is_its_residue() {
+        let uint32 = MachineIntegerType::UInt32;
+        let multiply = |term: &KernelTerm, factor: u32| {
+            KernelTerm::folded_word(
+                uint32,
+                MachineBinaryOp::Multiply,
+                term,
+                &word(uint32, factor),
+            )
+        };
+        let odd = 0x8000_0001;
+        let value = uint32_var(21);
+        let once = multiply(&value, odd);
+        let thrice = multiply(&multiply(&once, odd), odd);
+        assert_eq!(
+            canonical_ranking_term(uint32, &thrice),
+            canonical_ranking_term(uint32, &once),
+        );
+        // `(x + 4) * m * m` for `m = 2^31 - 1` is `x + 4`.
+        let sum = KernelTerm::folded_word(uint32, MachineBinaryOp::Add, &value, &word(uint32, 4));
+        let max = 0x7fff_ffff;
+        assert_eq!(
+            canonical_ranking_term(uint32, &multiply(&multiply(&sum, max), max)),
+            canonical_ranking_term(uint32, &sum),
+        );
     }
 
     /// `4 - x` over a `uint32 x` is a uint32 expression under C's usual
