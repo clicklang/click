@@ -6234,6 +6234,22 @@ impl Parser {
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
             requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
+            if let Requirement::Resource(clause) = requirement {
+                object_alignment_facts.extend(object_boolean_facts(clause));
+            }
+        }
+        let mut ensures = ensures;
+        for index in 0..ensures.len() {
+            if let Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) = &ensures[index].ensure
+            {
+                for fact in object_boolean_facts(clause) {
+                    let mut stated = ensures[index].clone();
+                    stated.ensure = Ensure::Proposition(fact);
+                    stated.borrowed = false;
+                    ensure_source_clauses.push(ensure_source_clauses[index]);
+                    ensures.push(stated);
+                }
+            }
         }
         let mut requires = requires;
         requires.extend(
@@ -20027,6 +20043,56 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
         Requirement::Resource(clause) => out.extend(object_alignment_fact(clause)),
         Requirement::LoadableSegment { .. } | Requirement::Proposition(_) => {}
     }
+}
+
+/// `*(base + bytes)` as a byte is at most 1: the `_Bool` there holds a value
+/// of its type.
+fn boolean_byte_fact(base: ProgramExpression, bytes: u32) -> SyntaxProposition {
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::PointerOffsetBytes {
+                pointer: Box::new(base),
+                bytes: crate::kernel::LayoutOffset::Bytes(bytes),
+            }),
+            value_type: ProgramType::UInt8,
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        }),
+        operator: ComparisonOperator::LessEqual,
+        right: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint8_literal(1)),
+    }
+}
+
+/// The facts a live object's clause carries about its `_Bool` members: each
+/// holds 0 or 1. A caller proves them of a required object and a function of
+/// one it returns, as each `_Bool` read owes.
+fn object_boolean_facts(clause: &ResourceClause) -> Vec<SyntaxProposition> {
+    let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) = clause else {
+        return Vec::new();
+    };
+    if segment.uninitialized {
+        return Vec::new();
+    }
+    let layout = match &segment.surface {
+        ContractSegmentSurface::Object(layout)
+        | ContractSegmentSurface::ObjectPlace { layout, .. } => layout,
+        ContractSegmentSurface::Field {
+            ty: Some(ProgramType::Bool),
+            ..
+        } => {
+            return super::validation::constant_program_expression_i64(&segment.start)
+                .and_then(|start| u32::try_from(start).ok())
+                .map(|start| boolean_byte_fact(segment.base.clone(), start))
+                .into_iter()
+                .collect();
+        }
+        _ => return Vec::new(),
+    };
+    (layout.layout.boolean_offsets().into_iter())
+        .map(|bytes| boolean_byte_fact(segment.base.clone(), bytes))
+        .collect()
 }
 
 #[cfg(test)]

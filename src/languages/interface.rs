@@ -1493,6 +1493,27 @@ impl RecordLayout {
         })
     }
 
+    /// The byte offset of every `_Bool` the object holds, an array's elements
+    /// one by one.
+    pub fn boolean_offsets(&self) -> Vec<u32> {
+        let mut offsets = Vec::new();
+        for field in &self.aggregate_fields {
+            let Some(start) = field.offset.bytes() else {
+                continue;
+            };
+            let mut leaf = field.interface_type;
+            let mut count = 1;
+            while let InterfaceType::Array(child, length) = leaf {
+                count *= length;
+                leaf = child.get();
+            }
+            if leaf == InterfaceType::Bool {
+                offsets.extend((0..count).map(|index| start + index));
+            }
+        }
+        offsets
+    }
+
     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
         self.fields_from_byte_offset(offset)
             .take_while(|(_, field)| field.offset().bytes() == Some(offset))

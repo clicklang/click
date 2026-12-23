@@ -3757,7 +3757,9 @@ fn constant_segment_covers_index(
     start <= index && index < end
 }
 
-fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
+pub(in crate::surface) fn constant_program_expression_i64(
+    expression: &ProgramExpression,
+) -> Option<i64> {
     match expression {
         ProgramExpression::Value(value) => match value.value().written_machine()? {
             (crate::kernel::MachineIntegerType::Int32, word) => {
