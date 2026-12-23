@@ -373,7 +373,14 @@ public:
       functions.push_back(std::move(*function));
     }
     llvm::json::Array reachable_functions;
-    for (std::size_t index = 0; index < reachable_definitions_.size(); ++index) {
+    // The overrides a converted object carries come last, after everything the
+    // selected functions reach.
+    for (std::size_t index = 0, converted = 0;; ++index) {
+      while (index == reachable_definitions_.size() && converted < converted_records_.size())
+        if (!remember_overrides(converted_records_[converted++]))
+          return;
+      if (index == reachable_definitions_.size())
+        break;
       auto reachable = lower_function(reachable_definitions_[index]);
       if (!reachable) {
         return;
@@ -466,6 +473,9 @@ private:
 
   std::map<const clang::CXXMethodDecl *, std::vector<const clang::CXXMethodDecl *>>
       overriders_;
+  // The classes whose objects are held as a polymorphic base.
+  std::vector<const clang::CXXRecordDecl *> converted_records_;
+  std::set<const clang::CXXRecordDecl *> converted_known_;
 
   struct LoweredCall {
     llvm::json::Object callee;
@@ -970,7 +980,7 @@ private:
       llvm::json::Object reference;
       reference["declaration_id"] = declaration_id(target);
       reference["name"] = method_name(llvm::cast<clang::CXXMethodDecl>(target));
-      reference["span"] = span(overridden->getNameInfo().getSourceRange());
+      reference["span"] = span(in_one_file(method, overridden)->getNameInfo().getSourceRange());
       overrides.push_back(std::move(reference));
     }
     llvm::json::Array overridden_by;
@@ -1016,7 +1026,7 @@ private:
       llvm::json::Object reference;
       reference["declaration_id"] = declaration_id(target);
       reference["name"] = method_name(llvm::cast<clang::CXXMethodDecl>(target));
-      reference["span"] = span(candidate->getNameInfo().getSourceRange());
+      reference["span"] = span(in_one_file(method, candidate)->getNameInfo().getSourceRange());
       overridden_by.push_back(std::move(reference));
     }
     llvm::json::Object result;
@@ -1024,6 +1034,42 @@ private:
     result["overrides"] = std::move(overrides);
     result["overridden_by"] = std::move(overridden_by);
     return Json(std::move(result));
+  }
+
+  // Where `method`'s reference to `other` points: at `other`, or at `method`
+  // itself when `other` is in another file, which its spans may not name.
+  const clang::CXXMethodDecl *in_one_file(const clang::CXXMethodDecl *method,
+                                          const clang::CXXMethodDecl *other) {
+    return source_manager_.isWrittenInSameFile(
+               source_manager_.getExpansionLoc(method->getLocation()),
+               source_manager_.getExpansionLoc(other->getLocation()))
+               ? other
+               : method;
+  }
+
+  // Remembers every override an object of `record` carries. Code that holds
+  // the object as one of its bases, in this source or another, may run them.
+  bool remember_overrides(const clang::CXXRecordDecl *record) {
+    while (record != nullptr) {
+      for (const clang::CXXMethodDecl *method : record->methods()) {
+        if (!method->isVirtual() || llvm::isa<clang::CXXDestructorDecl>(method) ||
+            method->size_overridden_methods() == 0)
+          continue;
+        const clang::FunctionDecl *target = virtual_target(method);
+        if (target == nullptr) return false;
+        if (!executable_source(source_manager_.getSpellingLoc(target->getLocation()))) {
+          fail(method->getLocation(),
+               "an override an object converted to its base class carries must be in the "
+               "selected or dependency sources");
+          return false;
+        }
+        if (!remember_function(target)) return false;
+      }
+      if (record->getNumBases() == 0) break;
+      record = record->bases_begin()->getType()->getAsCXXRecordDecl();
+      if (record != nullptr) record = record->getDefinition();
+    }
+    return true;
   }
 
   // The declaration a virtual method is exported from: its definition, or,
@@ -6828,6 +6874,7 @@ private:
           const auto *owner = source_type->getAsCXXRecordDecl();
           if (owner != nullptr) owner = owner->getDefinition();
           std::vector<Json> edges;
+          const clang::CXXRecordDecl *converted = reverse_path.empty() ? owner : nullptr;
           if (cast->path_empty()) {
             fail(cast->getExprLoc(), "C++ base conversion requires an explicit nominal base path");
             return std::nullopt;
@@ -6869,6 +6916,8 @@ private:
             edges.push_back(Json(std::move(projection)));
             owner = target;
           }
+          if (converted != nullptr && owner->isPolymorphic() && converted_known_.insert(converted).second)
+            converted_records_.push_back(converted);
           for (auto iterator = edges.rbegin(); iterator != edges.rend(); ++iterator)
             if (!push(std::move(*iterator))) return std::nullopt;
         }

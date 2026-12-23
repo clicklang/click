@@ -1207,6 +1207,8 @@ impl ImportedFunction {
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
+        // Every record of its source; the linker compares each by name.
+        other.prepared_record_layouts = self.prepared_record_layouts.clone();
         *self == other
     }
 
