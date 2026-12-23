@@ -177,3 +177,37 @@ fn integer_composition_chain_work_ignores_unrelated_bounds() {
     );
     eprintln!("composed chain beside unrelated bounds work: {samples:?}");
 }
+
+/// A plain chain needs only one application of transitivity per join.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.08s in the parallel gate"]
+fn integer_composition_uses_one_transitivity_per_shared_endpoint() {
+    use crate::surface::{
+        expand_c_claim_source_by_label, verify_c_sources, without_implicit_solve,
+    };
+    for links in [2, 3, 4] {
+        let args = (0..=links)
+            .map(|i| format!("x{i}: Integer"))
+            .collect::<Vec<_>>();
+        let bounds = (0..links)
+            .map(|i| format!("x{i} <= x{}", i + 1))
+            .collect::<Vec<_>>();
+        let source = format!(
+            "theorem chain({}) {{ requires {}; ensures x0 <= x{links} by {{ deduce({}); }} }}",
+            args.join(", "),
+            bounds.join("; requires "),
+            bounds.join(", ")
+        );
+        let label = crate::surface::claim_labels::claim(&source, &[], "ensures x0 <=");
+        let expanded = expand_c_claim_source_by_label(&source, &[], &label).unwrap();
+        assert_eq!(
+            expanded.matches("integer::le_trans(").count(),
+            links - 1,
+            "{expanded}"
+        );
+        assert!(!expanded.contains("integer::le_rearrange"), "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &[]))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    }
+}

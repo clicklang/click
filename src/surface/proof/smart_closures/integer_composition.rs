@@ -619,6 +619,33 @@ fn native_plan(
         })
 }
 
+/// When the last addition weakens a bound by a constant k <= 0, spell
+/// that same difference from the bound's literal endpoint. For x <= b,
+/// use b <= b - k so the addition can be a single transitivity step.
+fn constant_bound_sides(
+    plan: &IntegerArithmeticPlan,
+    index: usize,
+    constant: &BigInt,
+    nodes: &BTreeMap<usize, Node>,
+) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let IntegerArithmeticNode::Add { left, right, .. } = &plan.nodes[plan.conclusion] else {
+        return None;
+    };
+    let other = if index == *right {
+        left
+    } else if index == *left {
+        right
+    } else {
+        return None;
+    };
+    let (a, b) = nodes.get(other)?.native.as_ref()?;
+    if let Some(upper) = written_literal(b) {
+        return Some((b.clone(), literal(&(upper - constant))));
+    }
+    let lower = written_literal(a)?;
+    Some((literal(&(lower + constant)), a.clone()))
+}
+
 /// One node of a [`native_plan`]: its form, whether it is an equality, its
 /// written sides and the steps that establish `left <= right` (or `==`)
 /// from the nodes before it. `None` declines the plan's ordinary proof, as
@@ -709,6 +736,33 @@ fn native_node(
             let (left, right) = (&nodes[left], &nodes[right]);
             let ((a, b), (c, d)) = (sides(left), sides(right));
             let form = left.form.add(&right.form);
+            let (normal_left, normal_right) = form_sides(&form, atoms);
+            let limit = 2 * (spelled_size(&normal_left) + spelled_size(&normal_right));
+            // When the plan composes a <= b and b <= c, transitivity
+            // eliminates b directly. Keep the same size limit as for a
+            // sum, even when the two outer endpoints share other atoms.
+            let chain = if b == c {
+                Some((&a, &b, &d, left, right))
+            } else if d == a {
+                Some((&c, &d, &b, right, left))
+            } else {
+                None
+            };
+            if let Some((first, middle, last, lower, upper)) = chain
+                && spelled_size(first) + spelled_size(last) <= limit
+            {
+                let step = integer_application(
+                    "le_trans",
+                    vec![first.clone(), middle.clone(), last.clone()],
+                    vec![lower.claim.clone(), upper.claim.clone()],
+                );
+                return Ok(Some((
+                    form,
+                    false,
+                    (first.clone(), last.clone()),
+                    vec![step],
+                )));
+            }
             let sum = integer_application(
                 "add_le",
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
@@ -725,14 +779,12 @@ fn native_node(
                     .get(key)
                     .is_some_and(|other| coefficient.is_positive() != other.is_positive())
             });
-            let (normal_left, normal_right) = form_sides(&form, atoms);
             // A node summed with itself, or with a node that shares its
             // inputs, would spell each shared input once per use: doubling a
             // sum k times writes 2^k atoms. Such a sum is restated once with
             // its form's sides, so every spelling stays within twice its
             // form's own.
-            let grows = spelled_size(&sum_left) + spelled_size(&sum_right)
-                > 2 * (spelled_size(&normal_left) + spelled_size(&normal_right));
+            let grows = spelled_size(&sum_left) + spelled_size(&sum_right) > limit;
             if !cancels && !grows {
                 return Ok(Some((form, false, (sum_left, sum_right), vec![sum])));
             }
@@ -791,7 +843,8 @@ fn native_node(
                 ..Form::default()
             },
             false,
-            (literal(&result.constant), zero()),
+            constant_bound_sides(plan, index, &result.constant, nodes)
+                .unwrap_or_else(|| (literal(&result.constant), zero())),
             vec![ProofStep::CloseByFact],
         ),
         _ => return Ok(None),
@@ -1883,13 +1936,25 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // their differences agree as an Integer identity. A conclusion
                 // spelled as the goal is proved in place, not as a `have` of
                 // the goal.
-                if (&native_left, &native_right) == (&left, &right) {
+                // The two spellings can also lower to the exact same
+                // proposition, for example when a cast makes the Integer
+                // type explicit. The affine form alone would not suffice.
+                if (&native_left, &native_right) == (&left, &right)
+                    || (!relation.strict
+                        && canonical == observed_goal
+                        && proof
+                            .lower_cited_surface_proposition(
+                                &conclusion.claim,
+                                "Integer conclusion",
+                            )
+                            .is_ok_and(|claim| claim == goal_kernel))
+                {
                     // A strict goal cites the non-strict claim, so keeps it.
                     if !relation.strict
                         && let Some(ProofStep::Have {
                             proposition, proof, ..
                         }) = steps.last()
-                        && *proposition == non_strict
+                        && *proposition == conclusion.claim
                     {
                         let body = proof.steps().to_vec();
                         steps.pop();
@@ -2490,6 +2555,27 @@ mod tests {
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    }
+
+    #[cfg(not(feature = "fast-gate"))]
+    #[test]
+    #[ignore = "nightly: 0.88s in the parallel gate"]
+    fn integer_composition_weakens_a_literal_bound_by_transitivity() {
+        let source = r#"theorem chain(x: Integer, y: Integer) {
+    requires x < y;
+    requires y <= 2;
+    ensures x + 1 <= 3 by { deduce(y <= 2, x < y); }
+}"#;
+        let label = crate::surface::claim_labels::claim(source, &[], "ensures x + 1 <= 3 by");
+        let expanded = expand_c_claim_source_by_label(source, &[], &label).unwrap();
+        assert!(expanded.contains("integer::add_one_le_of_lt"), "{expanded}");
+        assert_eq!(
+            expanded.matches("integer::le_trans(").count(),
+            2,
+            "{expanded}"
+        );
+        assert!(!expanded.contains("integer::le_rearrange"), "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
     macro_rules! composition_case {
