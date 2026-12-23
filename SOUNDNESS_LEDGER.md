@@ -375,6 +375,7 @@ local libc++ copy, which is not included.
 | 269 | 8 | SEVERE: memory a call hands back inside a recursive named resource keeps the value it had before the call (split from 178): 7 is proved for `f`, 9 is returned when `give` stores 9 (`269`) | LARGE: forgetting everything at such a call breaks the arena example and about 13 red-black tree files; the reference says a produced resource is made from the call's inputs | needs design, then a user decision; kin to 41 and 72 |
 | 270 | 2 | low: arithmetic on a datatype field of generic type `T` in a `match` arm keeps C's wrapping although the reference says it is exact there, so a contract means less than it says (`270`); next to 138; no wrong C value (`parser/spec_arithmetic.rs`) | not sized | lane 2, after 266 and 138 |
 | 271 | 4 | a freed or ended pointer that a contract reads from memory still counts as a real one (`s.p = p; return cq(&s);` with a contract about `s->p != 0`; `return cp(&p);`); what 265's fix leaves; reproduced on c93806a2, gcc returns 0 where 1 is proved, `271` | refusing means looking through the memory each call lends, and valid C leaves stale pointers in structs | open, with 130 and "reused addresses"; needs design |
+| 272 | 27 | SEVERE: in contracts `p - i` with an unsigned `i` means `p + (0 - i)` wrapped in the width of `i`, so `p - 1u32` is `p + 4294967295`; 0 proved where the program returns 1, sanitizer-clean, no `extern` (`272`); it also refuses the true `result == p - i` | not sized | lane 27, fix assigned |
 
 ## Large findings
 
