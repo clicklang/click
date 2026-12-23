@@ -10,7 +10,7 @@
 //! Function-body scalar locals use the kernel's ordinary declaration,
 //! assignment, and call-result statements.
 
-use super::lifetime::{LifetimePlan, LifetimeState};
+use super::lifetime::{LifetimePlan, LifetimeState, LiveObject};
 use super::names::ResolvedNames;
 use super::scalar::{self, Scalar, ScalarKind};
 use crate::languages::PreparedExecution;
@@ -1461,7 +1461,7 @@ impl LoweringContext<'_> {
     /// an object only after its initializer; lexical exits restore a cursor.
     fn lower_sequence_with_lifetimes<'p>(
         &mut self,
-        statements: &[CppStatement],
+        statements: &'p [CppStatement],
         plan: &'p LifetimePlan,
         state: &mut LifetimeState<'p>,
         unwind_base: usize,
@@ -1474,14 +1474,14 @@ impl LoweringContext<'_> {
                 Some(previous) => program_seq(previous, current),
                 None => current,
             });
-            plan.constructed(statement, state);
+            plan.declared(statement, state);
         }
         Ok(lowered.unwrap_or_else(program_skip))
     }
 
     fn lower_statement_with_lifetimes<'p>(
         &mut self,
-        statement: &CppStatement,
+        statement: &'p CppStatement,
         plan: &'p LifetimePlan,
         state: &mut LifetimeState<'p>,
         unwind_base: usize,
@@ -1731,6 +1731,7 @@ impl LoweringContext<'_> {
                 let mark = state.mark();
                 let try_body = self.lower_sequence_with_lifetimes(try_body, plan, state, mark)?;
                 state.restore(mark);
+                state.stored(&binding.name);
                 let handler =
                     self.lower_sequence_with_lifetimes(handler, plan, state, unwind_base)?;
                 state.restore(mark);
@@ -1774,7 +1775,7 @@ impl LoweringContext<'_> {
     fn lower_throwing_statement<'p>(
         &mut self,
         statement: ProgramStatement,
-        cleanups: impl Iterator<Item = &'p CppCleanup>,
+        cleanups: impl Iterator<Item = LiveObject<'p>>,
     ) -> Result<ProgramStatement, String> {
         let cleanups = cleanups.collect::<Vec<_>>();
         if cleanups.is_empty() {
@@ -1787,9 +1788,9 @@ impl LoweringContext<'_> {
     }
 
     /// The destructors to run, in order, as one statement.
-    fn lower_cleanups(&mut self, cleanups: &[&CppCleanup]) -> Result<ProgramStatement, String> {
+    fn lower_cleanups(&mut self, cleanups: &[LiveObject<'_>]) -> Result<ProgramStatement, String> {
         let mut lowered = program_skip();
-        for cleanup in cleanups {
+        for &cleanup in cleanups {
             lowered = program_seq(lowered, self.lower_cleanup(cleanup)?);
         }
         Ok(lowered)
@@ -2143,8 +2144,8 @@ impl LoweringContext<'_> {
     fn lower_scalar_return(
         &mut self,
         evaluation: ScalarEvaluation,
-        cleanups: &[&CppCleanup],
-        unwind_cleanups: &[&CppCleanup],
+        cleanups: &[LiveObject<'_>],
+        unwind_cleanups: &[LiveObject<'_>],
     ) -> Result<ProgramStatement, String> {
         if cleanups.is_empty() {
             return Ok(evaluate_then(
@@ -2159,7 +2160,7 @@ impl LoweringContext<'_> {
         if evaluation.may_throw && self.unwind_cleanups && !unwind_cleanups.is_empty() {
             prefix = program_unwind_cleanup(prefix, self.lower_cleanups(unwind_cleanups)?);
         }
-        for cleanup in cleanups {
+        for &cleanup in cleanups {
             prefix = program_seq(prefix, self.lower_cleanup(cleanup)?);
         }
         Ok(program_seq(prefix, program_return(value)))
@@ -2439,7 +2440,13 @@ impl LoweringContext<'_> {
             .collect()
     }
 
-    fn lower_cleanup(&self, cleanup: &CppCleanup) -> Result<ProgramStatement, String> {
+    fn lower_cleanup(&self, object: LiveObject<'_>) -> Result<ProgramStatement, String> {
+        let cleanup = match object {
+            LiveObject::Destructible(cleanup) => cleanup,
+            LiveObject::Storage(name) => {
+                return Ok(program_end_automatic_lifetimes(vec![name.into()]));
+            }
+        };
         let CppCleanup::Destructor { object, callee, .. } = cleanup;
         let (target, _) = self
             .records

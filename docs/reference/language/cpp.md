@@ -1379,6 +1379,10 @@ identity, independently of the artifact's cleanup lists. A scoped construction
 stack supplies cleanup for returns, lexical fallthrough, and exceptional exits;
 validation checks that exported lists match the live objects in reverse order.
 An initializer's exceptional continuation never activates its destination.
+A local without a destructor ends in the same order: one declared after an
+object ends before that object's destructor runs, which can no longer read it
+(`mdtests/cpp_destructor_cannot_read_a_later_local.md`,
+`mdtests/cpp_destructor_reads_an_earlier_local.md`).
 Catch boundaries delimit unwinding, while returning captures the result before
 destruction. This replaces arrangement-specific lowering and final-return-based
 destructor discovery. Constructors remain nonthrowing in this profile; partial
