@@ -1382,8 +1382,13 @@ denote one holding.
 
 The family is exact-match (`IteratedResourceAlgebra`): two facts are the same
 when every term is equal or proved equal, holes in order. It never splits or
-joins, and it grants no access — a load or store needs an element taken out
-as ordinary memory, so no memory authority check ever reads the fact.
+joins. Its scaled indices all fit in `int32`: the element, covering and
+spanning ranges are `int32` ranges, so a wrapped index would make two indices
+name one element or shrink the covering range. Whole-clause `fold`, the only
+step that forms a fact, proves those bounds, and unfolding the declaring
+resource publishes them. The fact grants no access — a load or store needs an
+element taken out as ordinary memory, so no memory authority check ever reads
+the fact.
 
 ### The invariant
 
@@ -1444,7 +1449,11 @@ permitted stores or a transition that drops the fact:
   states, visiting only the facts filed under each written block. An
   unchecked store keeps a fact only when it provably misses the guard block
   or names a hole structurally; a call's havoc that may write the guard
-  cells, a free, and an ended lifetime drop it. Dropping loses ownership,
+  cells, a free, and an ended lifetime drop it. A call return and a release
+  store that publishes a payload install their memory beside a resource
+  partition they already built, so they run the same walk on that partition.
+  They supply the ownership held before the transition, and keep a fact whose
+  guard cells it owns apart from every range written. Dropping loses ownership,
   which is sound; keeping a claim that may have changed is not. Memory states
   are interned by content with first-wins histories, so the later state
   can carry the history of an earlier, content-equal one that never passed

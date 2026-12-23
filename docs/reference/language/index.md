@@ -1150,7 +1150,8 @@ the conversion to write, such as `x as uint8`
 (`mdtests/a_narrow_typed_let_of_mixed_operands_is_refused.md`); the operand
 of a cast such as `(a + b) as uint8` has no expected type and keeps C's
 promoted `int` operation. Unsuffixed literals are Integer unless their context gives
-them a machine type;
+them a machine type, so a comparison of literals alone is exact at any size
+(`mdtests/a_comparison_of_wide_literals_is_exact.md`);
 compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
@@ -3358,7 +3359,12 @@ The `[..]` selector converts the whole iterated clause.
 
 - `fold(arena_cells(data, occupied, capacity)[..]);` forms the clause from
   its covering range when every guard is true, or from no element memory when
-  every guard is false.
+  every guard is false. The scaled indices `s * k + a` and `s * k + b` must be
+  known to fit in `int32`, which bounds `lo` and `hi`; a one-cell element
+  `base[k..k + 1]` always fits
+  (`mdtests/iterated_ownership_rejects_a_stride_that_leaves_int32.md`,
+  `mdtests/iterated_ownership_folds_a_bounded_stride.md`). Unfolding the
+  declaring resource supplies those bounds again.
 - `unfold(arena_cells(data, occupied, capacity)[..]);` consumes the clause
   with all slots restored and returns the covering range when every guard
   is true.
@@ -3384,7 +3390,11 @@ the declaring resource requires the fact with nothing taken out, so it
 holds exactly the elements whose guard is true
 (`mdtests/iterated_ownership_rejects_fold_with_element_out.md`). A write
 to guard cells that does not pass through a C store, such as a call's
-effect, drops the fact instead.
+effect, drops the fact instead
+(`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards.md`).
+A call keeps the fact when the caller owns the guard cells apart from
+everything the call writes
+(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`).
 
 The fact itself grants no access: a store to `data[j]` needs the element
 taken out first (`mdtests/iterated_ownership_rejects_store_with_closed_slot.md`).
