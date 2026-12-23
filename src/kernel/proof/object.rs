@@ -1448,12 +1448,10 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                         chosen,
                     ),
                 ),
-                Sort::Pointer(domain) => {
-                    let pointer = domain.symbolic_address(chosen);
-                    let body =
-                        crate::kernel::quantifiers::rename_slice_count(&body, *var, chosen, &sort);
-                    crate::kernel::substitute_pointer_variable_in_proposition(&body, *var, &pointer)
-                }
+                Sort::Pointer(_) => crate::kernel::quantifiers::rename_quantified_variable(
+                    &body, *var, chosen, &sort,
+                )
+                .ok_or(PropositionCloseError::IntegerChoiceFresheningExhausted)?,
                 Sort::Algebraic(algebraic_type) => {
                     super::super::reasoning::open_algebraic_variable_in_proposition(
                         &body,
