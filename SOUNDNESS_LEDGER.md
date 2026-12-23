@@ -338,6 +338,7 @@ local libc++ copy, which is not included.
 | 232 | 4 | a pointer to a dead local compares unequal to null: `return g() != 0;` proves 1, gcc returns 0 at every level because it compiles `return &v;` as null (`232`, reproduced) | not sized | near 74; lane 6 to say whether option D covers it, else lane 4 |
 | 233 | 3 | SEVERE: a write by an inlined callee through a pointer read straight from a struct field or array element is lost in a loop when the pointer is known only from the invariant; `set(h.p, 7)` leaves `x == 1` proved, C returns 7 (`233`, reproduced); a sibling of 215 | not sized | lane 3 tracing |
 | 234 | 20 | C++: a program's own `__divti3` (a compiler runtime helper) is ignored, so a 128-bit division is proved right though it returns 5 for 42 / 6 (`234`); same cause as 104 | small, about 35 names | lane 20, with 226 and 231 |
+| 235 | 22 | `click verify` keeps an old capture when a new header now shadows the one an `#include` found (C; `-Ii1 -Ii2`, adding `i1/k.h`) or satisfies `__has_include` (C and C++): 1 stays proved, the program returns 2; `click capture` or deleting `.click` cures it; `capture.md` mentions only `__has_include` (not rerun here) | (a) documentation, a sentence or two; (b) record the paths looked for and not found, not sized | needs user decision ("document new headers", (a) now, (b) later) |
 
 ## Large findings
 
