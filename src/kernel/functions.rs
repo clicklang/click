@@ -23877,6 +23877,152 @@ pub(super) fn contract_exit_outcome(
     )
 }
 
+/// A caller reads a contract that names no member of a population as leaving
+/// that population unchanged. A body that created or destroyed members of a
+/// population it held at entry must therefore declare a member of it with
+/// `produces` or `consumes`. The exchange rules check the declared quantity of
+/// unnamed members; named ones are counted here against their recorded births
+/// and deaths.
+/// The exchange rules skip a contract with a guarded member clause, so its guard
+/// is decided and its quantity checked here.
+///
+/// One kind of contract has no caller to mislead: it takes the control and
+/// returns only memory. A direct call or tactic application refuses it, by the
+/// same `authority_supports_resource_contract` test as here, so a contract that
+/// becomes callable is checked from then on. A call through a named contract
+/// reads that contract instead, but gets no authority back from this body, so
+/// no later count can be read. The body must still hold the authority: one
+/// deposited in a mutex can be acquired again.
+fn check_entry_population_changes(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<(), RuntimeError>> {
+    let (Some(before), Some(after)) = (
+        entry.population_effects.creation.as_ref(),
+        exit.population_effects.creation.as_ref(),
+    ) else {
+        return Ok(Ok(()));
+    };
+    let swallows_control = contract_reaches_population(interface)
+        && !authority_supports_resource_contract(interface)
+        && interface
+            .resource_ensures()
+            .iter()
+            .all(|spec| matches!(spec.term(), ResourceTerm::Memory(_)));
+    let mut undeclared = after.imports_changed_since(before, swallows_control);
+    // Unnamed members that came and went need no clause. Named ones may still
+    // differ from a declared change that the body cancelled.
+    undeclared
+        .retain(|(population, change)| change.is_some() || !population.schema().is_fieldless());
+    let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
+    let inputs = interface
+        .resource_requires()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
+        .map(|spec| (entry, spec));
+    let outputs = interface
+        .resource_ensures()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Produce)
+        .map(|spec| (exit, spec));
+    for (state, spec) in inputs.chain(outputs) {
+        if undeclared.is_empty() {
+            break;
+        }
+        let term = match spec.term() {
+            ResourceTerm::Instance { resource, .. } => resource.as_ref(),
+            term => term,
+        };
+        let ResourceTerm::Composite { name, .. } = term else {
+            continue;
+        };
+        if !undeclared
+            .iter()
+            .any(|(population, _)| population.family() == name)
+        {
+            continue;
+        }
+        match resource_spec_guard_is_active(entry, state, spec, assumptions, budget)? {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => return Ok(Err(error)),
+        }
+        let fact = match evaluate_function_resource_spec_with_entry(
+            entry,
+            state,
+            spec,
+            assumptions,
+            budget,
+        )? {
+            Ok(fact) => fact,
+            Err(error) => return Ok(Err(error)),
+        };
+        let member = match fact.resource() {
+            Resource::Instance(instance) => ResourceDescription::from_instance(instance),
+            Resource::Composite { name, arguments } => ResourceDescription::new(
+                name.clone(),
+                arguments.clone(),
+                ResourceFieldSchema::new(vec![]).expect("empty schema"),
+            ),
+            _ => continue,
+        };
+        if let Some(population) = after.governing_authority(&member) {
+            if spec.guard().is_some() {
+                let produce = spec.role() == ResourceTransferRole::Produce;
+                if member.schema().is_fieldless()
+                    && !matches_member_exchange(entry, exit, &fact, produce, false, assumptions)
+                {
+                    continue;
+                }
+            }
+            if member.schema().is_fieldless() {
+                undeclared.retain(|(changed, _)| *changed != population);
+            } else {
+                let change = if spec.role() == ResourceTransferRole::Produce {
+                    1
+                } else {
+                    -1
+                };
+                named.entry(population).or_default().push((member, change));
+            }
+        }
+    }
+    undeclared.retain_mut(|(population, created)| {
+        let Some(declared) = named.get(population) else {
+            return created.is_some();
+        };
+        match after.undeclared_named_change(population, declared) {
+            Some(more) => {
+                *created = Some(more);
+                true
+            }
+            None => false,
+        }
+    });
+    Ok(match undeclared.first() {
+        None => Ok(()),
+        Some((population, created)) => {
+            let family = population.family();
+            let binder = if population.schema().is_fieldless() {
+                ""
+            } else {
+                "name: "
+            };
+            let (verb, clause) = if *created == Some(true) {
+                ("creates", "produces")
+            } else {
+                ("destroys", "consumes")
+            };
+            Err(RuntimeError::FunctionContract(format!(
+                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {binder}{family}(...)`"
+            )))
+        }
+    })
+}
+
 /// A helper body that acquires an authority-bearing control changes that
 /// population only under the acquired authority. Its contract must declare
 /// exactly that change: at most one produced or consumed member of the
@@ -23896,6 +24042,10 @@ pub(crate) fn check_acquired_control_member_effects(
     ) else {
         return Ok(Ok(()));
     };
+    if let Err(error) = check_entry_population_changes(entry, exit, interface, assumptions, budget)?
+    {
+        return Ok(Err(error));
+    }
     let acquired = after.opaque_imports_since(before);
     // Check each declared occurrence against the same contract views as
     // ordinary return resources. In particular, only outputs can use result.
