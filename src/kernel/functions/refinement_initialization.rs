@@ -22,6 +22,62 @@ fn mentions_unwritten_memory(interface: &FunctionContractInterface) -> bool {
         })
 }
 
+/// Whether the facts leave some clause's condition open.
+fn has_open_guard(
+    interface: &FunctionContractInterface,
+    entry: &ExecutionState,
+    post: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> bool {
+    let inputs = interface
+        .resource_requires()
+        .iter()
+        .map(|spec| (spec, entry));
+    let outputs = interface.resource_ensures().iter().map(|spec| {
+        let state = match spec.state_source() {
+            ResourceStateSource::Entry => entry,
+            ResourceStateSource::Current | ResourceStateSource::Post => post,
+        };
+        (spec, state)
+    });
+    inputs.chain(outputs).any(|(spec, state)| {
+        spec.guard().is_some_and(|guard| {
+            evaluate_guarded_contract_condition_with_loop_entry(
+                guard,
+                state,
+                Some(entry),
+                assumptions,
+                budget,
+            )
+            .is_none()
+        })
+    })
+}
+
+/// Only an exact match accepts a clause whose condition is open, and it pairs
+/// the clauses in order over equal memory. Comparing each pair then answers
+/// for either value of the condition.
+fn clauses_agree_on_initialization(
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+) -> bool {
+    let supplies = |supplier: &[ResourceSpec], receiver: &[ResourceSpec]| {
+        let unwritten = |spec: &ResourceSpec| {
+            spec.term()
+                .memory_segment()
+                .is_some_and(MemorySegment::is_uninitialized)
+        };
+        supplier.len() == receiver.len()
+            && supplier
+                .iter()
+                .zip(receiver)
+                .all(|(supplier, receiver)| !unwritten(supplier) || unwritten(receiver))
+    };
+    supplies(contract.resource_requires(), function.resource_requires())
+        && supplies(function.resource_ensures(), contract.resource_ensures())
+}
+
 /// Whether `function` reads no memory `contract` leaves unwritten, and
 /// returns initialized everything `contract` promises initialized.
 #[allow(clippy::too_many_arguments)]
@@ -37,6 +93,15 @@ pub(super) fn refinement_preserves_initialization(
 ) -> ExecutionResult<bool> {
     if !mentions_unwritten_memory(contract) && !mentions_unwritten_memory(function) {
         return Ok(true);
+    }
+    if [
+        (contract, contract_entry, contract_post),
+        (function, function_entry, function_post),
+    ]
+    .into_iter()
+    .any(|(interface, entry, post)| has_open_guard(interface, entry, post, assumptions, budget))
+    {
+        return Ok(clauses_agree_on_initialization(contract, function));
     }
     let section = |interface: &FunctionContractInterface,
                    specs: &[ResourceSpec],
