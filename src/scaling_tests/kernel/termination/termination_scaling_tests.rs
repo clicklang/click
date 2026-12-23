@@ -295,10 +295,7 @@ fn recursive_dispatch_costs_linear_termination_work() {
             let interface = CallDependency::from("interface");
             let mut calls = BTreeMap::new();
             for index in 0..size {
-                calls.insert(
-                    name("caller", index),
-                    BTreeSet::from([interface.clone()]),
-                );
+                calls.insert(name("caller", index), BTreeSet::from([interface.clone()]));
                 calls.insert(name("body", index), BTreeSet::new());
             }
             if recursive {
