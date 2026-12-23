@@ -327,15 +327,22 @@ pub(crate) fn project_dependency_closure_with_options(
             ));
         }
         let runs = emitted[index] || is_file_scope_asm(&item.tokens);
-        if let Some(cause) = item
-            .tokens
-            .iter()
-            .enumerate()
-            .find_map(|(at, _)| rebinds_symbol(&item.tokens[at..], runs, &is_used))
-        {
+        if let Some((at, cause)) = item.tokens.iter().enumerate().find_map(|(at, _)| {
+            rebinds_symbol(&item.tokens[at..], runs, &is_used).map(|cause| (at, cause))
+        }) {
+            // Tokens borrow `source`, so the assembly's own line is the number
+            // of lines before it, not the line its declaration starts on.
+            let line = match &item.tokens[at] {
+                Token::Ident(word) => {
+                    let offset = word.as_ptr() as usize - source.as_ptr() as usize;
+                    source[..offset].matches('\n').count() + 1
+                }
+                _ => item.line,
+            };
             return Err(format!(
-                "{}: a declaration outside the dependency closure may change a symbol the closure uses, by `{cause}`; the projection cannot omit it",
-                map.lookup(SourcePosition::new(item.line, 1))
+                "{}: `{}` is outside the dependency closure and may change a symbol the closure uses, so the projection cannot omit it",
+                map.lookup(SourcePosition::new(line, 1)),
+                cause.trim()
             ));
         }
         omitted += 1;
