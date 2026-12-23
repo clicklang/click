@@ -10308,24 +10308,21 @@ fn c_synthesized_aggregate_copy_fields_have_no_source_ids() {
         "#,
     )
     .expect("aggregate copy should parse");
-    fn assert_synthesized_fields_are_unidentified(statement: &syntax::CStatement) -> usize {
+    // The copy is one statement. It synthesizes no field read that could
+    // carry the source id of an expression the program never wrote.
+    fn count_copies(statement: &syntax::CStatement) -> usize {
         match statement {
-            syntax::CStatement::Store { value, .. } => {
-                assert!(value.field_source().is_none());
+            syntax::CStatement::AggregateCopy { target, source, .. } => {
+                assert!(target.field_source().is_none());
+                assert!(source.field_source().is_none());
                 1
             }
-            syntax::CStatement::Seq(first, second) => {
-                assert_synthesized_fields_are_unidentified(first)
-                    + assert_synthesized_fields_are_unidentified(second)
-            }
+            syntax::CStatement::Store { .. } => panic!("a field was copied on its own"),
+            syntax::CStatement::Seq(first, second) => count_copies(first) + count_copies(second),
             _ => 0,
         }
     }
-    assert_eq!(
-        assert_synthesized_fields_are_unidentified(function.body()),
-        2,
-        "each scalar aggregate-copy store should carry an explicitly absent source"
-    );
+    assert_eq!(count_copies(function.body()), 1);
 }
 
 #[test]
@@ -15242,6 +15239,39 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
 /// A compiler replaces an external definition with a builtin's name and
 /// machine type. One at another type, a static one, or a mere declaration is
 /// accepted.
+#[test]
+fn external_objects_named_as_library_functions_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for source in [
+        "int strlen;",
+        "extern int strlen; int strlen = 5;",
+        "int memcpy[4];",
+        "struct s { int a; }; struct s free;",
+        "struct s { int a; }; struct s puts[2];",
+        "int first, stdout;",
+    ] {
+        let error = parse(source).expect_err(source);
+        assert!(
+            error
+                .to_string()
+                .contains("with external linkage is not supported"),
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        "static int strlen;",
+        "extern int strlen;",
+        "int index; int log; int time;",
+        "int f(void) { int strlen; strlen = 7; return strlen; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
 #[test]
 fn external_definitions_that_compilers_replace_are_refused() {
     let parse = |source: &str| {

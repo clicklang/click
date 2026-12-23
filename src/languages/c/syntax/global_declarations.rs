@@ -109,6 +109,11 @@ impl Parser {
                 && is_extern
                 && parsed_type.is_constant
                 && parsed_type.interface_type == InterfaceType::struct_type(STDIO_FILE_TAG).ptr();
+            if !is_file_static && !is_extern && standard_library::reserves_symbol(&name) {
+                return Err(self.error_at_previous(format!(
+                    "global `{name}` with external linkage is not supported: the C library has a symbol of that name, and the linker binds other files' uses of the library's to this object; rename the global, or give it internal linkage with `static`"
+                )));
+            }
             let kernel_name = if is_file_static {
                 self.file_static_kernel_name(&name)
             } else {

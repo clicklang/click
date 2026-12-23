@@ -352,6 +352,12 @@ struct MergeHistory {
     parent: Option<Arc<MergeHistory>>,
 }
 
+impl Drop for MergeHistory {
+    fn drop(&mut self) {
+        super::release_parents(self.parent.take(), |node| node.parent.take());
+    }
+}
+
 // This is disposable derived state, not proof-context storage. Forking starts
 // an empty local cache in constant work instead of copying a growing table.
 #[derive(Default)]

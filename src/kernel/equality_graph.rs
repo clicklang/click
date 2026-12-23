@@ -757,6 +757,29 @@ struct PointerMergeHistory {
     parent: Option<std::sync::Arc<PointerMergeHistory>>,
 }
 
+/// Frees the nodes of a parent list that only it holds, one at a time. A
+/// derived drop would recurse once per node, past the stack on a long list.
+fn release_parents<T>(
+    mut parent: Option<std::sync::Arc<T>>,
+    take_parent: impl Fn(&mut T) -> Option<std::sync::Arc<T>>,
+) {
+    while let Some(mut node) = parent.and_then(std::sync::Arc::into_inner) {
+        parent = take_parent(&mut node);
+    }
+}
+
+impl Drop for PendingIntegerComparison {
+    fn drop(&mut self) {
+        release_parents(self.parent.take(), |node| node.parent.take());
+    }
+}
+
+impl Drop for PointerMergeHistory {
+    fn drop(&mut self) {
+        release_parents(self.parent.take(), |node| node.parent.take());
+    }
+}
+
 impl EqualityGraph {
     /// Register the exact symbolic pointer value just constructed by a typed
     /// load. This is trusted-kernel term metadata, not an assumed
@@ -5403,6 +5426,54 @@ mod tests {
         let equal = graph.are_int32_equal(&target, &expected);
         assert!(equal, "source={source:?}; target={target:?}");
         assert!(!sibling.are_int32_equal(&target, &expected));
+    }
+
+    /// Each list a graph keeps by parent links is freed in a loop: a graph
+    /// with many merges or deferred comparisons drops on a small stack, and a
+    /// fork that shares the list still reads all of it.
+    #[test]
+    fn long_histories_are_freed_without_recursion() {
+        use crate::kernel::test_terms::int32_var;
+        const LENGTH: u64 = 6_000;
+        std::thread::Builder::new()
+            .stack_size(512 << 10)
+            .spawn(|| {
+                let _session = crate::kernel::VerificationSession::enter();
+                let mut words = EqualityGraph::default();
+                let word = |index| int32_var(Variable(986_000 + index));
+                for index in 0..LENGTH {
+                    words.add_int32_equality(&word(index), &word(index + 1));
+                }
+                let fork = words.clone();
+                drop(words);
+                assert!(fork.are_int32_equal(&word(0), &word(LENGTH)));
+                drop(fork);
+
+                let mut addresses = EqualityGraph::default();
+                let address = |index| at(symbolic(996_000 + index), 0);
+                for index in 0..LENGTH {
+                    addresses.add_equality(&address(index), &address(index + 1));
+                }
+                let fork = addresses.clone();
+                drop(addresses);
+                assert_eq!(fork.pointer_merges().len() as u64, LENGTH);
+                drop(fork);
+
+                let mut comparison = None;
+                for _ in 0..LENGTH {
+                    let zero = crate::kernel::IntegerTerm::constant_i64(0);
+                    comparison = Some(std::sync::Arc::new(PendingIntegerComparison {
+                        op: Op::LessThan,
+                        operands: [zero.clone().into(), zero.into()],
+                        value: true,
+                        parent: comparison,
+                    }));
+                }
+                drop(comparison);
+            })
+            .expect("a small-stack thread")
+            .join()
+            .expect("a long history is freed in a loop");
     }
 
     #[cfg(test)]

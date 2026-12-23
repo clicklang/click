@@ -929,9 +929,24 @@ fn lower_function(
     let mut kernel_parameters = Vec::new();
     let mut locals = BTreeSet::new();
     let mut places = BTreeMap::new();
+    // A parameter whose spelling a `let` takes over is a declaration, as in C,
+    // so that the `let` hides it: a proof's `x` is then the live local, while
+    // the MIR's own reads of the parameter keep naming the parameter.
+    let mut parameter_bindings = BTreeMap::new();
+    let local_spellings = f
+        .mir
+        .iter()
+        .flat_map(|mir| mir.spellings.values())
+        .collect::<BTreeSet<_>>();
     for (position, p) in f.parameters.iter().enumerate() {
-        let spelling = || p.name.source_name().ok_or("unnamed Rust parameter");
         let binding = match &p.name {
+            MirLocalId::Source(name) if local_spellings.contains(name) => {
+                let ordinal = u32::try_from(position).map_err(|_| "too many Rust parameters")?;
+                owner.record_declaration_spelling(name, true);
+                let id = LocalBindingId::new(owner.clone(), true, ordinal, Some(name.clone()));
+                parameter_bindings.insert(p.name.clone(), BindingName::from(id.clone()));
+                BindingName::from(id)
+            }
             MirLocalId::Source(name) => BindingName::from(name.clone()),
             MirLocalId::PositionalParameter { position: slot }
                 if f.external && instance_of.is_none() && *slot == position =>
@@ -968,13 +983,10 @@ fn lower_function(
         if p.value_type.is_function_pointer() {
             let signature = fn_pointer_signature(&p.value_type)?;
             kernel_parameters.push(program_parameter(
-                binding,
+                binding.clone(),
                 signature.pointer_type().to_kernel_type(),
             ));
-            parameters.push(ImportedParameter::function_pointer(
-                spelling()?.to_owned(),
-                signature,
-            ));
+            parameters.push(ImportedParameter::function_pointer(binding, signature));
             continue;
         }
         let interface_type = scalar_type(&p.value_type)?;
@@ -1127,6 +1139,7 @@ fn lower_function(
             }
             Some((local.name.clone(), BindingName::from(id)))
         })
+        .chain(parameter_bindings)
         .collect();
     let mut cx = Context {
         literals: BTreeMap::new(),

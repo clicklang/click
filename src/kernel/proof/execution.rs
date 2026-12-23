@@ -5917,6 +5917,8 @@ pub struct ExecutionFrontier {
     pub loop_update: Option<(Arc<ProgramStatement>, usize)>,
     /// How this path reached the loop body's boundary, once it has.
     pub loop_control: LoopControlExit,
+    /// The control transfers a frame around this `branch` arm takes.
+    pub enclosing_control: EnclosingControl,
     pub loop_phase_source: Option<LoopPhaseSource>,
     /// A proof-only natural cycle's source back edge, when this frontier is
     /// executing that loop body. Matching `goto` evidence reaches the typed
@@ -5927,7 +5929,69 @@ pub struct ExecutionFrontier {
     pub natural_exit_target: Option<crate::kernel::ControlTargetId>,
 }
 
+/// The control transfers taken by the frames around a bounded `branch` arm.
+/// The arm holds no frame of its parent, so it records here, when it opens,
+/// which transfers are not its own: neither the proved loop around it nor the
+/// function's caller receives them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EnclosingControl {
+    /// An entered loop or `switch` takes a `break`.
+    breaks: bool,
+    /// An entered loop takes a `continue`.
+    continues: bool,
+    /// An entered `try` or unwind cleanup takes a throw.
+    throws: bool,
+}
+
+impl EnclosingControl {
+    fn with_frames<'a>(
+        mut self,
+        frames: impl Iterator<Item = &'a ProofExecutionContinuation>,
+    ) -> Self {
+        for frame in frames {
+            crate::instrumentation::record_deterministic_work(1);
+            self.breaks |= frame.loop_control.is_some() || frame.switch_exit.is_some();
+            self.continues |= frame.loop_control.is_some();
+            self.throws |= frame.exceptional.is_some();
+        }
+        self
+    }
+}
+
 impl ExecutionFrontier {
+    /// Bound this frontier to one arm of a C `if`. The arm owns only its own
+    /// statements; the parent keeps the frames around them.
+    pub fn enter_branch_arm(&mut self) {
+        self.enclosing_control = self
+            .enclosing_control
+            .with_frames(self.continuations.iter());
+        self.continuations = PersistentSequence::default();
+        self.region = ExecutionRegionKind::BranchArm;
+    }
+
+    /// Whether a frame around this arm, rather than one of its own, takes a
+    /// `break`, a `continue` or a throw made here.
+    pub fn break_leaves_arm(&self) -> bool {
+        self.enclosing_control.breaks
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .breaks
+    }
+
+    pub fn continue_leaves_arm(&self) -> bool {
+        self.enclosing_control.continues
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .continues
+    }
+
+    pub fn throw_leaves_arm(&self) -> bool {
+        self.enclosing_control.throws
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .throws
+    }
+
     pub fn in_switch_case(&self) -> bool {
         self.continuations
             .last()
@@ -5956,6 +6020,7 @@ impl ExecutionFrontier {
             && self.in_loop_body == other.in_loop_body
             && self.loop_update == other.loop_update
             && self.loop_control == other.loop_control
+            && self.enclosing_control == other.enclosing_control
             && self.loop_phase_source == other.loop_phase_source
             && self.natural_backedge_target == other.natural_backedge_target
             && self.natural_exit_target == other.natural_exit_target
@@ -8022,6 +8087,19 @@ impl ExecutionProofCore {
             for call in &call_events {
                 trace.push(CheckedExecutionEvent::Call(call.clone()));
             }
+        }
+        let leaves_arm = match &outcome {
+            StatementOutcome::LoopTestFalse(_) | StatementOutcome::Break(_) => {
+                self.frontier.break_leaves_arm()
+            }
+            StatementOutcome::Continue(_) => self.frontier.continue_leaves_arm(),
+            StatementOutcome::Throw { .. } => self.frontier.throw_leaves_arm(),
+            _ => false,
+        };
+        if leaves_arm {
+            return Err(EvidenceRefusal::from(
+                "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it",
+            ));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())

@@ -215,6 +215,13 @@ reaches its head several times, so `loop(i).head` is refused for it
 have at(loop(0).head, n) >= 0 by close();
 ```
 
+After a loop proved by its rule, a point inside its body names the pass that
+left the loop, and only when the loop has one way out. A test that can be
+false is a way out, and so is each `break` or `goto` that leaves. With two or
+more, reading such a point is refused
+(`mdtests/a_point_before_a_loop_s_only_way_out_names_the_last_pass.md`,
+`mdtests/a_point_before_a_break_names_no_state_when_the_test_can_end_the_loop.md`).
+
 `at(loop_label.entry, expression)` is supported inside invariants for that
 same labeled loop code region. It evaluates `expression` at the loop's entry
 point, just before the loop region starts, and uses that value for invariant
