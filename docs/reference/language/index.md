@@ -3086,6 +3086,19 @@ needs a covering owned or viewed resource. The fixtures
 `resource_fact_still_rejects_recursive_getters.md`, and
 `resource_fact_nested_getter_argument_requires_authority.md` cover these rules.
 
+A body's clauses follow the same rule. A range bound, an index, a nested
+resource's argument or a quantity may read only cells that the body owns or
+views, because another owner could change any other cell while the resource is
+folded. `owns *n; owns buf[0..*n];` is accepted and `owns buf[0..*n];` alone is
+refused (`resource_clauses_read_the_cells_they_own.md`,
+`resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A cell that a nested
+`owns` resource holds in a plain memory clause also counts, up to four resources
+deep (`resource_clauses_read_cells_a_nested_resource_owns.md`); one held under a
+guard, `match`, `forall` or `views`, or by a resource with fields or witnesses,
+does not, and the body must then own the cell itself. A clause may still
+name memory through a pointer it does not own, as in
+`owns s->region->data[0..n];`.
+
 There is no `else`: when the guard is false, the body is empty. The guard must
 be load-free, because it decides which memory resource facts exist and therefore
 cannot depend on reading that same memory. A guarded body may directly contain
