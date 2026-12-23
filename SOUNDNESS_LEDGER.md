@@ -839,6 +839,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7657's Adler regression (line 1166): any call returning a struct moved the clock
+  shared by all reads through unknown pointers. Repair by lane 8, +64/-17 in `src`,
+  one half checked, the rest being tested; lane 24 found the same cause.
+- 227 and 229: no Rust program reaches either (lane 24); the imports are refused.
 - #7696 merged 13:20 UTC (true `calloc` and generic programs verify again).
 - Reviewer, 13:05 UTC: #7696 and #7697 clear. #7694 held (draft): refuses a length
   read from a nested resource that owns it; no false claim got past it.
