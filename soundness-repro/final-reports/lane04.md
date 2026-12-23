@@ -6,6 +6,6 @@ conflicts with master, take only that commit and retest). Open design question: 
 233's fix (eb43ec05): 25 programs in true and false form, and 200 random ones, nothing false.
 Defects accepting nothing false: "Click could not express the requirement for implicit proof search" on true programs whose
 contract bounds `*p` (163 of 600 random ones); "unbound variable" for uninitialized arrays and pointers in inlined code; search
-budget on long expressions; nightly `c_named_function_contract_accepts_symbolic_mutable_subrange.md` fails.
+budget on long expressions; nightly `c_named_function_contract_accepts_symbolic_mutable_subrange.md` failed on builds of 09:42 to 13:26 UTC, verifies again on 1f780f94.
 Over 10,000 random C programs compared with compilers. Where to look next: contracts called from inlined helpers.
 Not reached: `setjmp`, inline assembly, threads. Most fuzzing ran on older masters.
