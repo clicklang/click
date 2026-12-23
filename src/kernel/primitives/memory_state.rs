@@ -3911,6 +3911,11 @@ fn call_havoc_run_window(write: Option<&(Address, u32)>, run: &CellRun) -> Optio
     ))
 }
 
+/// The longest run a call asks slot by slot. The per-slot rule also records
+/// each dropped cell's initialization and knows more separations than constant
+/// bounds do, so runs this short keep its answer.
+const CALL_HAVOC_SLOT_BY_SLOT: u32 = 64;
+
 /// What a call leaves of a whole run when its write set has constant bounds
 /// on the run's own address line. The slots a range's bytes meet are dropped
 /// together, whatever else the call writes and whatever the run's length:
@@ -3923,7 +3928,8 @@ fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option
     };
     use crate::kernel::reasoning::store_gap::store_gap_skip_disabled;
 
-    if store_gap_skip_disabled()
+    if run.count() <= CALL_HAVOC_SLOT_BY_SLOT
+        || store_gap_skip_disabled()
         || matches!(run.base().base, AddressBase::StringLiteral { .. })
         || run.element_width() == 0
         || run.value_width() == 0
