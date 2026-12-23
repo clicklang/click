@@ -123,7 +123,7 @@ local libc++ copy, which is not included.
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
 | 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13, written (about 230 lines), after 92 |
-| 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | PR #7603 |
+| 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | FIXED, PR #7603 merged |
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | lane 4 fixing |
 | 23 | 4 | a local that shadows a typedef name is still read as a type | small | lane 4 fixing |
 | 24 | 4 | a function-pointer local that shadows a function calls the function | small | lane 4 fixing |
@@ -200,7 +200,7 @@ local libc++ copy, which is not included.
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | PR #7611 |
-| 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/assumptions/memory_reasoning.rs` ~5912, `range_proven_disjoint_from_pointer`; same sum in `memory_history.rs`) | small | PR #7602 |
+| 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/assumptions/memory_reasoning.rs` ~5912, `range_proven_disjoint_from_pointer`; same sum in `memory_history.rs`) | small | FIXED, PR #7602 merged |
 | 99 | 28, 10 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | PR #7615 refuses it; true claims about unread fields need a written step |
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`); `vector_state` has the same gap, shown with a user-written `extern` contract (one design for both) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | PR #7616 |
