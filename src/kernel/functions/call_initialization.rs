@@ -217,18 +217,26 @@ fn bytes_are_initialized(
 
 /// The initialization record covers the bytes, or a cell cached at exactly
 /// this address does: a cell is evidence its bytes were written. Bytes an
-/// allocation zeroed count too.
+/// allocation zeroed count too. Bytes written through an equal pointer are the
+/// same bytes, so those spellings are asked when this one holds no record.
 fn written(
     memory: &SymbolicMemory,
     start: &Address,
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    memory.has_initialized_bytes_under(start, bytes, assumptions)
-        || memory
-            .known_value(start)
-            .is_some_and(|value| value.byte_width() >= bytes)
-        || memory.is_zeroed_heap_address(start, bytes, assumptions)
+    let written_at = |start: &Address| {
+        memory.has_initialized_bytes_under(start, bytes, assumptions)
+            || memory
+                .known_value(start)
+                .is_some_and(|value| value.byte_width() >= bytes)
+            || memory.is_zeroed_heap_address(start, bytes, assumptions)
+    };
+    written_at(start)
+        || super::unwritten_overlap::base_spellings(start, assumptions)
+            .iter()
+            .skip(1)
+            .any(written_at)
 }
 
 /// Each element written, or `defined` by a fact such as a callee's

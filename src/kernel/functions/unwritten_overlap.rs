@@ -33,18 +33,34 @@ pub(super) fn range_may_meet_unwritten_object(
     })
 }
 
-/// `base`, and the same address named from each pointer an exact fact states
-/// equal to the pointer it was computed from.
-fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+/// Every spelling of `base` that a chain of exact equalities reaches, about
+/// the pointer itself or the one it was computed from. Each link is one
+/// indexed lookup, and each root pointer is visited once, so facts that
+/// contradict each other cannot extend the chain without end.
+pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
     let mut spellings = vec![base.clone()];
-    let root = base.object_base();
-    if let Some(displacement) = base.offset_from_base(&root) {
-        spellings.extend(assumptions.exact_pointer_aliases(&root).map(|alias| {
-            alias.with_offset(AddressOffset::add(
-                alias.offset.clone(),
-                displacement.clone(),
-            ))
-        }));
+    let mut roots = BTreeSet::from([base.object_base()]);
+    let mut next = 0;
+    while let Some(pointer) = spellings.get(next).cloned() {
+        crate::instrumentation::record_deterministic_work(1);
+        next += 1;
+        let root = pointer.object_base();
+        let displacement = pointer.offset_from_base(&root);
+        let through_root = displacement.into_iter().flat_map(|displacement| {
+            assumptions.exact_pointer_aliases(&root).map(move |alias| {
+                let offset = AddressOffset::add(alias.offset.clone(), displacement.clone());
+                alias.with_offset(offset)
+            })
+        });
+        for alias in assumptions
+            .exact_pointer_aliases(&pointer)
+            .cloned()
+            .chain(through_root)
+        {
+            if roots.insert(alias.object_base()) {
+                spellings.push(alias);
+            }
+        }
     }
     spellings
 }
