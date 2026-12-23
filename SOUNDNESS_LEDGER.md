@@ -834,6 +834,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 57 and 177 stay closed: lane 6 withdrew its report that programs for them still
+  verify (checked on 43e98f1c). Its `scope_reuse` compares addresses, so it is 74.
+  Its other program (`178/lost_store`) needs `produces` and loses a store; probably
+  178, to be confirmed on `claude/soundness-08-produced-memory`.
 - Slow or crashing with huge ranges (lane 17): two adjacent initialized ranges of 10^9
   elements passed as one don't finish in 5 minutes; oversized ranges in a contract
   give internal errors ("segment overflows byte count").
