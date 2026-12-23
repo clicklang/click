@@ -103,11 +103,13 @@ axiom uint8_pointer_add_address_uint64(p: uint8*, index: uint64) {
     ensures address(p + index) == ((address(p) + index * 1u64) as uint64);
 }
 // Two pointers into one allocation, one formed from the other by an offset,
-// are that offset apart (C11 6.5.6p9).
+// are that offset apart (C11 6.5.6p9). The offset must fit in `ptrdiff_t`:
+// the signed difference never equals a larger one.
 axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires p != 0 and q != 0;
     requires same_allocation(p, q);
     requires q == p + k;
+    requires k <= 9223372036854775807u64;
     ensures to_integer(q - p) == to_integer(k);
 }
 axiom int8_pointer_add_address_int32(p: int8*, index: int32) {

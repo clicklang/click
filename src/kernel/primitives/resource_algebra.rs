@@ -5085,7 +5085,9 @@ impl ResourceContext {
     /// dropped: losing ownership is sound, keeping a stale claim is not. A
     /// loop-head havoc is a generalization over the visits the invariants
     /// describe, not a write, so it keeps the fact; the loop rule frames out
-    /// a fact its body does not hold (`loops.rs`). The walk visits the
+    /// a fact its body does not hold (`loops.rs`). A call return supplies the
+    /// `caller` partition the call was made from: a fact whose guard cells it
+    /// owns apart from every range the call wrote is kept. The walk visits the
     /// derivation steps between the two states and, per step, only the
     /// facts filed under the written block.
     pub(crate) fn invalidate_iterated_facts(
@@ -5093,6 +5095,7 @@ impl ResourceContext {
         before: &SymbolicMemory,
         after: &SymbolicMemory,
         stores_checked: bool,
+        caller: Option<(&ResourceContext, &PureFactContext)>,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
@@ -5204,6 +5207,13 @@ impl ResourceContext {
                             if let Resource::Iterated(iterated) = fact.resource()
                                 && (iterated.guard().base.base == range.base().base
                                     || memory_block_may_alias(&range.base().base))
+                                && !caller.is_some_and(|(owned, assumptions)| {
+                                    owned.proves_owned_resources_separate(
+                                        &Resource::Memory(range.clone()),
+                                        &Resource::Memory(iterated.guard_range()),
+                                        assumptions,
+                                    )
+                                })
                             {
                                 dropped.push(fact);
                             }
@@ -8624,7 +8634,10 @@ impl ResourceContext {
             // and borrow identities. Joining fragments requires explicit proof.
             let supported = self
                 .directly_supporting_memory_fact(fact, range, assumptions)
-                .is_some();
+                .is_some_and(|support| {
+                    support.memory_range() == Some(range)
+                        || memory_range_runs_forward(range, assumptions)
+                });
             return supported.then_some(self);
         }
         if fact.owned_quantity() == Some(1) {
@@ -10866,7 +10879,10 @@ fn consume_memory_resource_fact(
         // itself or another participant. Keeping the call side honest is the
         // planner's job, not this function's.
         return resource_fact_read_core_range(available)
-            .is_some_and(|available| memory_range_covers(&available, required, assumptions))
+            .is_some_and(|available| {
+                memory_range_covers(&available, required, assumptions)
+                    && (available == *required || memory_range_runs_forward(required, assumptions))
+            })
             .then_some(ResourceFactConsumption::Preserve);
     }
     if let Some(required) = required.memory_own_range() {
@@ -13491,17 +13507,18 @@ fn memory_ranges_structurally_disjoint(left: &MemoryRange, right: &MemoryRange) 
 /// Decides whether a consumed range runs forward.
 ///
 /// Splitting `available` around `[start, end)` can leave a residue on each
-/// side, `[available.start, start)` and `[end, available.end)`. Two such
-/// residues overlap exactly when the consumed range runs backwards, so a
-/// reversed range such as `p[lo..hi]` with `hi < lo` would hand the holder two
-/// owned facts over the same cells. Distinct owned facts are assumed separate,
-/// so a store through one would not invalidate a load through the other.
-/// Containment does not rule this out: a reversed range is trivially contained
-/// in anything.
+/// side, `[available.start, start)` and `[end, available.end)`. Containment
+/// does not order the consumed range: a reversed range names no cell, so its
+/// endpoints alone place it inside anything. Out of `p[0..n]`, a reversed
+/// `p[0..k]` with `k < 0` would leave `p[k..n]`, which holds cells below the
+/// range it came from, and a reversed range in the middle would leave two
+/// residues over the same cells. Every holder of the consumed range also reads
+/// `start <= end` from it (`admitted_memory_range_span_facts`), so the order
+/// has to be proved where the range is formed.
 ///
-/// This is asked only when both residues survive, since one residue cannot
-/// overlap itself; a whole-range consumption of symbolic length stays
-/// consumable without deciding its orientation.
+/// This is asked whenever a residue survives. A whole-range consumption has
+/// the held range's own endpoints, which were ordered when it was formed, so a
+/// range of symbolic length stays consumable without deciding its orientation.
 ///
 /// A structural difference covers the ordinary shapes (`p[i..i + 1]`,
 /// `p[0..3]`) the way
@@ -13529,6 +13546,23 @@ fn consumed_range_is_well_formed(
         crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end)
             .producer_view(),
     ) == Some(true)
+}
+
+/// [`consumed_range_is_well_formed`] for a range read in its own coordinates,
+/// 64-bit bounds included. A viewed clause leaves no residue, but it hands on
+/// the same `start <= end` as an owned one.
+fn memory_range_runs_forward(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    match range.wide_bound_operands() {
+        Some((start, end)) => {
+            start.same_predicate_operand(end)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(CompareRelation::LessEqual, start, end).producer_view(),
+                ) == Some(true)
+        }
+        None => {
+            consumed_range_is_well_formed(range.start_operand(), range.end_operand(), assumptions)
+        }
+    }
 }
 
 /// `delta + endpoint`, when that add is the sum rather than its residue.
@@ -13938,8 +13972,7 @@ pub(in crate::kernel) fn split_memory_range(
     {
         return None;
     }
-    if keeps_prefix
-        && keeps_suffix
+    if (keeps_prefix || keeps_suffix)
         && !consumed_range_is_well_formed(
             required_start.operand_view(),
             required_end.operand_view(),

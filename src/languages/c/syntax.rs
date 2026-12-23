@@ -5821,8 +5821,8 @@ fn evaluate_static_integer_comparison(
     right: &CExpression,
     predicate: fn(std::cmp::Ordering) -> bool,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
-    let left = evaluate_static_integer_expression(left)?;
-    let right = evaluate_static_integer_expression(right)?;
+    let left = evaluate_static_integer_operand(left)?;
+    let right = evaluate_static_integer_operand(right)?;
     let (kind, bits) = static_integer_common_kind(left, right);
     let left = convert_static_integer_for_comparison(left, kind, bits)?;
     let right = convert_static_integer_for_comparison(right, kind, bits)?;
@@ -5904,6 +5904,21 @@ fn convert_static_integer_modulo(value: StaticIntegerValue, signed: bool, bits: 
     }
 }
 
+/// An operand of an arithmetic, bitwise, shift or comparison operator, after
+/// the integer promotions: a narrower type becomes `int`, which represents
+/// each of its values (C11 6.3.1.1p2).
+fn evaluate_static_integer_operand(
+    expression: &CExpression,
+) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
+    match evaluate_static_integer_expression(expression)? {
+        StaticIntegerValue::Signed { value, bits } if bits < 32 => checked_static_signed(value, 32),
+        StaticIntegerValue::Unsigned { value, bits } if bits < 32 => {
+            checked_static_signed(value as i128, 32)
+        }
+        value => Ok(value),
+    }
+}
+
 fn evaluate_static_integer_expression(
     expression: &CExpression,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
@@ -5924,7 +5939,7 @@ fn evaluate_static_integer_expression(
             static_integer_boolean(!static_integer_is_true(value))
         }
         CExpression::BitwiseNot(expression) => {
-            let value = evaluate_static_integer_expression(expression)?;
+            let value = evaluate_static_integer_operand(expression)?;
             match value {
                 StaticIntegerValue::Signed { value, bits } => checked_static_signed(!value, bits),
                 StaticIntegerValue::Unsigned { value, bits } => {
@@ -5933,26 +5948,26 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::Add(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_add,
             |left, right| Some(left.wrapping_add(right)),
         ),
         CExpression::Subtract(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_sub,
             |left, right| Some(left.wrapping_sub(right)),
         ),
         CExpression::Multiply(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_mul,
             |left, right| Some(left.wrapping_mul(right)),
         ),
         CExpression::Divide(left, right) | CExpression::Remainder(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
+            let left = evaluate_static_integer_operand(left)?;
+            let right = evaluate_static_integer_operand(right)?;
             if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
                 || matches!(right, StaticIntegerValue::Unsigned { value: 0, .. })
             {
@@ -5965,8 +5980,8 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::ShiftLeft(left, right) | CExpression::ShiftRight(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
+            let left = evaluate_static_integer_operand(left)?;
+            let right = evaluate_static_integer_operand(right)?;
             let shift =
                 match right {
                     StaticIntegerValue::Signed { value, .. } => u32::try_from(value)
@@ -6007,20 +6022,20 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::BitwiseAnd(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left & right),
             |left, right| Some(left & right),
         ),
         CExpression::BitwiseOr(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left | right),
             |left, right| Some(left | right),
         ),
         CExpression::BitwiseXor(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left ^ right),
             |left, right| Some(left ^ right),
         ),
@@ -7312,16 +7327,11 @@ impl Parser {
         Self::new_with_source_identity(source, abi, None)
     }
 
-    /// The value of the character constant whose byte is `byte`. C11
-    /// 6.4.4.4p10 gives it the `int` value of a plain `char` holding the
-    /// byte, so under a signed plain `char` a byte of 0x80 or more is
-    /// negative. A byte below 0x80 has the same value under either target
-    /// and keeps its unsigned-byte literal.
+    /// The character constant whose byte is `byte`. C11 6.4.4.4p10 gives it
+    /// type `int` and the value of a plain `char` holding the byte, so under a
+    /// signed plain `char` a byte of 0x80 or more is negative.
     fn character_constant(&self, byte: u8) -> CExpression {
-        match self.plain_char.character_value(byte) {
-            value if value < 0 => CExpression::Int32Literal(value as i32 as u32),
-            _ => CExpression::UInt8Literal(byte),
-        }
+        CExpression::Int32Literal(self.plain_char.character_value(byte) as i32 as u32)
     }
 
     /// A character constant written as an array designator index.
@@ -11544,7 +11554,25 @@ impl Parser {
                     })
                 }
                 Some(other) => {
-                    if other == allocator::FREE && self.peek_next() == Some(&Token::LParen) {
+                    let is_call = self.peek_next() == Some(&Token::LParen);
+                    if is_call && let Some(signature) = self.pointer_hiding_allocator(&other) {
+                        let function = CExpression::Variable(self.resolve_name(&other));
+                        let position = self.positions.get(self.position).cloned();
+                        self.position += 1;
+                        let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                        self.expect(Token::Semicolon)?;
+                        Ok(CStatement::IndirectCall {
+                            function,
+                            signature,
+                            arguments,
+                            position,
+                            site: CSite::NONE,
+                        })
+                    } else if is_call
+                        && other == allocator::FREE
+                        && !self.names_object(&other)
+                        && self.call_target(&other) == allocator::FREE
+                    {
                         self.position += 1;
                         let arguments = self.parse_call_arguments(Some(allocator::FREE))?;
                         self.expect(Token::Semicolon)?;
@@ -11558,9 +11586,9 @@ impl Parser {
                             pointer: pointer.clone(),
                             site: CSite::NONE,
                         })
-                    } else if self.peek_next() == Some(&Token::LParen) {
+                    } else if is_call {
                         let source_name = self.expect_ident("function name")?;
-                        if allocator::named(&source_name).is_some() {
+                        if allocator::named(&self.call_target(&source_name)).is_some() {
                             return Err(
                                 self.error_here("the allocation result may not be discarded")
                             );
@@ -11728,24 +11756,8 @@ impl Parser {
         let mut declarations = Vec::new();
         let mut first_declarator = true;
         loop {
-            // C writes each declarator's pointer `*` with the declarator, not
-            // with the type specifier, so `struct rb_node *parent, *gparent;`
-            // repeats the star the type specifier already carries. Accept a
-            // repetition of exactly that depth, which gives every declarator
-            // the type the first one has, and refuse any other depth by name
-            // rather than typing a later declarator from the first one's.
             if !first_declarator {
-                let mut declarator_depth: usize = 0;
-                while self.peek() == Some(&Token::Star) {
-                    declarator_depth += 1;
-                    self.position += 1;
-                }
-                if declarator_depth != parsed_type.declarator_stars {
-                    return Err(self.error_here(format!(
-                        "a declarator with {declarator_depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
-                        parsed_type.declarator_stars
-                    )));
-                }
+                self.consume_later_declarator_stars(&parsed_type)?;
             }
             first_declarator = false;
             let source_name = self.expect_ident("local name")?;
@@ -11791,13 +11803,7 @@ impl Parser {
                         let initializer =
                             self.parse_struct_value_initializer(&name, &struct_name)?;
                         CStatement::Seq(Box::new(declaration), Box::new(initializer))
-                    } else if matches!(self.peek(), Some(Token::Ident(_)))
-                        && !matches!(
-                            self.peek_ident(),
-                            Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                        )
-                        && self.peek_next() == Some(&Token::LParen)
-                    {
+                    } else if self.starts_direct_call() {
                         let source_name = self.expect_ident("function name")?;
                         let arguments = self.parse_call_arguments(Some(&source_name))?;
                         let call = self.call_assignment_statement(
@@ -12006,14 +12012,7 @@ impl Parser {
                     } else {
                         CStatement::Seq(Box::new(declaration), Box::new(initializer))
                     }
-                } else if !object_constant
-                    && matches!(self.peek(), Some(Token::Ident(_)))
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                    )
-                    && self.peek_next() == Some(&Token::LParen)
-                {
+                } else if !object_constant && self.starts_direct_call() {
                     let call_start = self.position;
                     let source_name = self.expect_ident("function name")?;
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
@@ -12098,6 +12097,36 @@ impl Parser {
         }
         self.expect(Token::Semicolon)?;
         Ok(statement_sequence(declarations))
+    }
+
+    /// Consumes the pointer `*`s of a declarator after the first one in a
+    /// declaration. C writes each `*`, and a qualifier after it, with the
+    /// declarator and not with the type specifier, so
+    /// `struct rb_node *parent, *gparent;` repeats the star that
+    /// `parsed_type` already carries. Accept a repetition of exactly that
+    /// depth, which gives every declarator the type the first one has, and
+    /// refuse any other rather than typing a later declarator from the first.
+    fn consume_later_declarator_stars(
+        &mut self,
+        parsed_type: &ParsedType,
+    ) -> Result<(), CSyntaxError> {
+        let mut depth: usize = 0;
+        while self.peek() == Some(&Token::Star) {
+            depth += 1;
+            self.position += 1;
+        }
+        if depth != parsed_type.declarator_stars {
+            return Err(self.error_here(format!(
+                "a declarator with {depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
+                parsed_type.declarator_stars
+            )));
+        }
+        if depth > 0 && parsed_type.is_constant {
+            return Err(self.error_here(
+                "a declarator after a `const` pointer declarator, which does not share its qualifier; declare it separately",
+            ));
+        }
+        Ok(())
     }
 
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -12338,6 +12367,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
         }
         self.expect(Token::Semicolon)?;
 
@@ -12597,6 +12627,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
         }
         Ok(statement_sequence(initializers))
     }
@@ -12687,13 +12718,7 @@ impl Parser {
                     "struct value `{name}` only supports whole-value assignment"
                 )));
             }
-            if matches!(self.peek(), Some(Token::Ident(_)))
-                && !matches!(
-                    self.peek_ident(),
-                    Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                )
-                && self.peek_next() == Some(&Token::LParen)
-            {
+            if self.starts_direct_call() {
                 let source_name = self.expect_ident("function name")?;
                 let arguments = self.parse_call_arguments(Some(&source_name))?;
                 return self.call_assignment_statement(
@@ -12707,13 +12732,7 @@ impl Parser {
         }
         let expression = match operator {
             Token::Equal => {
-                if matches!(self.peek(), Some(Token::Ident(_)))
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                    )
-                    && self.peek_next() == Some(&Token::LParen)
-                {
+                if self.starts_direct_call() {
                     let call_start = self.position;
                     let source_name = self.expect_ident("function name")?;
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
@@ -16115,6 +16134,33 @@ impl Parser {
                 })
     }
 
+    /// Whether an object or parameter in scope hides any function of this name.
+    fn names_object(&self, source_name: &str) -> bool {
+        self.variable_types
+            .contains_key(&self.resolve_name(source_name))
+    }
+
+    /// The function pointer a call to `source_name` calls, when an object
+    /// hides the allocator function of that name. Later stages recognize an
+    /// allocator call by its name, so such a call keeps its pointer.
+    fn pointer_hiding_allocator(&self, source_name: &str) -> Option<CallbackInterface> {
+        allocator::named(source_name)?;
+        self.variable_types
+            .callback(&self.resolve_name(source_name))
+            .cloned()
+    }
+
+    /// Whether the next tokens call a function by its name.
+    fn starts_direct_call(&self) -> bool {
+        self.peek_next() == Some(&Token::LParen)
+            && self.peek_ident().is_some_and(|name| {
+                !matches!(
+                    name,
+                    "sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof"
+                ) && self.pointer_hiding_allocator(name).is_none()
+            })
+    }
+
     /// The function a direct call to `source_name` names.
     fn call_target(&self, source_name: &str) -> String {
         self.resolve_function_name(source_name)
@@ -16632,7 +16678,21 @@ impl Parser {
 
         if self.peek() == Some(&Token::Plus) {
             self.position += 1;
-            return self.parse_unary();
+            // The result has the promoted type (C11 6.5.3.3p2), which
+            // `sizeof` and `typeof` observe.
+            let operand = self.parse_unary()?;
+            let operand_type = self.source_expression_type(&operand);
+            return Ok(match operand_type.and_then(integer_promotion_type) {
+                Some(promoted) if operand_type != Some(promoted) => CExpression::Cast {
+                    expression: Box::new(operand),
+                    interface_type: promoted,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                },
+                _ => operand,
+            });
         }
         if self.peek() == Some(&Token::Minus) {
             self.position += 1;
@@ -16658,8 +16718,15 @@ impl Parser {
             if let Some(expression) = negate_float_literal(expression.clone()) {
                 return Ok(expression);
             }
-            if self.expression_is_float(&expression) {
-                return Ok(CExpression::FloatNegate(Box::new(expression)));
+            // `0 - x` is not C's negation of a float: it is +0.0 at +0.0.
+            match self.source_expression_type(&expression) {
+                Some(InterfaceType::Float32 | InterfaceType::Float64) => {
+                    return Ok(CExpression::FloatNegate(Box::new(expression)));
+                }
+                Some(_) => {}
+                None => {
+                    return Err(self.error_here("cannot determine the type of the negated operand"));
+                }
             }
             return Ok(CExpression::Subtract(
                 Box::new(CExpression::Int32Literal(0)),
@@ -17102,6 +17169,16 @@ impl Parser {
                             ));
                         }
                     };
+                    if let Some(signature) = self.pointer_hiding_allocator(&source_name) {
+                        let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                        expression = CExpression::IndirectCall {
+                            function: Box::new(expression),
+                            signature,
+                            arguments,
+                            position: call_position,
+                        };
+                        continue;
+                    }
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
                     if let Some(result) = self.parse_kernel_primitive_expression(
                         &source_name,
@@ -17111,7 +17188,11 @@ impl Parser {
                         expression = result;
                         continue;
                     }
-                    if let Some(result) = parse_float_classification_call(&source_name, &arguments)
+                    // A declaration of the name in this file is not the macro.
+                    if !self.names_object(&source_name)
+                        && !self.function_declarations.contains_key(&source_name)
+                        && let Some(result) =
+                            parse_float_classification_call(&source_name, &arguments)
                     {
                         expression = result.map_err(|reason| {
                             self.error_at_position(call_position.clone(), reason)
@@ -17339,123 +17420,6 @@ impl Parser {
             pointer: Box::new(pointer),
             struct_name,
         })
-    }
-
-    fn expression_is_float(&self, expression: &CExpression) -> bool {
-        match expression {
-            CExpression::VariableArguments(..) => false,
-            CExpression::StepResult { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    Some(InterfaceType::Float32 | InterfaceType::Float64)
-                )
-            }
-            CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::FloatNegate(_) => true,
-            CExpression::Variable(name) => matches!(
-                self.variable_types.get(name),
-                Some(InterfaceType::Float32 | InterfaceType::Float64)
-            ),
-            CExpression::Cast { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Assignment { interface_type, .. }
-            | CExpression::ScalarUpdate { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::StatementExpression { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Field { field_type, .. } | CExpression::UnionField { field_type, .. } => {
-                matches!(field_type, InterfaceType::Float32 | InterfaceType::Float64)
-            }
-            CExpression::Load(pointer, _) => self.expression_pointee_is_float(pointer),
-            CExpression::SequentialRead { interface_type, .. }
-            | CExpression::SequentialWrite { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Index(base, _, _) | CExpression::CheckedArrayIndex { index: base, .. } => {
-                self.expression_pointee_is_float(base)
-            }
-            CExpression::Ternary {
-                then_branch,
-                else_branch,
-                ..
-            } => self.expression_is_float(then_branch) || self.expression_is_float(else_branch),
-            CExpression::Add(left, right)
-            | CExpression::Subtract(left, right)
-            | CExpression::Multiply(left, right)
-            | CExpression::Divide(left, right) => {
-                self.expression_is_float(left) || self.expression_is_float(right)
-            }
-            CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::FloatClassification { .. }
-            | CExpression::AddressOf(_)
-            | CExpression::PointerOffsetBytes { .. }
-            | CExpression::Subobject { .. }
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(..)
-            | CExpression::UInt64Literal(..)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. }
-            | crate::languages::c::syntax::c_comparison!(_, _)
-            | CExpression::Not(_)
-            | CExpression::And(_, _)
-            | CExpression::Or(_, _)
-            | CExpression::Remainder(_, _)
-            | CExpression::ShiftLeft(_, _)
-            | CExpression::ShiftRight(_, _)
-            | CExpression::BitwiseAnd(_, _)
-            | CExpression::BitwiseOr(_, _)
-            | CExpression::BitwiseXor(_, _)
-            | CExpression::BitwiseNot(_)
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. } => false,
-        }
-    }
-
-    fn expression_pointee_is_float(&self, expression: &CExpression) -> bool {
-        let interface_type = match expression {
-            CExpression::Variable(name) => self.variable_types.get(name).copied(),
-            CExpression::Field { field_type, .. } | CExpression::UnionField { field_type, .. } => {
-                Some(*field_type)
-            }
-            CExpression::SequentialRead { interface_type, .. }
-            | CExpression::SequentialWrite { interface_type, .. } => Some(*interface_type),
-            CExpression::Cast { interface_type, .. } => Some(*interface_type),
-            CExpression::Assignment { interface_type, .. }
-            | CExpression::ScalarUpdate { interface_type, .. } => Some(*interface_type),
-            CExpression::StatementExpression { interface_type, .. } => Some(*interface_type),
-            CExpression::Index(base, _, _) => {
-                return self.expression_pointee_is_float(base);
-            }
-            _ => None,
-        };
-        matches!(
-            interface_type.and_then(InterfaceType::subscript_type),
-            Some(InterfaceType::Float32 | InterfaceType::Float64)
-        )
     }
 
     fn struct_pointer_name(&self, expression: &CExpression) -> Option<String> {

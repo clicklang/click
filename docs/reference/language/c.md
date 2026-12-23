@@ -822,7 +822,9 @@ Supported C surface includes:
 - named enum constants from supported declarations
 - negative integer literals and unary `-`; leading-zero literals use C's octal
   syntax, and the positive token's C type is retained before negation
-- unary `+` for scalar expressions
+- unary `+` for scalar expressions; the result has the promoted type of its
+  operand, so `sizeof(+c)` is 4 for a `char`
+  (`mdtests/unary_plus_promotes_its_operand.md`)
 - scalar casts `(int8) expression`, `(int16) expression`, `(int32) expression`, `(uint8) expression`,
   `(uint16) expression`, `(uint32) expression`, `(int64) expression`, and
   `(uint64) expression`; supported widening conversions preserve the value,
@@ -887,9 +889,10 @@ Supported C surface includes:
   simple escapes `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\'`, `\"`, and
   `\?`, octal escapes of one to three digits such as `'\001'`, and
   hexadecimal escapes such as `'\x7f'`. A numeric escape must fit one byte.
-  A character constant has the `int` value of a plain `char` holding the byte
-  (C11 6.4.4.4p10): `'\377'` is 255 on the kernel target and -1 on the
-  user-space target. String literals are arrays of plain `char`.
+  A character constant has type `int` and the value of a plain `char` holding
+  the byte (C11 6.4.4.4p10): `sizeof('a')` is 4
+  (`mdtests/a_character_constant_has_type_int.md`), and `'\377'` is 255 on the
+  kernel target and -1 on the user-space target. String literals are arrays of plain `char`.
   Multi-character literals and universal character names are rejected. See
   `mdtests/c_numeric_character_escapes.md`
 - signed `+`, `-`, `*`, `/`, and `%`; in a proof, `defined(a + b)` or
@@ -936,7 +939,9 @@ Supported C surface includes:
   initializers such as `int32 values[3] = {1, 2, 3};` or nested
   `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`
 - same-type local declaration lists such as `int32 i = 0, j = 1;`, with each
-  declarator lowered in source order
+  declarator lowered in source order; in any declaration list, a later
+  declarator that writes another number of pointer `*`s than the first is
+  refused (`mdtests/c_later_declarator_without_a_star_rejected.md`)
 - function-local scalar `static` declarations and fixed or inferred
   scalar `static` arrays such as `static int32 calls = 0;` and
   `static int32 values[3] = {1, 2};`; the object is initialized once at
@@ -2775,6 +2780,11 @@ proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
 `allocates` names `result` and appears at most once. A contract that claims
 `allocates` for a pointer it may return twice is a false contract, as a
 false `ensures` is.
+
+A function with a body proves its `allocates`: the pointer it returns must be
+the base of a block that execution created. An allocation the caller handed it,
+or one a call merely `produces`, is refused
+(`mdtests/an_allocates_claim_for_an_allocation_the_function_was_handed_is_refused.md`).
 
 An external allocator or a named allocator callback can put
 `allocates(result, size)` and a matching

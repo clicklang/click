@@ -130,6 +130,9 @@ pub(super) struct While {
     /// The test's exit. Without a `break` it is `exit`; with one, it starts
     /// the straight blocks the test's exit runs to `exit`.
     pub after: usize,
+    /// The guard. Over the values before the header's assignments when the
+    /// lowered loop tests it first; over the values after them when `breaks`
+    /// or `header_calls`, whose lowered test follows the header.
     pub condition: E,
     /// Whether some body edge leaves the loop other than through the test,
     /// as a `break` does.
@@ -435,7 +438,11 @@ impl Flow {
             let condition = if header_calls {
                 condition.clone()
             } else {
-                header_condition(mir, &headers, condition, &scalar_names, &metadata_names)?
+                let entry =
+                    header_condition(mir, &headers, condition, &scalar_names, &metadata_names)?;
+                // A loop left by a `break` tests its guard after the header's
+                // assignments, so it reads the values they leave.
+                if breaks { condition.clone() } else { entry }
             };
             let condition = if body_on_true {
                 condition

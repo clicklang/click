@@ -1288,6 +1288,7 @@ mod unsigned_index_membership_tests {
 #[cfg(test)]
 mod empty_range_frame_tests {
     use super::*;
+    use crate::kernel::OffsetTree;
 
     #[test]
     fn empty_frames_cover_every_access_width_but_not_nonempty_ranges() {
@@ -1321,6 +1322,31 @@ mod empty_range_frame_tests {
                 );
             }
         }
+    }
+
+    /// A byte range can start 2^31 below its base, so its start relative to a
+    /// pointer after that base may not fit in 32 bits. The wrapped sum is
+    /// positive, but the range does not begin after the pointer.
+    #[test]
+    fn a_forward_offset_that_wraps_does_not_place_a_byte_range_after_the_pointer() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let offset = crate::kernel::test_terms::int32_var_offset(Variable(9_951_010), 1);
+        let pointer = Address::symbolic(Variable(9_951_011)).with_offset(offset.clone());
+        let base = pointer.with_offset(crate::kernel::AddressOffset::raw_add(
+            offset,
+            crate::kernel::AddressOffset::constant(-1),
+        ));
+        let context = PureFactContext::new();
+        let proof = |start: i32, end: i32| {
+            let word = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+            let range =
+                MemoryRange::new_with_element_width(base.clone(), &word(start), &word(end), 1);
+            typed_range_disjoint_from_pointer_evidence(&range, &pointer, 1, &context)
+        };
+        assert!(proof(i32::MIN, 10).is_none());
+        assert!(proof(-4, 10).is_none());
+        assert!(proof(1, 10).is_none());
+        assert!(proof(2, 10).is_some());
     }
 
     mod scaling_tests {

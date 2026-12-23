@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 75;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 76;
 
 pub mod assumptions;
 mod difference_graph;
@@ -284,11 +284,11 @@ pub use termination::{
     IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
     ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,
     ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind, TerminationCause,
-    TerminationCheck, TerminationCheckReport, termination_predicate_spelling,
+    TerminationCheck, TerminationCheckReport, TerminationDispatch, termination_predicate_spelling,
 };
 pub use termination::{
     TerminationRefusal, TerminationVerdicts, UnsuitableCallback, program_function_callees,
-    program_termination_height_plan,
+    program_termination_height_plan, static_storage_function_addresses,
 };
 
 mod prelude {

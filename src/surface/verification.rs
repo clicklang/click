@@ -1471,7 +1471,8 @@ fn c_imported_headers(
 /// during parsing; changes to shared logical definitions conservatively select
 /// every current function. Function-local C or Click changes select that
 /// function and its transitive callers in the union of the old and new call
-/// graphs.
+/// graphs. A function also depends on each one its static storage points to,
+/// since a call through a callback table applies that function's contract.
 pub fn c_incremental_selection(
     current_click_source: &str,
     current_c_sources: &[(&str, &str)],
@@ -1508,13 +1509,17 @@ pub fn c_incremental_selection(
         || current_file.theorem_definitions() != baseline_file.theorem_definitions()
         || current_file.contract_definitions() != baseline_file.contract_definitions()
         || current_file.override_contracts != baseline_file.override_contracts
+        || current_file.tactic_definitions() != baseline_file.tactic_definitions()
+        || current_file.termination_proof != baseline_file.termination_proof
+        || current_file.selected_thread_runtime() != baseline_file.selected_thread_runtime()
+        || current_file.library_imports != baseline_file.library_imports
         || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions();
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, contract, or algebraic type definitions changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the thread runtime, or library imports changed"
                     .to_string(),
             ],
             full_rebuild: true,
@@ -1526,13 +1531,19 @@ pub fn c_incremental_selection(
         .chain(baseline_blocks.keys())
         .cloned()
         .collect::<BTreeSet<_>>();
+    // The call graph and the parsed bodies name a `static` function by its
+    // file-qualified name, and a sidecar contract by the name it writes.
+    // `changed` and the dependencies below hold the executing names.
+    let current_executing = executing_function_names(&current_parsed, &current_file)?;
+    let baseline_executing = executing_function_names(&baseline_parsed, &baseline_file)?;
     let mut changed = BTreeSet::new();
     let mut reasons = Vec::new();
     for name in all_names {
         let click_changed = current_blocks.get(&name) != baseline_blocks.get(&name);
         let c_changed = current_parsed.get(&name) != baseline_parsed.get(&name);
         if click_changed || c_changed {
-            changed.insert(name.clone());
+            changed.insert(executing_function_name(&current_executing, &name));
+            changed.insert(executing_function_name(&baseline_executing, &name));
             reasons.push(format!(
                 "`{name}` {} changed",
                 match (click_changed, c_changed) {
@@ -1581,7 +1592,11 @@ pub fn c_incremental_selection(
     let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
     for parsed in [&current_parsed, &baseline_parsed] {
         for (caller, (_, function)) in parsed {
-            for dependency in c_statement_calls(function) {
+            let table_entries = std::iter::once(&function.kernel_static_storage())
+                .chain(function.callee_static_storage())
+                .flat_map(crate::kernel::static_storage_function_addresses)
+                .collect::<Vec<_>>();
+            for dependency in c_statement_calls(function).into_iter().chain(table_entries) {
                 reverse
                     .entry(dependency)
                     .or_default()
@@ -1589,6 +1604,25 @@ pub fn c_incremental_selection(
             }
         }
     }
+    // A contract refinement theorem is proved from the named function's
+    // contract, and a function selection cannot select a theorem.
+    for theorem in current_file.theorem_definitions() {
+        for target in contract_refinement_targets(&current_file, theorem.name()) {
+            if changed.contains(&executing_function_name(&current_executing, &target)) {
+                reasons.push(format!(
+                    "theorem `{}` depends on the contract of changed function `{target}`",
+                    theorem.name()
+                ));
+                return Ok(IncrementalSelection {
+                    selected_functions: current_names.into_iter().collect(),
+                    reused_functions: Vec::new(),
+                    reasons,
+                    full_rebuild: true,
+                });
+            }
+        }
+    }
+
     let mut affected = changed.clone();
     let mut pending = changed.into_iter().collect::<Vec<_>>();
     while let Some(name) = pending.pop() {
@@ -1599,13 +1633,11 @@ pub fn c_incremental_selection(
             }
         }
     }
-    affected.retain(|name| current_names.contains(name));
-    let reused = current_names
-        .difference(&affected)
-        .cloned()
-        .collect::<Vec<_>>();
+    let (selected, reused) = current_names
+        .into_iter()
+        .partition(|name| affected.contains(&executing_function_name(&current_executing, name)));
     Ok(IncrementalSelection {
-        selected_functions: affected.into_iter().collect(),
+        selected_functions: selected,
         reused_functions: reused,
         reasons,
         full_rebuild: false,
@@ -2649,6 +2681,7 @@ fn verify_program_in_context(
                         plans: &termination_plans,
                         assumed_terminating: &assumed_terminating,
                         cpp_virtual_terminating: &BTreeSet::new(),
+                        dispatch: &crate::kernel::TerminationDispatch::new(),
                         diverging_contracts: &diverging_contracts,
                         has_unselected_functions: false,
                     })
@@ -2966,6 +2999,7 @@ fn verify_program_in_context(
             executing_function_name(&termination_kernel_names, interface.signature().name())
         })
         .collect();
+    let dispatch = termination_dispatch(&parsed_sources);
     let generated_program = program_contracts
         .generate_termination(crate::kernel::ProgramTerminationInputs {
             independent: crate::kernel::IndependentTerminationInputs {
@@ -2975,6 +3009,7 @@ fn verify_program_in_context(
             plans: &termination_plans,
             assumed_terminating: &assumed_terminating,
             cpp_virtual_terminating: &cpp_virtual_terminating,
+            dispatch: &dispatch,
             diverging_contracts: &diverging_contracts,
             has_unselected_functions: !unselected_executing_names.is_empty(),
         })
@@ -4514,6 +4549,13 @@ fn termination_refusal_report(
                 report.push_str(&format!(
                     "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
                 ));
+                return (report, Kind::IncompleteProof);
+            }
+            TerminationRefusal::RecursiveDispatch { callee } => {
+                let shown = TerminationRefusal::RecursiveDispatch {
+                    callee: spelling(callee),
+                };
+                report.push_str(&format!("{shown}; declare `{owner}` `diverges`"));
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::DivergingContract { .. } => {
@@ -6238,6 +6280,57 @@ fn override_contract_for_method<'a>(
 #[cfg(test)]
 mod override_contract_scaling_tests {
     include!("../scaling_tests/surface/verification/override_contracts.rs");
+}
+
+/// The bodies a call to each bodyless Rust declaration may execute: a trait
+/// method's interface runs any implementation of it, and a generic function's
+/// instance runs the generic function. C++ calls keep their virtual
+/// interfaces apart from method bodies, and its recursion is refused at import.
+fn termination_dispatch(
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+) -> crate::kernel::TerminationDispatch {
+    use crate::languages::rust::names::{generic_interface_method, is_rust_name};
+
+    let mut dispatch = crate::kernel::TerminationDispatch::new();
+    let mut generic_interfaces = BTreeMap::<_, BTreeSet<String>>::new();
+    for (_, function) in parsed_sources.values() {
+        if !is_rust_name(function.name()) {
+            continue;
+        }
+        if let Some(generic) = function.generic_instance() {
+            dispatch
+                .entry(function.name().to_string())
+                .or_default()
+                .insert(generic.to_string());
+        }
+        if let Some(interface) = function.trait_interface() {
+            dispatch
+                .entry(interface.to_string())
+                .or_default()
+                .insert(function.name().to_string());
+            if let Some((method, true)) = generic_interface_method(interface) {
+                generic_interfaces
+                    .entry(method)
+                    .or_default()
+                    .insert(interface.to_string());
+            }
+        }
+    }
+    // A generic implementation, `impl<T> Scale<T> for S`, implements every
+    // instance `Scale<i32>` a call names, through its interface at `T`.
+    if !generic_interfaces.is_empty() {
+        for (_, function) in parsed_sources.values() {
+            if let Some((method, false)) = generic_interface_method(function.name())
+                && let Some(interfaces) = generic_interfaces.get(&method)
+            {
+                dispatch
+                    .entry(function.name().to_string())
+                    .or_default()
+                    .extend(interfaces.iter().cloned());
+            }
+        }
+    }
+    dispatch
 }
 
 /// Checks that each Rust implementation or C++ override refines its interface.

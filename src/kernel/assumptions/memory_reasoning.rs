@@ -5927,12 +5927,9 @@ impl PureFactContext {
             } else {
                 None
             };
-            if let Some(forward_offset) = forward_offset {
-                let range_start = index_binary(
-                    MachineBinaryOp::Add,
-                    forward_offset.operand_view(),
-                    range.start_operand(),
-                );
+            if let Some(range_start) = forward_offset.and_then(|offset| {
+                crate::kernel::memory_history::forward_range_start(range, &offset, self)
+            }) {
                 if self.decide_boolean_operand(
                     index_comparison(
                         CompareRelation::LessThan,

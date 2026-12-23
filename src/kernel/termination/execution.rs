@@ -198,6 +198,11 @@ impl TerminationObligations {
                                     });
                                 }
                             }
+                            TerminationCallObligation::RecursiveDispatch { callee } => {
+                                refusal.get_or_insert(TerminationRefusal::RecursiveDispatch {
+                                    callee: callee.clone(),
+                                });
+                            }
                             TerminationCallObligation::External { callee, assumed } => {
                                 if !assumed && refusal.is_none() {
                                     refusal = Some(TerminationRefusal::Callee {
