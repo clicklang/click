@@ -847,7 +847,7 @@ generated in resource bodies. Speed not measured.
 
 - Rerun on a0f4ce70, 14:00 UTC: 165 false cases refused, 80 still verify (b4c01e49:
   152 and 93); newly refused 25, 26, 27, 28, 55, 67, 87, 102, 104, 111, 124, 205
-  (loops), 215, 224; two true controls verify again (16/d, 40/c). No fixed case
+  (loops), 224; two true controls verify again (16/d, 40/c). No fixed case
   came back. `215/control` verifies as it should.
 - Fuzzers, 13:45 UTC (lane 2; master plus four pending fixes): 13,638 programs,
   20,043 false claims refused, none accepted; the resource generator still loses
