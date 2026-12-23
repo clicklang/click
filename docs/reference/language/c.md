@@ -1281,6 +1281,8 @@ Supported C surface includes:
   being expanded twice; a second name for a `#pragma once` header, or a copy of
   it, is refused, because compilers may skip it; other function definitions in headers remain
   unsupported
+- no trigraphs: `??/` and the other eight are refused wherever they appear,
+  because standard and GNU modes read them differently
 - object-like macros in C sources and local headers, including integer and
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in

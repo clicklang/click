@@ -1155,6 +1155,21 @@ fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSo
     let (mut first, mut second, mut last) = (None, None, None);
     let mut in_comment = false;
     for (index, line) in source.lines().enumerate() {
+        // `-std=c11` replaces these before anything else, and GNU modes do not.
+        if let Some(trigraph) = line
+            .as_bytes()
+            .windows(3)
+            .find(|bytes| bytes.starts_with(b"??") && b"=/'()!<>-".contains(&bytes[2]))
+        {
+            return Err(CSourceError::unsupported(
+                source_path,
+                index + 1,
+                format!(
+                    "the trigraph `??{}` is not supported",
+                    char::from(trigraph[2])
+                ),
+            ));
+        }
         let Some(content) = leading_content(line, &mut in_comment) else {
             continue;
         };
@@ -3752,6 +3767,24 @@ int selected_if;
         ]);
         let error = expand_includes("main.c", &cycle).unwrap_err();
         assert!(error.to_string().contains("include cycle"));
+    }
+
+    /// `??/` continues the comment over the assignment in standard C only.
+    #[test]
+    fn trigraphs_are_refused() {
+        for (line, source) in [
+            (1, "int n = 7; // why??/\nint m = 5;\n"),
+            (2, "int n;\nchar *s = \"???!\";\n"),
+        ] {
+            let error = local_include_paths("main.c", source).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("main.c:{line}: the trigraph `??"))
+            );
+        }
+        let accepted = "char *s = \"why?? é??é\"; // ok??\nint m = s ? 1 : 2;\n";
+        assert!(local_include_paths("main.c", accepted).unwrap().is_empty());
     }
 
     #[test]
