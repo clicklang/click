@@ -505,6 +505,29 @@ fn value_equality(proposition: &SyntaxProposition) -> Option<(&SyntaxTerm, &Synt
     .then_some((left, right))
 }
 
+/// A message spells a renamed binder as it was written, unless the text it
+/// stands in already uses that name for something else. Source text keeps the
+/// identity, which comparisons and certificate naming read.
+fn with_written_binder(
+    text: String,
+    binder: &SurfaceBinder,
+    written: Option<&str>,
+    mode: PropositionSpelling,
+) -> String {
+    let (SurfaceBinder::Generated(identity), Some(written)) = (binder, written) else {
+        return text;
+    };
+    if mode != PropositionSpelling::Diagnostic
+        || crate::kernel::GeneratedBinderSpellingScope::is_active()
+        || text
+            .split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_')
+            .any(|word| word == written)
+    {
+        return text;
+    }
+    text.replace(&identity.to_string(), written)
+}
+
 pub(super) fn print_proposition(
     proposition: &SyntaxProposition,
     mode: PropositionSpelling,
@@ -649,23 +672,27 @@ pub(super) fn print_proposition(
         SyntaxProposition::ForAll {
             click_type,
             name,
+            written_name,
             body,
-            ..
-        } => format!(
-            "forall ({name}: {}) {{ {} }}",
-            validation::describe_click_type(click_type),
-            print_proposition(body, mode)
-        ),
-        SyntaxProposition::Exists {
+        }
+        | SyntaxProposition::Exists {
             click_type,
             name,
+            written_name,
             body,
-            ..
-        } => format!(
-            "exists ({name}: {}) {{ {} }}",
-            validation::describe_click_type(click_type),
-            print_proposition(body, mode)
-        ),
+        } => {
+            let quantifier = if matches!(proposition, SyntaxProposition::ForAll { .. }) {
+                "forall"
+            } else {
+                "exists"
+            };
+            let text = format!(
+                "{quantifier} ({name}: {}) {{ {} }}",
+                validation::describe_click_type(click_type),
+                print_proposition(body, mode)
+            );
+            with_written_binder(text, name, written_name.as_deref(), mode)
+        }
         SyntaxProposition::RangeAll { start, end, .. }
         | SyntaxProposition::RangeAny { start, end, .. }
             if let Some(predicate) = lambdas::range_predicate(proposition) =>
@@ -686,8 +713,8 @@ pub(super) fn print_proposition(
             start,
             end,
             item,
+            written_item,
             body,
-            ..
         } => {
             let body = print_proposition(body, mode);
             let (start, end) = (
@@ -700,15 +727,16 @@ pub(super) fn print_proposition(
             ) {
                 format!("({start}..{end}).all(|{item}| {{ {body} }})")
             } else {
-                format!("({start}..{end}).all({item} => {body})")
+                let text = format!("({start}..{end}).all({item} => {body})");
+                with_written_binder(text, item, written_item.as_deref(), mode)
             }
         }
         SyntaxProposition::RangeAny {
             start,
             end,
             item,
+            written_item,
             body,
-            ..
         } => {
             let body = print_proposition(body, mode);
             let (start, end) = (
@@ -721,7 +749,8 @@ pub(super) fn print_proposition(
             ) {
                 format!("({start}..{end}).any(|{item}| {{ {body} }})")
             } else {
-                format!("({start}..{end}).any({item} => {body})")
+                let text = format!("({start}..{end}).any({item} => {body})");
+                with_written_binder(text, item, written_item.as_deref(), mode)
             }
         }
         SyntaxProposition::PredicateCall { name, arguments }

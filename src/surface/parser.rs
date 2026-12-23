@@ -9,6 +9,7 @@ mod float_bits;
 mod name_table;
 mod object_model;
 mod packages;
+mod result_binders;
 mod rust_generic_functions;
 mod rust_generic_resources;
 mod rust_generic_traits;
@@ -5550,6 +5551,14 @@ impl Parser {
                             signature.name()
                         )));
                     }
+                    // The contract already binds this name, as it does a
+                    // parameter's.
+                    if binding.name == "result" {
+                        return Err(self.error(format!(
+                            "contract `let` `result` conflicts with the result of `{}`",
+                            signature.name()
+                        )));
+                    }
                     if !contract_let_names.insert(binding.name.clone()) {
                         return Err(self.error(format!(
                             "duplicate contract `let` `{}` in `{}`",
@@ -9889,12 +9898,14 @@ impl Parser {
             self.names.shadow_outer_value(&binding.name);
             let body = self.parse_proposition();
             self.names.end(names);
-            let body = body?;
+            let mut name = SurfaceBinder::from(binding.name);
+            let body = SyntaxProposition::And(Box::new(condition), Box::new(body?));
+            let (written_name, body) = self.close_result_binder([&mut name], body)?;
             return Ok(PropositionOrCall::Proposition(SyntaxProposition::Exists {
                 click_type: ClickType::Program(interface_type),
-                name: binding.name.into(),
-                written_name: None,
-                body: Box::new(SyntaxProposition::And(Box::new(condition), Box::new(body))),
+                name,
+                written_name,
+                body: Box::new(body),
             }));
         }
 
@@ -10439,24 +10450,25 @@ impl Parser {
                         }
                         reduce(operator, &mut operands);
                     }
-                    let scope = scopes.pop().expect("quantifier scope marker has a scope");
+                    let mut scope = scopes.pop().expect("quantifier scope marker has a scope");
                     self.quantifier_binders.pop();
                     self.names.end(scope.names);
                     self.unbind_let_operands(vec![scope.operand]);
                     self.integer_literal_context = scope.previous_integer_context;
                     let body = operands.pop().expect("quantifier body operand");
+                    let (written_name, body) = self.close_result_binder([&mut scope.name], body)?;
                     let mut quantifier = if scope.forall {
                         SyntaxProposition::ForAll {
                             click_type: scope.click_type,
                             name: scope.name,
-                            written_name: None,
+                            written_name,
                             body: Box::new(body),
                         }
                     } else {
                         SyntaxProposition::Exists {
                             click_type: scope.click_type,
                             name: scope.name,
-                            written_name: None,
+                            written_name,
                             body: Box::new(body),
                         }
                     };
@@ -10507,7 +10519,7 @@ impl Parser {
             ));
         }
         self.expect(Token::Pipe)?;
-        let item = self.expect_surface_binder("range item name")?;
+        let mut item = self.expect_surface_binder("range item name")?;
         self.expect(Token::Pipe)?;
         let binder_scope = self.loop_proof_value_names.clone();
         let names = self.names.scope();
@@ -10527,19 +10539,20 @@ impl Parser {
 
         self.names.end(names);
         self.loop_proof_value_names = binder_scope;
+        let (written_item, body) = self.close_result_binder([&mut item], body)?;
         match method.as_str() {
             "all" => Ok(SyntaxProposition::RangeAll {
                 start,
                 end,
                 item,
-                written_item: None,
+                written_item,
                 body: Box::new(body),
             }),
             "any" => Ok(SyntaxProposition::RangeAny {
                 start,
                 end,
                 item,
-                written_item: None,
+                written_item,
                 body: Box::new(body),
             }),
             _ => unreachable!("range proposition method checked above"),
@@ -17041,7 +17054,7 @@ impl Parser {
             for binding in newly_bound {
                 self.names.remove(NameKind::ContractBinding, &binding);
             }
-            let body = body?;
+            let (_, body) = self.close_result_binder(&mut bindings, body?)?;
             arms.push(AlgebraicMatchArm {
                 type_name,
                 variant,
@@ -17671,6 +17684,8 @@ impl Parser {
             self.integer_literal_context = previous_integer;
             let body = body?;
             self.expect(Token::RBrace)?;
+            let (_, body) =
+                self.close_result_binder(parameters.iter_mut().map(|(name, _)| name), body)?;
             super::lambdas::validate_body_state(&body)?;
             return Ok(SyntaxTerm::Lambda {
                 parameters,
@@ -18309,8 +18324,10 @@ self.parse_tuple_components(|parser| {
         }
         let mut body = body?;
         for (name, click_type, value, _, _) in bindings.into_iter().rev() {
+            let mut name = SurfaceBinder::from(name);
+            (_, body) = self.close_result_binder([&mut name], body)?;
             body = SyntaxTerm::Let {
-                name: name.into(),
+                name,
                 click_type,
                 value: Box::new(value),
                 body: Box::new(body),
@@ -18324,7 +18341,7 @@ self.parse_tuple_components(|parser| {
     fn parse_tuple_let_expression(&mut self) -> Result<SyntaxTerm, ClickError> {
         let bool_body = std::mem::take(&mut self.bool_value_context);
         self.expect_ident_spelling("let")?;
-        let bindings = self.parse_tuple_components(|parser| {
+        let mut bindings = self.parse_tuple_components(|parser| {
             parser.expect_surface_binder("tuple pattern binding")
         })?;
         if self.peek() == Some(&Token::Colon) {
@@ -18353,9 +18370,10 @@ self.parse_tuple_components(|parser| {
         for binding in newly_bound {
             self.names.remove(NameKind::ContractBinding, &binding);
         }
+        let (_, body) = self.close_result_binder(&mut bindings, body?)?;
         Ok(SyntaxTerm::AlgebraicMatch {
             scrutinee: Box::new(value),
-            arms: vec![crate::surface::tuples::arm(bindings, body?)],
+            arms: vec![crate::surface::tuples::arm(bindings, body)],
         })
     }
 
@@ -18830,9 +18848,9 @@ self.parse_tuple_components(|parser| {
             return Ok(lambdas::range_fold(start, end, initial, step));
         }
         self.expect(Token::Pipe)?;
-        let accumulator = self.expect_surface_binder("fold accumulator name")?;
+        let mut accumulator = self.expect_surface_binder("fold accumulator name")?;
         self.expect(Token::Comma)?;
-        let item = self.expect_surface_binder("fold item name")?;
+        let mut item = self.expect_surface_binder("fold item name")?;
         self.expect(Token::Pipe)?;
         let binder_scope = self.loop_proof_value_names.clone();
         let names = self.names.scope();
@@ -18856,6 +18874,7 @@ self.parse_tuple_components(|parser| {
 
         self.names.end(names);
         self.loop_proof_value_names = binder_scope;
+        let (_, body) = self.close_result_binder([&mut accumulator, &mut item], body)?;
         Ok(SyntaxTerm::RangeFold {
             start: Box::new(start),
             end: Box::new(end),
