@@ -427,12 +427,13 @@ impl AddressOffset {
     }
 
     /// The folding sum: two constants fold, a zero addend drops, and a
-    /// trailing constant joins a sum's trailing constant.
+    /// trailing constant joins a sum's trailing constant. An offset is a
+    /// 64-bit word, so constants add modulo 2^64, as addresses do.
     // This is a folding term constructor alongside the other named operations.
     #[allow(clippy::should_implement_trait)]
     pub fn add(left: Self, right: Self) -> Self {
         if let (Some(left), Some(right)) = (left.as_const(), right.as_const()) {
-            return Self::constant(left + right);
+            return Self::constant(left.wrapping_add(right));
         }
         if left.as_const() == Some(0) {
             return right;
@@ -449,7 +450,7 @@ impl AddressOffset {
             (left.view(), right.view())
             && let Some(trailing) = trailing.as_const()
         {
-            return Self::add(base.clone(), Self::constant(trailing + right));
+            return Self::add(base.clone(), Self::constant(trailing.wrapping_add(right)));
         }
         Self::raw_add(left, right)
     }
