@@ -1360,7 +1360,7 @@ impl ImportedFunction {
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
-    pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name);
         self.structs.insert(name, layout);
         self

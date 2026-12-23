@@ -824,9 +824,7 @@ pub(super) fn aggregate_copy_reads_uninitialized(
     source: &Address,
     layout: &AggregateLayout,
 ) -> bool {
-    // Mirror the carried-field classification in `copy_aggregate_fields`: a
-    // field type this copy cannot carry drops the destination cells instead
-    // of leaving them readable, so it cannot go stale here.
+    // The same element types as `copy_aggregate_fields_from` copies.
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
@@ -1155,10 +1153,8 @@ pub(super) fn copy_aggregate_fields_from(
         }
 
         let ty = field.program_type();
-        let Some((element_type, element_count)) = aggregate_copy_elements(ty) else {
-            memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
-            continue;
-        };
+        let (element_type, element_count) = aggregate_copy_elements(ty)
+            .expect("a struct field's type, or its array's element type, has values");
         for index in 0..element_count {
             // A scalar field is at its offset, a symbolic layout's term
             // included; an array's elements are at byte offsets.

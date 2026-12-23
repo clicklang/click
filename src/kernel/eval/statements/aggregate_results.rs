@@ -420,7 +420,7 @@ fn a_generic_struct_copy_carries_its_fields_and_forgets_overlapped_cells() {
     let target = state.locals.slot(&name).expect("declared local").clone();
     let paths = execute_program_aggregate_copy_paths(
         &state,
-        &state.program_point(),
+        &state,
         &ProgramExpression::value(ProgramValue::typed_pointer(
             target,
             ProgramType::UInt8.ptr(),
