@@ -9599,6 +9599,7 @@ impl PropositionDerivation {
                     && instances.iter().all(|proof| {
                         expected
                             .next()
+                            .flatten()
                             .is_some_and(|conclusion| proof.conclusion == conclusion)
                             && proof.check(available)
                     })
