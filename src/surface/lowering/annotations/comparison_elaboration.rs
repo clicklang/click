@@ -862,7 +862,7 @@ impl AnnotationLowerer<'_> {
                     let end =
                         self.lower_program_expression_to_spec(&segment.end, &segment_environment)?;
                     lowered.push(SpecProposition::MemoryLoadable {
-                        point: segment_environment.current_point.clone(),
+                        point: segment_environment.program_read_point(&segment.base)?,
                         base,
                         start,
                         end,
@@ -923,6 +923,7 @@ impl AnnotationLowerer<'_> {
                     })
                 }
                 SurfaceProposition::ResourceViewable { resource } => {
+                    environment.refuse_unplaced_read(None)?;
                     lowered.push(SpecProposition::ResourceViewable {
                         point: environment.current_point.clone(),
                         resource: self.lower_surface_resource(resource, environment)?,
@@ -1051,7 +1052,13 @@ impl AnnotationLowerer<'_> {
                 offset_bytes,
             } => {
                 let pointer = self.lower_surface_native(base, environment)?;
-                self.program_point_field_read(pointer, read, *offset_bytes, environment)
+                self.program_point_field_read(
+                    pointer,
+                    read,
+                    *offset_bytes,
+                    environment.term_read_point(base)?,
+                    environment,
+                )
             }
             // Reads a resolved member offset or
             // subobject of its lowered operand.
@@ -1084,7 +1091,7 @@ impl AnnotationLowerer<'_> {
                 let index = self.lower_surface_native(index, environment)?;
                 Ok(super::indexed_array_read(
                     projection,
-                    environment.current_point.clone(),
+                    environment.term_read_point(base)?,
                     pointer,
                     index,
                     *element,
@@ -1122,7 +1129,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let offset = offset.ok_or_else(|| "array access requires an index".to_string())?;
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.current_point.clone(),
+                    point: environment.term_read_point(base)?,
                     pointer: Box::new(SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
                         elements: Box::new(offset),
@@ -1231,7 +1238,7 @@ impl AnnotationLowerer<'_> {
                 value_type,
                 ..
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1241,7 +1248,7 @@ impl AnnotationLowerer<'_> {
                 pointer,
                 value_type,
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1381,6 +1388,7 @@ impl AnnotationLowerer<'_> {
                     self.native_let_to_spec(
                         name,
                         click_type.as_ref(),
+                        term,
                         value,
                         environment,
                         |lowerer, body_environment| {
@@ -1391,9 +1399,7 @@ impl AnnotationLowerer<'_> {
                 crate::surface::SurfaceLetValue::Integer(value) => {
                     let value = self.lower_surface_integer(value, environment)?;
                     let mut body_environment = environment.under_lexical_binding();
-                    body_environment.values.remove(name);
-                    body_environment.algebraic_values.remove(name);
-                    body_environment.array_refs.remove(name);
+                    body_environment.shadow(name);
                     body_environment.integer_values.insert(name.clone(), value);
                     self.lower_surface_native(body, &body_environment)
                 }
@@ -1609,6 +1615,8 @@ impl AnnotationLowerer<'_> {
             self.quantifier_producer,
         )?;
         let mut body_environment = environment.under_lexical_binding();
+        body_environment.shadow(accumulator);
+        body_environment.shadow(item);
         body_environment.integer_values.insert(
             accumulator.clone(),
             SpecIntegerExpression::Term(
@@ -2388,7 +2396,7 @@ impl AnnotationLowerer<'_> {
                 })
             }
             Form::Pointer(pointer) => Ok(SpecArrayRef {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: self.lower_surface_native(pointer, environment)?,
                 element_type,
             }),
@@ -2626,10 +2634,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecElaborationContext, String> {
         let mut body_environment = environment.under_lexical_binding();
-        body_environment.values.remove(name);
-        body_environment.integer_values.remove(name);
-        body_environment.algebraic_values.remove(name);
-        body_environment.array_refs.remove(name);
+        body_environment.shadow(name);
         match value {
             crate::surface::SurfaceLetValue::Integer(value) => {
                 let value = self.lower_surface_integer(value, environment)?;
@@ -2646,6 +2651,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(term, environment)?,
                     click_type.as_ref(),
                 );
+                body_environment.bind_pointer_alias(name, term, environment);
                 body_environment.values.insert(name.clone(), value.into());
             }
         }
