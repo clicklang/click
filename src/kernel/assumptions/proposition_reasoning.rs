@@ -255,10 +255,12 @@ pub(super) fn normalized_contradiction_condition(
 /// costs one unit plus substitution work; a missing proof stops the caller
 /// without lowering the rest of the numeric domain. Two-index smart proofs
 /// request nearest pairs first so wider spans can cite their neighbours.
+/// An instance is `None` when the work budget runs out while it is formed; a
+/// caller that needs every instance must refuse.
 pub fn finite_forall_goal_instances(
     proposition: &Proposition,
     automatic: bool,
-) -> Option<impl Iterator<Item = (Vec<i64>, Proposition)> + '_> {
+) -> Option<impl Iterator<Item = (Vec<i64>, Option<Proposition>)> + '_> {
     let mut variables = Vec::new();
     let body = collect_forall_chain(proposition, &mut variables);
     if variables.is_empty() {
@@ -307,15 +309,17 @@ pub fn finite_forall_goal_instances(
     };
     Some(values.map(move |values| {
         crate::instrumentation::record_deterministic_work(1);
-        let mut instantiated = body.clone();
-        for ((variable, value), range) in variables.iter().zip(&values).zip(&ranges) {
-            instantiated = substitute_bitvector_variable_in_proposition(
-                &instantiated,
-                *variable,
-                &range.constant(*value),
-            );
-        }
-        (values, instantiated)
+        let instance = variables.iter().zip(&values).zip(&ranges).try_fold(
+            body.clone(),
+            |instance, ((variable, value), range)| {
+                try_substitute_bitvector_variable_in_proposition(
+                    &instance,
+                    *variable,
+                    &range.constant(*value),
+                )
+            },
+        );
+        (values, instance)
     }))
 }
 
@@ -3050,6 +3054,7 @@ impl PureFactContext {
                     || (crate::kernel::automatic_enumeration_fits(proposition)
                         && self
                             .finite_forall_instantiations(proposition)
+                            .map_while(|body| body)
                             .any(|body| self.proposition_proves_condition(&body, condition, value)))
             }
             _ => false,
@@ -3059,7 +3064,7 @@ impl PureFactContext {
     pub(crate) fn finite_forall_instantiations<'a>(
         &self,
         proposition: &'a Proposition,
-    ) -> impl Iterator<Item = Proposition> + 'a {
+    ) -> impl Iterator<Item = Option<Proposition>> + 'a {
         finite_forall_goal_instances(proposition, false)
             .into_iter()
             .flatten()

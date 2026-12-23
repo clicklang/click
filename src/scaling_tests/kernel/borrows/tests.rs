@@ -4,6 +4,53 @@
 
 use super::*;
 
+/// Asking which owner supplies a view reads only the facts its index
+/// nominates, whether the answer is an owner, an observed one, or none.
+#[test]
+fn the_owner_supplying_a_view_is_found_without_a_scan() {
+    let assumptions = PureFactContext::new();
+    let view = memory(0, 4, false);
+    let owner = memory(0, 8, true);
+    let observed = memory(8, 16, true);
+    let mut curves = [Vec::new(), Vec::new(), Vec::new()];
+    for count in [4u32, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let unrelated = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_fact(observed.clone())
+            .unchecked_with_facts(
+                (0..count).map(|index| memory(16 + 4 * index, 20 + 4 * index, true)),
+            );
+        for (curve, (resources, expected)) in curves.iter_mut().zip([
+            (
+                unrelated.clone().unchecked_with_fact(owner.clone()),
+                Some(&owner),
+            ),
+            (
+                unrelated
+                    .clone()
+                    .unchecked_with_supported_facts(&observed, [view.clone()]),
+                Some(&observed),
+            ),
+            (unrelated.clone().unchecked_with_fact(view.clone()), None),
+        ]) {
+            resources.synchronize_memory_equalities(&assumptions);
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    resources.owner_supplying_view(&view, &assumptions),
+                    expected
+                );
+            });
+            curve.push(work);
+        }
+    }
+    for curve in curves {
+        assert!(
+            curve[3] <= curve[0] * 2 + 16,
+            "finding a view's owner grew with unrelated owners: {curve:?}"
+        );
+    }
+}
+
 /// One fixed view requirement, with independently varied irrelevant observations.
 /// Measure both the planner's current selection expression and the real call.
 /// Index preparation, resource insertion and borrow construction are outside both.

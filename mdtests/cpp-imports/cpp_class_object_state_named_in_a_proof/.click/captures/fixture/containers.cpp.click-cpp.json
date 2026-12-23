@@ -1829,7 +1829,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual void push(int value) noexcept = 0",
+        "virtual bool pop(int &out) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1951,7 +1955,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": [
+        "void push(int value) noexcept override",
+        "bool pop(int &out) noexcept override"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1971,7 +1979,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual void push(T value) noexcept = 0",
+        "virtual bool pop(T &out) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -2091,7 +2103,11 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": [
+        "void push(T value) noexcept override",
+        "bool pop(T &out) noexcept override"
+      ]
     }
   ],
   "schema": 62

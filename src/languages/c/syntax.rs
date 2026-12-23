@@ -7629,8 +7629,9 @@ impl Parser {
 
     /// The automatic objects the innermost scope declared that a pointer can
     /// designate: aggregates, whose names convert to their address, and
-    /// scalars whose address was taken. No read can reach any other local
-    /// after the scope ends.
+    /// scalars whose address was taken. Other scalars are left out because no
+    /// pointer can reach them. Their bindings outlive the scope, so this does
+    /// not stop a later read of the same source name from finding one.
     fn scope_objects_with_reachable_storage(&self) -> Vec<BindingName> {
         self.scopes
             .last()
@@ -9254,6 +9255,7 @@ impl Parser {
             structs: self.structs.clone(),
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
+            cpp_declaration: None,
             cpp_source_signature: None,
             enums: self.enums.clone(),
             unions: self.unions.clone(),
