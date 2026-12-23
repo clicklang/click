@@ -23754,6 +23754,86 @@ pub(super) fn contract_exit_outcome(
     )
 }
 
+/// A caller reads a contract that names no member of a population as leaving
+/// that population unchanged. A body that created or destroyed members of a
+/// population it held at entry must therefore declare a member of it with
+/// `produces` or `consumes`; the exchange rules check the declared amount.
+fn check_entry_population_changes(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<(), RuntimeError>> {
+    let (Some(before), Some(after)) = (
+        entry.population_effects.creation.as_ref(),
+        exit.population_effects.creation.as_ref(),
+    ) else {
+        return Ok(Ok(()));
+    };
+    let mut undeclared = after.imports_changed_since(before);
+    let inputs = interface
+        .resource_requires()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
+        .map(|spec| (entry, spec));
+    let outputs = interface
+        .resource_ensures()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Produce)
+        .map(|spec| (exit, spec));
+    for (state, spec) in inputs.chain(outputs) {
+        if undeclared.is_empty() {
+            break;
+        }
+        let ResourceTerm::Composite { name, .. } = spec.term() else {
+            continue;
+        };
+        if !undeclared
+            .iter()
+            .any(|(population, _)| population.family() == name)
+        {
+            continue;
+        }
+        let fact = match evaluate_function_resource_spec_with_entry(
+            entry,
+            state,
+            spec,
+            assumptions,
+            budget,
+        )? {
+            Ok(fact) => fact,
+            Err(error) => return Ok(Err(error)),
+        };
+        let member = match fact.resource() {
+            Resource::Instance(instance) => ResourceDescription::from_instance(instance),
+            Resource::Composite { name, arguments } => ResourceDescription::new(
+                name.clone(),
+                arguments.clone(),
+                ResourceFieldSchema::new(vec![]).expect("empty schema"),
+            ),
+            _ => continue,
+        };
+        if let Some(population) = after.governing_authority(&member) {
+            undeclared.retain(|(changed, _)| *changed != population);
+        }
+    }
+    Ok(match undeclared.first() {
+        None => Ok(()),
+        Some((population, created)) => {
+            let family = population.family();
+            let (verb, clause) = if *created {
+                ("creates", "produces")
+            } else {
+                ("destroys", "consumes")
+            };
+            Err(RuntimeError::FunctionContract(format!(
+                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {family}(...)`"
+            )))
+        }
+    })
+}
+
 /// A helper body that acquires an authority-bearing control changes that
 /// population only under the acquired authority. Its contract must declare
 /// exactly that change: at most one produced or consumed member of the
@@ -23773,6 +23853,10 @@ pub(crate) fn check_acquired_control_member_effects(
     ) else {
         return Ok(Ok(()));
     };
+    if let Err(error) = check_entry_population_changes(entry, exit, interface, assumptions, budget)?
+    {
+        return Ok(Err(error));
+    }
     let acquired = after.opaque_imports_since(before);
     // Check each declared occurrence against the same contract views as
     // ordinary return resources. In particular, only outputs can use result.

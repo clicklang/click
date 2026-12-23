@@ -1350,6 +1350,37 @@ impl CreationEvents {
             .collect()
     }
 
+    /// Populations held at `entry` whose membership has changed since, in total
+    /// or for one exact member, each with whether members were created. Work is
+    /// linear in the imports this proof holds, which its contract bounds, and
+    /// in the members it changed.
+    pub(in crate::kernel) fn imports_changed_since(
+        &self,
+        entry: &Self,
+    ) -> Vec<(ResourceDescription, bool)> {
+        self.0
+            .opaque_imports
+            .iter()
+            .filter(|(description, import)| {
+                !import.retired_authority && entry.0.opaque_imports.contains_key(description)
+            })
+            .filter_map(|(description, import)| {
+                let created = if import.owned_members != import.entry_owned_members {
+                    import.owned_members > import.entry_owned_members
+                } else if let Some((created, _)) = &import.symbolic_delta {
+                    *created
+                } else {
+                    let changed = import
+                        .named_counts
+                        .values()
+                        .find(|change| change.delta != 0)?;
+                    changed.delta > 0
+                };
+                Some((description.clone(), created))
+            })
+            .collect()
+    }
+
     /// Net checked births and deaths of an exactly imported population,
     /// whoever holds its authority now. Only a birth or death under the
     /// authority changes the owned total, so a later deposit of that authority
