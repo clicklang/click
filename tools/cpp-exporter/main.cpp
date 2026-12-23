@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -332,11 +333,23 @@ public:
     return true;
   }
 
+  // GCC gives a `static` function of an `extern "C"` block its plain name, so
+  // the file's own calls reach it. System headers define many, such as
+  // `__gthread_self`.
+  bool has_c_symbol(const clang::FunctionDecl *function) const {
+    return function->isExternC() ||
+           (!llvm::isa<clang::CXXMethodDecl>(function) &&
+            !in_system_directory(function->getLocation()) &&
+            llvm::any_of(function->redecls(), [](const clang::FunctionDecl *declaration) {
+              return declaration->isInExternCContext();
+            }));
+  }
+
   bool VisitFunctionDecl(clang::FunctionDecl *declaration) {
     // Compilers call these four to copy, clear and compare objects, under
     // -ffreestanding too, so a body here changes statements that never name
     // it. A `gnu_inline` body, as in glibc's headers, is not emitted.
-    if (declaration->isThisDeclarationADefinition() && declaration->isExternC() &&
+    if (declaration->isThisDeclarationADefinition() && has_c_symbol(declaration) &&
         declaration->getIdentifier() != nullptr &&
         !declaration->hasAttr<clang::GNUInlineAttr>()) {
       const llvm::StringRef name = declaration->getName();
@@ -366,6 +379,22 @@ public:
         fail_compiler_builtin(declaration);
         return true;
       }
+    }
+    // `new`, `delete` and the standard library run a program's replacement of
+    // the global allocation functions, by its C++ name or by its symbol.
+    if (declaration->isThisDeclarationADefinition() &&
+        (declaration->isReplaceableGlobalAllocationFunction() ||
+         (declaration->isExternC() && declaration->getIdentifier() != nullptr &&
+          llvm::any_of(std::initializer_list<llvm::StringRef>{"_Znw", "_Zna", "_Zdl", "_Zda"},
+                       [&](llvm::StringRef symbol) {
+                         return declaration->getName().starts_with(symbol);
+                       })))) {
+      fail(declaration->getLocation(),
+           "`" + declaration->getNameAsString() +
+               "` replaces a global allocation function: `new`, `delete` and the standard "
+               "library would run its body, which no proof checks; a definition of it in a "
+               "verified unit is not supported");
+      return true;
     }
     if (declaration->isThisDeclarationADefinition() &&
         is_in_logical_source(declaration->getLocation())) {
@@ -7923,74 +7952,98 @@ private:
   }
 
   // Whether evaluating `declaration` during translation may differ from
-  // calling it at run time, because it or a function it names asks which is
-  // happening. Its interface has no body to show that. Only a constexpr
-  // function whose definition is visible can be evaluated during translation.
+  // calling it at run time, because something it runs asks which is happening.
+  // Its interface has no body to show that. Only a constexpr function whose
+  // definition is visible can be evaluated during translation. Its body, and
+  // that of each function it calls, may hold only what means the same in both:
+  // a construct not listed here counts as asking.
   static bool may_observe_constant_evaluation(
       const clang::FunctionDecl *declaration) {
-    struct Finder : clang::RecursiveASTVisitor<Finder> {
-      std::vector<const clang::FunctionDecl *> pending;
-      std::set<const clang::FunctionDecl *> reached;
-      bool observes = false;
-      bool shouldVisitImplicitCode() const { return true; }
-      bool shouldVisitTemplateInstantiations() const { return true; }
-      void reach(const clang::FunctionDecl *function) {
-        const clang::FunctionDecl *definition = nullptr;
-        if (function != nullptr && function->hasBody(definition) &&
-            definition->isConstexpr() && reached.insert(definition).second)
-          pending.push_back(definition);
+    std::vector<const clang::FunctionDecl *> pending;
+    std::set<const clang::FunctionDecl *> reached;
+    // `cleanup` on a local runs a function. `weak`, `gnu_inline` and `asm` on a
+    // function let a run-time call reach another definition.
+    const auto unmarked = [](const clang::Decl *declared) {
+      return llvm::all_of(declared->redecls(), [](const clang::Decl *redeclaration) {
+        return llvm::all_of(redeclaration->attrs(), is_neutral_attribute);
+      });
+    };
+    // Whether calling `function` is understood; its body is checked in turn.
+    const auto calls = [&](const clang::FunctionDecl *function) {
+      const auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(function);
+      if (function == nullptr || function->getBuiltinID() != 0 ||
+          (method != nullptr && method->isVirtual()))
+        return false;
+      const clang::FunctionDecl *definition = nullptr;
+      if (!function->hasBody(definition))
+        return function->getTemplateInstantiationPattern() == nullptr;
+      if (definition->isConstexpr() && reached.insert(definition).second) {
+        if (!unmarked(definition)) return false;
+        pending.push_back(definition);
       }
-      void destroy(clang::QualType type) {
-        const auto *record = type->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
-        // A destructor also runs its members' and bases', which it does not
-        // name, so any constexpr one that does work may observe.
-        if (record != nullptr && record->hasDefinition() &&
-            !record->hasTrivialDestructor() && record->hasConstexprDestructor())
-          observes = true;
+      // A parameter's destructor runs without appearing in the body.
+      return llvm::none_of(definition->parameters(),
+                           [](const clang::ParmVarDecl *parameter) {
+        return parameter->getType().isDestructedType() != clang::QualType::DK_none;
+      });
+    };
+    // A value of another type may run constructors, conversions or a destructor.
+    const auto plain = [](clang::QualType type) {
+      type = type.getNonReferenceType();
+      return type->isArithmeticType() || type->isEnumeralType() ||
+             type->isPointerType();
+    };
+    const std::function<bool(const clang::Stmt *)> same =
+        [&](const clang::Stmt *statement) {
+      if (statement == nullptr) return true;
+      if (const auto *call = llvm::dyn_cast<clang::CallExpr>(statement)) {
+        // The callee names its function, or a method of the object it holds.
+        const auto *member =
+            llvm::dyn_cast<clang::MemberExpr>(call->getCallee()->IgnoreParens());
+        return calls(call->getDirectCallee()) &&
+               (member == nullptr || same(member->getBase())) &&
+               llvm::all_of(call->arguments(), same);
       }
-      bool VisitDeclRefExpr(clang::DeclRefExpr *reference) {
-        const auto *function =
-            llvm::dyn_cast<clang::FunctionDecl>(reference->getDecl());
-        if (function != nullptr && function->getBuiltinID() ==
-                                       clang::Builtin::BI__builtin_is_constant_evaluated)
-          observes = true;
-        reach(function);
-        return !observes;
-      }
-      bool VisitMemberExpr(clang::MemberExpr *member) {
-        reach(llvm::dyn_cast<clang::FunctionDecl>(member->getMemberDecl()));
+      if (const auto *defaulted = llvm::dyn_cast<clang::CXXDefaultArgExpr>(statement))
+        return same(defaulted->getExpr());
+      // A function named anywhere else may be called through its address.
+      if (const auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(statement))
+        return !llvm::isa<clang::FunctionDecl>(reference->getDecl());
+      if (const auto *declared = llvm::dyn_cast<clang::DeclStmt>(statement))
+        return llvm::all_of(declared->decls(), [&](const clang::Decl *local) {
+          const auto *variable = llvm::dyn_cast<clang::VarDecl>(local);
+          return variable != nullptr && variable->isLocalVarDecl() &&
+                 plain(variable->getType()) && unmarked(variable) &&
+                 same(variable->getInit());
+        });
+      if (const auto *branch = llvm::dyn_cast<clang::IfStmt>(statement);
+          branch != nullptr && branch->isConsteval())
+        return false;
+      return llvm::isa<
+                 clang::CompoundStmt, clang::ReturnStmt, clang::IfStmt, clang::ForStmt,
+                 clang::WhileStmt, clang::DoStmt, clang::SwitchStmt, clang::CaseStmt,
+                 clang::DefaultStmt, clang::BreakStmt, clang::ContinueStmt,
+                 clang::NullStmt, clang::BinaryOperator, clang::UnaryOperator,
+                 clang::ConditionalOperator, clang::ParenExpr, clang::ImplicitCastExpr,
+                 clang::CStyleCastExpr, clang::CXXStaticCastExpr,
+                 clang::CXXFunctionalCastExpr, clang::ConstantExpr,
+                 clang::ExprWithCleanups, clang::MaterializeTemporaryExpr, clang::ArraySubscriptExpr, clang::MemberExpr,
+                 clang::CXXThisExpr, clang::IntegerLiteral, clang::CharacterLiteral,
+                 clang::CXXBoolLiteralExpr, clang::CXXNullPtrLiteralExpr,
+                 clang::UnaryExprOrTypeTraitExpr, clang::SubstNonTypeTemplateParmExpr>(
+                 statement) &&
+             llvm::all_of(statement->children(), same);
+    };
+    if (!calls(declaration)) return true;
+    while (!pending.empty()) {
+      const clang::FunctionDecl *next = pending.back();
+      pending.pop_back();
+      // A constructor's initializers and a destructor's members run as well.
+      if (llvm::isa<clang::CXXConstructorDecl, clang::CXXDestructorDecl>(next) ||
+          !same(next->getBody()))
         return true;
-      }
-      bool VisitCXXConstructExpr(clang::CXXConstructExpr *construction) {
-        reach(construction->getConstructor());
-        return true;
-      }
-      bool VisitCXXDefaultArgExpr(clang::CXXDefaultArgExpr *defaulted) {
-        return TraverseStmt(defaulted->getExpr());
-      }
-      bool VisitCXXDefaultInitExpr(clang::CXXDefaultInitExpr *defaulted) {
-        return TraverseStmt(defaulted->getExpr());
-      }
-      bool VisitVarDecl(clang::VarDecl *variable) {
-        destroy(variable->getType());
-        return !observes;
-      }
-      bool VisitCXXBindTemporaryExpr(clang::CXXBindTemporaryExpr *bound) {
-        destroy(bound->getType());
-        return !observes;
-      }
-      bool VisitIfStmt(clang::IfStmt *statement) {
-        observes |= statement->isConsteval();
-        return !observes;
-      }
-    } finder;
-    finder.reach(declaration);
-    while (!finder.observes && !finder.pending.empty()) {
-      const clang::FunctionDecl *next = finder.pending.back();
-      finder.pending.pop_back();
-      finder.TraverseDecl(const_cast<clang::FunctionDecl *>(next));
     }
-    return finder.observes;
+    return false;
   }
 
   // The interface of a system-header function, or of an external project
@@ -8132,13 +8185,12 @@ private:
     result["declared_noexcept"] = prototype->isNothrow();
     result["span"] = span(declaration->getSourceRange());
     result["body"] = llvm::json::Array();
-    if (external) {
+    if (external)
       result["external"] = true;
-      if (may_observe_constant_evaluation(declaration))
-        result["observes_constant_evaluation"] = true;
-    } else {
+    else
       result["axiom"] = std::move(axiom);
-    }
+    if (may_observe_constant_evaluation(declaration))
+      result["observes_constant_evaluation"] = true;
     if (!state_.error.empty())
       return std::nullopt;
     return Json(std::move(result));
@@ -8380,11 +8432,16 @@ public:
     if (!entry) {
       return; // Clang's built-in and command-line buffers are not files.
     }
-    std::filesystem::path accessed(entry->getNameAsRequested().str());
-    if (accessed.is_relative()) {
-      accessed = std::filesystem::path(compilation_directory_) / accessed;
+    std::filesystem::path requested(entry->getNameAsRequested().str());
+    if (requested.is_relative()) {
+      requested = std::filesystem::path(compilation_directory_) / requested;
     }
-    accessed = accessed.lexically_normal();
+    // `link/..` is the parent of what a symlink names, so `..` stays: Clang
+    // finds libstdc++ through `/lib`, a symlink on many systems.
+    std::filesystem::path accessed;
+    for (const std::filesystem::path &part : requested)
+      if (part != ".")
+        accessed /= part;
     std::error_code error;
     const std::filesystem::path canonical =
         std::filesystem::canonical(accessed, error);

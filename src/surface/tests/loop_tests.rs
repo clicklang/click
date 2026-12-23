@@ -860,7 +860,7 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
                 have to_integer($index) != to_integer($index + 1) by {
                     deduce(j == 0);
                 }
-                apply(separation::separate_elements(p, $index, $index + 1));
+                apply(separation::separate_elements(p, ($index : int32), $index + 1));
                 have separate(statement(3).footprint, memory(p[$index])) by {
                     deduce(separate(memory(p[$index]), memory(p[$index + 1])));
                 }
@@ -874,7 +874,7 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
                 have p[$index] == p[0] by {
                     have p + $index == p by { rewrite($index, 0); close(); }
                     have viewable(p[0..3]) by { observe(p[0..3]); }
-                    apply(separation::contains_element(p, 0, 3, 0));
+                    apply(separation::contains_element(p, (0 : int32), 3, 0));
                     apply(separation::viewable_restrict(memory(p[0..3]), memory(p[0])));
                     apply(read_same_swap_cell(p, p + $index));
                     close();
@@ -988,7 +988,7 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
     let cell_alias = r#"
         have p + j == p by { rewrite(j, 0); close(); }
         have viewable(p[0..3]) by { observe(p[0..3]); }
-        apply(click::separation::contains_element(p, 0, 3, 0));
+        apply(click::separation::contains_element(p, (0 : int32), 3, 0));
         apply(click::separation::viewable_restrict(memory(p[0..3]), memory(p[0])));
         have p[j] == p[0] by {
             apply(read_same_swap_cell(p, p + j));
@@ -2846,6 +2846,49 @@ fn pointer_cursor_invariant_expands_and_replays() {
         .unwrap();
 }
 
+/// The generated check that a call leaves a float unchanged is an ordinary
+/// step obligation: its goal raises, and the written closer replays.
+#[test]
+fn unchanged_float_operand_check_expands_and_replays() {
+    let source = r#"
+static int keep(float *p) { float t = *p; *p = t; return 2; }
+float f(float a) {
+    float y = a;
+    float *q = 0;
+    float s = 0.0f;
+    int i;
+    for (i = 0; i < 2; i++) {
+        if (i == 1) { s = y * 2.0f + (float)keep(q); }
+        q = &y;
+    }
+    return s;
+}
+"#;
+    let click = r#"
+verifying "order.c";
+float f(float a) { ensures 0 == 0; }
+"#;
+    let sources = [("order.c", source)];
+    let verified = verify_c_sources(click, &sources).unwrap();
+    let expansion = expand_checked_grouped_claim_with_spans(click, &verified, "f").unwrap();
+    let expanded = &expansion.source;
+    assert!(expanded.contains("step() by {"), "{expanded}");
+    expansion
+        .with_checked_closers(|| {
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    click,
+                    expanded,
+                    &sources,
+                    &crate::surface::claim_labels::claim(click, &sources, "ensures 0 == 0;"),
+                ),
+                || verify_c_sources(expanded, &sources).map_err(|error| error.report()),
+            )
+        })
+        .unwrap()
+        .unwrap();
+}
+
 // Loop resource selection must use the same checked pointer-alias graph as
 // calls; an abstract outer cursor is not the input's syntactic block.
 #[test]
@@ -3385,4 +3428,37 @@ int32 count(int32 n) {
     }
 }"#;
     verify_c_sources(click, &[("named.c", c)]).unwrap();
+}
+
+#[test]
+fn loop_with_fallthrough_and_goto_explains_how_to_finish_the_guard() {
+    let sources = [(
+        "scan.c",
+        "int f(int n) { while (n) { goto fail; } return 1; fail: return 0; }",
+    )];
+    let proof = r#"verifying "scan.c";
+int32 f(int32 n) {
+    ensures (n == 0 implies result == 1) and (n != 0 implies result == 0);
+} by {
+    loop {
+        decreases 0;
+        otherwise { finish(); step(); close(); }
+    }
+}"#;
+    let unsplit = proof.replace("otherwise { finish(); step(); close(); }", "");
+    let error = verify_c_sources(&unsplit, &sources).unwrap_err();
+    let message = error.message();
+    assert!(message.contains("multiple continuing exits"), "{message}");
+    assert!(message.contains("otherwise { finish();"), "{message}");
+    assert!(!message.contains("unnamed"), "{message}");
+    assert!(!message.contains("missing exact prerequisite"), "{message}");
+
+    verify_c_sources(proof, &sources).unwrap();
+    for wrong in ["result == 0", "result == 1"] {
+        let claim = proof.replace(
+            "(n == 0 implies result == 1) and (n != 0 implies result == 0)",
+            wrong,
+        );
+        assert!(verify_c_sources(&claim, &sources).is_err());
+    }
 }

@@ -106,7 +106,7 @@ void reset(struct node* old, struct node* new) {
     apply(click::separation::separate_restrict(memory(old->augmented), shape(new), memory(old->augmented), memory(new->left)));
     apply(click::separation::separate_restrict(memory(old->augmented), shape(new), memory(old->augmented), memory(new->right)));
     apply(click::separation::separate_star(memory(new->left), memory(new->right), memory(old->augmented)));
-    apply(click::separation::contains_joined_ranges(new as (struct node**), 0, 1, 2));
+    apply(click::separation::contains_joined_ranges(new as (struct node**), (0 : int32), 1, 2));
     have contains(memory(new->left) * memory(new->right), memory((new as (struct node**))[0..2])) by { close(); }
     apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(old->augmented), memory((new as (struct node**))[0..2]), memory(old->augmented)));
     apply(click::separation::separate_star(memory((new as (struct node**))[0..2]), memory(new->left), memory(old->augmented)));
@@ -118,7 +118,7 @@ void reset(struct node* old, struct node* new) {
     apply(click::separation::separate_restrict(memory(new->augmented), shape(new), memory(new->augmented), memory(new->left)));
     apply(click::separation::separate_restrict(memory(new->augmented), shape(new), memory(new->augmented), memory(new->right)));
     apply(click::separation::separate_star(memory(new->left), memory(new->right), memory(new->augmented)));
-    apply(click::separation::contains_joined_ranges(new as (struct node**), 0, 1, 2));
+    apply(click::separation::contains_joined_ranges(new as (struct node**), (0 : int32), 1, 2));
     have contains(memory(new->left) * memory(new->right), memory((new as (struct node**))[0..2])) by { close(); }
     apply(click::separation::separate_restrict(memory(new->left) * memory(new->right), memory(new->augmented), memory((new as (struct node**))[0..2]), memory(new->augmented)));
     apply(click::separation::separate_star(memory((new as (struct node**))[0..2]), memory(new->left), memory(new->augmented)));

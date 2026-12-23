@@ -86,6 +86,7 @@ enum StaticContents<'a> {
 }
 
 struct StaticObject<'a> {
+    shared: bool,
     kernel_name: &'a BindingName,
     source_name: &'a str,
     constant: bool,
@@ -105,6 +106,7 @@ fn install_static_object(
 ) {
     use StaticContents::*;
     let StaticObject {
+        shared,
         kernel_name,
         source_name,
         constant,
@@ -141,11 +143,12 @@ fn install_static_object(
     };
     if !state.memory().has_block(&slot.base) {
         stage_static_storage(
-            state.memory().clone().with_classed_block_or_read_only(
+            state.memory().clone().with_static_block(
                 slot.base.clone(),
                 declared_class(),
                 bytes,
                 constant,
+                shared,
             ),
             state,
             staged,
@@ -278,11 +281,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, global.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
                     global.declared_class(),
                     global.program_type().byte_width(),
                     global.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -339,6 +343,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.name(),
                 constant: object.is_constant(),
@@ -355,6 +360,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -371,6 +377,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -387,10 +394,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, static_local.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
+                    None,
                     static_local.program_type().byte_width(),
                     static_local.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -453,6 +462,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -469,6 +479,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -485,6 +496,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -756,6 +768,49 @@ pub(super) fn local_view_range_within_block(range: &MemoryRange, memory: &Symbol
     memory.access_in_bounds(&base, bytes)
 }
 
+/// Refuses reading the struct at `source` for a by-value copy, as an ordinary
+/// struct assignment does: outside the subobject the pointer designates, or
+/// without permission to read a member.
+fn aggregate_read_refusal(
+    state: &ExecutionState,
+    source: &Pointer,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Option<FunctionOutcome> {
+    if let Some(refusal) = crate::kernel::eval::subobject_access_refusal(
+        source.address(),
+        source,
+        layout.size().extent(),
+        &ExecutionFacts::new(),
+        &[],
+        assumptions,
+    ) {
+        return Some(FunctionOutcome::UndefinedBehavior(refusal));
+    }
+    crate::kernel::eval::missing_aggregate_copy_read_resource(state, source, layout, assumptions)
+        .map(|resource| {
+            FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
+                resource: Box::new(resource),
+            })
+        })
+}
+
+/// Check the read a `return` of a struct value makes before its copy into the
+/// caller's result object. A result constructed in place reads nothing.
+pub(super) fn aggregate_return_read_refusal(
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
+    assumptions: &PureFactContext,
+) -> Option<FunctionOutcome> {
+    if function.contract_interface().aggregate_return_mode() == AggregateReturnMode::Construction {
+        return None;
+    }
+    let layout = function.return_aggregate_layout()?;
+    let source = value.pointer()?;
+    aggregate_read_refusal(state, source, layout, assumptions)
+}
+
 /// Check actual argument reads before allocating the callee's private copy.
 pub(super) fn aggregate_argument_read_refusal(
     state: &ExecutionState,
@@ -773,29 +828,9 @@ pub(super) fn aggregate_argument_read_refusal(
         if is_prepared_aggregate_argument(state, source.address(), layout) {
             continue;
         }
-        if let Some(refusal) = crate::kernel::eval::subobject_access_refusal(
-            source.address(),
-            source,
-            layout.size().extent(),
-            &ExecutionFacts::new(),
-            &[],
-            assumptions,
-        ) {
-            return Some(FunctionOutcome::UndefinedBehavior(refusal));
-        }
-        // Actual calls use the same read boundary as ordinary aggregate
-        // assignment. Entry images are evaluated values, not caller reads.
-        if let Some(resource) = crate::kernel::eval::missing_aggregate_copy_read_resource(
-            state,
-            source,
-            layout,
-            assumptions,
-        ) {
-            return Some(FunctionOutcome::RuntimeError(
-                RuntimeError::MissingResource {
-                    resource: Box::new(resource),
-                },
-            ));
+        // Entry images are evaluated values, not caller reads.
+        if let Some(refusal) = aggregate_read_refusal(state, source, layout, assumptions) {
+            return Some(refusal);
         }
         if aggregate_copy_reads_uninitialized(state.memory(), source.address(), layout) {
             return Some(FunctionOutcome::UndefinedBehavior(
@@ -1220,6 +1255,7 @@ pub(super) fn copy_aggregate_fields_from(
                 .as_ref()
                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
             if let Some(value) = known.filter(|_| !holds_other_width) {
+                let value = copied_cell_value(value, source_point, &source_field);
                 memory = memory.store_retained_invalidating_with_context(
                     destination_field,
                     value,
@@ -1280,7 +1316,13 @@ pub(super) fn copy_aggregate_fields_from(
                             &source_field,
                             element_type,
                         )?;
-                        Some(crate::kernel::cell_run_value(element_type, read))
+                        // A copied word still represents the pointer it holds.
+                        crate::kernel::eval::complete_loaded_word(
+                            crate::kernel::cell_run_value(element_type, read),
+                            source_point,
+                            &source_field,
+                        )
+                        .ok()
                     }
                     ty if ty.is_object_pointer() => {
                         // Keep the caller's entry version or the complete
@@ -1369,6 +1411,27 @@ pub(super) fn copy_aggregate_fields_from(
         );
     }
     memory
+}
+
+/// The cell a copy writes for a field whose source cell holds `value`. A
+/// 64-bit word that is itself a read keeps the pointer its bytes represent, as
+/// reading the field and storing it does.
+fn copied_cell_value(
+    value: ExecutionValue,
+    source_point: &ProgramPoint,
+    source_field: &Address,
+) -> ExecutionValue {
+    let word = match value.native().as_ref() {
+        ProgramValue::Int64(bits) if bits.written_read().is_some() => {
+            ProgramValue::Int64(bits.clone())
+        }
+        ProgramValue::UInt64(bits) if bits.written_read().is_some() => {
+            ProgramValue::UInt64(bits.clone())
+        }
+        _ => return value,
+    };
+    crate::kernel::eval::complete_loaded_word(word, source_point, source_field)
+        .map_or(value, ExecutionValue::Native)
 }
 
 fn aggregate_field_load(

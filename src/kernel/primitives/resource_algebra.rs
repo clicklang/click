@@ -5194,6 +5194,7 @@ impl ResourceContext {
         after: &SymbolicMemory,
         stores_checked: bool,
         caller: Option<(&ResourceContext, &PureFactContext)>,
+        exit: Option<&program_point::PathLink>,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
@@ -5211,6 +5212,9 @@ impl ResourceContext {
         // side reads.
         let mut before_side = crate::kernel::intern_memory_ref(before);
         let mut after_side = crate::kernel::intern_memory_ref(after);
+        // Use the call's own edge when it connects these exact endpoints.
+        // A canonical snapshot can have a different, older predecessor.
+        let direct = exit.and_then(|point| point.direct_call_havoc(&before_side, &after_side));
         let unchanged_cell = |pointer: &Address| {
             matches!(
                 (before.cells.get(pointer), after.cells.get(pointer)),
@@ -5226,7 +5230,7 @@ impl ResourceContext {
             } else {
                 &before_side
             };
-            let Some(derivation) = current.derivation() else {
+            let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
             // A seeded run is the stores it stands for, each judged as one.
@@ -5327,6 +5331,9 @@ impl ResourceContext {
                 | MemoryDerivation::ObjectInitializationRecorded { .. }
                 | MemoryDerivation::CellObserved { .. }
                 | MemoryDerivation::CellsForgotten { .. } => {}
+            }
+            if direct.is_some() {
+                break;
             }
             let base = derivation.base().clone();
             if step_after {
@@ -8720,6 +8727,29 @@ impl ResourceContext {
         self.without_fact_incrementally_impl(fact, assumptions, None)
     }
 
+    /// Consume every clause in `facts`, the owners first. An owner supplies a
+    /// view without leaving the context, so a view checked before its owner
+    /// is taken would let one cell stand for both clauses. The error is the
+    /// clause that is missing and what was left when it was asked for.
+    pub fn without_facts_owners_first(
+        mut self,
+        facts: &[ResourceFact],
+        assumptions: &PureFactContext,
+    ) -> Result<Self, (usize, Self)> {
+        for owned in [true, false] {
+            for (index, fact) in facts.iter().enumerate() {
+                if fact.is_own() != owned {
+                    continue;
+                }
+                match self.clone().without_fact_incrementally(fact, assumptions) {
+                    Some(remaining) => self = remaining,
+                    None => return Err((index, self)),
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Commit split origins together with a successful persistent successor.
     pub(crate) fn without_fact_incrementally_with_origins(
         self,
@@ -11451,7 +11481,10 @@ fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
 /// A stored quantity is zero. A constant quantity is decided from its stored
 /// constant; any other quantity is compared with `0` through its retained
 /// root, so no old-format word is exported for it.
-fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn stored_quantity_is_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
     let zero = KernelTerm::int32_literal(0);
     quantity.as_const() == Some(0)
         || assumptions.proves_exact(&Proposition::condition_is(
@@ -13862,6 +13895,29 @@ fn exact_shifted_endpoint(
     )
     .expect("int32 addition");
     assumptions.decide_overflow_query(&query) == Some(false)
+}
+
+/// `[start, end)` moved by `delta`, when both ends are the sums and not their
+/// residues, so that they may be compared as positions. An exact start settles
+/// the end too: a range runs forward and is shorter than `2^32`, so an end
+/// that carried lies below the start.
+pub(in crate::kernel) fn exact_shifted_range(
+    delta: MachineOperandView<'_>,
+    [start, end]: [MachineOperandView<'_>; 2],
+    assumptions: &PureFactContext,
+) -> Option<[SharedMachineIntegerTerm; 2]> {
+    let shift =
+        |endpoint| crate::kernel::assumptions::index_binary(MachineBinaryOp::Add, delta, endpoint);
+    let shifted = [shift(start), shift(end)];
+    let runs_forward = || {
+        let [start, end] = shifted.each_ref().map(|end| end.operand_view());
+        let order =
+            crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end);
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    };
+    (exact_shifted_endpoint(delta, start, assumptions)
+        && (exact_shifted_endpoint(delta, end, assumptions) || runs_forward()))
+    .then_some(shifted)
 }
 
 /// The wide lookup key of an `Int32` range: its [`wide_normalization_form`],

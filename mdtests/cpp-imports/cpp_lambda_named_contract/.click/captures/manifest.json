@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "33bd88382cd9a1814dc6c6acc21412bd3a71e317895302347360b61dbe41d2c0",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/lambda.cpp.click-cpp.json",
               "sha256": "a79f4babf0f681c793bb2b13bef6916c9fa27c2e5f492ebb8d9edc578e472583"
             },
-            "identity": "d1f569b72af6d0f6aa6fc47baf36095dba717ef44a85160a0c2f055831ace498",
+            "identity": "3c881de7d0c019013564b61c1e1d988a782f04a3fbfc11a984a3796bf441bef5",
             "inputs": {
               "$unit/lambda.cpp": "1129b76ec4f8b0447230f65c5fe798dd1e541862dc8dd0a1600e9ec8f4c61b38"
             }

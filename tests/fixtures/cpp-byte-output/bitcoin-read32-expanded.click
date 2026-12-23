@@ -25,7 +25,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[0])) by {
-        apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 0));
+        apply(click::separation::contains_element(dst->_M_ptr, (0 : int32), 4, 0));
         close();
     }
     have separate(memory(dst->_M_ptr[0]), memory(this->data[0..4])) by {
@@ -33,7 +33,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[1])) by {
-        apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 1));
+        apply(click::separation::contains_element(dst->_M_ptr, (0 : int32), 4, 1));
         close();
     }
     have separate(memory(dst->_M_ptr[1]), memory(this->data[0..4])) by {
@@ -41,7 +41,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[2])) by {
-        apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 2));
+        apply(click::separation::contains_element(dst->_M_ptr, (0 : int32), 4, 2));
         close();
     }
     have separate(memory(dst->_M_ptr[2]), memory(this->data[0..4])) by {
@@ -49,7 +49,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[3])) by {
-        apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 3));
+        apply(click::separation::contains_element(dst->_M_ptr, (0 : int32), 4, 3));
         close();
     }
     have separate(memory(dst->_M_ptr[3]), memory(this->data[0..4])) by {
@@ -232,7 +232,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(old(dst->_M_ptr)[1]), memory(old(dst->_M_ptr)[0])) by {
-        apply(click::separation::separate_elements(old(dst->_M_ptr), 1, 0));
+        apply(click::separation::separate_elements(old(dst->_M_ptr), (1 : int32), 0));
         close();
     }
     have separate(memory(at(call(1).exit, call(1).result)[0]), memory(old(dst->_M_ptr)[0])) by {
@@ -367,7 +367,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(old(dst->_M_ptr)[2]), memory(old(dst->_M_ptr)[0])) by {
-        apply(click::separation::separate_elements(old(dst->_M_ptr), 2, 0));
+        apply(click::separation::separate_elements(old(dst->_M_ptr), (2 : int32), 0));
         close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(dst->_M_ptr)[0])) by {
@@ -383,7 +383,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(old(dst->_M_ptr)[2]), memory(old(dst->_M_ptr)[1])) by {
-        apply(click::separation::separate_elements(old(dst->_M_ptr), 2, 1));
+        apply(click::separation::separate_elements(old(dst->_M_ptr), (2 : int32), 1));
         close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(dst->_M_ptr)[1])) by {
@@ -518,7 +518,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(old(dst->_M_ptr)[3]), memory(old(dst->_M_ptr)[0])) by {
-        apply(click::separation::separate_elements(old(dst->_M_ptr), 3, 0));
+        apply(click::separation::separate_elements(old(dst->_M_ptr), (3 : int32), 0));
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(dst->_M_ptr)[0])) by {
@@ -534,7 +534,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(old(dst->_M_ptr)[3]), memory(old(dst->_M_ptr)[1])) by {
-        apply(click::separation::separate_elements(old(dst->_M_ptr), 3, 1));
+        apply(click::separation::separate_elements(old(dst->_M_ptr), (3 : int32), 1));
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(dst->_M_ptr)[1])) by {
@@ -550,7 +550,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(old(dst->_M_ptr)[3]), memory(old(dst->_M_ptr)[2])) by {
-        apply(click::separation::separate_elements(old(dst->_M_ptr), 3, 2));
+        apply(click::separation::separate_elements(old(dst->_M_ptr), (3 : int32), 2));
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(dst->_M_ptr)[2])) by {

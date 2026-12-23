@@ -2632,6 +2632,25 @@ fn rbtree_augmented_wrappers_keep_the_pinned_c() {
     );
 }
 
+/// The call in `sized_propagate`'s loop writes through a pointer that could
+/// reach any local whose address is taken. `node` is read on after it as
+/// `&node->rb`, which is not one of them, so it keeps its value and bounds.
+#[test]
+fn a_call_keeps_the_pointer_a_member_address_reads() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/rbtree/rbtree-augmented/rbtree_size_propagate_tree.click");
+    let source = fs::read_to_string(&path).unwrap();
+    let inputs = read_verifying_sources(&path, &source).unwrap();
+    let project = read_click_project(&path, &source).unwrap();
+    limits::spawn(
+        "sized propagate verifier",
+        "click-sized-propagate".to_string(),
+        move || verify_c_project(&project, &source_refs(&inputs)),
+    )
+    .unwrap()
+    .unwrap_or_else(|error| panic!("{}", error.message()));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 13.9s in the parallel gate"]

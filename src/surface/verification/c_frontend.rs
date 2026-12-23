@@ -28,7 +28,9 @@ pub(super) fn link_c_units(
         units.insert(source_path.clone(), unit);
     }
 
-    if thread_runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread {
+    let has_threads =
+        thread_runtime == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread;
+    if has_threads {
         validate_modeled_pthread_binding(&units)?;
     }
 
@@ -727,7 +729,8 @@ pub(super) fn link_c_units(
                             visible_global_arrays,
                             visible_global_aggregates,
                             visible_global_aggregate_arrays,
-                        ),
+                        )
+                        .with_shared_static_storage(has_threads),
                 ),
             )
         })
@@ -766,7 +769,8 @@ pub(super) fn link_c_units(
                 &global_aggregates,
                 &global_aggregate_arrays_by_source,
                 &global_aggregate_arrays,
-            );
+            )
+            .with_shared_static_storage(has_threads);
             storage
                 .validate_static_initializers()
                 .map_err(|error| ClickError::new(error.to_string()))?;
