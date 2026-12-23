@@ -5985,6 +5985,37 @@ impl PureFactContext {
             );
             return crate::kernel::primitives::wide_memory_range_covers(&available, range, self);
         }
+        // `end - start` and `offset + length` are 32-bit words. A word that is
+        // not negative is the exact number, or the range is reversed and holds
+        // nothing. A negative one can stand for `2^31` elements or more, which
+        // would compare as fitting inside any other range.
+        let is_count =
+            |operation, operands: [MachineOperandView<'_>; 2], word: MachineOperandView<'_>| {
+                self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        MachineOperandView::Shared(&int32_literal_root(0)),
+                        word,
+                    )
+                    .producer_view(),
+                ) == Some(true)
+                    || self.rebuilt_offset_operation_is_exact(operation, operands)
+            };
+        let length_is_count = |length: &KernelTerm| {
+            is_count(
+                crate::kernel::machine_integer::Operation::Subtract,
+                [range.end_operand(), range.start_operand()],
+                MachineOperandView::Shared(length),
+            )
+        };
+        let sum_is_count =
+            |offset: MachineOperandView<'_>, length: &KernelTerm, sum: MachineOperandView<'_>| {
+                is_count(
+                    crate::kernel::machine_integer::Operation::Add,
+                    [offset, MachineOperandView::Shared(length)],
+                    sum,
+                )
+            };
         if &range.base == base {
             let same_base_timing = crate::instrumentation::OperationTiming::new(
                 "kernel",
@@ -6026,6 +6057,11 @@ impl PureFactContext {
                         )
                         .producer_view(),
                     ) == Some(true)
+                        && sum_is_count(
+                            base_delta.operand_view(),
+                            &range_length,
+                            range_end.operand_view(),
+                        )
                 };
             if self.decide_boolean_operand(
                 index_comparison(
@@ -6036,6 +6072,7 @@ impl PureFactContext {
                 .producer_view(),
             ) == Some(true)
                 && end_is_covered
+                && length_is_count(&range_length)
             {
                 return true;
             }
@@ -6101,6 +6138,12 @@ impl PureFactContext {
                             )
                             .producer_view(),
                         ) == Some(true)
+                        && length_is_count(&range_length)
+                        && sum_is_count(
+                            base_delta.operand_view(),
+                            &range_length,
+                            range_end.operand_view(),
+                        )
                 },
             ) {
                 return true;
