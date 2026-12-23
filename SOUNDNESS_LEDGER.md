@@ -267,6 +267,20 @@ Options: (1) `defined(q - p)` on opaque pointers also owes a distance bound;
 (2) `same_allocation` of a derived pointer owes an in-range offset, which
 contradicts `design/pointer-model.md`. Decide together with 8, 34 and 35.
 
+### 66. `__builtin_expect`, `likely`, `unlikely`
+
+```c
+#define likely(x) __builtin_expect(!!(x), 1)
+int f(int x) { return likely(x); }
+```
+
+`requires x == 5; ensures result == 5;` verifies; gcc and clang return 1. Also
+`__builtin_expect(x, 0) - 1 > 0` for `uint32 x == 0` verifies as true; it is
+`0L - 1`. Fix: cast to `long` and keep the `!!`. `c.md` (~1334, ~1875) says it
+"returns `value` unchanged", and
+`c_builtin_expect_is_an_identity_and_unknown_builtins_fail` asserts that, so
+both would change.
+
 ## Other notes
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
