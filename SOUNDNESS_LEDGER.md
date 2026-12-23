@@ -32,6 +32,8 @@ finding has a row in the table, don't trace it again.
 | 16, 45 | 12 |
 | 67 (C++ linking) | 22 |
 | 107 | 12 |
+| 109 | 18; measure first. 83 stays with 14 and 16 |
+| 110 | 9 |
 | 105, 108 | 28 |
 | 98 | 27 |
 | 101 | 24 |
@@ -40,6 +42,12 @@ finding has a row in the table, don't trace it again.
 Lane 29 reviews the fix PRs and does not hunt while one is waiting.
 A change of more than about 150 lines is large. Splitting it does not make it
 small: each PR must be a complete fix on its own.
+
+Before a PR: `cargo fmt` skips `src/scaling_tests/`, so also run
+`git ls-files 'src/scaling_tests/**/*.rs' | xargs rustfmt --edition 2024 --check`.
+If you changed a function signature, also run `cargo test --no-run` without
+`fast-gate`. After opening a PR, subscribe to its activity and fix CI failures
+until it merges.
 
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
@@ -151,6 +159,8 @@ small: each PR must be a complete fix on its own.
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | lane 17 |
 | 107 | 12 | in a loop, `at(loop(0).entry, x)` is read as the current `x` when a resource's match arm is chosen, so a null load verifies (`kernel/loops.rs` ~5922, ~6016) | small | lane 12, with 16 and 45 |
 | 108 | 28 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | lane 28, with 105 |
+| 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | unknown | lane 18, measuring which payloads a refusal would break |
+| 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | lane 9, after its current fix |
 
 ## Large findings
 
