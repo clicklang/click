@@ -128,8 +128,11 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 }
 
 // The C library's byte functions, with C's `size_t` counts. memset converts
-// its int fill value to unsigned char, reducing it modulo 256.
+// its int fill value to unsigned char, reducing it modulo 256. Each pointer is
+// non-null even when the count is zero (C11 7.24.1p2): compilers assume it.
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
     views source[0..bytes];
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
@@ -137,6 +140,8 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
 }
 
 int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
+    requires bytes == 0u64 implies left != 0;
+    requires bytes == 0u64 implies right != 0;
     views left[0..bytes];
     views right[0..bytes];
     requires forall (k: uint64) { k < bytes implies defined(left[k]) and defined(right[k]) };
@@ -144,6 +149,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 }
 
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {

@@ -7735,6 +7735,8 @@ Click does not verify an implementation of the external function.
 
 ```click
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
     views source[0..bytes];
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
@@ -7758,6 +7760,15 @@ destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
 effect is bound to this declaration, not to the name `memcpy`.
 
+Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
+`-O2` deletes a later null test of either one
+([`mdtests/memcpy_of_no_bytes_needs_a_destination.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_no_bytes_needs_a_destination.md)).
+The requirement holds when the caller knows `bytes` is not zero. A caller that
+owns or views at least one byte at the pointer proves it with
+[`separation::viewable_offset_nonnull`](#separationviewable_offset_nonnull)
+([`mdtests/byte_functions_accept_no_bytes_at_non_null_pointers.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_functions_accept_no_bytes_at_non_null_pointers.md)).
+`memcmp` and `memset` have the same requirement.
+
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
 **Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) checks its typed-copy effect, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
@@ -7766,6 +7777,8 @@ effect is bound to this declaration, not to the name `memcpy`.
 
 ```click
 int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
+    requires bytes == 0u64 implies left != 0;
+    requires bytes == 0u64 implies right != 0;
     views left[0..bytes];
     views right[0..bytes];
     requires forall (k: uint64) { k < bytes implies defined(left[k]) and defined(right[k]) };
@@ -7773,7 +7786,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 }
 ```
 
-**Meaning:** Reads both `bytes`-long byte ranges (a `size_t` count, as in C) under views, without mutation. Equal ranges yield zero. For unequal ranges, the first differing byte determines the sign, with both bytes interpreted as unsigned: smaller left means negative and larger left means positive. No exact magnitude is promised. Views are shared, so one viewed or owned range can be both operands. The zero-count case yields zero. The external contract is an assumption about the C library; the `bytes::comparison_*` theorems are checked consequences of its comparison relation.
+**Meaning:** Reads both `bytes`-long byte ranges (a `size_t` count, as in C) under views, without mutation. Equal ranges yield zero. For unequal ranges, the first differing byte determines the sign, with both bytes interpreted as unsigned: smaller left means negative and larger left means positive. No exact magnitude is promised. Views are shared, so one viewed or owned range can be both operands. The zero-count case yields zero; both pointers must be non-null there too, as for [`memcpy`](#memcpy). The external contract is an assumption about the C library; the `bytes::comparison_*` theorems are checked consequences of its comparison relation.
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
@@ -7783,6 +7796,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 
 ```click
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {
@@ -7794,7 +7808,8 @@ uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
 **Meaning:** Fills `bytes` bytes (a `size_t` count, as in C) of an owned
 destination with `value` converted to `unsigned char`, and returns the
 destination pointer. Every `int32` fill value is accepted. Conversion reduces
-it modulo 256: `-1` fills with 255 and `300` fills with 44.
+it modulo 256: `-1` fills with 255 and `300` fills with 44. The destination must
+be non-null even for a zero count, as for [`memcpy`](#memcpy).
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
