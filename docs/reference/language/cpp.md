@@ -1469,6 +1469,12 @@ execution remain unsupported. Multiple or virtual bases, empty bases, own
 derived fields and tail-padding reuse remain outside this profile; polymorphic
 classes have their own, below.
 
+Recursion is refused. The importer refuses a cycle of calls within one
+translation unit, and the termination check refuses the cycles it cannot see:
+one that crosses linked sources through a virtual method, and one that returns
+to a class template's method through another instance
+(`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
