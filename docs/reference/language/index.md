@@ -3441,7 +3441,9 @@ effect, drops the fact instead
 (`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards.md`).
 A call keeps the fact when the caller owns the guard cells apart from
 everything the call writes
-(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`).
+(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`), or when
+the call writes one guard cell whose slot is open
+(`mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md`).
 The rules follow the cells, not their spelling. A write to a global or another
 object that a guard pointer may point into counts as a write to the guards
 (`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards_as_a_global.md`,
