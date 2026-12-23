@@ -776,7 +776,7 @@ written and timed.
   programs against gcc. #7640: the 12 of 146 dangling reads still accepted are
   bare blocks, row 57.
 - True claims newly refused by #7638: after `realloc` grows a `calloc` block,
-  `q[i % 4]` and `q[i / 4]`; stating the bound restores the first.
+  `q[i % 4]` and `q[i / 4]`; stating the bound restores both.
 - Reviewer, 09:00 UTC: no bypass in #7627, #7628, #7631, #7634, #7635 (over
   200 false programs in all; the PRs accept none). #7634's changed unit test
   did assert the bug.
