@@ -379,6 +379,7 @@ local libc++ copy, which is not included.
 | 273 | 25 | SEVERE: a loop may view a cell and own the same cell under another, equal pointer (`views *p; owns *q;` with `p == q`), so a write through `q` doesn't end the fact about `*p`; 0 proved, 1 returned, plain C, no `extern`, resource or call (`273`, reproduced on db0936f8); the other clause order is refused; also ranges, two `owns` of one cell, resources and nested loops | about 5 lines | lane 25, fix written (owners taken out first), PR after #7737 |
 | 274 | 18 | NOT COUNTED, retracted: C++ caught `throw` past a local with a destructor; it was row 254, tested on a build without #7727; refused on db0936f8, true control verifies (`274`) | - | none |
 | 275 | 6 | low: `p - q` on struct pointers is read as pointer minus integer, so an undefined program (`p - 0`) verifies with a value that gcc and clang don't return (`275`, reproduced on db0936f8); no defined program known wrong | 9 lines | lane 6, small PR coming |
+| 276 | 25 | SEVERE: `branch ensuring` may promise `views *p` and `owns *q` for one cell when one arm sets `q = p`, so a write through `q` leaves `*p` known; 0 proved, 1 returned, plain C (`276`, reproduced on db0936f8); sibling of 273 with its own rule (`interface_join_resources`, `kernel/proof/execution.rs` ~4353) | small, expected | lane 25, same PR as 273 |
 
 ## Large findings
 
