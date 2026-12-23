@@ -18814,6 +18814,7 @@ pub(super) fn function_return_resources_definitionally_established(
         check_acquired_control_member_effects(
             &entry.resource_view,
             &post_state,
+            None,
             function.contract_interface(),
             &assumptions,
             &mut budget,
@@ -23643,6 +23644,7 @@ fn function_outcome_from_body_with_resource_transfer(
         && let Err(error) = check_acquired_control_member_effects(
             check.entry,
             &output_resource_state,
+            Some(&transfer.consumed_inputs),
             function.contract_interface(),
             assumptions,
             budget,
@@ -23896,9 +23898,14 @@ pub(super) fn contract_exit_outcome(
 /// reads that contract instead, but gets no authority back from this body, so
 /// no later count can be read. The body must still hold the authority: one
 /// deposited in a mutex can be acquired again.
+///
+/// `inputs` are the contract's requirements as the call evaluated them. A
+/// clause may read a cell that only another clause supplies, so a consumed
+/// member is taken from there rather than evaluated by itself.
 fn check_entry_population_changes(
     entry: &ExecutionState,
     exit: &ExecutionState,
+    inputs: Option<&[CheckedResourceFact]>,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -23921,17 +23928,24 @@ fn check_entry_population_changes(
     undeclared
         .retain(|(population, change)| change.is_some() || !population.schema().is_fieldless());
     let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
-    let inputs = interface
+    let consumed = interface
         .resource_requires()
         .iter()
-        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
-        .map(|spec| (entry, spec));
-    let outputs = interface
+        .enumerate()
+        .filter(|(_, spec)| spec.role() == ResourceTransferRole::Consume)
+        .map(|(index, spec)| {
+            let checked = inputs
+                .into_iter()
+                .flatten()
+                .find(|checked| checked.section_index == Some(index));
+            (entry, spec, checked)
+        });
+    let produced = interface
         .resource_ensures()
         .iter()
         .filter(|spec| spec.role() == ResourceTransferRole::Produce)
-        .map(|spec| (exit, spec));
-    for (state, spec) in inputs.chain(outputs) {
+        .map(|spec| (exit, spec, None));
+    for (state, spec, checked) in consumed.chain(produced) {
         if undeclared.is_empty() {
             break;
         }
@@ -23953,15 +23967,18 @@ fn check_entry_population_changes(
             Ok(false) => continue,
             Err(error) => return Ok(Err(error)),
         }
-        let fact = match evaluate_function_resource_spec_with_entry(
-            entry,
-            state,
-            spec,
-            assumptions,
-            budget,
-        )? {
-            Ok(fact) => fact,
-            Err(error) => return Ok(Err(error)),
+        let fact = match checked {
+            Some(checked) => checked.fact.clone(),
+            None => match evaluate_function_resource_spec_with_entry(
+                entry,
+                state,
+                spec,
+                assumptions,
+                budget,
+            )? {
+                Ok(fact) => fact,
+                Err(error) => return Ok(Err(error)),
+            },
         };
         let member = match fact.resource() {
             Resource::Instance(instance) => ResourceDescription::from_instance(instance),
@@ -24035,6 +24052,7 @@ fn check_entry_population_changes(
 pub(crate) fn check_acquired_control_member_effects(
     entry: &ExecutionState,
     exit: &ExecutionState,
+    inputs: Option<&[CheckedResourceFact]>,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -24045,7 +24063,8 @@ pub(crate) fn check_acquired_control_member_effects(
     ) else {
         return Ok(Ok(()));
     };
-    if let Err(error) = check_entry_population_changes(entry, exit, interface, assumptions, budget)?
+    if let Err(error) =
+        check_entry_population_changes(entry, exit, inputs, interface, assumptions, budget)?
     {
         return Ok(Err(error));
     }
@@ -24440,6 +24459,7 @@ fn contract_exit_outcome_with_boundary_transfer(
         && let Err(error) = check_acquired_control_member_effects(
             &callee_state,
             state,
+            checked_transfer.map(|receipt| receipt.transfer.consumed_inputs.as_slice()),
             function.contract_interface(),
             assumptions,
             budget,
