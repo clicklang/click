@@ -24760,7 +24760,13 @@ pub(super) fn function_outcome_from_body(
             // synchronize their named bindings during body execution.
             // Reconcile those bindings from the shared caller memory
             // before the caller resumes evaluating its next statement.
-            caller_state.sync_changed_scalar_locals(incoming_memory);
+            for slot in caller_state.sync_changed_scalar_locals(incoming_memory) {
+                crate::kernel::eval::reread_scalar_local_after_store(
+                    &mut caller_state,
+                    &slot,
+                    assumptions,
+                );
+            }
         }
         // The body ran on its entry ledger and may have projected viewed
         // composite children into it (or, for an inline body, made calls

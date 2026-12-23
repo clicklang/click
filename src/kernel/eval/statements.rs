@@ -7090,13 +7090,39 @@ pub(in crate::kernel) fn refresh_scalar_local_from_memory(
     slot: &Address,
     assumptions: &PureFactContext,
 ) {
+    refresh_scalar_local_at_slot(state, slot, assumptions, true);
+}
+
+/// Reconcile one address-backed scalar after a store that left its cell
+/// without a value.
+pub(in crate::kernel) fn reread_scalar_local_after_store(
+    state: &mut ExecutionState,
+    slot: &Address,
+    assumptions: &PureFactContext,
+) {
+    refresh_scalar_local_at_slot(state, slot, assumptions, false);
+}
+
+fn refresh_scalar_local_at_slot(
+    state: &mut ExecutionState,
+    slot: &Address,
+    assumptions: &PureFactContext,
+    after_call: bool,
+) {
     let Some(name) = state.locals.name_for_slot(slot).cloned() else {
         return;
     };
     let Some(program_type) = state.locals.scalar_object_type(&name) else {
         return;
     };
-    refresh_scalar_local_binding(state, name, slot.clone(), program_type, assumptions, true);
+    refresh_scalar_local_binding(
+        state,
+        name,
+        slot.clone(),
+        program_type,
+        assumptions,
+        after_call,
+    );
 }
 
 #[test]
