@@ -4826,16 +4826,34 @@ pub fn parse_translation_unit_for_import_target(
     parser.parse_translation_unit()
 }
 
-/// Whether a compiler import accepts the function attributes and qualifiers
-/// that GCC's optimizer trusts as programmer promises. Click checks none of
-/// those promises. Without optimization GCC does not act on them, so they
-/// are accepted and ignored; under an option profile that accepts `-O2` they
-/// are refused. The GCC 13 measurements behind the list are in
-/// `docs/reference/cli/capture.md`.
+/// Whether a compiler import accepts a declaration that carries a function
+/// attribute or qualifier compilers trust as a programmer promise. Click
+/// checks none of those promises. `Refuse`, for an option profile that accepts
+/// `-O2`, refuses every one of them where it is written. `Accept` leaves the
+/// check every C file gets, `Parser::refuse_unchecked_promise`: a function the
+/// file defines or uses may not carry `nonnull`, `const` or `noreturn`, and
+/// `restrict` may appear only in a prototype. The measurements behind the list
+/// are in `docs/reference/cli/capture.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromiseAttributes {
     Accept,
     Refuse,
+}
+
+/// The attributes no function the file defines or uses may carry, in every
+/// mode, and what compilers do with them. GCC acts on `const` and `noreturn`
+/// even at `-O0`.
+fn unchecked_promise(attribute: &str) -> Option<UncheckedPromise> {
+    let (attribute, reason) = match attribute {
+        "nonnull" | "__nonnull__" => ("nonnull", "compilers delete the parameter's null tests"),
+        "const" | "__const__" => (
+            "const",
+            "compilers merge or drop its calls and assume it touches no memory",
+        ),
+        "noreturn" | "__noreturn__" => ("noreturn", "compilers emit nothing after a call to it"),
+        _ => return None,
+    };
+    Some(UncheckedPromise { attribute, reason })
 }
 
 /// Why an otherwise accepted function attribute is refused when GCC
@@ -4864,6 +4882,13 @@ fn optimizer_promise(attribute: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// An attribute compilers act on and Click does not check.
+#[derive(Clone, Copy)]
+struct UncheckedPromise {
+    attribute: &'static str,
+    reason: &'static str,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -7142,6 +7167,19 @@ struct Parser {
     /// the attributes and qualifiers GCC's optimizer trusts as unchecked
     /// programmer promises are refused. See `PromiseAttributes`.
     refuse_promises: bool,
+    /// The unchecked promises read since the last function declaration. The
+    /// next declaration takes them.
+    pending_promises: Vec<UncheckedPromise>,
+    /// The functions a declaration gives a promise that no Click contract
+    /// implies.
+    promised_functions: BTreeMap<String, UncheckedPromise>,
+    /// The functions defined, called or named as a value so far, so that a
+    /// later declaration cannot add a promise to one.
+    used_functions: std::cell::RefCell<BTreeSet<String>>,
+    /// The refusal of the first `restrict` in the function header being
+    /// parsed, kept until it is known whether the header is a prototype,
+    /// where the qualifier has no effect.
+    header_restrict: Option<CSyntaxError>,
     /// Under `refuse_promises`, the refusal of a `noreturn` seen in a
     /// block-scope declaration, kept until the declaration shows whether it
     /// is a `compiletime_assert` error declaration, the one place it is
@@ -7598,6 +7636,10 @@ impl Parser {
             unnamed_parameters: 0,
             error_attribute: None,
             refuse_promises: false,
+            pending_promises: Vec::new(),
+            promised_functions: BTreeMap::new(),
+            used_functions: Default::default(),
+            header_restrict: None,
             pending_noreturn: None,
             block_function_declarations: Vec::new(),
             statement_call: false,
@@ -8520,6 +8562,9 @@ impl Parser {
         {
             return Ok(None);
         }
+        if let Some(message) = self.unchecked_promise_on_use(source_name) {
+            return Err(self.error_here(message));
+        }
         if self
             .function_declarations
             .get(source_name)
@@ -9377,6 +9422,7 @@ impl Parser {
     ) -> Result<CFunctionHeader, CSyntaxError> {
         let declaration_line = self.positions[self.position].line;
         self.parsing_function_header = true;
+        self.header_restrict = None;
         self.opaque_function_signature = false;
         self.opaque_signature_types.clear();
         let prototype = self.function_alias_prototype(0).cloned();
@@ -9469,7 +9515,8 @@ impl Parser {
     /// `nothrow` adds no proof facts: C has no exception semantics, and the
     /// annotation says nothing about termination, memory effects, or safety.
     /// `leaf`, `const`, `nonnull`, `noreturn`, and `deprecated` are also accepted without using their
-    /// restrictions as proof assumptions. Calls retain their ordinary checked
+    /// restrictions as proof assumptions; `refuse_unchecked_promise` refuses
+    /// `const`, `nonnull` and `noreturn` on a function the file defines or uses. Calls retain their ordinary checked
     /// contracts, including their ordinary argument obligations. Unmodeled
     /// purity/allocation attributes retain prototypes but prohibit uses.
     fn consume_function_attributes(&mut self) -> Result<(bool, bool, bool, bool), CSyntaxError> {
@@ -9483,6 +9530,7 @@ impl Parser {
             self.expect(Token::LParen)?;
             loop {
                 let attribute = self.expect_ident("GNU function attribute")?;
+                self.pending_promises.extend(unchecked_promise(&attribute));
                 if self.refuse_promises
                     && let Some(reason) = optimizer_promise(&attribute)
                 {
@@ -9769,11 +9817,54 @@ impl Parser {
         Ok(Some(alignment))
     }
 
+    /// Marks the function used, and says why it may not be when a declaration
+    /// gives it a promise that Click does not check.
+    fn unchecked_promise_on_use(&self, name: &str) -> Option<String> {
+        self.used_functions.borrow_mut().insert(name.to_string());
+        let promise = self.promised_functions.get(name)?;
+        Some(format!(
+            "function `{name}` is declared with the GNU attribute `{}`, and this file defines or uses it: {}, and Click does not check the promise",
+            promise.attribute, promise.reason
+        ))
+    }
+
+    /// Takes the promises written on this declaration. One that the function's
+    /// library contract implies holds at every call Click accepts. Every call
+    /// to a `compiletime_assert` error declaration is proved unreachable, so
+    /// its promises hold vacuously.
+    fn refuse_unchecked_promise(
+        &mut self,
+        header: &CFunctionHeader,
+        definition: bool,
+    ) -> Result<(), CSyntaxError> {
+        let promises = std::mem::take(&mut self.pending_promises);
+        if definition && let Some(refusal) = self.header_restrict.take() {
+            return Err(refusal);
+        }
+        if header.compile_time_error {
+            return Ok(());
+        }
+        let name = &header.source_name;
+        if let Some(promise) = promises
+            .into_iter()
+            .find(|promise| !standard_library::implies(header, promise.attribute))
+        {
+            self.promised_functions.insert(name.clone(), promise);
+        }
+        if (definition || self.used_functions.borrow().contains(name))
+            && let Some(message) = self.unchecked_promise_on_use(name)
+        {
+            return Err(self.error_at_position(header.name_position.clone(), message));
+        }
+        Ok(())
+    }
+
     fn register_function_declaration(
         &mut self,
         header: &CFunctionHeader,
         definition: bool,
     ) -> Result<(), CSyntaxError> {
+        self.refuse_unchecked_promise(header, definition)?;
         if let Some((library, function)) = standard_library::declared(header) {
             let name = function.name;
             let prototype = function.declaration;
@@ -10299,13 +10390,22 @@ impl Parser {
                     // Restrict constrains aliases used by a valid C program.
                     // Click never infers ownership or separation from it,
                     // and it does not check it either, so it is refused
-                    // where GCC's optimizer relies on it.
+                    // where compilers rely on it: everywhere but on a
+                    // prototype's parameters.
                     Some("restrict" | "__restrict" | "__restrict__") if self.refuse_promises => {
                         return Err(self.error_here(
                             "`restrict` is refused under an optimizing compiler-option profile: GCC at -O2 assumes restrict pointers do not alias, and Click does not check it",
                         ));
                     }
-                    Some("restrict" | "__restrict" | "__restrict__") => {}
+                    Some("restrict" | "__restrict" | "__restrict__") => {
+                        let refusal = self.error_here(
+                            "`restrict` is supported only in a prototype: compilers assume restrict pointers do not alias, and Click does not check it",
+                        );
+                        if !self.parsing_function_header {
+                            return Err(refusal);
+                        }
+                        self.header_restrict.get_or_insert(refusal);
+                    }
                     _ => break,
                 }
                 self.position += 1;
@@ -16384,6 +16484,11 @@ impl Parser {
                 .contains_key(&self.resolve_name(source_name))
             && let Some(header) = self.function_declarations.get(source_name)
         {
+            if !header.compile_time_error
+                && let Some(message) = self.unchecked_promise_on_use(source_name)
+            {
+                return Err(self.error_at_previous(message));
+            }
             if header.opaque_attributes {
                 return Err(self.error_at_previous(format!("function `{source_name}` uses declaration-only compiler attributes; calls require modeled semantics")));
             }

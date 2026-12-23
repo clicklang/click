@@ -1181,7 +1181,11 @@ Supported C surface includes:
   after the parameter list. Supported function attributes may share a
   comma-separated list or appear in repeated `__attribute__((...))` groups.
   These annotations contribute no proof facts in the C model: bodies, calls, memory
-  effects, and safety obligations are checked as usual. It does not implement
+  effects, and safety obligations are checked as usual. Compilers do act on
+  them, so `nonnull`, `const` and `noreturn` are refused on a function the file
+  defines, calls or names as a value, unless it is a library function whose
+  contract implies the promise; `restrict` is supported only in a prototype
+  ([optimizer promises](../cli/capture.md#optimizer-promises)). It does not implement
   C++ exception semantics or use `leaf` to infer purity or absence of callbacks.
   Weak linkage and `returns_twice` are retained on declarations, but calls and
   function-address uses are refused until symbol availability or returning-twice

@@ -385,8 +385,8 @@ holds for the `-O2` build without `-fno-strict-overflow` or
 `-fno-delete-null-pointer-checks`. An optimizing level still adds
 `-fno-strict-aliasing`, because the check does not see the effective types a
 callee or `memcpy` gives heap cells (`design/effective-types.md`). `"optimization": "-O0"` prepares the units
-unoptimized and accepts the promise attributes, which GCC does not act on at
-`-O0`.
+unoptimized and accepts the promise attributes on declarations the file does
+not use.
 
 The user-space profile checks C11, POSIX and pthread feature macros as well as
 the LP64, eight-bit-byte, signed-char ABI: the probe requires that `__CHAR_UNSIGNED__` is not defined. It does not define `__KERNEL__`.
@@ -611,8 +611,21 @@ source.
 When the project verifies at an optimizing level, as it does by default, the
 frontend refuses, with the attribute's location and the reason, every
 attribute and qualifier that GCC's optimizer trusts as a promise from the
-programmer, because Click does not check those promises. At `-O0`, GCC 13
-does not act on them and they are accepted and ignored.
+programmer, because Click does not check those promises.
+
+At `-O0`, and in a C file read without an import, only a promise that can
+affect the file is refused: `nonnull`, `const` or `noreturn` on a function the
+file defines, calls or names as a value, and `restrict` anywhere but in a
+prototype. GCC 13 acts on `const` and `noreturn` even at `-O0`, and a file read
+without an import records no level at all. One of these attributes is accepted
+on a library function whose Click contract implies it: `nonnull` on `memcpy`,
+`memset`, `memcmp`, `strcmp` and `strlen`, `const` on `fabs`, `fabsf` and
+`__errno_location`, and `noreturn` on `__builtin_abort`. So system headers can
+be included there
+([`mdtests/a_nonnull_attribute_on_a_defined_function_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_nonnull_attribute_on_a_defined_function_is_refused.md),
+[`mdtests/promises_a_library_contract_implies_are_accepted.md`](https://github.com/clicklang/click/blob/master/mdtests/promises_a_library_contract_implies_are_accepted.md)).
+`leaf` and `access` are accepted and ignored there, and Click does not check
+them.
 
 | Construct | At `-O2` | Reason |
 | --- | --- | --- |
@@ -667,17 +680,18 @@ that header gives it are not refused; those a project declaration adds are
 The list comes from GCC 13's attribute documentation and from these
 measurements with the recorded `x86_64-linux-gnu-gcc-13`. Each lying
 declaration is in a separate object file, so GCC cannot see the body, and each
-program prints the same values at `-O0` and differs at `-O2` with the three
-safety options:
+program differs at `-O2` with the three safety options. Except where noted, it
+prints the same values at `-O0`:
 
 - `nonnull(1)` on a definition with `if (!p) return -1;`: `-O0` returns -1
   for a null argument, `-O2` dereferences it and crashes.
 - `const`, and `pure` on a function that increments a counter: two calls
-  differ by 1 at `-O0`, and by 0 at `-O2`.
+  differ by 1 at `-O0`, and by 0 at `-O2`. A call to a `const` function whose
+  result is unused is dropped at `-O0` too.
 - `leaf` on a function that calls back into the unit and changes a static
   variable: `-O0` sees the change, `-O2` does not.
-- `noreturn` on a function that returns: `-O0` continues after the call,
-  `-O2` runs off the end of the caller and crashes.
+- `noreturn` on a function that returns: at `-O0` and `-O2` the caller has no
+  code after the call, and runs off its end.
 - `restrict` parameters passed the same address: `-O0` reads the second
   store, `-O2` the first.
 - `malloc` on a function returning an existing object's address: `-O2`
