@@ -1561,6 +1561,45 @@ tactic keep(x: int32) { ensures x == x; } by { have x == x by close(); }
         assert!(error.message().contains("signature mismatch"), "{error}");
     }
 
+    /// The run that checks a callback only assumes the imported `apply`. That
+    /// `apply` returns says nothing about a callback that passes itself to it.
+    #[test]
+    fn an_imported_function_can_call_back_into_its_callback() {
+        let verify = |callback: &str| {
+            let project = ClickProject::new(
+                "entry.click",
+                [
+                    ClickModuleSource::new(
+                        "library.click",
+                        "verifying \"test.c\"; \
+                         contract int32 Seven(int32 n) { ensures result == 7; } \
+                         int32 apply(int32 (*f)(int32), int32 n) { requires Seven(f); ensures result == 7; }",
+                        [],
+                    ),
+                    ClickModuleSource::new(
+                        "entry.click",
+                        "import \"library.click\"; verifying \"test.c\"; \
+                         int32 callback(int32 n) { ensures result == 7; } \
+                         int32 top(int32 n) { ensures result == 7; }",
+                        ["library.click".to_string()],
+                    ),
+                ],
+            );
+            let source = format!(
+                "int apply(int (*f)(int), int n) {{ return f(n); }} \
+                 int callback(int n) {{ {callback} }} \
+                 int top(int n) {{ return apply(&callback, n); }}"
+            );
+            verify_c_project(&project, &[("test.c", &source)])
+        };
+        verify("return 7;").unwrap();
+        let error = verify("return apply(&callback, n);").expect_err("the callback never returns");
+        assert!(
+            error.message().contains("the call to `apply` can execute"),
+            "{error}"
+        );
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.5s in the parallel gate"]
