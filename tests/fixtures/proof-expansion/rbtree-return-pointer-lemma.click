@@ -1,3 +1,5 @@
+target "x86_64-unknown-linux-gnu";
+mode "kernel";
 import click::integer;
 // Regression for post-return imported lemmas with struct-pointer/model arguments.
 // The links have already rotated; only the two root summaries are stale.
