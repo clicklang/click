@@ -1748,6 +1748,7 @@ impl CheckedResourceRewrite {
         selected: &ResourceFact,
         after_state: &ExecutionState,
         after_facts: &PureFactStore,
+        definitions: &[CompositeResourceDefinition],
         definition: &CompositeResourceDefinition,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
     ) -> Result<Self, String> {
@@ -1862,7 +1863,7 @@ impl CheckedResourceRewrite {
                 let point = before_state.program_point();
                 let described = |resource: &Resource| {
                     Box::new(resource.described_in(
-                        std::slice::from_ref(definition),
+                        definitions,
                         point.seen_memory().memory(),
                         point.path_link(),
                     ))
@@ -2091,6 +2092,7 @@ impl CheckedResourceRewrite {
                     selected,
                     after_state,
                     after_facts,
+                    function.composite_resource_definitions(),
                     definition,
                     selected_children.clone(),
                 );

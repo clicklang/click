@@ -532,7 +532,14 @@ pub(crate) fn separate_members(
                         |fp| resource.described_in(&[], &fp.before, fp.before_point.path_link()),
                     )
                 };
-                let (left, right) = (Box::new(at_entry(left)), Box::new(at_entry(right)));
+                if available(&forward) || available(&reverse) {
+                    continue;
+                }
+                let (entry_left, entry_right) = (at_entry(left), at_entry(right));
+                if entry_left == *left && entry_right == *right {
+                    return false;
+                }
+                let (left, right) = (Box::new(entry_left), Box::new(entry_right));
                 let described = Proposition::ResourceSeparate {
                     left: left.clone(),
                     right: right.clone(),
@@ -541,11 +548,7 @@ pub(crate) fn separate_members(
                     left: right,
                     right: left,
                 };
-                if !available(&forward)
-                    && !available(&reverse)
-                    && !available(&described)
-                    && !available(&described_reverse)
-                {
+                if !available(&described) && !available(&described_reverse) {
                     return false;
                 }
             }
