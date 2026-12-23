@@ -247,9 +247,9 @@ local libc++ copy, which is not included.
 | 141 | 10 | SEVERE: a resource with a field may state a `fact` about `count(...)` it doesn't own, which stays true after a `create`; proves `0 == 1` (`surface/proof/resources.rs` ~2866; the path without a field refuses it) | small, about 115 lines; nothing that verified stops | FIXED, PR #7628 merged |
 | 142 | 11 | SEVERE: a callback can call itself through an external function whose contract takes it, so a function that never returns is accepted; proves `0 == 1`, and the program recurses until it crashes (`kernel/termination/obligations.rs`); the same through a C++ virtual method | C: about 185 lines; C++: not sized | lane 11: C fix written, own PR after 124, 113, 55 and 111; C++ being sized |
 | 143 | 14, 10 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | small, about 115 lines; nothing that verified stops | FIXED, PR #7628 merged |
-| 144 | 20 | C loads and stores never check alignment, so a verified program can crash: segfault at -O2 with gcc and clang where 5 is proved | LARGE for the complete fix | needs user decision; lane 20 measuring |
+| 144 | 20 | C loads and stores never check alignment, so a verified program can crash: segfault at -O2 with gcc and clang where 5 is proved | LARGE for the complete fix | needs user decision; measured, see below |
 | 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | PR #7631 |
-| 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | PR #7632 |
+| 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | FIXED, PR #7632 merged; other names are 104 |
 | 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | about 86 lines, commit 17eb4c1e on `claude/soundness-18-concurrency`; no existing test or example changes; adds a documented rule for pthread programs only | needs user decision: threaded code reading a changeable global must own or view it (recommended) |
 | 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits); also an unjoined thread and an unchecked `malloc` | about 30 lines | PR #7638 |
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5, done; after 169 |
@@ -781,6 +781,20 @@ breaks needs `views held[0..1]` in its contract. Examples and the rbtree
 modules that load alone all pass. The prototype reads facts while lowering
 `==`, which isn't allowed, so the version that would ship is still to be
 written and timed.
+
+### 144. Unaligned loads and stores: what a check would cost
+
+Lane 20's prototype (about 190 lines), 5,992 mdtests and 60 examples:
+
+| Switched on | mdtests failing | meant to verify | examples failing |
+| --- | --- | --- | --- |
+| every load and store proves alignment | 1,191 | 826 | 33 |
+| and typed `owns`/`views` in `requires` imply `aligned` | 522 | 353 | 23 |
+| and in `ensures` and resource bodies, and `p[i]` in `malloc` blocks | 138 | 98 | 6 |
+
+The false programs are refused in all three. The last row goes against a comment
+on `object_alignment_fact` (`surface/parser.rs`): alignment is deliberately not
+generated in resource bodies. Speed not measured.
 
 ## Other notes
 
