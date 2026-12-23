@@ -25278,6 +25278,7 @@ fn verify_shape_sources(
 /// object carries needs a contract that meets the interface.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on five linked C++ projects"]
 fn a_converted_object_brings_its_overrides_to_the_linked_sources() {
     let exporter = built_exporter();
     let square = |result: &str| {
@@ -25331,6 +25332,7 @@ fn a_converted_object_brings_its_overrides_to_the_linked_sources() {
 /// header, though only one source declares the class that derives from them.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on three linked C++ projects"]
 fn linked_cpp_sources_share_an_inline_virtual_method() {
     let exporter = built_exporter();
     for (contract, refusal) in [
@@ -25371,6 +25373,7 @@ fn linked_cpp_sources_share_an_inline_virtual_method() {
 /// another source makes the virtual call.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on two linked C++ projects"]
 fn linked_cpp_sources_refuse_recursion_through_an_override() {
     let exporter = built_exporter();
     let square =
@@ -25404,10 +25407,98 @@ fn linked_cpp_sources_refuse_recursion_through_an_override() {
     }
 }
 
+/// A non-virtual method another source defines may make the virtual call, on
+/// an object whose class that source does not see. The override's contract is
+/// enough to prove a true claim, and a call back to the caller is recursion.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on five linked C++ projects"]
+fn an_inherited_method_calls_an_override_of_another_source() {
+    let exporter = built_exporter();
+    let header = "struct Shape {
+             virtual int area(int k) const noexcept { return 1; }
+             int run() const noexcept;
+         };
+         int use(const Shape& s) noexcept;";
+    for (name, square, call, contract, claim, refusal) in [
+        (
+            "true",
+            "return 2;",
+            "q.run()",
+            "result == 2",
+            "0 < result",
+            None,
+        ),
+        (
+            "unstated",
+            "return 2;",
+            "q.run()",
+            "",
+            "0 < result",
+            Some("has no contract"),
+        ),
+        (
+            "false",
+            "return 2;",
+            "q.run()",
+            "result == 2",
+            "result == 1",
+            Some("2 == 1"),
+        ),
+        (
+            "recursion through a function",
+            "return use(*this);",
+            "use(q)",
+            "result == 1",
+            "result == 1",
+            Some("recurs"),
+        ),
+        (
+            "recursion through the method",
+            "return run();",
+            "q.run()",
+            "result == 1",
+            "result == 1",
+            Some("recurs"),
+        ),
+    ] {
+        let override_contract = if contract.is_empty() {
+            String::new()
+        } else {
+            format!("int Square::area(int k) const {{ ensures {contract}; }}")
+        };
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            header,
+            (
+                "int Shape::run() const noexcept { return area(1); }
+                 int use(const Shape& s) noexcept { return s.area(1); }",
+                &["Shape::run", "use"],
+            ),
+            &format!(
+                "struct Square : Shape {{ int area(int k) const noexcept override {{ {square} }} }};
+                 int caller(const Square& q) noexcept {{ return {call}; }}"
+            ),
+            &format!(
+                "int Shape::area(int k) const {{ ensures {claim}; }}
+                 {override_contract}
+                 int Shape::run() const {{ ensures {claim}; }}
+                 int use(const Shape& s) {{ ensures {claim}; }}
+                 int caller(const Square& q) {{ ensures {claim}; }}"
+            ),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}
+
 /// An override may be declared in its class, in a header, and defined in a
 /// source of its own, whose proof or `extern` contract keeps the interface.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on five linked C++ projects"]
 fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
     let exporter = built_exporter();
     let header = "struct Shape { virtual int area(int k) const noexcept = 0; };
