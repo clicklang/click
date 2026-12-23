@@ -1095,6 +1095,30 @@ pub(super) fn copy_aggregate_fields(
     )
 }
 
+/// Whether some byte of `layout` belongs to no field and no union.
+fn has_padding(layout: &AggregateLayout) -> bool {
+    let Some(size) = layout.size().bytes() else {
+        return false;
+    };
+    let unions = layout
+        .unions()
+        .iter()
+        .map(|union| (union.offset_bytes(), union.size_bytes()));
+    let mut spans = layout
+        .fields()
+        .iter()
+        .map(|field| (field.offset_bytes(), field.program_type().byte_width()))
+        .chain(unions)
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    let mut end = 0;
+    spans.into_iter().any(|(start, width)| {
+        let gap = start > end;
+        end = end.max(start + width);
+        gap
+    }) || end < size
+}
+
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
 ///
@@ -1116,6 +1140,11 @@ pub(super) fn copy_aggregate_fields_from(
     // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
+    // The copy may leave any value in the padding. One write of the whole
+    // object says so, and the fields are stored over it.
+    if let Some(size) = layout.size().bytes().filter(|_| has_padding(layout)) {
+        memory = memory.forget_object_values(destination, size, assumptions);
+    }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());

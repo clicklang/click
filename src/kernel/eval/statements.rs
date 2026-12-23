@@ -1672,6 +1672,126 @@ fn aggregate_copy_operand(
     }
 }
 
+/// The object of `layout` at `address`, padding included, as the one element a
+/// proof spells it as: `memory(*p)`.
+fn whole_object_element(address: &Address, layout: &AggregateLayout) -> MemoryRange {
+    match layout.size().bytes() {
+        Some(size) => MemoryRange::from_bound_operands(
+            address.clone(),
+            0u32.into(),
+            1u32.into(),
+            size,
+            crate::kernel::RangeIndexKind::Int32,
+        ),
+        None => MemoryRange::object(address.clone(), layout.size()),
+    }
+}
+
+/// What an assignment `target = source` owes: C11 6.5.16.1p3 allows the two
+/// objects to be the same or apart, not to overlap in part. `None` when that
+/// already holds.
+fn aggregate_copy_overlap_duty(
+    state: &ExecutionState,
+    target: &Pointer,
+    source: &Pointer,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Option<Proposition> {
+    let (to, from) = (target.address(), source.address());
+    if to == from || to.blocks_proven_distinct(from) {
+        return None;
+    }
+    let written = whole_object_element(to, layout);
+    // Storage that may be read but not written is held by a live view, and
+    // the write already owes separation from every live view. That settles a
+    // source whose every field is held so; one owned field is not enough.
+    let viewed = |address: Address, bytes: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        state
+            .resources()
+            .memory_write_range(&address, bytes, assumptions)
+            .is_none()
+    };
+    if is_external_memory_pointer(source)
+        && state
+            .borrow_ledger()
+            .and_then(|ledger| ledger.memory_access_requirement(&written))
+            .is_some()
+        && layout.fields().iter().all(|field| {
+            viewed(
+                from.offset_by_layout(field.offset()),
+                field.program_type().byte_width(),
+            )
+        })
+        && layout.unions().iter().all(|union| {
+            viewed(
+                from.offset_by_bytes(union.offset_bytes()),
+                union.size_bytes(),
+            )
+        })
+    {
+        return None;
+    }
+    let left = Resource::Memory(written);
+    let right = Resource::Memory(whole_object_element(from, layout));
+    let apart = layout.size().bytes().is_some_and(|size| {
+        // Subobjects of one object at a constant distance, or elements of one
+        // array at the object's own stride. An address a fact states equal is
+        // as good, since only the two objects' bytes are compared.
+        let positioned = |to: &Address, from: &Address| {
+            crate::instrumentation::record_deterministic_work(1);
+            to.base == from.base
+                && (to
+                    .offset_from_base(from)
+                    .and_then(|distance| distance.as_const())
+                    .is_some_and(|distance| {
+                        distance == 0 || distance.unsigned_abs() >= u64::from(size)
+                    })
+                    || offset_beside_strides(&to.offset, size)
+                        == offset_beside_strides(&from.offset, size))
+        };
+        positioned(to, from)
+            || assumptions
+                .exact_pointer_aliases(to)
+                .any(|to| positioned(to, from))
+            || assumptions
+                .exact_pointer_aliases(from)
+                .any(|from| positioned(to, from))
+            || assumptions.proves_stated_byte_separation(to, size, from, size)
+    }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
+    (!apart).then(|| {
+        Proposition::Or(
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::pointer_equal(target, source),
+                true,
+            )),
+            Box::new(Proposition::ResourceSeparate {
+                left: Box::new(left),
+                right: Box::new(right),
+            }),
+        )
+    })
+}
+
+/// The addends of `offset` that are not a whole number of `stride` bytes.
+fn offset_beside_strides(offset: &AddressOffset, stride: u32) -> Vec<&AddressOffset> {
+    let stride = i64::from(stride.max(1));
+    let mut rest = Vec::new();
+    let mut pending = vec![offset];
+    while let Some(offset) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match offset.view() {
+            OffsetView::Add(left, right) => pending.extend([right, left]),
+            OffsetView::Constant(bytes) if bytes % stride == 0 => {}
+            OffsetView::Int32Scaled { byte_width, .. }
+            | OffsetView::Int64Scaled { byte_width, .. }
+                if byte_width % stride == 0 => {}
+            _ => rest.push(offset),
+        }
+    }
+    rest
+}
+
 /// `site` is the point the copy reads at: the point the atomic region it
 /// belongs to began at. `state` may have staged steps of that region.
 fn execute_program_aggregate_copy_paths(
@@ -1831,6 +1951,20 @@ fn execute_program_aggregate_copy_paths(
                     obligations,
                 ));
                 continue;
+            }
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && let Some(duty) = aggregate_copy_overlap_duty(
+                    state,
+                    target_pointer,
+                    source_pointer,
+                    layout,
+                    &copy_assumptions,
+                )
+            {
+                obligations.push(
+                    ProofObligation::verification_condition(duty)
+                        .with_context("struct assignment between partially overlapping objects"),
+                );
             }
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
