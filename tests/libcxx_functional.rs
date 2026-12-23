@@ -242,3 +242,33 @@ fn libcxx_std_function_refuses_a_reference_capture() {
         "{error}"
     );
 }
+
+// A mutable lambda keeps its captures between calls, and Click models each
+// call as reading the values captured. The second call here returns `k + 2`.
+#[test]
+fn libcxx_std_function_refuses_a_mutable_capture() {
+    let twice = |lambda: &str| {
+        format!(
+            "#include <functional>\n\
+             int twice(const std::function<int(int)>& f) noexcept {{ int a = f(0); int b = f(0); return b; }}\n\
+             int caller(int k) noexcept {{ return twice({lambda}); }}\n"
+        )
+    };
+    let refused = twice("[k](int y) mutable noexcept { k = k + 1; return y + k; }");
+    let Err(error) = import("mutable", &refused, "caller") else {
+        panic!("a mutable lambda with a capture was imported");
+    };
+    assert!(
+        error.contains("a C++ lambda that captures must not be mutable"),
+        "{error}"
+    );
+    for (name, lambda) in [
+        ("constant", "[k](int y) noexcept { return y + k + 1; }"),
+        (
+            "captureless",
+            "[](int y) mutable noexcept { y = y + 1; return y; }",
+        ),
+    ] {
+        import(name, &twice(lambda), "caller").unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+}
