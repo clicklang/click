@@ -673,6 +673,10 @@ storage, which Click refuses to prove. The three safety options turn off the
 remaining assumptions Click does not make: type-based aliasing, overflow, and
 null-check deletion.
 
+Clang does assume, from `-O1` and in C11 and later, that a C loop ends when its
+controlling expression is not a constant. What Click proves about a `diverges`
+function holds for a Clang build only with `-fno-finite-loops`.
+
 ## Dependency-closure projection
 
 By default Click imports the complete preprocessed C translation unit.

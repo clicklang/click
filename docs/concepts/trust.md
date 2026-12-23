@@ -407,7 +407,9 @@ Some trust comes from the sidecar itself:
   An inline `extern` contract has the same trust semantics during migration.
 - A `diverges` contract drops the claim that the function returns, so the
   result is partial correctness. A verified C++ function cannot carry one,
-  because a C++ compiler may assume that every loop ends.
+  because a C++ compiler may assume that every loop ends. For C, a Clang build
+  needs `-fno-finite-loops`
+  ([optimizer promises](../reference/cli/capture.md#optimizer-promises)).
 - Requirements are knowns about callers. A claim about a function says
   nothing about a caller that does not establish them.
 - `--allow-sorry` admits proof units whose body is `sorry();` without checking
