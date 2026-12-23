@@ -206,32 +206,64 @@ pub fn display_cpp_names(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// The C++ path of each record whose importer layout name differs from it,
-/// `Box__int__bool_false` for `Box<int, false>`, by layout name. A layout
-/// name is no encoding a diagnostic can decode, so each prepared import
-/// records its own here ([`register_record_display`]).
-static RECORD_DISPLAY: std::sync::RwLock<std::collections::BTreeMap<String, String>> =
-    std::sync::RwLock::new(std::collections::BTreeMap::new());
+/// The C++ path of each record of a program whose importer layout name
+/// differs from it, `Box__int__bool_false` for `Box<int, false>`, by layout
+/// name. A layout name is no encoding a diagnostic can decode.
+pub(crate) type RecordPaths = std::sync::Arc<BTreeMap<String, String>>;
 
-/// Records that layout name `layout` prints as C++ path `path`.
-pub(crate) fn register_record_display(layout: &str, path: &str) {
-    if layout == path {
+thread_local! {
+    /// The record paths of the program this thread last loaded. Two programs
+    /// may give one layout name to different records, `Square` to both
+    /// `Square` and `Outer<Shape>::Square`, so each prints by its own.
+    static RECORD_PATHS: std::cell::RefCell<Option<RecordPaths>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Every import's record paths, for a thread that prints what another one
+/// verified, as `click audit` does. A thread that loads a program never
+/// reads them.
+static IMPORTED_RECORDS: std::sync::RwLock<BTreeMap<String, String>> =
+    std::sync::RwLock::new(BTreeMap::new());
+
+/// Adds an import's record paths to those other threads print.
+pub(super) fn register_record_paths(paths: &BTreeMap<String, String>) {
+    if paths.is_empty() {
         return;
     }
-    let mut table = RECORD_DISPLAY
+    let mut table = IMPORTED_RECORDS
         .write()
         .unwrap_or_else(|error| error.into_inner());
-    if table.get(layout).map(String::as_str) != Some(path) {
-        table.insert(layout.to_string(), path.to_string());
+    for (layout, path) in paths {
+        if table.get(layout) != Some(path) {
+            table.insert(layout.clone(), path.clone());
+        }
     }
 }
 
-/// `text` with each registered record layout name, `struct
+/// Makes this thread print records as the program it now loads spells them:
+/// none, for a program with no such record or in another language.
+pub(crate) fn print_records_of(paths: &RecordPaths) {
+    RECORD_PATHS.with_borrow_mut(|current| *current = Some(paths.clone()));
+}
+
+/// `text` with each record layout name of the program at hand, `struct
 /// Box__int__bool_false` or bare, written as its C++ path, `Box<int, false>`.
 fn display_record_names(text: &str) -> std::borrow::Cow<'_, str> {
-    let table = RECORD_DISPLAY
-        .read()
-        .unwrap_or_else(|error| error.into_inner());
+    match RECORD_PATHS.with_borrow(Clone::clone) {
+        Some(paths) => write_record_paths(text, &paths),
+        None => write_record_paths(
+            text,
+            &IMPORTED_RECORDS
+                .read()
+                .unwrap_or_else(|error| error.into_inner()),
+        ),
+    }
+}
+
+fn write_record_paths<'a>(
+    text: &'a str,
+    table: &BTreeMap<String, String>,
+) -> std::borrow::Cow<'a, str> {
     if table.is_empty() {
         return std::borrow::Cow::Borrowed(text);
     }
@@ -272,6 +304,33 @@ fn display_function_names(text: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    /// Two programs in one process may lay out different records under one
+    /// name. Each prints its own, whichever was imported last.
+    #[test]
+    fn records_print_as_the_program_at_hand_spells_them() {
+        let nested = RecordPaths::new(BTreeMap::from([(
+            "Square".to_string(),
+            "Outer<Shape>::Square".to_string(),
+        )]));
+        let plain = RecordPaths::default();
+        register_record_paths(&nested);
+        register_record_paths(&plain);
+        let text = "struct Square and Square2";
+        print_records_of(&plain);
+        assert_eq!(display_cpp_names(text), text);
+        print_records_of(&nested);
+        assert_eq!(display_cpp_names(text), "Outer<Shape>::Square and Square2");
+        print_records_of(&plain);
+        assert_eq!(display_cpp_names(text), text);
+        // Rust item names are compared by their own spelling, which no C++
+        // record changes.
+        print_records_of(&nested);
+        assert_eq!(
+            crate::languages::rust::names::display_rust_names("Square"),
+            "Square"
+        );
+    }
 
     #[test]
     fn importer_names_read_as_cpp_spells_them() {
