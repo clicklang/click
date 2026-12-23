@@ -175,14 +175,17 @@ impl Elaborator<'_> {
             .is_some_and(|click_type| click_type == ClickType::Integer)
     }
 
-    fn let_body_typing<'env>(
+    pub(super) fn let_body_typing<'env>(
         &self,
         name: &SurfaceBinder,
-        declared: Option<ClickType>,
+        declared: Option<&ClickType>,
         value: &SyntaxTerm,
         typing: &TypingEnvironment<'env>,
     ) -> TypingEnvironment<'env> {
-        let ty = declared.or_else(|| self.contract_expression_click_type(value, typing));
+        let ty = self
+            .let_binding_type(declared, value, typing)
+            .ok()
+            .flatten();
         typing.with_local_type(name, ty)
     }
 
@@ -379,7 +382,7 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let inner = self.let_body_typing(name, click_type.clone(), value, typing);
+                let inner = self.let_body_typing(name, click_type.as_ref(), value, typing);
                 self.contract_expression_click_type(body, &inner)
             }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
@@ -596,7 +599,7 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let inner = self.let_body_typing(name, click_type.clone(), value, typing);
+                let inner = self.let_body_typing(name, click_type.as_ref(), value, typing);
                 self.contract_pointer_element_type(body, &inner)
             }
             SyntaxTerm::ResourceField(access) => access
