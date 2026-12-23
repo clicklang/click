@@ -427,12 +427,17 @@ impl AddressOffset {
     }
 
     /// The folding sum: two constants fold, a zero addend drops, and a
-    /// trailing constant joins a sum's trailing constant.
+    /// trailing constant joins a sum's trailing constant. An offset is an
+    /// exact integer, so constants whose sum leaves `i64` stay unfolded: the
+    /// wrapped constant would make `p + 2^61` of an eight-byte element equal
+    /// `p`, which the rules for distinct offsets refute.
     // This is a folding term constructor alongside the other named operations.
     #[allow(clippy::should_implement_trait)]
     pub fn add(left: Self, right: Self) -> Self {
-        if let (Some(left), Some(right)) = (left.as_const(), right.as_const()) {
-            return Self::constant(left + right);
+        if let (Some(left), Some(right)) = (left.as_const(), right.as_const())
+            && let Some(sum) = left.checked_add(right)
+        {
+            return Self::constant(sum);
         }
         if left.as_const() == Some(0) {
             return right;
@@ -448,8 +453,9 @@ impl AddressOffset {
         if let (OffsetView::Add(base, trailing), OffsetView::Constant(right)) =
             (left.view(), right.view())
             && let Some(trailing) = trailing.as_const()
+            && let Some(sum) = trailing.checked_add(right)
         {
-            return Self::add(base.clone(), Self::constant(trailing + right));
+            return Self::add(base.clone(), Self::constant(sum));
         }
         Self::raw_add(left, right)
     }

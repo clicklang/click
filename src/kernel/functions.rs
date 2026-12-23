@@ -4467,7 +4467,16 @@ fn execute_verified_function_applications_with_suspension(
                 .pointer()
                 .map(|pointer| &pointer.address().base)
                 .filter(|block| block.is_object_created_as(result_identity));
-            post_state.complete_staged_memory_as_call_effect(created);
+            // The callee can hand back an address it was given.
+            let received = interface
+                .parameters()
+                .iter()
+                .zip(argument_values.native_values().unwrap_or_default())
+                .filter(|(parameter, _)| parameter.aggregate_layout().is_none())
+                .filter_map(|(_, value)| Some(&value.pointer()?.address().base))
+                .filter(|block| matches!(block, AddressBase::Temporary(_)))
+                .collect::<Vec<_>>();
+            post_state.complete_staged_memory_as_call_effect(created, &received);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -22002,6 +22011,26 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    // The segment above spans the clause's indices. The pointer has to
+    // designate the cells those indices scale to, and only the pointer value
+    // itself keeps the subobject it designates.
+    let element_base = match evaluate_loop_effect_segment_value(
+        state,
+        &spec.element.base,
+        assumptions,
+        "iterated element base",
+        budget,
+    )? {
+        Ok(ProgramValue::Pointer(pointer)) => pointer,
+        _ => return failure("element base"),
+    };
+    if let Some(refusal) = crate::kernel::memory_range_bounds_refusal(
+        &element_base,
+        &iterated.spanning_range(),
+        assumptions,
+    ) {
+        return failure(&format!("element range ({refusal})"));
+    }
     let resource = Resource::iterated(iterated);
     Ok(Ok(if view {
         ResourceFact::View(resource)
@@ -23150,9 +23179,10 @@ pub(in crate::kernel) fn function_exit_memory(
 /// Checks allocation support using a resource context that a caller has
 /// already lowered and checked. Both produced resources and returned borrows
 /// come from those claims, preserving the entry values the borrow used.
+/// `value` is the returned value, or `None` when a throw leaves the function.
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
@@ -23171,7 +23201,9 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
         ));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     if output_state
@@ -23233,9 +23265,11 @@ fn fresh_result_claim(
     };
     // The size may be one the call writes, `allocates(result, *n)`. Read it
     // where those writes are complete: the claim itself is still to come, and
-    // changes no content.
+    // changes no content. A new heap block dates every read through a pointer
+    // of unknown provenance here, so a temporary the call received, which is
+    // older, would add nothing.
     let mut written = effect.clone();
-    written.complete_staged_memory_as_call_effect(Some(&base.base));
+    written.complete_staged_memory_as_call_effect(Some(&base.base), &[]);
     for resource in interface.resource_ensures() {
         if resource.role() != ResourceTransferRole::Produce
             || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
@@ -23323,10 +23357,12 @@ pub(crate) fn check_fresh_result(
     ))
 }
 
+/// Checks allocation support at an exit whose resource claims are not all
+/// checked. `value` is the returned value, or `None` when a throw leaves.
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -23359,7 +23395,9 @@ pub(crate) fn unreturned_allocation_at_function_exit(
         return Ok(Err(RuntimeError::TypeMismatch));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     let (partition, entry_clauses) = match evaluate_function_resource_context_with_metadata(

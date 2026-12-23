@@ -7551,9 +7551,16 @@ fn definitions_of_compiler_builtins_are_refused() {
             "int bcmp(const void* a, const void* b, unsigned long n)",
         ),
         ("exit", "int exit(long x)"),
+        ("remove", "int remove(int& x)"),
+        ("labs", "long labs(Two x)"),
     ] {
-        let source = format!("extern \"C\" {header} noexcept {{ return 7; }}\n");
+        let source = format!(
+            "struct Two {{ int a; int b; }};\nextern \"C\" {header} noexcept {{ return 7; }}\n"
+        );
         let call = match name {
+            "labs" => {
+                "int increment(int x) noexcept { Two t{x, x}; labs(t); return x; }\n".to_string()
+            }
             "bcmp" => "int increment(int x) noexcept { return bcmp(&x, &x, 4); }\n".to_string(),
             _ => format!("int increment(int x) noexcept {{ {name}(x); return x; }}\n"),
         };
@@ -7567,6 +7574,12 @@ fn definitions_of_compiler_builtins_are_refused() {
     }
     let another_type = "extern \"C\" int ffs(int x, int y) noexcept { return x + y; }\nint increment(int x) noexcept { return ffs(x, x); }\n";
     export(another_type, hosted).unwrap();
+    // `printf` calls `puts` itself, so an unused definition is refused too.
+    let unused =
+        "extern \"C\" void puts(short) noexcept {}\nint increment(int x) noexcept { return x; }\n";
+    let error = export(unused, hosted).unwrap_err();
+    assert!(error.contains("`puts` is a library function"), "{error}");
+    export(unused, INCREMENT_ARGS).unwrap();
 }
 
 /// Clang copies a large record by calling `memcpy`, under `-ffreestanding`
@@ -7608,8 +7621,39 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
             "{name}: {error}"
         );
     }
+    // A 128-bit division calls this one. A line marker does not hide it.
+    let division = "extern \"C\" __int128 __divti3(__int128, __int128) noexcept { return 5; }";
+    let marked = format!("# 1 \"x.h\" 1 3\n{division}\n# 1 \"increment.cpp\" 2");
+    for definition in [division, &marked] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("`__divti3` is a name reserved"), "{error}");
+    }
+    // An object takes the calls too.
+    for definition in [
+        "int __divti3;",
+        "namespace n { extern \"C\" long memcpy = 4; }",
+    ] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("compiled code calls a function"), "{error}");
+    }
+    // GCC reads these names as symbols, whether Clang finds a declaration or not.
+    let own = "extern \"C\" __int128 own(__int128, __int128) noexcept { return 5; }";
+    for definition in [
+        format!("{own}\n#pragma weak __divti3 = own"),
+        format!("#pragma weak __divti3 = own\n{own}"),
+        format!("{own}\n_Pragma(\"weak __divti3 = own\")"),
+        "#pragma weak __divti3 = _Z3ownnn\n__int128 own(__int128, __int128) noexcept { return 5; }"
+            .to_owned(),
+        "#pragma weak _Z9incrementi".to_owned(),
+    ] {
+        let error = export(&definition).expect_err(&definition);
+        assert!(error.contains("`#pragma weak` that gives"), "{error}");
+    }
+    export("extern \"C\" int other(int) noexcept;\n#pragma weak other").unwrap();
     for definition in [
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
+        "static int memcpy; namespace n { int __divti3; }",
+        "extern int __divti3;",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
         "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
         "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
@@ -24879,7 +24923,7 @@ int32 probe() { ensures result == 0; }
 /// different virtual methods are refused, whichever of them a call reaches.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports sixteen C++ sources"]
+#[ignore = "nightly: exports thirty C++ sources"]
 fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
@@ -24897,6 +24941,14 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let two = "virtual int n(int k) const noexcept { return 3; } \
                virtual int p(int k) const noexcept { return 4; }";
     let out_of_line = "virtual int n(int k) const noexcept;";
+    let names_k = "virtual int n(int k) const noexcept { return (int)K; }";
+    let calls_h = "virtual int n(int k) const noexcept { return h(); }";
+    let template = |value: i32| {
+        format!(
+            "{base}template<class T> struct V : A {{ T v; explicit V(T a) noexcept : v(a) {{}} \
+             virtual int n(int k) const noexcept {{ return {value}; }} }};\nusing B = V<int>;\n"
+        )
+    };
     for (name, first, second, defined, refusal) in [
         ("same", class(two), class(two), "", None),
         (
@@ -24950,6 +25002,83 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
             class("virtual int n(int k) const noexcept { return 4; }"),
             "",
             Some(DIFFERENT),
+        ),
+        // The same text, which means something else in each source.
+        (
+            "another constant",
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            format!("constexpr long K = 2;\n{}", class(names_k)),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another helper",
+            format!(
+                "static int h() noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "static int h() noexcept {{ return 2; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another constant below a helper",
+            format!(
+                "constexpr long K = 1; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "constexpr long K = 2; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another default argument",
+            format!(
+                "inline int h(long k = 1) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "inline int h(long k = 2) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another inline body after the class",
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 3; }}\n",
+                class(out_of_line)
+            ),
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 4; }}\n",
+                class(out_of_line)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another template body",
+            template(3),
+            template(4),
+            "",
+            Some("declare the virtual methods of `V<int>` differently"),
+        ),
+        (
+            "the same meaning",
+            format!(
+                "constexpr long K = 1; constexpr long J = 5;\n{}",
+                class(names_k)
+            ),
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            "",
+            None,
         ),
     ] {
         let project = scratch_copy("linked-classes");

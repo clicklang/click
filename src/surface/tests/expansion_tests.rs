@@ -15,6 +15,50 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn expanded_rewrite_preserves_the_signed_byte_view_of_an_allocation() {
+    let sources = [(
+        "cast.c",
+        r"int f(char **out, int *q) {
+    unsigned char *p = alloc();
+    *out = (char *)p;
+    *q = 2;
+    return 1;
+}",
+    )];
+    // The intervening store makes the proof use the pointer equality.
+    // Before return the allocation is named by p. After return it is
+    // named by the allocator call's result. Both need the signed view.
+    let source = r#"verifying "cast.c";
+extern uint8* alloc() {
+    allocates(result, 1);
+    produces result[0..1];
+    ensures result[0] == 65u8;
+}
+int f(char** out, int* q) {
+    owns q[0..1];
+    owns out[0..1];
+    produces allocation(out[0], 1);
+    ensures out[0][0] == 65;
+} by {
+    step_until(statement(1).entry);
+    step();
+    step();
+    have out[0] == (program::p as (int8 *)) by { close(); }
+    step();
+}
+"#;
+    let before_return = source.replace(
+        "    step();\n}",
+        "    have out[0][0] == 65 by { close(); }\n    step();\n}",
+    );
+    for source in [before_return.as_str(), source] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, "have out[0] ==");
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        replay_expanded_claim(source, &expanded, &sources, &claim).unwrap();
+    }
+}
+
+#[test]
 fn expanding_a_package_match_preserves_unsuffixed_payload_types() {
     let source = r#"
         function kind(x: any) -> int32 {
