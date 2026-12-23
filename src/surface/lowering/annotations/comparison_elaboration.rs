@@ -1474,14 +1474,9 @@ impl AnnotationLowerer<'_> {
                 ))
             }
             // Reads a C name the program binds.
-            SurfaceTerm::ProgramBinding { name, .. } => self.lower_binding_to_spec(
-                name.into(),
-                environment,
-                environment
-                    .program_values
-                    .as_ref()
-                    .unwrap_or(&environment.values),
-            ),
+            SurfaceTerm::ProgramBinding { name, .. } => {
+                self.lower_qualified_program_binding(name, environment)
+            }
             // Reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1624,7 +1619,7 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
         body_environment.integer_values.insert(
             accumulator.clone(),
             SpecIntegerExpression::Term(
