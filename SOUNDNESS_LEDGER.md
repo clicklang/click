@@ -192,7 +192,7 @@ local libc++ copy, which is not included.
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | about 125 lines | lane 15, fixed, PR after 135 |
 | 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | lane 6, two PRs, both written |
-| 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
+| 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | PR #7630 |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | FIXED, PR #7597 merged |
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | PR #7617 |
@@ -275,7 +275,7 @@ local libc++ copy, which is not included.
 | 169 | 5 | SEVERE: a callee's write to `calloc` memory is ignored when the pointer came back from another function, so the old zero is still provable; defined C, returns 5 where 0 is proved (`primitives/memory_state.rs` ~5500, `forget_zeroed_allocations_written_by`) | expected small | lane 5, written, being tested; PR after the #7596 repair |
 | 170 | 24 | Rust: a crate named `Box`, `mem` or similar whose generic function shares a library method's name gets the library's contract, so a function that always panics verifies (`rust/charon.rs`) | small, 3 lines | lane 24, with 122 |
 | 171 | 12 | SEVERE: a loop's last pass can write a global that the function doesn't own, and the caller still proves the old value (`surface/proof/execution_planning/loop_planning.rs` ~1655) | small, about 10 lines | lane 12, one PR with 125, 153 and 154 after #7609 |
-| 172 | 29 | C++: two linked sources may define the same class with different virtual methods, and nothing notices, so 1 is proved where clang gives 2; breaks C++'s one-definition rule, though Click already refuses differing fields and inline bodies | expected small | lane 22, before the converted-override change |
+| 172 | 29 | C++: two linked sources may define the same class with different virtual methods, and nothing notices, so 1 is proved where clang gives 2; breaks C++'s one-definition rule, though Click already refuses differing fields and inline bodies | expected small | lane 22, written, not tested; after 67 and 90 |
 | 173 | 11 | SEVERE: a theorem can prove itself by applying a user tactic that applies the theorem, so a plain terminating C program proves `0 == 1` with no assumptions listed (`surface/modules.rs`, `reject_theorem_justification_cycles`; `surface/verification.rs`, `collect_applied_theorems`) | expected small | lane 11, first after #7623 |
 | 174 | 26 | SEVERE: a local stays alive after its loop body or `if` arm when that scope ends in a `switch` with a `break` arm, so a dangling read verifies; gcc -O2 returns 0 where 7 is proved; not fixed by the patch for 57 | cause being traced | lane 26 |
 | 175 | 8 | SEVERE: memory a call creates is named as if it had existed before the call, so two such blocks at one address are taken to hold the same value and a true case is closed as contradictory; 1 at run time where 0 is proved, also with option D; may share a cause with the Rust and `box` forms of 159 | cause read, not confirmed | lane 8 prototyping |
@@ -762,6 +762,8 @@ written and timed.
 
 ## Other notes
 
+- Nightly-only C++ import tests on master 13caf17b (lane 22): 397 of 401 pass;
+  against 8f808ba0 only the two known `fee_rounding_pattern` timeouts are new.
 - Clippy fails on master since #7602 (`assumptions/memory_reasoning.rs:5938`,
   collapsible_if), which only nightly shows; lane 27 repairs it with 163.
 - Crashes fixed by lane 2, one PR after #7618: `use(&k, 8)` as a first
