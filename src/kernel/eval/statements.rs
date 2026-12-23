@@ -1706,7 +1706,7 @@ fn aggregate_write_obligation_outcome(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<StatementOutcome> {
-    let storage = storage_range(pointer, layout.size().into());
+    let storage = storage_range(pointer, layout.size());
     if let Some(error) = super::super::mutexes::storage_write_refusal(state, &storage, assumptions)
     {
         return Some(StatementOutcome::RuntimeError(error));
