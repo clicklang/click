@@ -2362,8 +2362,12 @@ execution can publish `contains(R, region.footprint)` directly. `R` is the
 checked caller-side resource selected for the call input, or their separating
 conjunction in contract order. The producer retains those abstract resources
 without unfolding their bodies. Borrowed and consumed inputs both count: the
-call writes only memory they hand it, and a resource it produces is made from
-them, so a produced output does not cancel the bound. After the call a
+call writes only memory they hand it, and a named resource it produces is made
+from them, so such an output does not cancel the bound. A produced memory
+range that no consumed input covers is memory the callee held already: it is
+part of the call's footprint and does cancel the bound
+(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`).
+After the call a
 consumed instance is no longer held; name it as it was before the call with
 `at(point, name)`
 (`mdtests/a_consumed_field_bearing_instance_bounds_the_call_footprint_at_call_entry.md`).
