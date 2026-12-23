@@ -280,6 +280,7 @@ local libc++ copy, which is not included.
 | 174 | 26 | SEVERE: a local stays alive after its loop body or `if` arm when that scope ends in a `switch` with a `break` arm, so a dangling read verifies; gcc -O2 returns 0 where 7 is proved; not fixed by the patch for 57 | cause being traced | lane 26 |
 | 175 | 8 | SEVERE: memory a call creates is named as if it had existed before the call, so two such blocks at one address are taken to hold the same value and a true case is closed as contradictory; 1 at run time where 0 is proved, also with option D; may share a cause with the Rust and `box` forms of 159 | cause read, not confirmed | lane 8 prototyping |
 | 176 | 2 | a signed value compared with an unsuffixed literal above the int64 maximum is compared as unsigned, so `result < -9223372036854775808` is accepted for a result of 5; the reference says the literal takes the value's format (`surface/parser/spec_arithmetic.rs`, `specification_comparison`) | expected small | lane 2, after its crash PR |
+| 177 | 6, 24 | SEVERE: a store through a pointer returned inside a struct, or read from a block a call created, is ignored when reading the local it points to; `struct h h = mk(&x); *h.p = 2; return x;` proves 1; also ordinary Rust, a `&mut` in a `Box` (`eval`, `loaded_pointer_read_predates_block`) | likely a few lines; probably one cause with 175 | lane 6, first after #7627 |
 
 ## Large findings
 
