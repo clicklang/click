@@ -7197,15 +7197,15 @@ fn refresh_scalar_local_binding(
         };
     let refreshed = if current.is_some() {
         current
-    } else if state.locals.is_uninitialized_object(&name)
-        && !state.memory().has_initialized_bytes_under(
-            &slot,
-            program_type.byte_width(),
-            assumptions,
-        )
-    {
+    } else if !state.memory().has_initialized_bytes_under(
+        &slot,
+        program_type.byte_width(),
+        assumptions,
+    ) {
         // A byte write cannot turn a partially initialized scalar binding
-        // into an unconstrained typed value. Allocation is not initialization.
+        // into an unconstrained typed value, and a representation copy from
+        // unwritten bytes takes an earlier value's initialization away. The
+        // memory's record decides, not what the binding held before.
         None
     } else if after_call
         && !object_volatile
