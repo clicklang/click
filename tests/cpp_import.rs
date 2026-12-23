@@ -25667,7 +25667,7 @@ fn linked_cpp_sources_refuse_recursion_through_a_function_of_another_source() {
 /// source of its own, whose proof or `extern` contract keeps the interface.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: runs click on five linked C++ projects"]
+#[ignore = "nightly: runs click on six linked C++ projects"]
 fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
     let exporter = built_exporter();
     let header = "struct Shape { virtual int area(int k) const noexcept = 0; };
@@ -25681,6 +25681,7 @@ fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
              {square}"
         )
     };
+    let assumed = "extern int Square::area(int k) const { ensures 0 < result; }";
     let stated = "int Square::area(int k) const { ensures 0 < result; }";
     let both = &["entry", "Square::area"][..];
     for (name, body, selected, square, refusal) in [
@@ -25691,7 +25692,14 @@ fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
             "assumed",
             "",
             &["entry"][..],
-            "extern int Square::area(int k) const { ensures 0 < result; }",
+            assumed,
+            Some("could not certify termination for `entry`"),
+        ),
+        (
+            "assumed without termination",
+            "",
+            &["entry"][..],
+            assumed,
             None,
         ),
         (
@@ -25711,7 +25719,14 @@ fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
             header,
             (&source, selected),
             "int caller(const Square& q) noexcept { return entry(q); }",
-            &sidecar(square),
+            // An assumed body may call its own object's methods back.
+            &if name == "assumed without termination" {
+                sidecar(square)
+                    .replace("& s) {", "& s) diverges {")
+                    .replace("& q) {", "& q) diverges {")
+            } else {
+                sidecar(square)
+            },
         );
         assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
         if let Some(refusal) = refusal {
