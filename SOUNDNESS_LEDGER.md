@@ -312,6 +312,7 @@ local libc++ copy, which is not included.
 | 206 | 13 | two blocks that may be empty are proved to have different addresses: with `allocates(result, n)` and `n >= 0`, `a == b` is proved 0, but an allocator may give every empty block one address (Linux `kmalloc(0)`); C needs an extern contract, Rust zero-sized boxes not confirmed (`pointer_comparison.rs:12`, `equality_value`) | expected a few lines | lane 13, with 199 |
 | 207 | 17 | the old pointer's value can still be compared while a `realloc` is undecided, and a new block is then proved to differ from it; gcc returns 1 where 0 is proved, because `malloc` reuses the address; undefined in C11, refused after `free` (`eval/expression.rs`, `freed_shared_pointer_use`) | the coordinator's own version is refused on 34a5f578 (`m == p` left undecided); exact program asked for | NOT CONFIRMED yet; lane 17, after #7667 |
 | 208 | 22 | a `mutable` C++ lambda in a `std::function` is modelled as reading its captures as they were when it was made, so a second call forgets the first; 1 proved where the compiled program returns 2 | small: the exporter refuses a capturing `mutable` lambda (8 lines) | lane 22, written, after linking (67, 172) |
+| 209 | 7 | `click verify --changed-since` keeps a pointer-arithmetic theorem after the struct's size changes: `address(s + 1) == address(s) + 4` is reported fine when the stride is 8; a full verify refuses it (`surface/verification.rs`, `c_incremental_selection`, misses `record_sizes`) | small: a changed stride forces a full rebuild | lane 7, after 35 |
 
 ## Large findings
 
