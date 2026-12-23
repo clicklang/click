@@ -4086,6 +4086,18 @@ fn fold_composite_resources_on_outcome_with_facts(
         // execution's store effect facts alongside the pure facts.
         let assumptions = pure_facts.assumptions().clone();
         let _assumptions_id_scope = crate::kernel::PureFactContextIdScope::enter(&assumptions);
+        let closing_action = || {
+            let target = describe_resource_clause(resource);
+            match closure {
+                ResourceBodyClosure::Initialize => {
+                    (format!("`fold({target})`"), ProofRefusal::Tactic)
+                }
+                ResourceBodyClosure::CloseOpen { .. } => (
+                    format!("closing `with({target})`"),
+                    ProofRefusal::IncompleteProof,
+                ),
+            }
+        };
         let mut lowered_contained = Vec::new();
         let mut witness_fold_children = Vec::new();
         let mut body_has_unbound_view = false;
@@ -4231,11 +4243,12 @@ fn fold_composite_resources_on_outcome_with_facts(
                                 .directly_supporting_owned_entry(&lowered, assumptions)
                                 .is_some()
                         {
+                            let (action, refusal) = closing_action();
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
-                                describe_resource_clause(resource),
+                                "`{claim_label}` path {path_index}: {action} body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
                                 render_resource_fact_diagnostic(&lowered, parameter_binding)
-                            )));
+                            ))
+                            .with_proof_refusal(refusal));
                         }
                         // Nothing keeps any other view with no borrow stable
                         // either: its owner is somewhere in this function,
@@ -4252,10 +4265,11 @@ fn fold_composite_resources_on_outcome_with_facts(
                             && post_state.resources().satisfies_fact(&lowered, assumptions)
                         {
                             let view = render_resource_fact_diagnostic(&lowered, parameter_binding);
+                            let (action, refusal) = closing_action();
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory no borrow holds: no borrow keeps `{view}` live, so this function could still write or free that memory while the resource views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
-                                describe_resource_clause(resource),
-                            )));
+                                "`{claim_label}` path {path_index}: {action} body views memory no borrow holds: no borrow keeps `{view}` live, so this function could still write or free that memory while the resource views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
+                            ))
+                            .with_proof_refusal(refusal));
                         }
                         body_has_unbound_view = true;
                     }
@@ -4304,16 +4318,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             let Some(next) = next else {
                 let diagnostic_facts = resources.facts().to_vec();
                 let available_pure_facts = pure_facts.materialize();
-                let target = describe_resource_clause(resource);
-                let (action, refusal) = match closure {
-                    ResourceBodyClosure::Initialize => {
-                        (format!("`fold({target})`"), ProofRefusal::Tactic)
-                    }
-                    ResourceBodyClosure::CloseOpen { .. } => (
-                        format!("closing `with({target})`"),
-                        ProofRefusal::IncompleteProof,
-                    ),
-                };
+                let (action, refusal) = closing_action();
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: {action} failed: {}",
                     describe_missing_written_resource_fact(

@@ -38,5 +38,5 @@ int32 run(int32** z, int32* y) {
 ```
 
 ```expect
-fail: body views memory
+fail: closing `with(slot(z))` body views memory no borrow holds
 ```
