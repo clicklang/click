@@ -153,8 +153,10 @@ step(atomic_init, { payload: ready_payload(channel) });
 `atomic_init` takes the flag's 4 bytes of explicit storage and mints
 `publisher(&channel->ready, ready_payload(channel))` and
 `subscriber(&channel->ready, ready_payload(channel))`. The payload resource
-must have a body and no fields. The flag storage is not returned: C has no
-atomic destroy.
+must have a body and no fields, and neither it nor a resource in it may have a
+`views`: a published borrow could never be given back
+(`mdtests/publication_payload_cannot_hold_a_borrow.md`). The flag storage is
+not returned: C has no atomic destroy.
 
 A release store of a value proven nonzero consumes the publisher right and a
 folded `ready_payload(channel)`. An acquire load returns an unconstrained
