@@ -11098,7 +11098,7 @@ pub(super) fn pointer_comparison_proposition(
                 .or_else(|| right.program_type().pointee_width())
                 .unwrap_or(1);
             (
-                pointer_order_condition(left.address(), right.address(), width, operator)?,
+                pointer_order_condition(left.address(), right.address(), width, operator),
                 true,
             )
         }

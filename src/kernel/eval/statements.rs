@@ -1795,6 +1795,7 @@ fn execute_program_aggregate_copy_paths(
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
+                &copy_assumptions,
             ) {
                 Ok(memory) => memory,
                 Err(undefined_behavior) => {
@@ -1808,6 +1809,13 @@ fn execute_program_aggregate_copy_paths(
             };
             // The copy is a step of the region in progress, which completes it.
             state.stage_memory(next_memory);
+            // The object may be a scalar local reached through its address.
+            refresh_scalar_local_after_memory_store(
+                &mut state,
+                target_pointer.address(),
+                layout.size_bytes(),
+                &copy_assumptions,
+            );
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,
@@ -3148,7 +3156,7 @@ fn execute_program_realloc_result_paths(
                     .get(&old_pointer)
                     .map(|&prefix| AllocationSize::int32(prefix))
             };
-            let zeroed_prefix = match zeroed_source {
+            let mut zeroed_prefix = match zeroed_source {
                 None => None,
                 Some(old_prefix) => {
                     let Some(prefix) =
@@ -3236,6 +3244,7 @@ fn execute_program_realloc_result_paths(
                     break;
                 };
                 let Some(end) = offset.checked_add(value.byte_width()) else {
+                    zeroed_prefix = zeroed_prefix.map(|prefix| prefix.min(offset));
                     continue;
                 };
                 let fits_condition = new_bytes.at_least(end);
@@ -3249,8 +3258,11 @@ fn execute_program_realloc_result_paths(
                         .decide_boolean_operand(truncated_condition.producer_view())
                         == Some(true)
                 {
-                    // The initialized cell lies in the truncated tail and is
-                    // intentionally not copied.
+                    // The initialized cell reaches into the truncated tail and
+                    // is intentionally not copied. Its leading bytes can still
+                    // lie in the new block, holding what was stored there, so
+                    // calloc's zeros end where the cell starts.
+                    zeroed_prefix = zeroed_prefix.map(|prefix| prefix.min(offset));
                 } else {
                     copy_is_unsupported = true;
                     break;

@@ -822,7 +822,9 @@ Supported C surface includes:
 - named enum constants from supported declarations
 - negative integer literals and unary `-`; leading-zero literals use C's octal
   syntax, and the positive token's C type is retained before negation
-- unary `+` for scalar expressions
+- unary `+` for scalar expressions; the result has the promoted type of its
+  operand, so `sizeof(+c)` is 4 for a `char`
+  (`mdtests/unary_plus_promotes_its_operand.md`)
 - scalar casts `(int8) expression`, `(int16) expression`, `(int32) expression`, `(uint8) expression`,
   `(uint16) expression`, `(uint32) expression`, `(int64) expression`, and
   `(uint64) expression`; supported widening conversions preserve the value,
@@ -2775,6 +2777,11 @@ proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
 `allocates` names `result` and appears at most once. A contract that claims
 `allocates` for a pointer it may return twice is a false contract, as a
 false `ensures` is.
+
+A function with a body proves its `allocates`: the pointer it returns must be
+the base of a block that execution created. An allocation the caller handed it,
+or one a call merely `produces`, is refused
+(`mdtests/an_allocates_claim_for_an_allocation_the_function_was_handed_is_refused.md`).
 
 An external allocator or a named allocator callback can put
 `allocates(result, size)` and a matching

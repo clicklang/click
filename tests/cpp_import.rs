@@ -7574,6 +7574,113 @@ fn cpp_optimizer_promises_are_refused_at_an_optimizing_level() {
     }
 }
 
+/// The exporter must refuse a construct the artifact cannot record. When it
+/// dropped one instead, the sidecar here verified although the program it was
+/// written for breaks it. Beside each stands the closest program that keeps
+/// the same sidecar, which verifies.
+fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str, String)> {
+    let aliased = "requires &a == &b; owns a; ensures result == 2;";
+    vec![
+        (
+            // The value wraps at 17 bits, not at its 32-bit storage size.
+            "unsigned int f(unsigned int v) noexcept { unsigned _BitInt(17) x = static_cast<unsigned _BitInt(17)>(v); return static_cast<unsigned int>(x); }",
+            "the supported automatic C++ local must resolve to",
+            "unsigned int f(unsigned int v) noexcept { unsigned int x = static_cast<unsigned int>(v); return static_cast<unsigned int>(x); }",
+            "uint32 f(uint32 v) { ensures result == v; }".to_string(),
+        ),
+        (
+            // `put` runs when `x` goes out of scope, and leaves 7.
+            "extern \"C\" void put(int** p) noexcept { **p = 7; }\nvoid f(int& out) noexcept { int* x __attribute__((cleanup(put))) = &out; *x = 1; }",
+            "the `cleanup` attribute on a C++ local is not modeled",
+            "void f(int& out) noexcept { [[maybe_unused]] int* x = &out; *x = 1; }",
+            "void f(int32& out) { owns out; ensures out == 1; }".to_string(),
+        ),
+        (
+            // Clang gives `x` alignment 1.
+            "int g(int* p) noexcept { return *p; }\nint f() noexcept { int x __attribute__((aligned(1))) = 1; return g(&x); }",
+            "the `aligned` attribute on a C++ local is not modeled",
+            "int g(int* p) noexcept { return *p; }\nint f() noexcept { alignas(16) int x = 1; return g(&x); }",
+            "int32 g(int32* p) { requires aligned(p, 4); views p[0..1]; ensures result == p[0]; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            "typedef int packed_int __attribute__((aligned(1)));\nint f() noexcept { packed_int x = 1; return x; }",
+            "a C++ type alias that changes its type's alignment is not modeled",
+            "typedef int plain_int;\nint f() noexcept { plain_int x = 1; return x; }",
+            "int32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // The call evaluates `pick()` at run time, where it is 2.
+            "constexpr int pick() noexcept { return __builtin_is_constant_evaluated() ? 1 : 2; }\nint g(int n = pick()) noexcept { return n; }\nint f() noexcept { return g(); }",
+            "a C++ default argument cannot depend on constant-evaluation context",
+            "constexpr int pick() noexcept { return 1; }\nint g(int n = pick()) noexcept { return n; }\nint f() noexcept { return g(); }",
+            "int32 g(int32 n) { ensures result == n; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // At `-O2` Clang returns 1 when `a` and `b` alias.
+            "int f(int& __restrict a, int& __restrict b) noexcept { a = 1; b = 2; return a; }",
+            "a `__restrict` C++ reference is an unchecked promise",
+            "int f(int& a, int& b) noexcept { a = 1; b = 2; return a; }",
+            format!("int32 f(int32& a, int32& b) {{ {aliased} }}"),
+        ),
+        (
+            "int f(int& a, int& b) noexcept { int& __restrict x = a; int& __restrict y = b; x = 1; y = 2; return x; }",
+            "a `__restrict` C++ reference is an unchecked promise",
+            "int f(int& a, int& b) noexcept { int& x = a; int& y = b; x = 1; y = 2; return x; }",
+            format!("int32 f(int32& a, int32& b) {{ {aliased} }}"),
+        ),
+        (
+            "struct S { int v; int h(int& x) __restrict noexcept { v = 1; x = 2; return v; } };\nint f(S& s) noexcept { return s.h(s.v); }",
+            "a C++ method may be qualified only by const",
+            "struct S { int v; int h(int& x) noexcept { v = 1; x = 2; return v; } };\nint f(S& s) noexcept { return s.h(s.v); }",
+            "int32 S::h(int32& x) { owns *this; requires &x == &this->v; ensures result == 2; }\nint32 f(S& s) { owns s; ensures result == 2; }".to_string(),
+        ),
+        (
+            "void f(void* __restrict a, int& b) noexcept { b = 1; }",
+            "the supported C++ parameter must be",
+            "void f(void* a, int& b) noexcept { b = 1; }",
+            "void f(void* a, int32& b) { owns b; ensures b == 1; }".to_string(),
+        ),
+        (
+            // `a` is relative to a segment register, so it is not `b`.
+            "int f(int __attribute__((address_space(256)))& a, int& b) noexcept { a = 1; b = 2; return a; }",
+            "may be qualified only by const",
+            "int f(int& a, int& b) noexcept { a = 1; b = 2; return a; }",
+            format!("int32 f(int32& a, int32& b) {{ {aliased} }}"),
+        ),
+    ]
+}
+
+#[test]
+fn source_meaning_the_artifact_cannot_record_is_refused() {
+    std::thread::scope(|scope| {
+        for (refused, message, _, _) in unrecorded_source_meanings() {
+            scope.spawn(move || {
+                let project = Project::with_fixture("dropped.cpp", "f", refused);
+                let error = refresh_import(&project.config()).unwrap_err();
+                assert!(error.contains(message), "{refused}\n{error}");
+                assert!(!project.artifact().exists());
+            });
+        }
+    });
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3s in the parallel gate"]
+fn programs_beside_refused_source_meanings_verify() {
+    for (_, _, control, sidecar) in unrecorded_source_meanings() {
+        let project = Project::with_fixture("dropped.cpp", "f", control);
+        refresh_import(&project.config()).unwrap_or_else(|error| panic!("{control}\n{error}"));
+        let import = load_import(&project.config()).unwrap();
+        let path = project.directory.join("dropped.click");
+        let click_source = format!("verifying \"dropped.cpp\";\n{sidecar}\n");
+        fs::write(&path, &click_source).unwrap();
+        let click_project = read_click_project(&path, &click_source).unwrap();
+        verify_program_prepared_project(&click_project, &import)
+            .unwrap_or_else(|error| panic!("{control}\n{error:?}"));
+    }
+}
+
 #[test]
 fn exporter_path_is_not_needed_by_offline_load() {
     let project = Project::new();
@@ -9090,6 +9197,139 @@ fn generic_class_templates_refuse_bodies_that_differ_by_type() {
             .unwrap_or_else(|| panic!("{source} exported"));
         assert!(error.contains(diagnostic), "{source}: {error}");
         assert!(!project.artifact().exists());
+    }
+}
+
+// Each body here means something else at `int` than at the abstract type: it
+// was verified once there and returned 1, and `Cell<int>` returned 2. The
+// first source is their true control, which exports.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports 13 sources"]
+fn generic_class_templates_refuse_what_a_template_argument_selects() {
+    let pick = "template<class T> int pick(int) noexcept { return 1; } template<> int pick<int>(int) noexcept { return 2; }";
+    let tag = "template<class T> inline constexpr long tag = 1; template<> inline constexpr long tag<int> = 2;";
+    let traits = "template<class T> struct Traits { using type = unsigned int; }; template<> struct Traits<int> { using type = int; };";
+    let overloaded = "template<class T> struct Box { int k; Box(T x) noexcept : k(2) {} Box(long x) noexcept : k(1) {} };";
+    let sized = "template<class T> struct Box { int k; explicit Box(long x) noexcept : k(sizeof(T) == 4) {} };";
+    let built = "int kind() noexcept { Box<T> box(5L); return box.k; }";
+    let cell = |members: &str| format!("template<class T> struct Cell {{ T value; {members} }};");
+    let sources = [
+        (
+            "",
+            cell(
+                "int which(long k = 5) const noexcept { return 1; } int kind() noexcept { return which(); }",
+            ),
+            "",
+            None,
+        ),
+        (
+            pick,
+            cell("int kind() noexcept { return pick<T>(0); }"),
+            "",
+            Some("a template named with a template argument"),
+        ),
+        (
+            tag,
+            cell("long kind() noexcept { return tag<T>; }"),
+            "",
+            Some("a template named with a template argument"),
+        ),
+        (
+            tag,
+            cell(
+                "long inner(long k = tag<T>) const noexcept { return k; } long kind() noexcept { return inner(); }",
+            ),
+            "",
+            Some("a default argument that depends on a template argument"),
+        ),
+        (
+            "",
+            cell(
+                "int which(T) const noexcept { return 2; } int which(long) const noexcept { return 1; } int kind() noexcept { return which(5); }",
+            ),
+            "",
+            Some("a call of an overloaded method"),
+        ),
+        (
+            "",
+            cell(
+                "int k() const noexcept requires (sizeof(T) == 4) { return 2; } int k() noexcept requires (sizeof(T) != 4) { return 1; } int kind() noexcept { return k(); }",
+            ),
+            "",
+            Some("a call of an overloaded method"),
+        ),
+        (
+            "",
+            cell(
+                "template<class U> int pick(int) const noexcept { return 1; } int kind() noexcept { return this->template pick<int>(0); }",
+            ),
+            "template<> template<> int Cell<int>::pick<int>(int) const noexcept { return 2; }",
+            Some("a call of a member template"),
+        ),
+        (
+            "",
+            cell(
+                "int s; void operator+=(const Cell<T>&) noexcept { s = 1; } int kind() noexcept { return s; } void add(Cell<T>& a, Cell<T>& b) noexcept { a += b; }",
+            ),
+            "inline void operator+=(Cell<int>& a, Cell<int>&) noexcept { a.s = 2; } void add(Cell<int>& cell) noexcept { cell.add(cell, cell); }",
+            Some("an operator a free function may overload"),
+        ),
+        (
+            traits,
+            cell(
+                "typename Traits<T>::type x; int kind() noexcept { if (x >= 0) { return 1; } return 2; }",
+            ),
+            "",
+            Some("a field type computed from a template argument"),
+        ),
+        (
+            traits,
+            cell(
+                "int s; int kind() noexcept { typename Traits<T>::type x = s; if (x >= 0) { return 1; } return 2; }",
+            ),
+            "",
+            Some("a local whose type is computed from a template argument"),
+        ),
+        (
+            "",
+            cell("alignas(T) int b; int kind() noexcept { return 1; }"),
+            "",
+            Some("an alignment of a template argument"),
+        ),
+        (
+            overloaded,
+            cell(built),
+            "",
+            Some("a call of an overloaded constructor"),
+        ),
+        (
+            sized,
+            cell(built),
+            "",
+            Some("a size or alignment of a template argument"),
+        ),
+    ];
+    for (before, template, after, diagnostic) in sources {
+        let selected = if after.contains("void add(") {
+            "add"
+        } else {
+            "kind"
+        };
+        let source = format!(
+            "{before} {template} {after} long kind(Cell<int>& cell) noexcept {{ return cell.kind(); }}"
+        );
+        let project = Project::with_fixture("cell.cpp", selected, &source);
+        project.write_config_with_templates(selected, &["Cell<T>"]);
+        let refused = refresh_import(&project.config()).err();
+        match diagnostic {
+            None => assert_eq!(refused, None, "{source}"),
+            Some(diagnostic) => {
+                let error = refused.unwrap_or_else(|| panic!("{source} exported"));
+                assert!(error.contains(diagnostic), "{source}: {error}");
+                assert!(!project.artifact().exists());
+            }
+        }
     }
 }
 
