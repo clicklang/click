@@ -5019,10 +5019,35 @@ fn evaluate_spec_resource_at_state_in(
         })
         .collect());
     }
-    if let SpecResource::Composite { name, arguments } | SpecResource::Token { name, arguments } =
-        resource
+    if let SpecResource::Composite {
+        name, arguments, ..
+    }
+    | SpecResource::Token { name, arguments } = resource
     {
         let token = matches!(resource, SpecResource::Token { .. });
+        let moment = match resource {
+            SpecResource::Composite {
+                moment: Some(point),
+                ..
+            } => Some(match point {
+                SpecPoint::Current => crate::kernel::ResourceMoment {
+                    memory: crate::kernel::intern_memory_ref(scope.state.memory()),
+                    point: scope.state.memory_point(),
+                },
+                SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
+                    let entry = scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?;
+                    crate::kernel::ResourceMoment {
+                        memory: crate::kernel::intern_memory_ref(entry.memory()),
+                        point: entry.memory_point(),
+                    }
+                }
+                SpecPoint::At(point) => crate::kernel::ResourceMoment {
+                    memory: point.seen_memory(),
+                    point: point.path_link().clone(),
+                },
+            }),
+            _ => None,
+        };
         return Ok(evaluate_spec_retained_values_at_state_in(
             scope,
             arguments,
@@ -5044,7 +5069,10 @@ fn evaluate_spec_resource_at_state_in(
             } else {
                 Resource::Composite {
                     name: name.clone(),
-                    arguments,
+                    arguments: match &moment {
+                        Some(moment) => arguments.with_moment(Some(moment.clone())),
+                        None => arguments,
+                    },
                 }
             };
             (resource, path.facts, path.obligations)

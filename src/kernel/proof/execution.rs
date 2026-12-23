@@ -1859,9 +1859,17 @@ impl CheckedResourceRewrite {
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         for child in expanded.facts() {
             if let Some(owned) = child.owned_resource() {
+                let point = before_state.program_point();
+                let described = |resource: &Resource| {
+                    Box::new(resource.described_in(
+                        std::slice::from_ref(definition),
+                        point.seen_memory().memory(),
+                        point.path_link(),
+                    ))
+                };
                 allowed.push(Proposition::ResourceContains {
-                    parent: Box::new(selected.resource().clone()),
-                    child: Box::new(owned.clone()),
+                    parent: described(selected.resource()),
+                    child: described(owned),
                 })
             }
         }
@@ -2731,14 +2739,20 @@ fn observed_containment_facts(
     parent: &Resource,
     children: &[ResourceFact],
     witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
+    definitions: &[CompositeResourceDefinition],
+    at: &crate::kernel::ProgramPoint,
 ) -> Vec<Proposition> {
+    let memory = at.seen_memory();
+    let described = |resource: &Resource| {
+        Box::new(resource.described_in(definitions, memory.memory(), at.path_link()))
+    };
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
         .map(|child| {
             witnesses.close(Proposition::ResourceContains {
-                parent: Box::new(parent.clone()),
-                child: Box::new(child.clone()),
+                parent: described(parent),
+                child: described(child),
             })
         })
         .collect()
@@ -3038,7 +3052,13 @@ impl CheckedResourceObservation {
             [observed.resource()],
         );
         let containment =
-            observed_containment_facts(observed.resource(), &raw_children, &witnesses);
+            observed_containment_facts(
+                observed.resource(),
+                &raw_children,
+                &witnesses,
+                function.composite_resource_definitions(),
+                &observed_at,
+            );
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(
@@ -8005,7 +8025,12 @@ impl ExecutionProofCore {
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
             let bound = footprint.resource_bound.as_ref()?;
             Some(Proposition::ResourceContains {
-                parent: Box::new(bound.clone()),
+                // The region's footprint is what the bound covered at its entry.
+                parent: Box::new(bound.described_in(
+                    function.composite_resource_definitions(),
+                    &footprint.before,
+                    footprint.before_point.path_link(),
+                )),
                 child: Box::new(Resource::Footprint(footprint.clone())),
             })
         });

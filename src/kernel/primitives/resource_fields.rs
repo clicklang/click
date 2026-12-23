@@ -196,7 +196,28 @@ pub struct ResourceFieldValues(Arc<FieldData>);
 struct FieldData {
     values: FieldStorage,
     keys: std::sync::OnceLock<Box<[FieldKey]>>,
+    moment: Option<ResourceMoment>,
 }
+/// The memory state a named resource is described in. A `contains` or
+/// `separate` fact about a resource whose footprint is read from memory names
+/// one, so the fact does not outlive a change in what the resource covers.
+/// Held ownership has none: it is always of the current state.
+#[derive(Clone)]
+pub struct ResourceMoment {
+    pub(in crate::kernel) memory: SharedMemory,
+    /// Where `memory` is the state; not part of the identity, as in
+    /// `Proposition::ResourceViewable`.
+    pub(in crate::kernel) point: super::program_point::PathLink,
+}
+impl ResourceMoment {
+    pub fn is_of(&self, memory: &SymbolicMemory) -> bool {
+        self.memory == intern_memory_ref(memory)
+    }
+    pub fn memory(&self) -> &SymbolicMemory {
+        self.memory.memory()
+    }
+}
+#[derive(Clone)]
 enum FieldStorage {
     Input(NativeResourceArguments),
     Retained(Box<[StoredResourceField]>),
@@ -418,7 +439,26 @@ impl ResourceFieldValues {
         Self(Arc::new(FieldData {
             values,
             keys: Default::default(),
+            moment: None,
         }))
+    }
+
+    /// The memory state this resource is described in, if it names one.
+    pub fn moment(&self) -> Option<&ResourceMoment> {
+        self.0.moment.as_ref()
+    }
+
+    /// The same arguments, described in `moment`. Copies the argument list.
+    pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
+        Self(Arc::new(FieldData {
+            values: self.0.values.clone(),
+            keys: Default::default(),
+            moment,
+        }))
+    }
+
+    fn moment_memory(&self) -> Option<&SharedMemory> {
+        self.0.moment.as_ref().map(|moment| &moment.memory)
     }
 
     fn keys(&self) -> &[FieldKey] {
@@ -470,6 +510,9 @@ impl PartialEq for ResourceFieldValues {
         if self.shares_storage_with(other) {
             return true;
         }
+        if self.moment_memory() != other.moment_memory() {
+            return false;
+        }
         match (&self.0.values, &other.0.values) {
             (FieldStorage::Input(left), FieldStorage::Input(right)) => left == right,
             _ => self.len() == other.len() && self.keys() == other.keys(),
@@ -486,6 +529,7 @@ impl Ord for ResourceFieldValues {
             (FieldStorage::Input(left), FieldStorage::Input(right)) => left.cmp(right),
             _ => self.keys().cmp(other.keys()),
         }
+        .then_with(|| self.moment_memory().cmp(&other.moment_memory()))
     }
 }
 impl PartialOrd for ResourceFieldValues {
@@ -498,6 +542,9 @@ impl Hash for ResourceFieldValues {
         self.len().hash(state);
         for key in self.keys() {
             key.hash(state);
+        }
+        if let Some(memory) = self.moment_memory() {
+            memory.hash(state);
         }
     }
 }

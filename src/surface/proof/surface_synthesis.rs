@@ -9866,6 +9866,52 @@ pub(super) fn synthesize_surface_resource_subject(
     // same resource.
     if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } = resource
     {
+        // A resource described in another state is spelled `at(P, R)`, for
+        // the point `P` that recorded the state.
+        if let Some(moment) = arguments.moment()
+            && !moment.is_of(state.memory())
+        {
+            let raise_at = |selector: ProgramPointSelector, recorded: &ExecutionState| {
+                Some(ResourceSubject::At {
+                    selector,
+                    resource: Box::new(synthesize_surface_resource_subject(
+                        resource,
+                        parameter_binding,
+                        recorded,
+                        bound_variables,
+                    )?),
+                })
+            };
+            let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone());
+            if let Some(entry) = entry.filter(|entry| moment.is_of(entry.memory())) {
+                return raise_at(
+                    ProgramPointSelector::from(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                    &entry,
+                );
+            }
+            let recorded = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let points = slot.borrow();
+                points
+                    .as_ref()?
+                    .iter_newest_first()
+                    .find_map(|(selector, recorded)| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        moment
+                            .is_of(recorded.memory())
+                            .then(|| (selector.clone(), recorded.clone()))
+                    })
+            });
+            let Some((selector, recorded)) = recorded else {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    format!("{name}: no recorded state is the one it is described in")
+                });
+                return None;
+            };
+            return raise_at(selector, &recorded);
+        }
         let kind = if matches!(resource, Resource::Composite { .. }) {
             crate::surface::ResourceKind::Composite
         } else {

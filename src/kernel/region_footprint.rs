@@ -485,6 +485,7 @@ pub(crate) fn separate_members(
         return false;
     }
     let mut pending = vec![(left, right)];
+    let mut entry: Option<&Arc<RegionFootprint>> = None;
     while let Some((left, right)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
         let empty = |resource: &Resource| {
@@ -502,6 +503,7 @@ pub(crate) fn separate_members(
                     return false;
                 }
                 pending.extend(fp.members.iter().map(|member| (member, other)));
+                entry = Some(fp);
             }
             // Primitive tokens contain no bytes. Releasing an allocation
             // still records its memory range separately above.
@@ -522,7 +524,28 @@ pub(crate) fn separate_members(
                     left: Box::new(right.clone()),
                     right: Box::new(left.clone()),
                 };
-                if !available(&forward) && !available(&reverse) {
+                // A member read from memory is what it covered at the region's
+                // entry; facts about such a resource always name a state.
+                let at_entry = |resource: &Resource| {
+                    entry.map_or_else(
+                        || resource.clone(),
+                        |fp| resource.described_in(&[], &fp.before, fp.before_point.path_link()),
+                    )
+                };
+                let (left, right) = (Box::new(at_entry(left)), Box::new(at_entry(right)));
+                let described = Proposition::ResourceSeparate {
+                    left: left.clone(),
+                    right: right.clone(),
+                };
+                let described_reverse = Proposition::ResourceSeparate {
+                    left: right,
+                    right: left,
+                };
+                if !available(&forward)
+                    && !available(&reverse)
+                    && !available(&described)
+                    && !available(&described_reverse)
+                {
                     return false;
                 }
             }

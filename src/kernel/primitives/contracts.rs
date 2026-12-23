@@ -2222,6 +2222,7 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             owned_footprint_unnamed: false,
+            footprint_reads_memory: true,
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -2533,6 +2534,11 @@ impl CompositeResourceDefinition {
 
     pub fn is_thread_confined(&self) -> bool {
         self.thread_confined
+    }
+
+    /// Whether what an instance covers can change with memory.
+    pub fn footprint_reads_memory(&self) -> bool {
+        self.footprint_reads_memory
     }
 
     /// Whether this definition's owned footprint reaches memory no clause

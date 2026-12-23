@@ -2600,7 +2600,26 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .map(|argument| self.lower_surface_native(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(super::declared_resource(*kind, name, arguments))
+                // A footprint read from memory is described in the state this
+                // spelling is read in.
+                let reads_memory = self
+                    .spec_definitions
+                    .resources
+                    .and_then(|resources| resources.compiled_definitions.get())
+                    .and_then(|definitions| {
+                        definitions
+                            .iter()
+                            .find(|definition| definition.name() == name.as_str())
+                    })
+                    .is_none_or(|definition| definition.footprint_reads_memory());
+                let moment = reads_memory.then(|| {
+                    if environment.at_function_entry {
+                        SpecPoint::FunctionEntry
+                    } else {
+                        environment.current_point.clone()
+                    }
+                });
+                Ok(super::declared_resource(*kind, name, arguments, moment))
             }
             R::Authority {
                 family,

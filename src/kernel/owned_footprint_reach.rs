@@ -18,6 +18,63 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::CompositeResourceDefinition;
 
+/// Mark each definition whose footprint is read from memory: a recursive or
+/// matched body, a witness, an iterated clause, a condition or a range that
+/// loads, or a contained family that has one. Decided once per definition.
+pub(super) fn propagate_footprint_reads(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    for definition in definitions.iter_mut() {
+        definition.footprint_reads_memory = footprint_reads_memory(definition);
+    }
+    let mut reaching: VecDeque<usize> = (0..definitions.len())
+        .filter(|&index| definitions[index].footprint_reads_memory)
+        .collect();
+    while let Some(child) = reaching.pop_front() {
+        for &parent in &dependents[child] {
+            if !definitions[parent].footprint_reads_memory {
+                definitions[parent].footprint_reads_memory = true;
+                reaching.push_back(parent);
+            }
+        }
+    }
+}
+
+// PROTOTYPE: reads are found in the printed form. The finished change takes
+// a structural walk, shared with contract admission.
+fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
+    use super::ResourceTerm;
+    fn quiet(expression: &super::ProgramExpression) -> bool {
+        use super::ProgramExpression as E;
+        match expression {
+            E::Value(value) => !format!("{value:?}").contains("Load"),
+            E::Variable(_) => true,
+            E::Add(a, b) | E::Subtract(a, b) | E::Multiply(a, b) => quiet(a) && quiet(b),
+            E::PointerOffsetBytes { pointer, .. } | E::Subobject { pointer, .. } => quiet(pointer),
+            E::Cast { expression, .. } => quiet(expression),
+            E::AddressOf(place) => {
+                matches!(place.as_ref(), E::Index(a, b) if quiet(a) && quiet(b))
+            }
+            _ => false,
+        }
+    }
+    definition.is_recursive()
+        || definition.matched.is_some()
+        || !definition.witnesses.is_empty()
+        || format!("{:?}", definition.condition).contains("Load")
+        || definition.contains.iter().any(|spec| match spec.term() {
+            ResourceTerm::Memory(segment) => {
+                !(quiet(&segment.base) && quiet(&segment.start) && quiet(&segment.end))
+            }
+            ResourceTerm::Iterated(_) => true,
+            ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
+                format!("{arguments:?}").contains("Load")
+            }
+            _ => false,
+        })
+}
+
 pub(super) fn propagate_owned_footprint_reach(definitions: &mut [CompositeResourceDefinition]) {
     let by_name: BTreeMap<&str, usize> = definitions
         .iter()

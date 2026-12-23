@@ -968,6 +968,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            footprint_reads_memory: definition.footprint_reads_memory,
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
             name: definition.name.clone(),
@@ -1258,7 +1259,7 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     fields: &ResourceFieldValues,
     s: &S,
 ) -> ResourceFieldValues {
-    ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
+    let walked = ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
         match fields.stored_field(index).expect("field index") {
             StoredResourceField::Input(value) => {
                 StoredResourceField::Input(walk_algebraic_value(&value, s))
@@ -1273,7 +1274,14 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
                 StoredResourceField::Algebraic(s.stored_algebraic_root(&root))
             }
         }
-    }))
+    }));
+    match fields.moment() {
+        Some(moment) => walked.with_moment(Some(crate::kernel::primitives::ResourceMoment {
+            memory: crate::kernel::intern_memory_ref(&s.memory(moment.memory())),
+            point: moment.point.clone(),
+        })),
+        None => walked,
+    }
 }
 
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
@@ -8841,8 +8849,13 @@ fn substitute_pointer_variable_in_spec_resource(
             end: substitute_pointer_variable_in_spec_expression(end, from, to),
             element_width: *element_width,
         },
-        SpecResource::Composite { name, arguments } => SpecResource::Composite {
+        SpecResource::Composite {
+            name,
+            arguments,
+            moment,
+        } => SpecResource::Composite {
             name: name.clone(),
+            moment: moment.clone(),
             arguments: arguments
                 .iter()
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))

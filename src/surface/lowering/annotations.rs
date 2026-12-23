@@ -8811,11 +8811,13 @@ fn declared_resource(
     kind: ResourceKind,
     name: &str,
     arguments: Vec<SpecExpression>,
+    moment: Option<SpecPoint>,
 ) -> SpecResource {
     match kind {
         ResourceKind::Composite => SpecResource::Composite {
             name: name.to_string(),
             arguments,
+            moment,
         },
         ResourceKind::Token => SpecResource::Token {
             name: name.to_string(),

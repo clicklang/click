@@ -267,8 +267,16 @@ fn expand_composite_body_propositions_at_state(
             for child in children {
                 if let Some(owned) = child.owned_resource() {
                     relations.push(Proposition::ResourceContains {
-                        parent: Box::new(composite.resource().clone()),
-                        child: Box::new(owned.clone()),
+                        parent: Box::new(composite.resource().described_in(
+                            definitions,
+                            at.seen_memory().memory(),
+                            at.path_link(),
+                        )),
+                        child: Box::new(owned.described_in(
+                            definitions,
+                            at.seen_memory().memory(),
+                            at.path_link(),
+                        )),
                     });
                 }
             }
@@ -650,10 +658,15 @@ fn composite_resource_relation_propositions(
             .0;
         propositions.push(Proposition::ResourceComposition(child_context));
     }
+    let memory = at.seen_memory();
     for child in &children {
         propositions.push(Proposition::ResourceContains {
-            parent: Box::new(composite.resource().clone()),
-            child: Box::new(child.clone()),
+            parent: Box::new(composite.resource().described_in(
+                definitions,
+                memory.memory(),
+                at.path_link(),
+            )),
+            child: Box::new(child.described_in(definitions, memory.memory(), at.path_link())),
         });
     }
     Some(propositions)

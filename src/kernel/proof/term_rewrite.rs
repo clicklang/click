@@ -4237,10 +4237,12 @@ impl<'a> TermRewrite<'a> {
             }
             Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
                 self.charge_rewrite_work(arguments.len());
+                let moment = arguments.moment().cloned();
                 let arguments = arguments
                     .iter()
                     .map(|argument| self.field(argument))
-                    .collect();
+                    .collect::<crate::kernel::ResourceArguments>()
+                    .with_moment(moment);
                 if matches!(resource, Resource::Composite { .. }) {
                     Resource::Composite {
                         name: name.clone(),

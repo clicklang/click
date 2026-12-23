@@ -437,7 +437,7 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
+pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -5345,6 +5345,8 @@ pub enum SpecResource {
     Composite {
         name: String,
         arguments: Vec<SpecExpression>,
+        /// The state a footprint read from memory is described in.
+        moment: Option<SpecPoint>,
     },
     Token {
         name: String,
@@ -6992,6 +6994,10 @@ pub struct CompositeResourceDefinition {
     /// definition. Computed when definitions are installed
     /// (`owned_footprint_reach`).
     pub(super) owned_footprint_unnamed: bool,
+    /// Whether what an instance covers is read from memory: the same name and
+    /// arguments can cover other bytes in another state. Computed when
+    /// definitions are installed (`owned_footprint_reach`).
+    pub(super) footprint_reads_memory: bool,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -13655,6 +13661,62 @@ impl MutexIdentity {
 }
 
 impl Resource {
+    /// This resource as a `contains` or `separate` fact about `memory` names
+    /// it: a named resource whose footprint is read from memory records the
+    /// state, and any other is unchanged. One definition lookup per operand.
+    pub fn described_in(
+        &self,
+        definitions: &[CompositeResourceDefinition],
+        memory: &SymbolicMemory,
+        point: &super::program_point::PathLink,
+    ) -> Self {
+        match self {
+            Self::Star(pair) => Self::star(
+                pair.0.described_in(definitions, memory, point),
+                pair.1.described_in(definitions, memory, point),
+            ),
+            Self::Composite { name, arguments }
+                if arguments.moment().is_none()
+                    && definitions
+                        .iter()
+                        .find(|definition| definition.name() == name)
+                        .is_none_or(CompositeResourceDefinition::footprint_reads_memory) =>
+            {
+                self.with_moment(Some(ResourceMoment {
+                    memory: intern_memory_ref(memory),
+                    point: point.clone(),
+                }))
+            }
+            _ => self.clone(),
+        }
+    }
+
+    pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
+        match self {
+            Self::Composite { name, arguments } => Self::Composite {
+                name: name.clone(),
+                arguments: arguments.with_moment(moment),
+            },
+            _ => self.clone(),
+        }
+    }
+
+    /// The resource held in `memory` that this description names: a
+    /// description of another state names none, and stays as it is.
+    pub(in crate::kernel) fn held_in(&self, memory: &SymbolicMemory) -> Self {
+        match self {
+            Self::Star(pair) => Self::star(pair.0.held_in(memory), pair.1.held_in(memory)),
+            Self::Composite { arguments, .. }
+                if arguments
+                    .moment()
+                    .is_some_and(|moment| moment.memory == intern_memory_ref(memory)) =>
+            {
+                self.with_moment(None)
+            }
+            _ => self.clone(),
+        }
+    }
+
     pub fn star(left: Self, right: Self) -> Self {
         Self::Star(super::resource_conjunction::intern(left, right))
     }

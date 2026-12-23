@@ -795,18 +795,18 @@ impl<'a> Proof<'a> {
         // still retain an earlier frontier. Never use that stale partition.
         let resources = match self.context.as_ref() {
             ProofContext::Pure(_) => None,
-            ProofContext::FixedState(context) => Some(context.fixed_state.state.resources()),
+            ProofContext::FixedState(context) => Some(context.fixed_state.state),
             ProofContext::Execution(_) => match self.focused_outcome_data() {
-                Some(outcome) => Some(outcome.core.state.resources()),
+                Some(outcome) => Some(&*outcome.core.state),
                 None => self
                     .execution()
-                    .map(|execution| execution.core.state.resources()),
+                    .map(|execution| &*execution.core.state),
             },
         };
-        let state = if let (Some(goal), Some(resources)) = (self.goal(), resources) {
+        let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
             let facts = self
                 .facts()
-                .with_exact_partition_separation(goal, resources);
+                .with_exact_partition_separation(goal, held.resources(), held.memory());
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()
