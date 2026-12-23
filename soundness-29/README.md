@@ -52,5 +52,6 @@ random generator needs `ASAN_OPTIONS=detect_leaks=0`.
 | `l8b`, `l8c` | #7746, memory a call hands back |
 | `l25`, `l25b` to `l25f` | #7754, views at loops, folds and joins (`l25/F_fnest` is row 83) |
 | `7752`, `7752b`, `7752c`, `7752e` | #7752, imported contracts (`p.click` imports `a.click`) |
+| `7752f` | #7752, true imports only: targets, modes and project files (columns in `out` differ) |
 | `7750`, `7750r`, `7750x`, `7750y` | #7750, generic element sizes |
 | `7687/F_ulb`, `7687/F_ulbo` | an address saved as an integer before `realloc` |
