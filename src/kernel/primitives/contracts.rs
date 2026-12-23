@@ -2202,6 +2202,7 @@ impl CompositeResourceDefinition {
             contains_mutex_authority: false,
             authorized: false,
             reaches_population: false,
+            may_own_allocation: false,
             owned_footprint_unnamed: false,
             facts_claim_liveness: false,
             contains,
@@ -2504,6 +2505,12 @@ impl CompositeResourceDefinition {
     /// population: see the `reaches_population` field.
     pub fn reaches_population(&self) -> bool {
         self.reaches_population
+    }
+
+    /// Whether an instance can own a heap allocation: see the
+    /// `may_own_allocation` field.
+    pub fn may_own_allocation(&self) -> bool {
+        self.may_own_allocation
     }
 
     pub fn is_thread_confined(&self) -> bool {
@@ -4251,10 +4258,6 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
         return None;
     }
     let (start, end) = range.retained_bounds();
-    let limit = KernelTerm::machine_word(
-        MachineIntegerType::UInt64,
-        (i64::MAX as u64 / u64::from(range.element_width())).into(),
-    );
     Some(vec![
         Proposition::condition_is(
             StoredConditionTerm::unsigned_word64_order_views(
@@ -4264,15 +4267,24 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
             ),
             true,
         ),
-        Proposition::condition_is(
-            StoredConditionTerm::unsigned_word64_order_views(
-                CompareRelation::LessEqual,
-                end.operand_view(),
-                MachineOperandView::Shared(&limit),
-            ),
-            true,
-        ),
+        Proposition::condition_is(wide_memory_range_end_is_in_an_object(range), true),
     ])
+}
+
+/// The second guard of a wide range: its end lies within the largest object
+/// there can be, counted in the range's elements.
+pub(in crate::kernel) fn wide_memory_range_end_is_in_an_object(
+    range: &MemoryRange,
+) -> StoredConditionTerm {
+    let limit = KernelTerm::machine_word(
+        MachineIntegerType::UInt64,
+        (i64::MAX as u64 / u64::from(range.element_width())).into(),
+    );
+    StoredConditionTerm::unsigned_word64_order_views(
+        CompareRelation::LessEqual,
+        range.retained_bounds().1.operand_view(),
+        MachineOperandView::Shared(&limit),
+    )
 }
 
 /// Equivalent forms retained with an actual held range. The original endpoint
