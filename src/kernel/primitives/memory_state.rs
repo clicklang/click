@@ -1858,6 +1858,35 @@ impl LocalEnvironment {
         );
         self.visible_names.insert(source.to_owned(), entries);
     }
+    /// The declaration of `name` is running, so every scope nested in its own
+    /// has ended. A bare block runs no statement at its end, so a local it
+    /// declared under the same source name can still be visible; it is not
+    /// from here on.
+    pub(in crate::kernel) fn hide_ended_scopes_at_declaration(&mut self, name: &BindingName) {
+        let BindingName::Local(id) = name else {
+            return;
+        };
+        let Some(source) = id.spelling() else {
+            return;
+        };
+        let Some(entries) = self.visible_names.get(source) else {
+            return;
+        };
+        let ended = entries
+            .iter()
+            .rev()
+            .map(|(_, binding)| binding)
+            .take_while(|binding| {
+                binding
+                    .local_id()
+                    .is_some_and(|local| local.scope_depth() > id.scope_depth())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for binding in &ended {
+            self.unindex_source_binding(binding);
+        }
+    }
     fn unindex_source_binding(&mut self, name: &BindingName) {
         let BindingName::Local(id) = name else {
             return;
@@ -12714,14 +12743,20 @@ impl ExecutionState {
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
     /// it staged none, so each contract call has one. `created` is the block of
-    /// the object the call returns, when the call created it.
-    pub(crate) fn complete_staged_memory_as_call_effect(&mut self, created: Option<&AddressBase>) {
+    /// the object the call returns, when the call created it, and
+    /// `received` the unnamed temporaries of earlier calls' returned objects
+    /// that its arguments point into.
+    pub(crate) fn complete_staged_memory_as_call_effect(
+        &mut self,
+        created: Option<&AddressBase>,
+        received: &[&AddressBase],
+    ) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = self
             .state_at()
             .point
-            .after_call_effect(shared, steps, created);
+            .after_call_effect(shared, steps, created, received);
     }
 
     /// The state at the effect point this state's call reached its exit

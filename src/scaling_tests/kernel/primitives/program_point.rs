@@ -1045,7 +1045,7 @@ fn a_block_a_call_creates_is_read_no_earlier_than_that_call() {
     };
     let creating_call = |state: &ExecutionState, block: &AddressBase| {
         let mut state = state.clone();
-        state.complete_staged_memory_as_call_effect(Some(block));
+        state.complete_staged_memory_as_call_effect(Some(block), &[]);
         state
     };
     let entry = version(&start, &held).expect("a version at entry");
@@ -1074,4 +1074,54 @@ fn a_block_a_call_creates_is_read_no_earlier_than_that_call() {
         // Each call adds one entry to an indexed map.
         assert!(samples[2].0 <= 256 * 4 * samples[0].0, "{samples:?}");
     }
+}
+
+#[test]
+fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it() {
+    let _session = crate::kernel::VerificationSession::enter();
+    // A pointer a call returned: nothing says what it points to.
+    let unplaced = Address::symbolic(Variable(38_170));
+    let start = ExecutionState::new()
+        .with_memory(SymbolicMemory::new())
+        .begin_function_entry_memory();
+    let version = |state: &ExecutionState| {
+        state
+            .program_point()
+            .unchanged_since(&unplaced, 4)
+            .and_then(|version| version.id())
+    };
+    let call =
+        |state: &ExecutionState, created: Option<&AddressBase>, received: &[&AddressBase]| {
+            let mut state = state.clone();
+            state.complete_staged_memory_as_call_effect(created, received);
+            state
+        };
+    let entry = version(&start).expect("a version at entry");
+    let temporary = AddressBase::Temporary(38_172);
+    let created = call(&start, Some(&temporary), &[]);
+    assert_eq!(version(&created), Some(entry));
+    let mut samples = Vec::new();
+    for count in [4, 64, 1024] {
+        let returned = (0..count).fold(created.clone(), |state, index| {
+            call(&state, Some(&AddressBase::Temporary(39_000 + index)), &[])
+        });
+        assert_eq!(version(&returned), Some(entry), "after {count} calls");
+        let (received, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let received = call(&returned, None, &[&temporary]);
+            // The read is named where the temporary's own bytes are.
+            assert_eq!(version(&received), created.program_point_id());
+            received
+        });
+        // A later temporary the callee did not receive changes nothing.
+        let later = call(&received, Some(&AddressBase::Temporary(38_173)), &[]);
+        assert_eq!(version(&later), created.program_point_id());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+    // A heap block may reuse an address an earlier pointer holds.
+    let allocated = call(&start, Some(&AddressBase::Heap(38_171)), &[]);
+    assert_eq!(version(&allocated), allocated.program_point_id());
 }

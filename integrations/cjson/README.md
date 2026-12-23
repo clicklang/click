@@ -33,6 +33,23 @@ It also verifies the static `parse_string` for these cases.
   `\u0041` escape at offset zero. Success sets the string tag, advances to
   offset eight and returns a seven-byte allocation beginning with `A` and
   NUL. Allocation failure leaves the cursor at offset one.
+- For a single quoted `\uXXXX` at offset zero, the four positions may
+  contain any bytes except a quote or backslash. The
+  [one-byte](cjson-parse-string-unicode-one-byte.click),
+  [two-byte](cjson-parse-string-unicode-two-byte.click) and
+  [three-byte](cjson-parse-string-unicode-three-byte.click) cases check the
+  UTF-8 bytes, trailing NUL, string tag, allocation and final offset for
+  non-surrogates. They use cJSON's own digit interpretation, which maps
+  a group containing a non-hex digit to zero.
+- A [surrogate pair](cjson-parse-string-unicode-pair.click) in a quoted
+  `\uXXXX\uYYYY` at offset zero produces four UTF-8 bytes and NUL on
+  success. The allocation has twelve bytes and the cursor advances to
+  offset fourteen. Both groups have the same delimiter exclusions.
+- A [lone surrogate](cjson-parse-string-unicode-lone-surrogate.click)
+  or a [high surrogate followed by a second escape outside the low
+  surrogate range](cjson-parse-string-unicode-invalid-pair.click) fails at
+  offset one. Both cases preserve the item fields and release the output
+  if it was allocated.
 - [Unknown escape](cjson-parse-string-invalid-escape.click) covers the same
   input shape with any selector other than a simple escape or `u`. The
   parser returns zero at offset one and preserves both item fields. If
