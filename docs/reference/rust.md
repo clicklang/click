@@ -2827,6 +2827,14 @@ The next measure must be nonnegative and strictly smaller. An unchanged
 argument is refused. This uses the same call-ranked expression measure for
 `i32` and `i64` parameters.
 
+A call through a trait method's interface may execute any implementation of
+it, and a call of a generic function's instance, `ping::<u32>(0)`, executes the
+generic function. Recursion through either is refused, since no measure ranks
+such a call: an implementation of `Shape::area` that calls `total(self)`, where
+`total` calls `area` through its bound, has no termination evidence. The check
+follows the interface and not the receiver, so an implementation that calls the
+same interface on another type's value is refused too.
+
 `tests/fixtures/rust-verification/recursive-countdown/r.click` verifies the
 unchanged `countdown(n - 1)` functions at both widths;
 `tests/rust_import.rs::rust_recursive_countdown_refuses_unchanged_argument`

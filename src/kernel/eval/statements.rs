@@ -604,7 +604,6 @@ fn memory_write_ownership_outcome(
     assumptions: &PureFactContext,
 ) -> Option<StatementOutcome> {
     let pointer = range.base();
-    // Only a block that requires explicit ownership looks up its owner.
     let held = || match range.single_element_width() {
         Some(bytes) => state
             .resources()
@@ -615,7 +614,22 @@ fn memory_write_ownership_outcome(
             .resources()
             .permits_object_access(&range, true, assumptions),
     };
-    if state.memory().requires_explicit_scalar_ownership(pointer) && !held() {
+    // An index whose bound is still an obligation has no covering owner yet.
+    // Owning the whole object decides it: the obligation keeps it inside.
+    let whole_object_held = || {
+        state
+            .memory()
+            .block_allocation_size(&pointer.base)
+            .is_some_and(|bytes| {
+                let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+                state.resources().permits_object_access(
+                    &bytes.local_storage_range(start),
+                    true,
+                    assumptions,
+                )
+            })
+    };
+    if state.memory().store_requires_held_owner(pointer) && !held() && !whole_object_held() {
         return Some(StatementOutcome::RuntimeError(
             RuntimeError::MissingResource {
                 resource: Box::new(ResourceFact::own_memory(range)),

@@ -119,6 +119,7 @@ mod tests {
             &program_termination_height_plan(&inputs.rules, &[]),
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &TerminationDispatch::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             false,

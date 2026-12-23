@@ -3333,6 +3333,17 @@ mod tests {
         let slot = state.locals().slot("holder").unwrap().clone();
         let state = state
             .with_memory(super::super::SymbolicMemory::new().with_block(slot.base.clone(), 88));
+        let resources =
+            state
+                .resources()
+                .clone()
+                .unchecked_with_fact(super::super::ResourceFact::own_memory(
+                    super::super::MemoryRange::object(
+                        slot.clone(),
+                        crate::kernel::LayoutSize::Bytes(88),
+                    ),
+                ));
+        let state = state.with_resource_context(resources);
         (state, slot.offset_by_bytes(8))
     }
 
