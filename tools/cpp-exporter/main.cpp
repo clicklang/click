@@ -4949,6 +4949,14 @@ private:
       return std::nullopt;
     }
     auto captures = lambda_captures(closure, lambda->getExprLoc());
+    // The captures are parameters of each call, so a body that changes them
+    // would lose the change that the next call reads.
+    if (captures && !captures->empty() && lambda->isMutable()) {
+      fail(lambda->getExprLoc(),
+           "a C++ lambda that captures must not be mutable: each call reads the values it "
+           "captured, not what an earlier call wrote");
+      return std::nullopt;
+    }
     auto name = lambda_name(call);
     if (!captures || !name || !remember_function(call))
       return std::nullopt;

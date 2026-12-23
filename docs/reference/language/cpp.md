@@ -487,9 +487,10 @@ value, `requires Adds(f, { amount: k })`, is met by refinement from the
 lambda's contract fixed to its captured values, as for a Rust closure (see
 [Rust closures](../rust.md#function-pointers-and-named-contracts)). A
 capture by reference is refused, since C++ does not keep the variable from
-changing while the closure lives, and so are captures of non-scalars,
-`std::function` locals, and calls through a `std::function` that is not a
-parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
+changing while the closure lives. So is a `mutable` lambda that captures,
+whose calls could change what the next one reads. Also refused are captures of
+non-scalars, `std::function` locals, and calls through a `std::function` that
+is not a parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
 in `tests/fixtures/libcxx-functional`).
 
 A direct free-function return call accepts one nested call argument, including
