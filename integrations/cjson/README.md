@@ -33,10 +33,11 @@ It also verifies the static `parse_string` for these cases.
   2,147,483,647 bytes. The allocator may fail or return uninitialized
   storage. The parser returns zero or one. On success it sets the string
   tag, advances past at least two bytes and returns the allocation with a
-  byte count equal to the offset change. The byte at the offset change
-  minus two is NUL, immediately after the space for the unescaped payload.
-  The proof leaves the payload bytes unspecified. On failure, the parser
-  advances one byte and preserves the item's type and string pointer.
+  byte count equal to the offset change. For an offset change of `n`, the
+  first `n - 2` output bytes match the original input bytes immediately
+  after the opening quote. The byte at index `n - 2` is NUL. On failure,
+  the parser advances one byte and preserves the item's type and string
+  pointer.
 - [Simple escapes](cjson-parse-string-simple-escape.click) covers a single
   quoted escape in a four-byte input starting at offset zero. For each of
   `\b`, `\f`, `\n`, `\r`, `\t`, `\"`, `\\` and `\/`, success sets the string
