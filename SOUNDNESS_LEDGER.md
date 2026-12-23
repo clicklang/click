@@ -161,6 +161,7 @@ until it merges.
 | 108 | 28 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | lane 28, with 105 |
 | 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | unknown | lane 18, measuring which payloads a refusal would break |
 | 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | lane 9, after its current fix |
+| 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
 
 ## Large findings
 
