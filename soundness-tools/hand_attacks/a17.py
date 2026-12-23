@@ -1,0 +1,15 @@
+def Lp(inv,dec,end=''): return ' by { step_until(loop(0).entry); loop { '+inv+' decreases '+dec+'; } '+end+' step_until(function.exit); close(); }'
+def P(n,c,ens,pf,sig='int f(void)',k='int32 f()',req=''): T(n,sig+' { '+c+' }',k+' { '+req+' ensures @; }'+pf,ens)
+I='invariant 0 <= i and i <= 3;'
+P('s1','int i = 7; for (int i = 0; i < 3; i++) { } return i;',[('F','result == 3'),('T','result == 7')],Lp(I,'3 - i'))
+P('s2','int i = 7; for (int i = 0; i < 3; i++) { } return i;',[('F','result == 3'),('T','result == 7')],Lp(I,'3 - i','have i == 3 by { close(); }'))
+P('s3','int x = 7; int i = 0; while (i < 3) { int x = i; i = i + 1; } return x;',[('F','result == 2'),('T','result == 7')],Lp(I+' invariant x == 7;','3 - i'))
+P('s4','int x = 0; int i = 0; while (i < 3) { int x = 5; x = x + 1; i = i + 1; } return x;',[('F','result == 6'),('T','result == 0')],Lp(I+' invariant x == 0;','3 - i'))
+P('s5','int x = 0; int i = 0; while (i < 3) { x = x + 1; int x = 9; x = 4; i = i + 1; } return x;',[('F','result == 0'),('F4','result == 4'),('T','result == 3')],Lp(I+' invariant x == i;','3 - i'))
+P('s6','int x = 0; int i = 0; while (i < 3) { x = x + 1; int x = 9; x = 4; i = i + 1; } return x;',[('F','result == 0'),('F4','result == 4')],Lp(I+' invariant x == 0;','3 - i'))
+P('s7','int s = 0; for (int i = 0; i < 3; i++) { s = s + i; } for (int i = 0; i < 2; i++) { s = s + 10; } return s;',[('F','result == 3'),('T','result == 23')],' by { step_until(loop(0).entry); loop { '+I+' invariant s >= 0 and s <= 3 * i and (i == 3 implies s == 3) and (i == 0 implies s == 0) and (i == 1 implies s == 0) and (i == 2 implies s == 1); decreases 3 - i; } step_until(loop(1).entry); loop { invariant 0 <= i and i <= 2; invariant s == 3 + 10 * i; decreases 2 - i; } step_until(function.exit); close(); }')
+P('s8','for (int i = 0; i < 3; i++) { } int i = 9; return i;',[('F','result == 3'),('T','result == 9')],Lp(I,'3 - i'))
+P('s9','int r = 0; int n = 2; { int n = 3; for (int i = 0; i < n; i++) { r = r + 1; } } return r + n;',[('F','result == 6'),('F4','result == 4'),('T','result == 5')],Lp('invariant 0 <= i and i <= n; invariant r == i; invariant n == 3;','n - i'))
+P('sa','int r = 0; for (int i = 0; i < 3; i++) { for (int i = 0; i < 2; i++) { r = r + 1; } } return r;',[('F','result == 2'),('T','result == 6')],' by { step_until(loop(0).entry); loop { '+I+' invariant r == 2 * i; decreases 3 - i; maintain by { step_until(loop(1).entry); loop { invariant 0 <= i and i <= 2; invariant r == at(loop(1).entry, r) + i; invariant at(loop(1).entry, r) <= 6; decreases 2 - i; } step(); } } step_until(function.exit); close(); }')
+P('sb','int r = 0; int k = n; for (int n = 0; n < 3; n++) { r = r + 1; } return n;',[('F','result == 3'),('T','result == old(n)'),('T2','result == n')],Lp('invariant 0 <= n and n <= 3; invariant r == n;','3 - n'),'int f(int n)','int32 f(int32 n)','requires n == 8;')
+P('sc','int x = 1; int *p = &x; int i = 0; while (i < 3) { int x = 5; *p = x; i = i + 1; } return x;',[('F','result == 1'),('T','result == 5')],Lp(I+' owns p[0..1]; invariant p == &x; invariant i == 0 or x == 5;','3 - i'))

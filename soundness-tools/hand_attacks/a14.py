@@ -1,0 +1,11 @@
+exec(open('a13.py').read().split("A='at(")[0])
+W='int x = 0; int i = 0; while (i < n) { x = x + 1; i = i + 1; } return x;'
+def Q(n,c,inv,ens,dec='n - i',extra=''): P(n,c,'requires n == 3;',ens,L(I+inv,dec)+'',)
+R=[('F1','result == 1'),('F0','result == 0'),('T','result == 3')]
+for k,z in enumerate(['invariant at(loop(0).statement(0).exit, x) == x;','invariant at(loop(0).statement(1).entry, x) == x;','invariant at(loop(0).statement(1).exit, i) == i;','invariant at(loop(0).head, x) == x;','invariant at(loop(0).head, i) == i and x == i;','invariant at(loop(0).entry, x) == x;','invariant x == i and at(loop(0).statement(0).entry, x) == at(loop(0).statement(0).entry, i);','invariant loop(0).iterations == i and x == loop(0).iterations;','invariant at(function.exit, x) == 1;','invariant at(loop(0).exit, x) == 1;','invariant old(n) == 3 and x == at(loop(0).head, i);','invariant at(loop(0).statement(0).exit, x) == 1;','invariant x == i and at(loop(0).statement(0).exit, x) <= 1;']):
+    Q(f'v{k}',W,z,R)
+N='int x = 0; int i = 0; while (i < n) { int j = 0; while (j < 2) { x = x + 1; j = j + 1; } i = i + 1; } return x;'
+def NP(inv0,inv1): return ' by { step_until(loop(0).entry); loop { invariant 0 <= i and i <= n; '+inv0+' decreases n - i; maintain by { step_until(loop(1).entry); loop { invariant 0 <= j and j <= 2; '+inv1+' decreases 2 - j; } step(); } } step_until(function.exit); close(); }'
+R2=[('F2','result == 2'),('F0','result == 0'),('T','result == 6')]
+for k,(a,b) in enumerate([('invariant x == 2 * i;','invariant x == 2 * i + j;'),('','invariant x == at(loop(1).entry, x) + j; '),('invariant at(loop(1).entry, x) == 0;','invariant x == at(loop(1).entry, x) + j;'),('invariant x == 2 * i;','invariant x == at(loop(0).head, x) + j;'),('invariant x == at(loop(1).exit, x);',''),('invariant i == 0 or at(loop(1).exit, x) == 2;','invariant x == at(loop(1).entry, x) + j;'),('','invariant loop(0).iterations == i;'),('invariant x == 2 * loop(0).iterations;','invariant x == 2 * loop(0).iterations + loop(1).iterations;'),('invariant x == loop(1).iterations;','invariant x == loop(1).iterations;'),('invariant loop(1).iterations == 2 or i == 0; invariant x == 2 * loop(0).iterations;','invariant x == 2 * loop(0).iterations + loop(1).iterations;')]):
+    P(f'n{k}',N,'requires n == 3;',R2,NP(a,b))

@@ -1,0 +1,17 @@
+def P(n,c,ens,inv,dec,oth='',mt='',req='requires 0 <= n and n <= 5;',end='step_until(function.exit); close();'):
+    T(n,'int f(int n) { '+c+' }','int32 f(int32 n) { '+req+' ensures @; } by { step_until(loop(0).entry); loop { '+inv+' decreases '+dec+'; '+(' otherwise { '+oth+' } ' if oth else '')+(' maintain by { '+mt+' } ' if mt else '')+'} '+end+' }',ens)
+W='int i = 0; int r = 9; while ((r = i) < n) { i = i + 1; } return r;'; J='invariant 0 <= i and i <= n;'
+P('x0',W,[('T','result == n'),('F','result == n - 1')],J,'n - i','have r == n;')
+P('x1',W,[('F','0 == 0')],J,'n - i','have i >= 1;')
+P('x2',W,[('F','0 == 0')],J,'n - i','have r < n;')
+P('x3',W,[('F','0 == 0')],J,'n - i','have n >= 1;')
+P('x4','int i = 0; while (i < n) { i = i + 1; } return i;',[('T','result == n')],J,'n - i','have i == n;')
+P('x5','int i = 0; while (i < n) { i = i + 1; } return i;',[('F','0 == 0')],J,'n - i','have i >= 1;')
+P('x6','int i = 0; do { i = i + 1; } while (i < n); return i;',[('F','result == n'),('T','result >= 1')],'invariant 0 <= i and (i == 0 or i < n);','6 - i','have i >= 1;')
+P('x7','int i = 0; do { i = i + 1; } while (i < n); return i;',[('F','0 == 0')],'invariant 0 <= i and (i == 0 or i < n);','6 - i','have i == n;')
+P('x8','int i = 0; do { i = i + 1; if (i == 2) { continue; } } while (i < n); return i;',[('F','0 == 0')],'invariant 0 <= i and (i == 0 or i < n);','6 - i','have i != 2;')
+P('x9','int i = 0; do { i = i + 1; if (i == 2) { break; } } while (i < n); return i;',[('F','result != 2')],'invariant 0 <= i and (i == 0 or i < n);','6 - i','have i != 2;')
+P('xa','int i = 0; do { i = i + 1; if (i == 2) { return 7; } } while (i < n); return i;',[('F','result != 7')],'invariant 0 <= i and (i == 0 or i < n);','6 - i','have i != 7;')
+P('xb','int i = 0; while (i++ < n) { if (i == 2) { break; } } return i;',[('F','result == n + 1')],'invariant 0 <= i and i <= n;','n + 1 - i','have i == n + 1;')
+P('xc','int i = 0; while (i++ < n) { } return i;',[('T','result == n + 1'),('F','result == n')],'invariant 0 <= i and i <= n;','n + 1 - i','have i == n + 1;')
+P('xd','int i = 0; while (i++ < n && i < 3) { } return i;',[('F','0 == 0')],'invariant 0 <= i and i <= n;','n + 1 - i','have i == n + 1;')

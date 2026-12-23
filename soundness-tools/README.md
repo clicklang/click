@@ -25,3 +25,6 @@ folder. A line starting `BAD` is an accepted false claim.
   accepted copy of a freed pointer (`q = p`) is not reported.
 - `array_loops.py`: `forall` invariants over an array. NOT USEFUL YET: it
   verified 0 of 34 true claims, so its refusals say nothing. It found a crash.
+- `hand_attacks/`: `python3 run.py CLICK aN.py`, written by hand. Labels
+  starting `F` are false claims and `T` true ones; `<<<<<` marks a false claim
+  accepted or a true claim refused. Run it in an empty folder: it writes files.
