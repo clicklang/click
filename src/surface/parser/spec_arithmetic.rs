@@ -284,10 +284,19 @@ impl Parser {
             };
         }
         if self.reads_as_integer_comparison(&left, operator, &right) {
+            let exact = |operand: SyntaxTerm| {
+                let unknown = self.has_unknown_operand(&operand, &mut LocalOperands::new());
+                let operand = self.observe_machine_operands(operand);
+                if unknown {
+                    SyntaxTerm::IntegerContext(Box::new(operand))
+                } else {
+                    operand
+                }
+            };
             return SyntaxProposition::Comparison {
-                left: self.observe_machine_operands(left),
+                left: exact(left),
                 operator,
-                right: self.observe_machine_operands(right),
+                right: exact(right),
             };
         }
         SyntaxProposition::Comparison {
@@ -669,6 +678,50 @@ impl Parser {
                 Some(cast) => self.address_casts.contains(&cast),
                 None => self.address_terms.contains(expression),
             },
+            _ => false,
+        }
+    }
+
+    /// Whether an arithmetic operand of `expression` is a field whose type the
+    /// parser doesn't know, such as `T`. `observe_machine_operands` leaves it
+    /// as written, so the position's Integer context has to be written out for
+    /// declaration expansion to observe it once the type is resolved.
+    fn has_unknown_operand(&self, expression: &SyntaxTerm, scope: &mut LocalOperands) -> bool {
+        match expression {
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right)
+            | SyntaxTerm::If {
+                then_branch: left,
+                else_branch: right,
+                ..
+            } => self.has_unknown_operand(left, scope) || self.has_unknown_operand(right, scope),
+            SyntaxTerm::Negate(inner)
+            | SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => self.has_unknown_operand(inner, scope),
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let operand = self.let_arithmetic_operand(click_type.as_ref(), value, scope);
+                with_locals(scope, vec![(name.clone(), operand)], |scope| {
+                    self.has_unknown_operand(body, scope)
+                })
+            }
+            SyntaxTerm::AlgebraicMatch { arms, .. } => arms.iter().any(|arm| {
+                with_locals(scope, self.arm_operands(arm), |scope| {
+                    self.has_unknown_operand(&arm.body, scope)
+                })
+            }),
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramBinding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => self.local_operand(scope, name) == Some(LocalOperand::Unknown),
             _ => false,
         }
     }

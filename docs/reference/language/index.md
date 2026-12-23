@@ -1372,7 +1372,8 @@ machine value is a machine operand where it is used
 parameters, fields and results:
 `mdtests/integer_parameters_fields_and_results_read_machine_arithmetic_exactly.md`;
 match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`;
-`let` bodies: `mdtests/a_let_body_in_a_comparison_is_exact.md`.
+`let` bodies: `mdtests/a_let_body_in_a_comparison_is_exact.md`;
+fields of generic type: `mdtests/a_generic_field_in_a_comparison_is_exact.md`.
 
 A comparison with a pointer (a parameter of a C function or a theorem, a
 local, a struct field, a pointer `result`, or an `address(p)`) or a
