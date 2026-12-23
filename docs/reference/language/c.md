@@ -233,9 +233,16 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
-The same refusal covers an external definition of `int isinf(double)` or
-`int isnan(double)`, whose calls GCC compiles as its builtins
-(`mdtests/an_external_definition_of_isinf_is_refused.md`,
+The same refusal covers an external definition with the name and type of
+another library function that GCC or Clang builds in, such as `abs`, `isdigit`,
+`isnan`, `floor` or `atoi`; the list is in
+`src/languages/c/syntax/compiler_builtins.rs`. It includes `putchar` and `puts`,
+which compilers call in place of some `printf` calls. A function of the same name at
+another type, such as `long remainder(long, long)`, is the program's own. There
+is no setting for a unit built with `-fno-builtin`, so C code that implements
+these functions, as a C library does, verifies only under other names
+(`mdtests/an_external_definition_of_abs_is_refused.md`,
+`mdtests/an_external_definition_of_isinf_is_refused.md`,
 `mdtests/an_external_definition_of_isnan_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,

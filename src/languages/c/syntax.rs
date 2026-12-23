@@ -7196,6 +7196,7 @@ impl CFunctionHeader {
     }
 }
 
+mod compiler_builtins;
 mod standard_library;
 pub use standard_library::allocator;
 pub use standard_library::{library_contract_module, library_contract_module_named};
@@ -9572,18 +9573,10 @@ impl Parser {
                 )));
             }
         }
-        // GCC gives these two names their builtin meaning at exactly this
-        // type, so a call in this unit would not run an external body.
-        if definition
-            && !header.internal_linkage
-            && matches!(header.source_name.as_str(), "isinf" | "isnan")
-            && header.return_type == InterfaceType::Int32
-            && let [parameter] = header.parameters.as_slice()
-            && parameter.interface_type == InterfaceType::Float64
-        {
+        if definition && !header.internal_linkage && compiler_builtins::substituted(header) {
             let name = &header.source_name;
             return Err(self.error_at_position(header.name_position.clone(), format!(
-                "definition of `int {name}(double)` with external linkage is not supported: GCC compiles a call to it as its builtin `{name}` rather than this body, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function, or give it internal linkage with `static`"
+                "definition of `{name}` with external linkage is not supported: it has the name of a library function that GCC or Clang builds in, and the compiler may treat a call to it as a call to the library's function rather than to this body, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function"
             )));
         }
         if let Some(previous_source) = self.function_source_names.get(header.linkage_name())
