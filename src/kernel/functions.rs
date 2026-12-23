@@ -5735,6 +5735,7 @@ fn execute_verified_function_applications_with_suspension(
         refresh_call_written_locals(
             &mut return_state,
             &transfer.memory_effects,
+            &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
         return_state.borrow_ledger = return_ledger;
@@ -6171,11 +6172,14 @@ pub(super) fn record_writes_through_local_aliases(
 fn refresh_call_written_locals(
     state: &mut ExecutionState,
     effects: &[MemoryRange],
+    kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
     // memory. Visit only the local this effect names, or those its pointer
-    // may reach, never the caller's unrelated local environment.
+    // may reach, never the caller's unrelated local environment. The callee
+    // writes only what it was given, so a local whose cell the caller `kept`
+    // is not one of them.
     let mut refreshed = BTreeSet::new();
     for range in effects {
         let base = range.base();
@@ -6185,7 +6189,7 @@ fn refresh_call_written_locals(
                 crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
         } else if refreshed.insert(base.base.clone()) {
-            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, assumptions);
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, kept, assumptions);
         }
     }
 }
@@ -6313,6 +6317,7 @@ fn exceptional_direct_function_path(
     refresh_call_written_locals(
         &mut throw_state,
         &transfer.memory_effects,
+        &transfer.caller_resources_after_requirements,
         &post_assumptions,
     );
     throw_state.borrow_ledger = ledger;

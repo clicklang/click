@@ -7087,7 +7087,20 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     assumptions: &PureFactContext,
 ) {
     if !pointer.base.is_local_block() {
-        refresh_locals_a_pointer_may_reach(state, pointer, assumptions);
+        // The members a state owns share no byte, so a local whose whole cell
+        // is one of them keeps its value when the bytes written all lie in
+        // another.
+        let resources = state.resources().clone();
+        let written = resources
+            .owned_memory_member_covering_extent(pointer, bytes.into(), assumptions)
+            .map(|(member, _)| member);
+        refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+            written.is_some_and(|written| {
+                resources
+                    .owned_memory_member_covering_access(slot, width, assumptions)
+                    .is_some_and(|(member, _)| member != written)
+            })
+        });
         return;
     }
     let slot = pointer.with_offset(AddressOffset::constant(0));
@@ -7123,10 +7136,29 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
 ///
 /// Costs one index lookup, and in the second case the locals whose address the
 /// program takes, which the write's own havoc visits too.
+///
+/// `kept` is what the writer was not given, such as what a caller held back
+/// from a call. A local whose whole cell is in it was not written.
 pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
     state: &mut ExecutionState,
     pointer: &Address,
+    kept: &crate::kernel::ResourceContext,
     assumptions: &PureFactContext,
+) {
+    refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+        kept.owned_memory_member_covering_access(slot, width, assumptions)
+            .is_some()
+    });
+}
+
+/// The body of [`refresh_locals_a_pointer_may_reach`]. `owned_apart` says that
+/// ownership separates a local's cell, of the given width, from the write; it
+/// is asked once for each local that nothing cheaper settles.
+fn refresh_unnamed_locals(
+    state: &mut ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+    owned_apart: impl Fn(&Address, u32) -> bool,
 ) {
     let named = assumptions.equality_graph.local_slot_alias_blocks(pointer);
     let slots = if named.is_empty() {
@@ -7136,6 +7168,13 @@ pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
         ) {
             return;
         }
+        let owned_apart = |slot: &Address| {
+            state
+                .locals
+                .name_for_slot(slot)
+                .and_then(|name| state.locals.scalar_object_type(name))
+                .is_some_and(|program_type| owned_apart(slot, program_type.byte_width()))
+        };
         state
             .locals
             .pointer_reachable_slots()
@@ -7143,6 +7182,7 @@ pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
             .filter(|slot| {
                 state.memory().known_value(slot).is_none()
                     && !pointer.base.proven_distinct(&slot.base)
+                    && !owned_apart(slot)
             })
             .cloned()
             .collect::<Vec<_>>()

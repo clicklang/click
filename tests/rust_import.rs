@@ -10098,3 +10098,36 @@ pub fn put<'a>(head: &mut Head<'a>, rest: &'a [u32]) { head.rest = rest; }
         "{error}"
     );
 }
+
+/// A borrow stored in a boxed struct still reaches the local it was taken
+/// from: each write through `d.p` changes `x`, not only the first, and `y`,
+/// which is not borrowed there, keeps its value.
+#[test]
+fn writes_through_a_borrow_in_a_box_update_the_borrowed_local() {
+    let p = Project::new(
+        "pub struct Bx<'a> { p: &'a mut i32, v: i32 }
+pub fn s7(a: &mut i32) { *a = 7; }
+pub fn s5(a: &mut i32) { *a = 5; }
+pub fn borrowed() -> i32 { let mut x = 2; { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } x }
+pub fn beside() -> i32 { let mut x = 2; let mut y = 1; s7(&mut y); { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } y }
+",
+    );
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let verify = |borrowed: &str, beside: &str| {
+        ProgramVerificationSession::new_program_prepared(
+            &format!(
+                "verifying \"borrow.rs\";
+fn s7(a: &mut i32) {{ owns *a; ensures *a == 7; }}
+fn s5(a: &mut i32) {{ owns *a; ensures *a == 5; }}
+fn borrowed() -> i32 {{ ensures {borrowed}; }}
+fn beside() -> i32 {{ ensures {beside}; }}
+"
+            ),
+            &prepared,
+        )
+    };
+    verify("result == 5", "result == 7").unwrap();
+    assert!(verify("result == 7", "result == 7").is_err());
+    assert!(verify("result == 5", "result == 5").is_err());
+}
