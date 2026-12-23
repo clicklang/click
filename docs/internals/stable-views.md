@@ -386,29 +386,29 @@ it from the body, and whether or not the resource body states a fact of its
 own (`mdtests/fold_cannot_view_memory_its_context_owns.md`,
 `mdtests/a_folded_view_of_a_resource_its_context_owns_is_refused.md`). To
 store the memory, write `owns` for it in the resource body, or lend it to a
-function that takes it as a `views` input and folds there. With `owns` in
-the body the owner can still lend the resource to a function that only views
-it:
+function that takes it as a `views` input and folds there. An owner can still
+lend a resource it folds to a function that only views it, if the body owns
+the memory. For `resource tb(t: int32*)`, a body of `views *t;` is refused when
+a function that owns `*t` folds it. With this body the fold is accepted, and
+the callee's `views tb(t);` stays as it was:
 
+<!-- verified-example: mdtests/an_owner_lends_its_memory_through_a_resource_that_owns_it.md -->
 ```click
-resource tb(t: int32*) { views *t; }  // refused: `f` owns `*t` and folds this
-resource tb(t: int32*) { owns *t; }   // accepted
-
-int32 get(int32* t) { views tb(t); }  // the same for both
-int32 f(int32* t) { owns *t; }        // folds `tb(t)`, calls `get`, unfolds
+resource tb(t: int32*) {
+    owns *t;
+}
 ```
 
-(`mdtests/an_owner_lends_its_memory_through_a_resource_that_owns_it.md`). A
-valid context is a partition: distinct owned occurrences are bytewise disjoint, composites
-included, and the kernel does not reason inside a folded composite beyond
-its one-level frontier. Frame queries that keep a loaded cell's name across
-a call or loop havoc read indexed separation facts and exposed owned-memory
-members. They do not open recorded composites automatically; expose the
-selected ownership with explicit observation or unfolding when the existing
-facts do not establish the frame. The separate store path may open selected
-live instances through its cached-cell argument index. The viewed pieces of
-an observed population family, or of more than one unit, are observations
-rather than escaping borrows.
+A valid context is a partition: distinct owned occurrences are bytewise
+disjoint, composites included, and the kernel does not reason inside a
+folded composite beyond its one-level frontier. Frame queries that keep a
+loaded cell's name across a call or loop havoc read indexed separation facts
+and exposed owned-memory members. They do not open recorded composites
+automatically; expose the selected ownership with explicit observation or
+unfolding when the existing facts do not establish the frame. The separate
+store path may open selected live instances through its cached-cell argument
+index. The viewed pieces of an observed population family, or of more than
+one unit, are observations rather than escaping borrows.
 
 ## Loops and branches
 
