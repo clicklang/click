@@ -883,6 +883,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7702 (ebc0c4e8, +347): CI green, lane 11 clear; waits only for the user's yes at its new size. 256 (b594b2bd) ready to open after a yes
+- `standard_library_theorems_are_proved_by_their_own_entry_point` takes 28.8 s of its 30 s limit alone on a hunt machine (lane 13)
+- Suspicion, never reached (lane 13): `evaluate_function_declared_resource_spec` could read an entry-time argument from an instance held in the current state
 - #7722 at 67f2e46a: lane 11 clear (80+ address-taking examples pass, rest running; worker threads not covered), lane 2's table clear; lane 29 clear (350 random C programs against gcc, 54 directed; not covered: worker threads, C++, Rust, exceptional exits, named resource bodies, explicit tactics)
 - For the user, docs only (lane 20): `cfg!(debug_assertions)` and `cfg!(panic = "abort")` are true in Click's Rust profile, so a claim can be false for a release build; rust.md states the profile but not that claims hold only for it
 - `std::span<int>::size` specialised in a project header with `#pragma GCC system_header` gets the library contract; undefined by the C++ standard
