@@ -1,0 +1,1 @@
+void issue(int *pool) { }

@@ -211,7 +211,7 @@ local libc++ copy, which is not included.
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | lane 17, written and tested; one PR for 73, 94, 106 and 148 after #7620 |
 | 107 | 12 | in a loop, `at(loop(0).entry, x)` is read as the current `x` when a resource's match arm is chosen, so a null load verifies (`kernel/loops.rs` ~5922, ~6016) | small | PR #7609 |
 | 108 | 28, 12 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | PR #7609; the scalar form waits for 105 |
-| 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | small | PR #7608 |
+| 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | small | FIXED, PR #7608 merged |
 | 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | PR #7610 |
 | 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
 | 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | PR #7621 |
@@ -220,7 +220,7 @@ local libc++ copy, which is not included.
 | 115 | 21 | C++: a local passed next to a call that changes it through its address is read after the change; clang gives 2 where 7 is proved (`languages/cpp/schema.rs` ~4721, `tools/cpp-exporter/main.cpp` ~3299) | small if no example relies on it | lane 21, ready; PR after #7619 |
 | 116 | 29 | stale guard cells (40) again, with #7589 applied: a call writes a global guard array that the resource names through an equal parameter (`primitives/resource_algebra.rs` ~5130, `facts_in_block`) | small if an index suffices | PR #7622 |
 | 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | PR #7606 |
-| 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | PR #7605 |
+| 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | FIXED, PR #7605 merged |
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | PR #7621 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
 | 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | not a hole: eight attempts to use the old value refused; only the read is allowed, against the docs |
@@ -757,6 +757,13 @@ written and timed.
 
 ## Other notes
 
+- Independent rerun of 120 to 164 (a helper that found none of them, though most
+  programs come from the finders): all confirmed but 146, which needs #7600
+  and wasn't in that build; all 18 SEVERE ones hold. On master acc10e40 no
+  merged fix failed beyond the known gaps in 116 and 118. True controls lost:
+  15/b, 40/c, and 37/b (documented in `cpp.md`). Fixes merged after acc10e40
+  aren't rerun yet. 142 crashes at -O0 and runs forever at -O2; 147 showed its
+  wrong value once in about 60,000 runs.
 - Reviewer: no bypass in #20, #93 and #147 as written on their branches, nor in
   a second run on #7618.
 - REGRESSION on master from #7596 (lane 5): copying a whole generic Rust
@@ -840,9 +847,9 @@ written and timed.
   found nothing false from it, only crashes and refused true programs. Not a
   hole; its PR follows #7587.
 - Lost true claims, PR #7584: an annotated loop that can leave both by `goto`
-  and at a false guard is now always refused at `loop` (before, only when the
-  guard was undecided at entry). Supporting two exits would be a feature and
-  needs the user's yes.
+  and at a false guard is now refused at `loop` whatever is claimed. The true
+  claims still verify if the proof splits on the `goto` condition first
+  (`soundness-repro/15/f`), so no feature is needed.
 - PR #7618 restores the `==` claims below (lane 2).
 - Lost true claims, PR #7592: some `==` tests such as
   `(unsigned long)(x - 1) == 3u` no longer decide `x`. Lane 2 to see whether

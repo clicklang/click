@@ -1,0 +1,1 @@
+int main(void) { for (int i = 0; i < 3000; i++) { int r = start(); if (r) { printf("claim: 0; got %d (iteration %d)\n", r, i); return 0; } } printf("claim: 0; no nonzero result in 3000 runs\n"); return 0; }

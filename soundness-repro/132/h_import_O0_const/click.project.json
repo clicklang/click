@@ -1,0 +1,1 @@
+{"optimization": "-O0", "units": {"u": {"language": "c", "compiler": "/usr/bin/gcc", "sources": {"t.c": {}}}}}

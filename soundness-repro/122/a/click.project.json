@@ -1,0 +1,1 @@
+{"units": {"u": {"language": "rust", "sources": {"lib.rs": {}}, "crate": {"name": "aeq", "edition": "2021", "features": [], "roots": ["aeq::t"], "files": ["lib.rs"]}}}}
