@@ -685,7 +685,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int get() noexcept = 0 // e1d7adfd4e412d76fc5e49b09985fc06eca471d91e28191914655882d0fdd5b7"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -746,7 +749,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 2
-      }
+      },
+      "virtual_methods": [
+        "int get() noexcept override {\n    return 3;\n}\n // a7b2093045125fd9ab66b088bd50fd20bf7f78d281748c24687d2f0332aeed99"
+      ]
     }
   ],
   "schema": 62

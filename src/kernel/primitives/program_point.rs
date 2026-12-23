@@ -994,8 +994,9 @@ enum PointTransition<'a> {
     /// effects on initialization, liveness and allocation that reach its
     /// exit: `call(f, j).effect`, a migration measure until reads are named
     /// by the write that made their value. Holds the block of the object the
-    /// call returns, when the call created it.
-    CallEffect(Option<&'a AddressBase>),
+    /// call returns, when the call created it, and the temporaries of earlier
+    /// calls' returned objects that its arguments point into.
+    CallEffect(Option<&'a AddressBase>, &'a [&'a AddressBase]),
     Provisional,
     LoopHead,
 }
@@ -1313,14 +1314,42 @@ impl PathLink {
 
     /// [`Self::after`], as a contract call's effect point. `created` is the
     /// block of the object the call returns, when the call created it: its
-    /// bytes begin here, so a read of them is named here or later.
+    /// bytes begin here, so a read of them is named here or later. After a
+    /// call that `received` a temporary, a pointer of unknown provenance can
+    /// point into it, so such reads are named at its creation or later.
     pub(crate) fn after_call_effect(
         &self,
         memory: SharedMemory,
         steps: Option<Arc<StepLog>>,
         created: Option<&AddressBase>,
+        received: &[&AddressBase],
     ) -> Self {
-        self.after_with_index(memory, steps, PointTransition::CallEffect(created))
+        self.after_with_index(
+            memory,
+            steps,
+            PointTransition::CallEffect(created, received),
+        )
+    }
+
+    /// The actual call write when it alone takes the caller's memory to
+    /// the returned memory. Interning can give either endpoint a different
+    /// derivation, including the seeding of unrelated entry cells.
+    pub(super) fn direct_call_havoc(
+        &self,
+        before: &SharedMemory,
+        after: &SharedMemory,
+    ) -> Option<Arc<MemoryDerivation>> {
+        let [effect] = &*self.predecessors() else {
+            return None;
+        };
+        if !effect.is_call_effect() || self.steps().is_some() {
+            return None;
+        }
+        let log = effect.steps()?;
+        (log.produced == *after
+            && log.step.base() == before
+            && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
+        .then(|| log.step.clone())
     }
 
     /// Another owner may have replaced a folded resource here, so the
@@ -1583,8 +1612,13 @@ impl PathLink {
             let touch = touches::Touch::at(id, depth);
             let mut touch_index =
                 touches::after_steps(&predecessors, steps.as_deref(), &touch, edge.is_some());
-            if let PointTransition::CallEffect(Some(created)) = transition {
-                touch_index.create(created, &touch);
+            if let PointTransition::CallEffect(created, received) = transition {
+                if let Some(created) = created {
+                    touch_index.create(created, &touch);
+                }
+                for temporary in received {
+                    touch_index.expose_temporary(temporary);
+                }
             }
             let array_block_versions = edge.and_then(|edge| ArrayBlockVersions::after(edge, id));
             let external_entry_writes = edge.and_then(|edge| ExternalEntryWrites::after(edge, id));
@@ -1606,7 +1640,7 @@ impl PathLink {
                 touch_index,
                 depth,
                 function_entry: transition == PointTransition::FunctionEntry,
-                call_effect: matches!(transition, PointTransition::CallEffect(_)),
+                call_effect: matches!(transition, PointTransition::CallEffect(..)),
                 memory,
                 steps,
                 predecessors,
@@ -3759,12 +3793,12 @@ mod tests {
         let observed = before.clone().with_memory(observe(&before));
         assert_eq!(observed.program_point_id(), Some(point));
         let mut call = observed.clone();
-        call.complete_staged_memory_as_call_effect(None);
+        call.complete_staged_memory_as_call_effect(None, &[]);
         assert_eq!(call.program_point().predecessor_ids(), vec![point]);
 
         let mut staged = before.clone();
         staged.stage_memory(observe(&before));
-        staged.complete_staged_memory_as_call_effect(None);
+        staged.complete_staged_memory_as_call_effect(None, &[]);
         assert_eq!(staged.program_point().predecessor_ids(), vec![point]);
 
         // A proof-only view names the cell at the current point; the region
@@ -3774,7 +3808,7 @@ mod tests {
             .with_materialized_memory_at_current_point(observe(&before));
         viewed.complete_staged_memory();
         assert_eq!(viewed.program_point_id(), Some(point));
-        viewed.complete_staged_memory_as_call_effect(None);
+        viewed.complete_staged_memory_as_call_effect(None, &[]);
         assert_eq!(viewed.program_point().predecessor_ids(), vec![point]);
     }
 

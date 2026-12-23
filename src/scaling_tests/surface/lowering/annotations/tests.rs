@@ -6,6 +6,36 @@ use super::*;
 use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
+fn predicate_integer_bindings_read_only_the_named_parameter() {
+    use crate::instrumentation::measure_deterministic_work;
+    use typing_environment::TypeScope;
+    for width in [8, 64, 512] {
+        let parameters = (0..width)
+            .map(|i| FunctionParameter {
+                click_type: if i + 1 == width {
+                    ClickType::Integer
+                } else {
+                    ClickType::Program(InterfaceType::Int32)
+                },
+                name: format!("p{i}"),
+                constant: false,
+                pointee_constant: false,
+                reference: false,
+            })
+            .collect::<Vec<_>>();
+        let (scope, setup) =
+            measure_deterministic_work(|| predicate_scope::PredicateScope::new(&parameters));
+        assert_eq!(setup, width);
+        let (_, reads) = measure_deterministic_work(|| {
+            assert!(scope.is_integer_binding(&format!("p{}", width - 1)));
+            assert!(!scope.is_integer_binding(&"p0".to_owned()));
+            assert!(!scope.is_integer_binding(&"absent".to_owned()));
+        });
+        assert_eq!(reads, 3);
+    }
+}
+
+#[test]
 fn integer_certificate_lowering_scales_with_nodes_not_unrelated_bindings() {
     use crate::kernel::{IntegerTerm, SpecIntegerExpression};
     let surface = SyntaxProposition::Comparison {
@@ -462,7 +492,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         }
         let file = parser::parse_file_items(&source).unwrap();
         let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
-        let (lowerer, context) = fixed_state_elaboration(
+        let (mut lowerer, context) = fixed_state_elaboration(
             BTreeMap::new(),
             BTreeMap::new(),
             &state,
@@ -473,14 +503,47 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
             SpecDefinitions::new(&predicates, &functions),
             BTreeSet::new(),
         );
+        lowerer.program_parameter_types = std::sync::Arc::new(
+            (0..width)
+                .map(|i| (format!("p{i}"), ProgramType::Int32.ptr()))
+                .collect(),
+        );
         let elaborator = lowerer.elaborator();
         let mut typing = TypingEnvironment::of(&context);
         typing.declare("x", word.clone());
-        let signed = ClickType::Program(InterfaceType::Int32);
-        typing.declare("last", signed.clone());
+        typing.declare("last", ClickType::Program(InterfaceType::Int32));
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
+        // A binder hides a pointer for arithmetic. Its program-qualified
+        // offset still has the source type, with one lookup per name.
+        typing.declare("p0", word.clone());
+        let unqualified = SyntaxTerm::Binding("p0".into());
+        let qualified = SyntaxTerm::ProgramBinding("p0".into());
+        let stride = |term| {
+            elaborator
+                .contract_pointer_element_width(term, &typing)
+                .unwrap()
+        };
+        assert_eq!(stride(&unqualified), None);
+        assert_eq!(stride(&qualified), Some(4));
+        let offset = SyntaxTerm::Add(
+            Box::new(qualified),
+            Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+        );
+        let (observed, query_work) = measure_deterministic_work(|| {
+            crate::surface::validation::validate_query(
+                &offset,
+                elaborator.definitions,
+                |name| typing.binding_click_type(name),
+                |name| elaborator.qualified_program_type(name, &typing),
+            )
+        });
+        assert_eq!(
+            observed.unwrap(),
+            Some(ClickType::Program(InterfaceType::Int32.ptr())),
+        );
+        assert!(query_work > 0);
         // A native quotient needs its operands to infer a type. A sum
         // already has a domain by the time it reaches the elaborator.
         let infer_native = |size, explicit: bool| {
@@ -529,7 +592,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let mut arguments =
             CallArguments::from(vec![SyntaxTerm::IntegerLiteral("1".into()); width]);
         let (defaults, all_literals) = unify(&arguments);
-        assert_eq!(defaults.unwrap()["T"], signed);
+        assert_eq!(defaults.unwrap()["T"], ClickType::Integer);
         arguments[width - 1] = SyntaxTerm::Binding("x".into());
         let (resolved, last_binder) = unify(&arguments);
         assert_eq!(resolved.unwrap()["T"], word);
@@ -547,7 +610,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         });
         assert_eq!(instance.len(), width);
         samples.push((
-            [infer_native(4, false), infer_native(4, true)],
+            [infer_native(4, false), infer_native(4, true), query_work],
             [
                 infer_native(width, false),
                 infer_native(width, true),

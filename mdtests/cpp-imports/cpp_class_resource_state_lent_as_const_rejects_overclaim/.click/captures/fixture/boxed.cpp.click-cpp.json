@@ -603,7 +603,10 @@
         "file": "boxed.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int get() const noexcept = 0 // 8259bc217736ce43f09db8950067ab661cc5f2b8cc1e6c080114c2bc30d90630"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -664,7 +667,10 @@
         "file": "boxed.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "int get() const noexcept override {\n    return *this->slot;\n}\n // d8f74efc22aa837131ad3638b8e355256de7b92bc37c3ac2db6966a3b6453f4c"
+      ]
     }
   ],
   "schema": 62

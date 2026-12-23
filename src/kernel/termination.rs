@@ -2091,6 +2091,21 @@ fn recursion_paths(
     Ok(walk_termination_paths(&walk, statement, lower_bounds)?.continuing)
 }
 
+/// A constant in a measure, as Click source writes it.
+fn measure_constant_spelling(value: &crate::kernel::StoredProgramValue) -> Option<String> {
+    let (format, word) = value.value().written_machine()?;
+    let word = word.written_input_view();
+    match format {
+        MachineIntegerType::Int32 | MachineIntegerType::UInt8 => word
+            .word32_constant()
+            .map(|value| format!("{}", value as i32)),
+        MachineIntegerType::UInt32 => word.word32_constant().map(|value| format!("{value}u32")),
+        MachineIntegerType::UInt64 => word.uint64_constant().map(|value| format!("{value}u64")),
+        MachineIntegerType::Int64 => word.int64_constant().map(|value| format!("{value}i64")),
+        _ => None,
+    }
+}
+
 /// The identity spelling of a measure, which [`loop_measures_name_same_declaration`]
 /// compares a pure component's written source against and which a pure
 /// component's source is built from. It must keep telling different measures
@@ -2107,15 +2122,7 @@ fn termination_measure_key(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(value)
-            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
-                value.value().written_machine() =>
-        {
-            match word.written_input_view().word32_constant() {
-                Some(value) => format!("{}", value as i32),
-                None => format!("{measure:?}"),
-            }
-        }
+        Value(value) => measure_constant_spelling(value).unwrap_or_else(|| format!("{measure:?}")),
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2158,15 +2165,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(value)
-            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
-                value.value().written_machine() =>
-        {
-            match word.written_input_view().word32_constant() {
-                Some(value) => format!("{}", value as i32),
-                None => "…".to_string(),
-            }
-        }
+        Value(value) => measure_constant_spelling(value).unwrap_or_else(|| "…".to_string()),
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2226,8 +2225,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         | EnumField { .. }
         | EnumIs { .. }
         | StepResult { .. }
-        | StringLiteral(_)
-        | Value(_) => "…".to_string(),
+        | StringLiteral(_) => "…".to_string(),
     }
 }
 
@@ -4313,10 +4311,15 @@ fn self_call_loop_indices(
 /// Declarations without a body of their own, each with the names whose bodies
 /// a call to it may execute: a trait method's interface function with its
 /// implementations, a C++ virtual method with its overrides, a generic
-/// function's instance with the generic function.
+/// function's instance with the generic function, an external function with
+/// the functions its arguments let it call back.
 /// Contracts are read off the declaration, so the call graph names no body;
 /// these are the edges that lead back into the verified ones.
 pub type TerminationDispatch = BTreeMap<String, BTreeSet<String>>;
+
+/// The entry of a [`TerminationDispatch`] that stands for every function whose
+/// address the program takes, which a call through a pointer may run.
+pub const CALLBACKS_DISPATCH: &str = "#callbacks";
 
 /// The dispatching declarations a call to which may be reached again before it
 /// returns. No descent is owed at such a call: its interface states no
@@ -4332,7 +4335,6 @@ fn recursive_dispatch<'a>(
     dispatch: &TerminationDispatch,
     addressed: impl Iterator<Item = &'a String>,
 ) -> BTreeSet<String> {
-    const CALLBACKS: &str = "#callbacks";
     if dispatch.is_empty() {
         return BTreeSet::new();
     }
@@ -4340,7 +4342,7 @@ fn recursive_dispatch<'a>(
         .keys()
         .chain(dispatch.keys())
         .map(String::as_str)
-        .chain([CALLBACKS])
+        .chain([CALLBACKS_DISPATCH])
         .collect::<BTreeSet<_>>()
         .into_iter()
         .enumerate()
@@ -4350,7 +4352,7 @@ fn recursive_dispatch<'a>(
     for (name, node) in &node_of {
         let called = calls.get(*name).into_iter().flatten();
         let called = called.map(|callee| match callee {
-            CallDependency::Named(callee) if callee.ends_with("#indirect") => CALLBACKS,
+            CallDependency::Named(callee) if callee.ends_with("#indirect") => CALLBACKS_DISPATCH,
             CallDependency::Named(callee) | CallDependency::CppVirtual(callee) => callee.as_str(),
         });
         let bodies = dispatch.get(*name).into_iter().flatten();
@@ -4361,7 +4363,7 @@ fn recursive_dispatch<'a>(
             .filter_map(|callee| node_of.get(callee).copied())
             .collect();
     }
-    edges[node_of[CALLBACKS]] = addressed
+    edges[node_of[CALLBACKS_DISPATCH]] = addressed
         .inspect(|_| charge_termination_work(1))
         .filter_map(|callback| node_of.get(callback.as_str()).copied())
         .collect();
@@ -4504,8 +4506,9 @@ pub enum TerminationRefusal {
     UnmeasuredRecursion { callee: String },
     /// `callee` has no termination evidence of its own.
     Callee { callee: String },
-    /// A call to `callee`, a trait method's interface, a virtual method or a
-    /// generic function's instance, may reach the same call again.
+    /// A call to `callee`, a trait method's interface, a virtual method, a
+    /// generic function's instance or an external function that calls back,
+    /// may reach the same call again.
     RecursiveDispatch { callee: String },
     /// A call through the object `object` is authorized by the named contract
     /// `contract`, which is declared `diverges`. A contract is the whole of
@@ -4534,7 +4537,7 @@ impl std::fmt::Display for TerminationRefusal {
             }
             Self::RecursiveDispatch { callee } => write!(
                 formatter,
-                "the call to `{callee}` can execute a body that makes the same call again, and no measure ranks recursion through a trait method's interface, a virtual method or a generic function's instance"
+                "the call to `{callee}` can execute a body that makes the same call again, and no measure ranks recursion through a trait method's interface, a virtual method, a generic function's instance or an external function's callback"
             ),
             Self::DivergingContract { object, contract } => write!(
                 formatter,

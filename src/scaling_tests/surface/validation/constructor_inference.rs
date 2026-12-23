@@ -7,6 +7,7 @@ fn inferred_sums_and_aliases_validate_in_source_order() {
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let sum = format!("x{}", " + 1".repeat(size));
+        let literals = format!("0{}", " + 1".repeat(size));
         let mut aliases = String::from("let v0 = x; ");
         for i in 1..size / 2 {
             aliases.push_str(&format!("let v{i} = v{}; ", i - 1));
@@ -16,6 +17,7 @@ fn inferred_sums_and_aliases_validate_in_source_order() {
             "function first<T>(x: T, y: T) -> T {{ x }}
              theorem observe(x: uint32, n: Integer) {{
                  ensures type_of(first(n, {sum})) == type(Integer);
+                 ensures type_of(first(1, {literals})) == tag(pack({literals}));
                  ensures type_of(first({aliases}v{last} + 1, x)) == type(uint32);
              }}"
         );
@@ -46,14 +48,15 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
     for size in [16, 64, 256] {
         // A generic function needs no unrelated generic datatype.
         let mut types = ConstructorTypes::new([], [], [], []);
+        let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let signature = || Signature {
             type_parameters: vec!["T".into()],
             parameters: vec![ClickType::Parameter("T".into())],
             result: Some(ClickType::Parameter("T".into())),
         };
-        types.functions.insert("id".into(), signature());
+        functions.insert("id".into(), signature());
         for index in 0..size {
-            types.functions.insert(format!("other{index}"), signature());
+            functions.insert(format!("other{index}"), signature());
         }
         types.enter_declaration([("x".into(), byte.clone())]);
         let cost = |width| {
@@ -110,18 +113,17 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let mut types = ConstructorTypes::new([], [], [], []);
+        let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let parameter = ClickType::Parameter("T".into());
         let signature = |arity| Signature {
             type_parameters: vec!["T".into()],
             parameters: vec![parameter.clone(); arity],
             result: Some(parameter.clone()),
         };
-        types.functions.insert("first".into(), signature(2));
-        types.functions.insert("wide".into(), signature(size));
+        functions.insert("first".into(), signature(2));
+        functions.insert("wide".into(), signature(size));
         for index in 0..size {
-            types
-                .functions
-                .insert(format!("other{index}"), signature(2));
+            functions.insert(format!("other{index}"), signature(2));
         }
         let fixed = [
             ("x".to_owned(), ClickType::Program(InterfaceType::UInt8)),
@@ -135,27 +137,104 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         );
         // A source parameter and a lexical binder can have the same name.
         // Qualified lookup must still select the byte in the source index.
-        types.program.borrow_mut().parameters =
-            std::iter::once(("y".into(), ClickType::Program(InterfaceType::UInt8)))
-                .chain((0..size).map(|i| {
-                    (
-                        format!("source{i}"),
-                        ClickType::Program(InterfaceType::Int32),
-                    )
-                }))
-                .collect();
+        types.program.borrow_mut().parameters = std::iter::once((
+            "y".into(),
+            (ClickType::Program(InterfaceType::UInt8), false),
+        ))
+        .chain((0..size).map(|i| {
+            (
+                format!("source{i}"),
+                (ClickType::Program(InterfaceType::Int32), false),
+            )
+        }))
+        .collect::<BTreeMap<_, _>>()
+        .into();
 
+        types.program.borrow_mut().local_references = Some(Arc::new(
+            (0..size).map(|i| format!("reference{i}")).collect(),
+        ));
+
+        // The caller may rebind a name and leave the entire declaration
+        // before execution reaches this obligation. Saving and re-opening
+        // its scope must share all the original indices, at every size.
+        let previous = types.bind("local", Some(ClickType::Integer));
+        let saved = types.snapshot();
+        assert!(
+            saved
+                .variables
+                .names
+                .shares_root_with(&types.variables.borrow().names)
+        );
+        types.restore(previous);
+        let opened = saved.open();
+        assert!(
+            saved
+                .variables
+                .names
+                .shares_root_with(&opened.variables.borrow().names)
+        );
+        assert!(Arc::ptr_eq(&types.declarations, &opened.declarations));
+        assert!(Arc::ptr_eq(
+            &types.program.borrow().parameters,
+            &opened.program.borrow().parameters,
+        ));
+        assert!(Arc::ptr_eq(
+            types.program.borrow().local_references.as_ref().unwrap(),
+            opened.program.borrow().local_references.as_ref().unwrap(),
+        ));
+        assert!(opened.reads_reference("reference0"));
+        let shadow = opened.introduce(None, &"reference0".into(), None, ClickType::Integer);
+        assert!(!opened.reads_reference("reference0"));
+        opened.restore(shadow);
+        assert!(opened.reads_reference("reference0"));
         let name = |n: &str| T::Binding(n.into());
+        let x = SurfaceBinder::from("x");
+        let scope = opened.introduce(None, &x, None, ClickType::Integer);
+        for _ in 1..size {
+            let _ = opened.introduce(None, &x, None, ClickType::Integer);
+        }
+        assert_eq!(
+            opened.binding_type(&name("outer.x")),
+            Some(ClickType::Integer)
+        );
+        assert_eq!(
+            opened.binding_type(&name(&format!("{}x", "outer.".repeat(size)))),
+            Some(ClickType::Program(InterfaceType::UInt8)),
+        );
+        let captured = opened.snapshot();
+        assert!(
+            captured
+                .variables
+                .outer
+                .shares_root_with(&opened.variables.borrow().outer)
+        );
+        opened.restore(scope);
+        assert_eq!(opened.binding_type(&name("outer.x")), None);
+        assert_eq!(types.binding_type(&name("local")), None);
+        assert_eq!(
+            opened.binding_type(&name("local")),
+            Some(ClickType::Integer)
+        );
         let sum = |width| {
             (0..width).fold(name("x"), |a, _| {
                 T::Add(Box::new(a), Box::new(T::IntegerLiteral("1".into())))
             })
         };
+        let fold_work = |width| {
+            let body = T::Add(Box::new(sum(width)), Box::new(name("n")));
+            let (is_integer, work) = measure_deterministic_work(|| {
+                opened.integer_fold_body(&body, &"acc".into(), &"k".into())
+            });
+            assert!(is_integer);
+            assert!(!opened.integer_fold_body(&body, &"n".into(), &"k".into()));
+            assert_eq!(opened.binding_type(&name("n")), Some(ClickType::Integer));
+            work
+        };
         let measure = |values: Vec<T>, error: Option<&str>| {
             let function = if values.len() == 2 { "first" } else { "wide" };
             let mut arguments = CallArguments::from(values);
             let (result, work) = measure_deterministic_work(|| {
-                types.resolve_call(CallKind::Function, function, &mut arguments)
+                opened.resolve_call(CallKind::Function, function, &mut arguments)
             });
             if let Some(error) = error {
                 let message = result.unwrap_err();
@@ -169,6 +248,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             }
             work
         };
+        let literal = || T::IntegerLiteral("1".into());
+        let literals = || T::Add(Box::new(literal()), Box::new(literal()));
         let mut many = vec![sum(1); size];
         many[size - 1] = name("x");
         let last = measure(many.clone(), None);
@@ -193,11 +274,18 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         });
         samples.push((
             [
+                fold_work(4),
+                measure(vec![literal(), literal()], None),
+                measure(vec![literals(), literal()], None),
                 measure(vec![sum(4), name("x")], None),
+                measure(vec![sum(4), name("local")], None),
                 measure(vec![sum(4), T::ProgramBinding("y".into())], None),
                 measure(vec![sum(1), sum(1)], Some("ambiguous arithmetic")),
             ],
             [
+                fold_work(size),
+                measure(vec![literal(); size], None),
+                measure(vec![literals(); size], None),
                 measure(vec![sum(size), name("x")], None),
                 measure(vec![sum(size), name("n")], None),
                 last,

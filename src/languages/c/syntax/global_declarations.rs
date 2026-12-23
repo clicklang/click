@@ -109,6 +109,12 @@ impl Parser {
                 && is_extern
                 && parsed_type.is_constant
                 && parsed_type.interface_type == InterfaceType::struct_type(STDIO_FILE_TAG).ptr();
+            if !is_file_static && !is_extern && standard_library::reserves_symbol(&name) {
+                return Err(self.error_at_previous(format!(
+                    "global `{name}` with external linkage is not supported: the C library has a symbol of that name, and the linker binds other files' uses of the library's to this object; rename the global{}",
+                    super::compiler_builtins::static_advice(&name)
+                )));
+            }
             let kernel_name = if is_file_static {
                 self.file_static_kernel_name(&name)
             } else {
@@ -144,6 +150,11 @@ impl Parser {
                                 ));
                             }
                             let length = shape[0];
+                            length.checked_mul(layout.size_bytes()).ok_or_else(|| {
+                                self.error_here(format!(
+                                    "file-scope array dimensions are too large for `{name}`"
+                                ))
+                            })?;
                             let has_initializer = inferred_initializer.is_some()
                                 || self.peek() == Some(&Token::Equal);
                             let initializer = if let Some(initializer) = inferred_initializer {

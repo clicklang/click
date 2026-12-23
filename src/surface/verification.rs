@@ -1475,6 +1475,7 @@ fn c_imported_headers(
                     &path,
                     source,
                     file.selected_c_target(),
+                    &|_| false,
                 )
                 .map_err(|error| {
                     ClickError::new(format!(
@@ -2596,6 +2597,29 @@ fn verify_program_in_context(
         .filter(|contract| contract.function_block().signature().diverges())
         .map(|contract| contract.name().to_string())
         .collect::<BTreeSet<_>>();
+    // This run assumes that an external function returns, and also one whose
+    // proof it does not select, such as an imported function. Neither has a
+    // checked body here, so what a call to one can reach is read off its
+    // declaration.
+    let assumed_functions = external_and_user_function_blocks
+        .iter()
+        .filter(|block| {
+            block.is_external()
+                || selected_functions
+                    .as_ref()
+                    .is_some_and(|selected| !selected.contains(block.signature().name()))
+        })
+        .collect::<Vec<_>>();
+    let calls_back = functions_that_call_back(
+        assumed_functions.iter().copied(),
+        file.contract_definitions(),
+        // The library's definitions name no project contract.
+        file.predicate_definitions(),
+        file.resource_definitions(),
+    )
+    .iter()
+    .map(|name| executing_function_name(&termination_kernel_names, name))
+    .collect::<Vec<_>>();
 
     let tactic_names = file
         .tactic_definitions()
@@ -3032,7 +3056,18 @@ fn verify_program_in_context(
             executing_function_name(&termination_kernel_names, interface.signature().name())
         })
         .collect();
-    let dispatch = termination_dispatch(&parsed_sources);
+    let mut dispatch = termination_dispatch(&parsed_sources);
+    for assumed in calls_back {
+        dispatch
+            .entry(assumed)
+            .or_default()
+            .insert(crate::kernel::CALLBACKS_DISPATCH.to_string());
+    }
+    let externals = external_and_user_function_blocks
+        .iter()
+        .filter(|block| block.is_external())
+        .map(|block| executing_function_name(&termination_kernel_names, block.signature().name()));
+    dispatch_through_cpp_objects(externals, &parsed_sources, &mut dispatch);
     let generated_program = program_contracts
         .generate_termination(crate::kernel::ProgramTerminationInputs {
             independent: crate::kernel::IndependentTerminationInputs {
@@ -4045,7 +4080,8 @@ impl parser::FunctionLocals {
                 .local_references()
                 .iter()
                 .filter_map(|name| name.source_spelling().map(str::to_owned))
-                .collect(),
+                .collect::<BTreeSet<_>>()
+                .into(),
             loop_iterators: function.loop_iterators().to_vec(),
         }
     }
@@ -5697,15 +5733,16 @@ pub(in crate::surface) fn external_c_function(
     external_c_function_with_layouts(function_block, &BTreeMap::new())
 }
 
-/// The C interface of a bodiless function block. A struct passed by value
-/// carries its layout, as a parsed C declaration's parameter does: the
-/// call copies the argument into an object of that layout.
+/// The C interface of a bodiless function block. A struct passed or returned
+/// by value carries its layout, as a parsed C declaration's does: the call
+/// copies the argument, and its result, into an object of that layout.
 pub(in crate::surface) fn external_c_function_with_layouts(
     function_block: &FunctionBlock,
     struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> crate::languages::interface::ImportedFunction {
-    crate::languages::interface::ImportedFunction::external(
-        function_block.signature().return_type(),
+    let return_type = function_block.signature().return_type();
+    let function = crate::languages::interface::ImportedFunction::external(
+        return_type,
         function_block.signature().name().to_string(),
         function_block
             .signature()
@@ -5751,7 +5788,14 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     // A struct pointer's declared pointee is its element: `p[a..b]` counts
     // whole structs in the contract's clauses, and raising reads the same
     // layout back.
-    .with_parameter_pointee_layouts(struct_layouts)
+    .with_parameter_pointee_layouts(struct_layouts);
+    match return_type
+        .struct_name()
+        .and_then(|name| struct_layouts.get_key_value(name))
+    {
+        Some((name, layout)) => function.with_struct_return(name.clone(), layout.clone()),
+        None => function,
+    }
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at
@@ -6377,6 +6421,178 @@ fn termination_dispatch(
     dispatch
 }
 
+/// An external C++ function may call the virtual methods of the objects its
+/// parameters reach. One node stands for the objects of a class: it leads to
+/// the class's virtual methods and to the classes of its base and fields.
+fn dispatch_through_cpp_objects(
+    externals: impl Iterator<Item = String>,
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    dispatch: &mut crate::kernel::TerminationDispatch,
+) {
+    let objects = |class: &str| format!("#objects {class}");
+    let functions = parsed_sources
+        .values()
+        .map(|(_, function)| (function.name(), function))
+        .collect::<BTreeMap<_, _>>();
+    let interfaces = functions
+        .values()
+        .filter(|function| !crate::languages::rust::names::is_rust_name(function.name()))
+        .filter_map(|function| functions.get(function.trait_interface()?).copied())
+        .map(|interface| (interface.name(), interface))
+        .collect::<BTreeMap<_, _>>();
+    if interfaces.is_empty() {
+        return;
+    }
+    let mut layouts = BTreeMap::new();
+    for interface in interfaces.values() {
+        layouts.insert(
+            std::sync::Arc::as_ptr(interface.prepared_record_layouts()),
+            interface.prepared_record_layouts(),
+        );
+        if let Some(class) = interface
+            .parameters()
+            .first()
+            .and_then(|this| this.struct_name())
+        {
+            dispatch
+                .entry(objects(class))
+                .or_default()
+                .insert(interface.name().to_string());
+        }
+    }
+    for (class, layout) in layouts.into_values().flat_map(|layouts| layouts.iter()) {
+        let reached = layout
+            .fields()
+            .values()
+            .filter_map(|field| field.struct_name());
+        dispatch
+            .entry(objects(class))
+            .or_default()
+            .extend(reached.map(objects));
+    }
+    for name in externals.filter(|name| !interfaces.contains_key(name.as_str())) {
+        if let Some(function) = functions.get(name.as_str()) {
+            let reached = function
+                .parameters()
+                .iter()
+                .filter_map(|parameter| parameter.struct_name());
+            let reached = reached.map(objects).collect::<Vec<_>>();
+            dispatch.entry(name).or_default().extend(reached);
+        }
+    }
+}
+
+/// The assumed functions that may call a function pointer the caller
+/// supplies: those whose requirements state a named contract, directly or
+/// through a predicate or resource they name.
+fn functions_that_call_back<'a>(
+    assumed: impl Iterator<Item = &'a FunctionBlock>,
+    contracts: &[ContractDefinition],
+    predicates: &[PredicateDefinition],
+    resources: &[ResourceDefinition],
+) -> BTreeSet<String> {
+    use crate::surface::validation::collect_called_predicates;
+
+    fn clause(resource: &ResourceClause, names: &mut BTreeSet<String>) {
+        match resource {
+            ResourceClause::Conditional {
+                condition,
+                resource,
+            } => {
+                collect_called_predicates(condition, names);
+                clause(resource, names);
+            }
+            ResourceClause::Named { resource, .. }
+            | ResourceClause::Quantified { resource, .. } => clause(resource, names),
+            ResourceClause::Declared {
+                name,
+                resource_type_arguments,
+                ..
+            } => {
+                names.insert(name.clone());
+                resource_type_arguments
+                    .iter()
+                    .for_each(|argument| clause(argument, names));
+            }
+            ResourceClause::ViewMemory(_)
+            | ResourceClause::OwnMemory(_)
+            | ResourceClause::MemoryAggregate { .. }
+            | ResourceClause::Iterated(_) => {}
+        }
+    }
+    fn body(composite: &CompositeResourceBody, names: &mut BTreeSet<String>) {
+        names.extend(
+            composite
+                .children
+                .iter()
+                .map(|child| child.resource.clone()),
+        );
+        for fact in composite.condition.iter().chain(&composite.facts) {
+            collect_called_predicates(fact, names);
+        }
+        composite
+            .contains
+            .iter()
+            .for_each(|contained| clause(contained, names));
+        for arm in composite.matched.iter().flat_map(|matched| &matched.arms) {
+            body(&arm.body, names);
+        }
+    }
+
+    let mut carrying = contracts
+        .iter()
+        .map(|contract| contract.name().to_string())
+        .collect::<BTreeSet<_>>();
+    if carrying.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut named_by = BTreeMap::<String, Vec<&str>>::new();
+    let mut record = |owner, names: BTreeSet<String>| {
+        for name in names {
+            named_by.entry(name).or_default().push(owner);
+        }
+    };
+    for predicate in predicates {
+        let mut names = BTreeSet::new();
+        collect_called_predicates(predicate.body(), &mut names);
+        record(predicate.name(), names);
+    }
+    for resource in resources {
+        let mut names = BTreeSet::new();
+        if let Some(composite) = &resource.composite_body {
+            body(composite, &mut names);
+        }
+        record(resource.name(), names);
+    }
+    let mut pending = carrying.iter().cloned().collect::<Vec<_>>();
+    while let Some(name) = pending.pop() {
+        for owner in named_by.remove(&name).unwrap_or_default() {
+            if carrying.insert(owner.to_string()) {
+                pending.push(owner.to_string());
+            }
+        }
+    }
+    assumed
+        .filter(|block| {
+            let mut names = BTreeSet::new();
+            for requirement in block.requires() {
+                match requirement {
+                    Requirement::Proposition(proposition) => {
+                        collect_called_predicates(proposition, &mut names);
+                    }
+                    Requirement::Resource(resource) => clause(resource, &mut names),
+                    Requirement::LoadableSegment { .. } => {}
+                }
+            }
+            for views in &block.iterated_views {
+                clause(&views.element, &mut names);
+            }
+            !names.is_disjoint(&carrying)
+        })
+        .map(|block| block.signature().name().to_string())
+        .collect()
+}
+
 /// Checks that each Rust implementation or C++ override refines its interface.
 fn check_trait_method_implementations(
     environment: &ExecutionEnvironment,
@@ -6464,6 +6680,7 @@ fn check_trait_method_implementations(
                     function.source_name()
                 )
             })
+            .with_kind(ClickErrorKind::Type)
             .at_declaration(function.name()));
         }
         let Some(implementation) = environment.get_function(function.name()) else {

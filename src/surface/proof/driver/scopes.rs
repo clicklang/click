@@ -283,7 +283,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         application: &ClickFunctionApplication,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_reveal_function_for_goal(body, application))
+        self.search_body(|body| ProofSearch::try_reveal_function_for_goal(body, None, application))
     }
 
     /// [`ProofDriver::apply_cited_arithmetic`] inside the nested body.
