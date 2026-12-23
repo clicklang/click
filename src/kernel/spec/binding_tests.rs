@@ -175,8 +175,8 @@ fn generated_fold_slots_are_distinct_for_every_allocation_parity() {
     for number in 0..32 {
         let binding = GeneratedBinderId::from_spelling(number).binding_name();
         for role in [0, 1] {
-            let variable = spec_fold_bound_variable(&binding, role);
-            assert_eq!(spec_fold_bound_variable(&binding, role), variable);
+            let variable = spec_fold_bound_variable(&binding, role, 0);
+            assert_eq!(spec_fold_bound_variable(&binding, role, 0), variable);
             assert!(
                 allocated.insert(variable),
                 "different bindings or roles must never alias"
