@@ -362,6 +362,17 @@ impl TouchIndex {
         }
     }
 
+    /// Note that `block` came to exist at `touch`, holding the values its
+    /// creator promises. Named any earlier, two blocks created at different
+    /// times would share a state in which neither existed, and one address
+    /// reused for both would make their contents equal.
+    pub(super) fn create(&mut self, block: &AddressBase, touch: &Touch) {
+        match touch_bucket(block) {
+            Some(bucket) => self.stamp(bucket, touch),
+            None => self.reset(touch),
+        }
+    }
+
     fn reset(&mut self, touch: &Touch) {
         *self = Self::starting(touch);
     }
@@ -437,10 +448,7 @@ impl TouchIndex {
             | MemoryDerivation::ObjectInitializationRecorded { .. } => {}
             // A fresh block's bytes begin here: a read of them through any
             // pointer is named at this point or later.
-            MemoryDerivation::HeapAllocated { block, .. } => match touch_bucket(block) {
-                Some(bucket) => self.stamp(bucket, touch),
-                None => self.reset(touch),
-            },
+            MemoryDerivation::HeapAllocated { block, .. } => self.create(block, touch),
             // A run stands for stores into its own object only, such as a
             // by-value aggregate copy into an argument temporary.
             MemoryDerivation::CellsSeeded { run, .. } => match touch_bucket(&run.base().base) {

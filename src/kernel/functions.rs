@@ -4458,7 +4458,11 @@ fn execute_verified_function_applications_with_suspension(
         if application.statement_free {
             post_state.complete_staged_memory();
         } else {
-            post_state.complete_staged_memory_as_call_effect();
+            let created = result
+                .pointer()
+                .map(|pointer| &pointer.address().base)
+                .filter(|block| block.is_object_created_as(result_identity));
+            post_state.complete_staged_memory_as_call_effect(created);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
