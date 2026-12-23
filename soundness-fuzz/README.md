@@ -2,7 +2,8 @@
 
 Not part of the build. Each script writes random C with a `.click` file, runs
 `click verify`, and prints `HIT` when a claim is accepted that its simulation
-of the program refutes. They never compile or run the generated C.
+of the program refutes. Only `statements.py` compiles and runs what it wrote,
+with gcc and its sanitizers, outside Click.
 
     python3 SCRIPT PATH_TO_CLICK SEED SECONDS
 
@@ -23,3 +24,17 @@ version of it also found 188 and 194, with weights raised for them.
   `owns` or `views`, moved by helper functions with real bodies. Helpers are
   verified alone first; callers are built from the accepted ones. It found known
   hole 182. `HIDE=1` drops helpers of that shape, `G=0` drops guards.
+- `loops.py`: a loop with random written invariants, measures and claims, judged
+  by running it on many inputs. `NEST`, `CALLS` and `HOLD` (0 to 1) set how often
+  there is an inner loop, a contract or inlined call in the body, and a struct
+  field holding a local's address. It found known hole 233.
+- `statements.py`: random C statements (all integer types, `switch`, `goto`,
+  loops, early return, inlined helpers), 400 random inputs each. It also reports
+  a program with undefined behavior that verifies.
+- `local_aliases.py CLICK`: not random. Every way to learn that a pointer is `&x`
+  times every way to write through it twice. On master 1b441d63 many rows are
+  `HIT` (known hole 248 and its family).
+
+`operations.py` counts `value proved`: programs whose exact result is proved.
+Only their refused false claims show that something was tested. `#203` and
+`#147` count hits it recognizes as those known holes.

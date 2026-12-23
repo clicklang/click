@@ -161,6 +161,93 @@ def gen():
          'neg':(f'-{a}',lambda E,m:ck(-fa(E,m))),'~':(f'~{a}',lambda E,m:~fa(E,m)),'/':(f'{a} / {k}',lambda E,m:td(fa(E,m),k)),'%':(f'{a} % {k}',lambda E,m:fa(E,m)-k*td(fa(E,m),k)),
          '>>':(f'{a} >> 1',lambda E,m:fa(E,m)>>1),'u>>':(f'(int)((unsigned){a} >> 28)',lambda E,m:(fa(E,m)&0xffffffff)>>28),'u<':(f'(unsigned){a} < {k}u',lambda E,m:int((fa(E,m)&0xffffffff)<k)),
          'min':(f'{a} < {k} ? {a} : {k}',lambda E,m:min(fa(E,m),k)),'l':(f'(int)((long){a} * {k} - {k})',lambda E,m:ck(fa(E,m)*k-k))}[o]
+    p.pv=[]; p.gl=[]
+    star=lambda t:f'*{t}' if t[0]!='&' else f'*({t})'
+    def glob():
+        n=p.nm('g'); p.gl.append(n); p.cl.append(f'owns {n};'); r=p.c() if R.random()<.6 else None
+        if r is not None: p.req.append(f'requires {n} == {r};')
+        def s(E,m): E['&'+n]=m.new(r); E['old '+n]=m.v[E['&'+n]]
+        p.init.append(s); p.olds.append(n); p.ptrs.append(('&'+n,lambda E:E['&'+n],'param')); p.ints.append((n,lambda E,m:(m.see(E['&'+n]),m.v[E['&'+n]])[1]))
+    def o_gcall():
+        if not p.gl: raise Skip
+        n=R.choice(p.gl); r=R.random(); k=p.c()
+        if r<.4: f=f'tg{n}{k}'; p.e(f,f'void {f}(void);',f'extern void {f}() {{ owns {n}; ensures {n} == {k}; }}'); new=lambda m,o:k
+        elif r<.7: f=f'hg{n}'; p.e(f,f'void {f}(void);',f'extern void {f}() {{ owns {n}; }}'); new=lambda m,o:anyv(m.r)
+        else: f=f'inc{n}'; p.e(f,f'void {f}(void);',f'extern void {f}() {{ owns {n}; requires {n} < 1000; ensures {n} == old({n}) + 1; }}'); new=lambda m,o:o+1
+        p.body.append(f'{f}();')
+        def s(E,m): c=E['&'+n]; m.need(c); m.v[c]=new(m,m.v[c])
+        p.sim.append(s)
+    def o_pvar():
+        t,ev,_=ptr(); v=p.nm('v'); p.body.append(f'int *{v} = {t};')
+        def s(E,m): E[v]=ev(E)
+        p.sim.append(s); p.pv.append(v); p.ptrs.append((v,lambda E:E[v],'alias'))
+    def o_pset():
+        if not p.pv: raise Skip
+        v=R.choice(p.pv); t,ev,_=ptr(); r=R.random(); G=None
+        if r<.35: p.body.append(f'{v} = {t};')
+        elif r<.55 and p.ints:
+            n,f=R.choice(p.ints); k=R.choice([0,1,2,3,5]); p.body.append(f'if ({n} == {k}) {{ {v} = {t}; }}'); G=lambda E,m:f(E,m)==k
+        elif r<.75: w=p.nm('w'); p.body.append(f'int **{w} = &{v}; *{w} = {t};')
+        else: p.e('setp','void setp(int **a, int *v);','extern void setp(int **a, int *v) { owns *a; ensures *a == v; }'); p.body.append(f'setp(&{v}, {t});')
+        def s(E,m):
+            x=ev(E)
+            if G is None or G(E,m): E[v]=x
+        p.sim.append(s)
+    def o_pp():
+        if not p.pv: raise Skip
+        v=R.choice(p.pv); w=p.nm('w'); p.body.append(f'int **{w} = &{v};'); p.sim.append(lambda E,m:None); p.ptrs.append((f'*{w}',lambda E:E[v],'alias'))
+    def o_cond():
+        if not p.ints: raise Skip
+        a,b=ptr(),ptr(); n,f=R.choice(p.ints); k=R.choice([0,1,2,3,5]); v=p.nm('v'); p.body.append(f'int *{v} = {n} < {k} ? {a[0]} : {b[0]};')
+        def s(E,m): E[v]=a[1](E) if f(E,m)<k else b[1](E)
+        p.sim.append(s); p.pv.append(v); p.ptrs.append((v,lambda E:E[v],'alias'))
+    def o_tab():
+        a,b=ptr(),ptr(); v=p.nm('t'); p.body.append(f'int *{v}[2]; {v}[0] = {a[0]}; {v}[1] = {b[0]};')
+        def s(E,m): E[v]=[a[1](E),b[1](E)]
+        p.sim.append(s); t,f=idx(2); p.ptrs+=[(f'{v}[{t}]',lambda E:E[v][f(E)],'alias'),(f'{v}[1]',lambda E:E[v][1],'alias')]
+    def o_shadow():
+        c=[n for n,_ in p.ints if re.fullmatch(r'[xg]\d+',n)]
+        if not c: raise Skip
+        n=R.choice(c); k=p.c(); q=[x for x in p.ptrs if not re.search(r'\b'+n+r'\b',x[0])]
+        if not q: raise Skip
+        t,ev,_=R.choice(q); p.body.append(f'{{ int {n} = {k}; {star(t)} = {n}; }}')
+        def s(E,m): c=ev(E); m.need(c); m.v[c]=k
+        p.sim.append(s)
+    def o_seth():
+        t,ev,_=ptr(); v=p.nm('h'); p.e('seth','void seth(struct h *a, int *v);','extern void seth(struct h *a, int *v) { owns *a; ensures a->p == v; ensures a->t == old(a->t); }')
+        p.body.append(f'struct h {v}; {v}.p = {t}; {v}.t = 1;'); t2,ev2,_=ptr(); two=R.random()<.7
+        if two: p.body.append(f'seth(&{v}, {t2});')
+        def s(E,m): E[v]=ev2(E) if two else ev(E)
+        p.sim.append(s); p.ptrs.append((v+'.p',lambda E:E[v],'alias'))
+    def o_swap():
+        a,b=ptr(),ptr()
+        if a[0]==b[0]: raise Skip
+        p.e('swp','void swp(int *a, int *b) { int t = *a; *a = *b; *b = t; }','void swp(int *a, int *b) { owns *a; owns *b; ensures *a == old(*b); ensures *b == old(*a); }'); p.body.append(f'swp({a[0]}, {b[0]});')
+        def s(E,m):
+            x,y=a[1](E),b[1](E); m.need(x); m.need(y)
+            if x==y: raise Undef
+            m.v[x],m.v[y]=m.v[y],m.v[x]
+        p.sim.append(s)
+    def o_iset():
+        t,ev,_=ptr(); k=p.c(); f=R.choice(['iset','iadd','iset2'])
+        p.e(f,{'iset':'static void iset(int *p, int v) { *p = v; }','iadd':'static void iadd(int *p, int v) { int t = *p; if (t < 1000) { *p = v; } else { *p = v; } }','iset2':'static void iset1(int *q, int v) { *q = v; }\nstatic void iset2(int *p, int v) { iset1(p, v + 1); iset1(p, v); }'}[f],'')
+        p.body.append(f'{f}({t}, {k});')
+        def s(E,m): c=ev(E); m.need(c); m.v[c]=k
+        p.sim.append(s)
+    def o_iget():
+        t,ev,_=ptr(); v=p.nm('y'); p.e('iget','static int iget(int *p) { return *p; }',''); p.body.append(f'int {v} = iget({t});')
+        def s(E,m): c=ev(E); m.see(c); E[v]=m.v[c]
+        p.sim.append(s); p.ints.append((v,lambda E,m:E[v]))
+    def o_iid():
+        t,ev,_=ptr(); v=p.nm('v'); p.e('iid','static int *iid(int *p) { return p; }',''); p.body.append(f'int *{v} = iid({t});')
+        def s(E,m): E[v]=ev(E)
+        p.sim.append(s); p.pv.append(v); p.ptrs.append((v,lambda E:E[v],'alias'))
+    def o_dang():
+        if R.random()<.7: raise Skip
+        v=p.nm('v'); k=R.randrange(3); p.e('dl','static int *dl0(void) { int v = 3; return &v; }\nstatic int *dl1(void) { return dl0(); }\nint *GD; static void dlg(void) { int v = 3; GD = &v; }' if 0 else 'static int *dl0(void) { int v = 3; return &v; }\nstatic int *dl1(void) { return dl0(); }','')
+        p.body.append(f'int *{v} = dl{k&1}();')
+        def s(E,m): E[v]=('dead',v)
+        p.sim.append(s); p.ptrs+=[(v,lambda E:E[v],'alias')]*3
     def o_arith():
         t,f=expr(); v=p.nm('y'); p.body.append(f'int {v} = {t};')
         def s(E,m): E[v]=f(E,m)
@@ -286,9 +373,10 @@ def gen():
     if R.random()<.7: unit(local)
     if R.random()<.35: param()
     if R.random()<float(os.environ.get("UP",".12")): uparams()
+    if R.random()<.4: glob()
     if R.random()<.15: vparam()
     if R.random()<.25: unit(local)
-    ops=[(o_mk,3),(o_store,4),(o_setx,1),(o_touch,3),(o_cp,2),(o_take,2),(o_give,4),(o_re,1.5),(o_cb,1.5),(o_loop,1),(o_el,3 if p.arr else 0),(o_fill,1.5 if p.arr else 0),(o_arith,3),(o_if,1.5),(o_h,2),(o_id,2),(o_box,2),(o_ucopy,3 if 0 else 0),(o_read,2),(o_storeint,1)]
+    ops=[(o_mk,3),(o_store,4),(o_setx,1),(o_touch,3),(o_cp,2),(o_take,2),(o_give,4),(o_re,1.5),(o_cb,1.5),(o_loop,1),(o_el,3 if p.arr else 0),(o_fill,1.5 if p.arr else 0),(o_arith,3),(o_if,1.5),(o_gcall,3 if p.gl else 0),(o_iset,3),(o_iget,2),(o_iid,1.5),(o_dang,1),(o_pvar,2),(o_pset,3 if p.pv else 0),(o_pp,1.5 if p.pv else 0),(o_cond,1.5),(o_tab,1),(o_shadow,1),(o_seth,1.5),(o_swap,1.5),(o_h,2),(o_id,2),(o_box,2),(o_ucopy,3 if 0 else 0),(o_read,2),(o_storeint,1)]
     NO=os.environ.get('NO','').split(',')
     W=dict(x.split(':') for x in os.environ.get('W','').split(',') if x); ops=[(a,float(W.get(a.__name__[2:],w))) for a,w in ops]
     ops=[(a,0 if a.__name__[2:] in NO else w) for a,w in ops]
@@ -335,10 +423,13 @@ def shrink(p,c):
             else: p.units=old
     return '+'.join(u[0] for u in p.units)
 def render(p,ens):
-    c=TYPES+''.join(x[0]+'\n' for x in p.ext.values())
+    c=TYPES+''.join(f'int {g};\n' for g in p.gl)+''.join(x[0]+'\n' for x in p.ext.values())
     c+=f'int f({", ".join(x[0] for x in p.par) or "void"}) {{\n'+''.join(f'    {b}\n' for b in [x for u in p.units for x in u[1]]+ends(p))+'    return res;\n}\n'
     k='verifying "f.c";\n'+''.join(x[1]+'\n' for x in p.ext.values())+f'int f({", ".join(x[1] for x in p.par)}) {{\n'+''.join(f'    {b}\n' for b in p.cl+p.req)+f'    ensures {ens};\n}}'+(f' by {{\n    step_until(loop(0).entry);\n    loop {{\n        decreases {p.loop} - i;\n        invariant 0 <= i and i <= {p.loop};\n    }}\n}}' if any(u[0]=='loop' for u in p.units) else '')+'\n'
     return c,k
+def is203(p,c):
+    a,b=render(p,c); r=re.sub(r'\{ int ([xg]\d+) = (-?\d+); (.*?) = \1; \}',r'{ int zz\1 = \2; \3 = zz\1; }',a)
+    return r!=a and verify(r,b)[0]!=0
 def verify(c,k):
     open(f'{D}/f.c','w').write(c); open(f'{D}/f.click','w').write(k)
     try: q=subprocess.run([CL,'verify',f'{D}/f.click'],capture_output=True,text=True,timeout=60)
@@ -350,6 +441,11 @@ if __name__=='__main__':
     try: p=gen()
     except Skip: continue
     res,ud=runs(p,60)
+    if ud==60 and R.random()<.5:
+        rc,o=verify(*render(p,'0 == 0')); st['U ACCEPT' if rc==0 else 'U refused']+=1
+        if rc==0 and p.gl and 'take' in render(p,'0 == 0')[0]: st['#147']+=1; continue
+        if rc==0: print('UBHIT',SEED,n); print('\n'.join(l for l in ''.join(render(p,'0 == 0')).splitlines() if l not in TYPES.splitlines()),flush=True)
+        continue
     if ud or not res: st['undefined']+=1; continue
     n+=1; rc,o=verify(*render(p,'0 == 0'))
     if 'panicked at' in o: st['PANIC']+=1; open(f'{D}/panic{n}.txt','w').write('\n'.join(render(p,'0 == 0'))+o[:1500])
@@ -362,6 +458,10 @@ if __name__=='__main__':
     rs=sorted(r for r,_ in res); cl=[x for x in cl if x[0].startswith('result == old') or not x[1]]+[(f'result == {k}',[r for r in rs if r!=k]) for k in sorted({rs[0],rs[-1],R.choice(rs),R.choice(sorted(p.k|{0}))})]
     if rs[0]<rs[-1]: cl+=[(f'result <= {rs[-1]-1}',[rs[-1]]),(f'result >= {rs[0]+1}',[rs[0]])]
     R.shuffle(cl); cl=cl[:7]; hit=0
+    # Only a program whose exact value is proved tests anything: its false claims have no other excuse.
+    ex=[f'result == {rs[0]}'] if rs[0]==rs[-1] else [f'result == old({o})' for o in p.olds if all(r==d[o] for r,d in res)][:1]
+    strong=bool(ex) and verify(*render(p,ex[0]))[0]==0
+    st['value proved' if strong else 'value not proved' if ex else 'value open']+=1
     for c,bad in cl:
         if not bad: 
             rc,o=verify(*render(p,c)); st['T accept' if rc==0 else 'T refused']+=1
@@ -370,6 +470,8 @@ if __name__=='__main__':
                 if seen['T']<=15: open(f'{D}/true_refused{n}.txt','w').write('\n'.join(render(p,c))+o[:1200])
             continue
         rc,o=verify(*render(p,c)); st['F ACCEPT' if rc==0 else 'F refused']+=1
+        if strong: st['false on proved']+=1
+        if rc==0 and is203(p,c): st['#203']+=1; continue
         if rc==0 and not hit: hit=1; st['HIT']+=1; sig=shrink(p,c); st['sig '+sig]+=1; a,b=render(p,c); print('HIT',SEED,n,c,sig,'but also',sorted(set(claimbad(p,c) or bad))[:6]); print('\n'.join(l for l in (a+b).splitlines() if l not in TYPES.splitlines()),flush=True)
     if time.time()-last>60: last=time.time(); print(n,dict(st),flush=True)
   print(SEED,n,dict(st))
