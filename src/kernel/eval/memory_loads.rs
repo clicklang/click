@@ -1579,7 +1579,10 @@ enum LoadPurpose {
     Validity,
 }
 
-fn has_pending_reallocation_for_pointer(memory: &SymbolicMemory, pointer: &Address) -> bool {
+pub(super) fn has_pending_reallocation_for_pointer(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+) -> bool {
     memory
         .heap
         .pending_reallocations

@@ -5076,6 +5076,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
                 import.language()
             )));
         }
+        crate::languages::cpp::names::print_records_of(&execution.cpp_record_paths);
         let mut layouts = parser::ProgramLayouts::of_execution(
             execution,
             import.language() == crate::languages::SourceLanguage::Cpp,
@@ -5083,6 +5084,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
         layouts.language = Some(import.language());
         return Ok(layouts);
     }
+    crate::languages::cpp::names::print_records_of(&Default::default());
     c_frontend::c_layouts(verifying_paths, c_sources, target)
 }
 
@@ -6382,6 +6384,20 @@ fn check_trait_method_implementations(
     override_contracts: &BTreeMap<OverrideImplementation, FunctionContract>,
 ) -> Result<(), ClickError> {
     for (_, function) in parsed_sources.values() {
+        // An override answers to the method a class declares again as pure,
+        // so a contract here would bind no override.
+        if function.is_pure_cpp_override()
+            && function_blocks
+                .iter()
+                .any(|block| block.signature().name() == function.source_name())
+        {
+            return Err(ClickError::new(format!(
+                "`{}` declares again, as pure, a virtual method it overrides; its contract is \
+                 that method's",
+                function.source_name()
+            ))
+            .at_declaration(function.name()));
+        }
         let Some(interface) = function.trait_interface() else {
             continue;
         };
@@ -7282,7 +7298,7 @@ pub(in crate::surface) fn composite_resource_definitions(
             sources.insert(definition.name().to_owned(), source);
         }
     }
-    crate::kernel::propagate_population_reach(&mut definitions);
+    crate::kernel::propagate_body_reach(&mut definitions);
     if let Some(sources) = fold_sources {
         let _ = resource_environment.fold_sources.set(sources);
     }

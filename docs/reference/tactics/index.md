@@ -2871,6 +2871,16 @@ Ordinary implicit `close()` proves any remaining obligations. You can
 establish a missing fact first with `have P by { ... }`. The conclusions
 are available to subsequent steps and to the implicit closer.
 
+A theorem is proved for one memory. When every array argument names the same
+earlier state, as in `apply(th(old(p)))`, the whole instance is read at that
+state: `q[0]`, `*q`, `q->v` and a pointer unpacked from a datatype value all
+read there (`mdtests/a_theorem_applied_at_entry_reads_a_dereference_there.md`).
+When the array arguments name different states, as in `apply(th(old(p), p))`,
+each indexed read `q[i]` and each `q` passed to a function or predicate uses
+its own argument's state. `apply` refuses such an application if a clause has
+any other read through an earlier array
+(`mdtests/a_theorem_over_arrays_at_two_states_refuses_a_dereference.md`).
+
 **Failure, checking, and tools:**
 
 An unknown theorem, type mismatch, or unproved obligation fails without

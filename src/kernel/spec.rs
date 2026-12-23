@@ -1773,6 +1773,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             true,
         ),
         SpecProposition::Defined(expression) => {
+            let unevaluated_before = budget.unevaluated_spec_paths;
             let mut checked = SpecEvaluation::checked(budget);
             checked.program_definedness = true;
             let context = definedness_context(assumptions);
@@ -1782,15 +1783,10 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 &context,
                 &mut checked,
             )?;
-            // A path the kernel refused for its own reasons is neither
-            // defined nor undefined C. Lower no proposition, so lowering
-            // reports the internal error instead of `false`.
-            if paths.is_empty()
-                && matches!(
-                    checked.budget.dropped_runtime_error,
-                    Some(RuntimeError::InternalRefusal { .. })
-                )
-            {
+            // A path the kernel could not evaluate is neither defined nor
+            // undefined C. Lower no proposition, so lowering reports the
+            // error instead of a definedness claim without that path.
+            if checked.budget.unevaluated_spec_paths != unevaluated_before {
                 return Ok(Vec::new());
             }
             Ok(vec![SpecPropositionPath {
@@ -2775,6 +2771,7 @@ fn evaluate_spec_integer_range_fold_indices_in(
                     if start_path.value.program_type() != expected
                         || end_path.value.program_type() != expected
                     {
+                        budget.count_unevaluated_spec_path();
                         continue;
                     }
                     let index = IntegerFoldIndexResult {
@@ -3171,6 +3168,7 @@ fn lower_spec_algebraic_comparison_at_state_in(
         };
         for right_path in right_paths {
             if left_path.value.algebraic_type() != right_path.value.algebraic_type() {
+                budget.count_unevaluated_spec_path();
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4235,6 +4233,7 @@ fn lower_spec_sequence_membership_at_state_in(
                 .ty()
                 .accepts(element_path.value.program_type())
             {
+                budget.count_unevaluated_spec_path();
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4457,6 +4456,7 @@ fn lower_spec_sequence_comparison_at_state_in(
             evaluate_spec_sequence_at_state_in(scope, right, &right_assumptions, budget, retain)?
         {
             if left_path.value.ty().common(right_path.value.ty()).is_none() {
+                budget.count_unevaluated_spec_path();
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4730,6 +4730,7 @@ fn evaluate_spec_sequence_at_state_in(
                         right_path.value,
                         retain,
                     ) else {
+                        budget.count_unevaluated_spec_path();
                         continue;
                     };
                     let Some((facts, obligations)) =
@@ -5847,6 +5848,7 @@ fn lower_spec_comparison_proposition_at_state_in(
                     obligations,
                 });
             } else {
+                budget.count_unevaluated_spec_path();
                 rejected_comparison.get_or_insert((
                     left_path.value.program_type(),
                     operator,
@@ -6104,6 +6106,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                         SpecPoint::Current => state.program_point(),
                         SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
                             let Some(entry_state) = loop_entry_state else {
+                                budget.count_unevaluated_spec_path();
                                 continue;
                             };
                             entry_state.program_point()
@@ -6423,9 +6426,7 @@ fn evaluate_spec_add_chain_paths_in(
                     if !budget.machine_result_production_disabled
                         && shared_machine::call_cast_refused(&path.value, *target)
                     {
-                        budget
-                            .dropped_runtime_error
-                            .get_or_insert(RuntimeError::TypeMismatch);
+                        budget.drop_unevaluated_spec_path(RuntimeError::TypeMismatch);
                         continue;
                     }
                     if let Some(value) = shared_machine::cast_in_evaluation(
@@ -8023,14 +8024,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             )? {
                 let ty = pointer_path.value.program_type();
                 if ty.is_slice_pointer() {
-                    budget
-                        .dropped_runtime_error
-                        .get_or_insert(RuntimeError::ThinPointerRequired {
-                            operation: "a dereference",
-                        });
+                    budget.drop_unevaluated_spec_path(RuntimeError::ThinPointerRequired {
+                        operation: "a dereference",
+                    });
                     continue;
                 }
                 if !ty.is_thin_pointer() {
+                    budget.count_unevaluated_spec_path();
                     continue;
                 }
                 let pointer = match pointer_path.value {
@@ -8043,6 +8043,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     }
                     value => {
                         let ProgramValue::Pointer(pointer) = value.into_native() else {
+                            budget.count_unevaluated_spec_path();
                             continue;
                         };
                         pointer.into_pointer()
@@ -8053,6 +8054,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     SpecPoint::Current => (state.memory(), Some(state)),
                     SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
                         let Some(entry) = loop_entry_state else {
+                            budget.count_unevaluated_spec_path();
                             continue;
                         };
                         (entry.memory(), Some(entry))
@@ -8911,17 +8913,17 @@ fn evaluate_spec_pointer_offset_paths_in(
     )? {
         let ty = pointer_path.value.program_type();
         if ty.is_slice_pointer() {
-            budget
-                .dropped_runtime_error
-                .get_or_insert(RuntimeError::ThinPointerRequired {
-                    operation: "pointer arithmetic",
-                });
+            budget.drop_unevaluated_spec_path(RuntimeError::ThinPointerRequired {
+                operation: "pointer arithmetic",
+            });
             continue;
         }
         if !ty.is_thin_pointer() {
+            budget.count_unevaluated_spec_path();
             continue;
         }
         let Some(pointer) = pointer_path.value.pointer() else {
+            budget.count_unevaluated_spec_path();
             continue;
         };
         let element_assumptions = assumptions_with_path_context(
@@ -8937,6 +8939,7 @@ fn evaluate_spec_pointer_offset_paths_in(
         )? {
             let Some(displacement) = pointer_index_displacement(&element_path.value, byte_width)
             else {
+                budget.count_unevaluated_spec_path();
                 continue;
             };
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -9079,6 +9082,7 @@ fn spec_execution_value_paths_in(
                 obligations: path.obligations,
             }),
             ExpressionOutcome::RuntimeError(error) => {
+                budget.count_unevaluated_spec_path();
                 first_error.get_or_insert(error);
             }
             ExpressionOutcome::UndefinedBehavior(behavior) => {
@@ -9356,9 +9360,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             && retained_type
                 .is_some_and(|target| shared_machine::call_cast_refused(&path.value, target))
         {
-            budget
-                .dropped_runtime_error
-                .get_or_insert(RuntimeError::TypeMismatch);
+            budget.drop_unevaluated_spec_path(RuntimeError::TypeMismatch);
             continue;
         }
         if let Some(target) = retained_type
@@ -10026,6 +10028,7 @@ fn join_spec_if_paths_in(
                                 if pointer_arm {
                                     budget.dropped_symbolic_pointer_conditional = true;
                                 }
+                                budget.count_unevaluated_spec_path();
                                 continue;
                             };
                             branch_paths.push(SpecExpressionPath {
@@ -10362,6 +10365,7 @@ fn evaluate_spec_range_fold_paths_in(
     )? {
         let start = start_path.value;
         if start.program_type() != ProgramType::Int32 {
+            budget.count_unevaluated_spec_path();
             continue;
         };
         let start_assumptions =
@@ -10374,6 +10378,7 @@ fn evaluate_spec_range_fold_paths_in(
         )? {
             let end = end_path.value;
             if end.program_type() != ProgramType::Int32 {
+                budget.count_unevaluated_spec_path();
                 continue;
             };
             let Some((bound_facts, bound_obligations)) =
@@ -10427,6 +10432,7 @@ fn evaluate_spec_range_fold_paths_in(
                     budget,
                 )?
                 else {
+                    budget.count_unevaluated_spec_path();
                     continue;
                 };
                 paths.push(path);

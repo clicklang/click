@@ -2845,6 +2845,17 @@ impl AddressBase {
         matches!(self, Self::Heap(identity) if identity & POSSIBLY_EMPTY_HEAP != 0)
     }
 
+    /// Whether this is the block of the object a call created to return: the
+    /// allocation or aggregate temporary minted under the result's own
+    /// identity, not a block that existed before the call.
+    pub(in crate::kernel) fn is_object_created_as(&self, identity: Variable) -> bool {
+        match self {
+            Self::Heap(block) => block & !POSSIBLY_EMPTY_HEAP == identity.0,
+            Self::Temporary(block) => *block == identity.0,
+            _ => false,
+        }
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
@@ -6931,6 +6942,13 @@ pub struct CompositeResourceDefinition {
     pub(super) thread_confined: bool,
     /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
     pub(super) contains_mutex_authority: bool,
+    /// Whether the body has a `views` clause of its own. Computed when
+    /// definitions are installed.
+    pub(super) has_a_view: bool,
+    /// Whether the body owns a resource whose own body has a `views`, at any
+    /// depth. The body's own `views` clauses do not count. Computed when
+    /// definitions are installed.
+    pub(super) nests_a_view: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -8095,6 +8113,10 @@ pub struct ReturnedBorrowRefusal {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ReturnedBorrowReason {
     ExplicitSourceRequired,
+    /// The output owns a resource that has a `views` in its body.
+    NestedView,
+    /// The output's `views` are under an `if` the caller has not decided.
+    UndecidedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
@@ -8676,6 +8698,17 @@ pub struct ExecutionBudget {
     /// why, and this is the why (a load of the wrong width, a read no
     /// resource permits). Diagnostic only: no evaluation reads it back.
     pub(super) dropped_runtime_error: Option<RuntimeError>,
+    /// How many evaluation paths a specification lowering dropped because
+    /// the kernel could not evaluate them: an operation it does not support
+    /// at a type, a fold body it cannot state, a comparison it cannot build.
+    /// Such a path is neither true nor false. A lowering that closes the
+    /// remaining paths into one proposition, as an existential and
+    /// `defined(...)` do, reads this count around its body and lowers to no
+    /// proposition when it grew: without the path, the proposition could be
+    /// `false` where the written one holds.
+    /// A path dropped because its operation is undefined, or because its
+    /// facts contradict each other, is not counted.
+    pub(super) unevaluated_spec_paths: u64,
     /// The first undefined behavior a specification evaluation dropped while
     /// every path of some sub-evaluation ended in it and none in a runtime
     /// error: a C operand whose operation is undefined wherever it is read,

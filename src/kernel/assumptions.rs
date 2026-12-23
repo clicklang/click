@@ -6499,6 +6499,9 @@ impl PureFactContext {
                 if let Some((a, b)) = source
                     .partition_memory_member_at(left, borrowed, &contains_left)
                     .zip(source.partition_memory_member_at(right, !borrowed, &contains_right))
+                    // A literal is shared storage: what this function only
+                    // views may be the literal it holds.
+                    && !(if borrowed { b } else { a }).is_string_literal()
                     && !self.memory_ranges_overlap_after_base_equality(a, b)
                 {
                     record_implicit_consulted_premises(

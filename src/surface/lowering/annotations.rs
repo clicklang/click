@@ -2334,6 +2334,9 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
+    if let Some(point) = declarations.read_point {
+        context.current_point = point;
+    }
     context.resource_values = declarations.resource_values;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
@@ -8756,6 +8759,8 @@ pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) resource_values: PersistentBinderMap<crate::kernel::Resource>,
     /// Proof-local machine values bound by name, shadowing the program's.
     pub(in crate::surface) local_values: PersistentBinderMap<SpecExpression>,
+    /// The state the clause reads, when it is not the lowering state.
+    pub(in crate::surface) read_point: Option<SpecPoint>,
 }
 
 /// A lowered argument as its parameter takes it: an object pointer's with
