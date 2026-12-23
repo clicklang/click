@@ -797,14 +797,14 @@ pub(in crate::surface) fn visit_struct_object_cells(
 }
 
 /// Visits the cells of one value of `field_type` at `field_pointer`: the
-/// value itself, or each element of an array.
+/// value itself, or each scalar element of an array of any dimension.
 fn visit_typed_cells(
     field_pointer: Address,
     field_type: ProgramType,
     mut memory: SymbolicMemory,
     visit: &mut impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
 ) -> SymbolicMemory {
-    let Some((element_type, length)) = field_type.array_parts() else {
+    let Some((element_type, length)) = field_type.flat_array_parts() else {
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
@@ -3404,7 +3404,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .typed_leaf_fields()
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
-            let (ty, count) = ty.array_parts().unwrap_or((ty, 1));
+            let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
             (offset, ty, count)
         })
         .collect();
