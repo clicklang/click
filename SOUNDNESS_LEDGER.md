@@ -327,6 +327,7 @@ local libc++ copy, which is not included.
 | 221 | 27 | SEVERE: a caller holding only the first cells of a range can hand a callee an `owns` range of 2^31 or more elements, because its length doesn't fit `int32`; 5 proved where gcc returns 7 (`221`, reproduced), and an out-of-bounds write that crashes also verifies | accepting rule not found yet | lane 27: first checking whether PR #7685 (44, 88) closes it |
 | 222 | 15 | SEVERE: two adjacent ranges join into one longer than the documented 4 GB limit; the callee assumes the limit on entry and the caller never proves it; 1 proved where 2 is returned with a real 8 GB mapping (`222`, reproduced); also `views`, `fold`, a loop's `owns` and `produces` | being located | lanes 15 and 27: may share a rule with 221 |
 | 223 | 25 | SEVERE if it gives a false result: in a C++ class template, a loop can give away a field on every pass and still end owning the whole object, because two ranges that differ only in what was taken out compare equal (`memory_history.rs` ~242 `resources_directly_match`, `assumptions.rs` ~1057); not reproduced here, no false result yet | expected a few lines | lane 25 building a false result, then the fix |
+| 224 | 4 | a C global declared `const` in one file and not in another links without complaint; the compiler may keep the old value across a call, so 0 is proved where gcc -O2 returns 1 (`224`, reproduced); same for arrays, and `volatile` isn't compared either (`surface/verification/c_frontend.rs` ~110-310) | small | lane 4, with or after 181(b) and 102 |
 
 ## Large findings
 
