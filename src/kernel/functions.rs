@@ -23814,8 +23814,8 @@ pub(super) fn contract_exit_outcome(
 /// `produces` or `consumes`. The exchange rules check the declared quantity of
 /// unnamed members; named ones are counted here against their recorded births
 /// and deaths.
-/// A guarded member clause counts as a declaration whatever its guard says:
-/// `authority_member_quantity_admitted` refuses every call of such a contract.
+/// The exchange rules skip a contract with a guarded member clause, so its guard
+/// is decided and its quantity checked here.
 ///
 /// One kind of contract has no caller to mislead: it takes the control and
 /// returns only memory. A direct call or tactic application refuses it, by the
@@ -23876,6 +23876,11 @@ fn check_entry_population_changes(
         {
             continue;
         }
+        match resource_spec_guard_is_active(entry, state, spec, assumptions, budget)? {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => return Ok(Err(error)),
+        }
         let fact = match evaluate_function_resource_spec_with_entry(
             entry,
             state,
@@ -23896,6 +23901,14 @@ fn check_entry_population_changes(
             _ => continue,
         };
         if let Some(population) = after.governing_authority(&member) {
+            if spec.guard().is_some() {
+                let produce = spec.role() == ResourceTransferRole::Produce;
+                if member.schema().is_fieldless()
+                    && !matches_member_exchange(entry, exit, &fact, produce, false, assumptions)
+                {
+                    continue;
+                }
+            }
             if member.schema().is_fieldless() {
                 undeclared.retain(|(changed, _)| *changed != population);
             } else {
