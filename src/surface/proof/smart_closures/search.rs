@@ -4249,21 +4249,48 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             i.clone(),
             j.clone(),
         ];
-        let Some(scope) =
-            attempt::candidate_outcome(search_input.driver().open_have(indices_differ.clone()))?
-        else {
-            return Ok(None);
-        };
-        let Some(closed) = scope.driver().try_solve_closure()? else {
-            return Ok(None);
-        };
-        let Some(proof) = attempt::candidate_outcome(closed.join())? else {
-            return Ok(None);
-        };
+        let mut premises = vec![indices_differ.clone()];
+        if format != crate::kernel::MachineIntegerType::Int32
+            && std::env::var_os("PROTO_NOBOUND").is_none()
+            && let Some(width) =
+                crate::kernel::search::store_separation::element_address_width(goal)
+            && width > 1
+        {
+            let bound = SyntaxTerm::IntegerLiteral((i64::MAX as u64 / width).to_string());
+            let within = |left: SyntaxTerm, right: SyntaxTerm| SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::LessEqual,
+                right,
+            };
+            for index in [i, j] {
+                premises.push(within(index.clone(), bound.clone()));
+                if format == crate::kernel::MachineIntegerType::Int64 {
+                    premises.push(within(
+                        SyntaxTerm::Negate(Box::new(bound.clone())),
+                        index.clone(),
+                    ));
+                }
+            }
+        }
+        let mut proof = search_input.clone();
+        for premise in &premises {
+            let Some(scope) =
+                attempt::candidate_outcome(proof.driver().open_have(premise.clone()))?
+            else {
+                return Ok(None);
+            };
+            let Some(closed) = scope.driver().try_solve_closure()? else {
+                return Ok(None);
+            };
+            let Some(joined) = attempt::candidate_outcome(closed.join())? else {
+                return Ok(None);
+            };
+            proof = joined;
+        }
         Ok(proof.driver().close_with_unsigned_lemma(
             "click::separation::distinct_elements",
             arguments,
-            indices_differ,
+            premises,
         ))
     }
 
@@ -12257,8 +12284,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         return proof.driver().close_with_unsigned_lemma(
                             "click::integer::uint32_sub_one_lt_of_pos",
                             vec![value],
-                            premise,
-                        );
+                        vec![premise],
+                    );
                     }
                     // The value is a difference `upper - lower`, nonzero
                     // because `lower <u upper`.
@@ -12298,8 +12325,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         return proof.driver().close_with_unsigned_lemma(
                             "click::integer::uint32_sub_one_lt_of_pos",
                             vec![difference],
-                            positive,
-                        );
+                        vec![positive],
+                    );
                     }
                     return None;
                 }
@@ -12329,7 +12356,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return proof.driver().close_with_unsigned_lemma(
                         "click::integer::uint32_difference_decreases_after_increment",
                         vec![value, bound],
-                        premise,
+                        vec![premise],
                     );
                 }
                 reversed_fact(
@@ -12347,7 +12374,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return proof.driver().close_with_unsigned_lemma(
                         "click::integer::uint32_add_one_le_of_lt",
                         vec![value, upper],
-                        premise,
+                        vec![premise],
                     );
                 }
                 reversed_fact(

@@ -1420,7 +1420,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         name: &str,
         arguments: Vec<SyntaxTerm>,
-        premise: SyntaxProposition,
+        premises: Vec<SyntaxProposition>,
     ) -> Option<Proof<'a>> {
         let driver_proof = self.proof;
         let applied = driver_proof
@@ -1430,7 +1430,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     name: name.to_string(),
                     arguments: arguments.into(),
                 },
-                premises: vec![premise],
+                premises,
             })
             .ok()?;
         // Discharge the focused goal from the lemma's conclusion. Sibling

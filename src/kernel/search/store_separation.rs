@@ -108,3 +108,21 @@ pub fn element_address_disequality_indices(
     crate::kernel::reasoning::common_base_store_indices(left, right)
         .map(|indices| (indices.left, indices.right, indices.format))
 }
+
+/// The element width of [`element_address_disequality_indices`]'s addresses.
+pub fn element_address_width(goal: &Proposition) -> Option<u64> {
+    let Some(([left, right], false)) = goal.written_address_equality() else {
+        return None;
+    };
+    use crate::kernel::OffsetTree;
+    fn width(offset: &crate::kernel::AddressOffset) -> Option<u64> {
+        match offset.view() {
+            crate::kernel::OffsetView::Int64Scaled { byte_width, .. } => {
+                Some(byte_width.unsigned_abs())
+            }
+            crate::kernel::OffsetView::Add(a, b) => width(a).or_else(|| width(b)),
+            _ => None,
+        }
+    }
+    width(&left.offset).or_else(|| width(&right.offset))
+}

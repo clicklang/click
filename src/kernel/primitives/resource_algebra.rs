@@ -14291,6 +14291,12 @@ pub(in crate::kernel) fn constant_memory_overlap(
 ) -> Option<bool> {
     let (left_origin, a, b) = constant_memory_coordinates(left)?;
     let (right_origin, c, d) = constant_memory_coordinates(right)?;
+    // Offsets of one base name one address again 2^64 bytes on, so spans
+    // farther apart than that are not known to be disjoint.
+    let window = 1i128 << 64;
+    if d - a > window || b - c > window {
+        return None;
+    }
     (left_origin == right_origin).then_some(a < b && c < d && a < d && c < b)
 }
 

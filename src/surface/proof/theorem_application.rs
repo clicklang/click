@@ -1032,7 +1032,7 @@ fn instantiate_generic_theorem_application_definition(
         }
     }
     spec_definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
-    let concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
+    let mut concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
     if matches!(
         definition.name(),
         "click::separation::separate_elements"
@@ -1048,7 +1048,32 @@ fn instantiate_generic_theorem_application_definition(
             .interface_type()
             .pointee_type()
             .ok_or_else(|| "expected a sized pointer element".to_string())?;
-        spec_definitions.element_width(element.to_kernel_type())?;
+        let width = u64::from(spec_definitions.element_width(element.to_kernel_type())?);
+        if !definition.name().starts_with("click::separation::contains")
+            && width > 1
+            && let Some(ClickType::Program(index)) = substitution.get(
+                pure_theorems::kernel_law_index_types(definition.name()).unwrap().0,
+            )
+            && index.to_kernel_type() != crate::kernel::ProgramType::Int32
+        {
+            let signed = matches!(index, InterfaceType::Int64(_));
+            let bound = SyntaxTerm::IntegerLiteral((i64::MAX as u64 / width).to_string());
+            let names = concrete.parameters()[1..].iter().map(|p| p.name().to_string()).collect::<Vec<_>>();
+            let compare = |left: SyntaxTerm, right: SyntaxTerm| {
+                Requirement::Proposition(SyntaxProposition::Comparison {
+                    left,
+                    operator: ComparisonOperator::LessEqual,
+                    right,
+                })
+            };
+            for name in names {
+                let index = SyntaxTerm::Binding(name);
+                concrete.requires.push(compare(index.clone(), bound.clone()));
+                if signed {
+                    concrete.requires.push(compare(SyntaxTerm::Negate(Box::new(bound.clone())), index));
+                }
+            }
+        }
     }
     Ok(concrete)
 }
