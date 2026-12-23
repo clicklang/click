@@ -102,6 +102,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/memory_history.rs` ~2856) | small | lane 27 fixing |
+| 99 | 28 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | lane 28, refusal first |
 
 ## Large findings
 
