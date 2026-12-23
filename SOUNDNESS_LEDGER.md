@@ -16,6 +16,7 @@ finding has a row in the table, don't trace it again.
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
+| 146 | 20; after #7600 merges |
 | 139, 132, 144 | 20; measuring in that order, no PR |
 | 132 (`nonnull`, `const`, `restrict`) | 20; measuring, no PR |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
@@ -233,6 +234,7 @@ local libc++ copy, which is not included.
 | 143 | 14, 10 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | expected small | lane 10, one PR with 141 |
 | 144 | 20 | C loads and stores never check alignment, so a verified program can crash: segfault at -O2 with gcc and clang where 5 is proved | LARGE for the complete fix | needs user decision; lane 20 measuring |
 | 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | lane 14, after 64 and 97 |
+| 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | lane 20, follow-up to #7600 |
 
 ## Large findings
 
@@ -689,7 +691,11 @@ leaves some terms with no form a user could write.
   `consumes T(*r); consumes T(x); produces T(*r);`. No bypass found.
 - #7595: no bypass found. It also changes a tracked `.pyc` file by accident.
 - Crash, not a hole (lane 20): "proof search planned a step that Click's own
-  check refused" for a `rewrite` involving a `_Bool` byte. Smallest input to come.
+  check refused", rewriting with `1 != 0`, on a true claim. `w.c`:
+  `void w(unsigned char *c) { c[0] = 1; }` and
+  `int f(void) { _Bool b = 0; w((unsigned char *)&b); return b; }`, with
+  `void w(uint8 *c) { owns *c; ensures *c == 1u8; }` and
+  `int32 f() { ensures result == 1; }`.
 
 - Independent review, no bypass found: #7581, #7593, #7596, #7597, #7600, #7601.
   #7599 was only read. #7596 refuses 3 true claims that verified before: after
