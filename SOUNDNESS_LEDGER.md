@@ -757,6 +757,9 @@ written and timed.
 
 ## Other notes
 
+- Reviewer: no bypass in #7623, #7624 or #7625. #7623 newly refuses a true
+  Rust program: a callback that passes another function to a generic one (C
+  already refuses it). Not reached for #7624: a whole loop inside an open scope.
 - Independent rerun of 120 to 164 (a helper that found none of them, though most
   programs come from the finders): all confirmed but 146, which needs #7600
   and wasn't in that build; all 18 SEVERE ones hold. On master acc10e40 no
