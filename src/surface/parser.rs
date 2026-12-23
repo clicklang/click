@@ -15260,6 +15260,21 @@ impl Parser {
         }
     }
 
+    /// A struct member is a value where one is supported, never its address.
+    fn refuse_struct_member(
+        &self,
+        expression: &SyntaxTerm,
+        position: &str,
+    ) -> Result<(), ClickError> {
+        if self.embedded_struct_member(expression).is_none() {
+            return Ok(());
+        }
+        Err(self.error(format!(
+            "a struct member is a value, which cannot be {position}; \
+             name one of its fields, or write `&` before it for its address"
+        )))
+    }
+
     /// A by-value struct parameter or result compared whole denotes the
     /// constructor applied to each field. A local object's nominal type
     /// supports field selection but gives it no such contract value.
@@ -15984,11 +15999,7 @@ impl Parser {
         pointee_volatile: bool,
         operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
-        if self.embedded_struct_member(&operand).is_some() {
-            return Err(self.error(
-                "a struct member is a value, which has no cast; write `&` before it for its address",
-            ));
-        }
+        self.refuse_struct_member(&operand, "a cast operand")?;
         let recorded_pointer_source = Self::is_recorded_pointer_source(&operand);
         let historical = cast_operand_reads_another_point(&operand);
         // Numeric casts consume the value observed by their operand.
@@ -18120,9 +18131,10 @@ impl Parser {
                     let boundary =
                         std::mem::replace(&mut self.certificate_operand_boundary, false);
                     let components =
-                        self.parse_tuple_components(|parser| {
+self.parse_tuple_components(|parser| {
                             let component = parser.parse_contract_expression()?;
-                            parser.by_value_struct_value(component)
+                            parser.refuse_struct_member(&component, "a tuple component")?;
+                            Ok(component)
                         });
                     self.certificate_operand_boundary = boundary;
                     return Ok(crate::surface::tuples::constructor(components?));
@@ -18182,7 +18194,7 @@ impl Parser {
             }
 
             let element = self.parse_contract_expression()?;
-            let element = self.by_value_struct_value(element)?;
+            self.refuse_struct_member(&element, "a list element")?;
             let Some(frame) = frames.last_mut() else {
                 unreachable!("sequence literal parser always has a frame")
             };
