@@ -2091,6 +2091,21 @@ fn recursion_paths(
     Ok(walk_termination_paths(&walk, statement, lower_bounds)?.continuing)
 }
 
+/// A constant in a measure, as Click source writes it.
+fn measure_constant_spelling(value: &crate::kernel::StoredProgramValue) -> Option<String> {
+    let (format, word) = value.value().written_machine()?;
+    let word = word.written_input_view();
+    match format {
+        MachineIntegerType::Int32 | MachineIntegerType::UInt8 => word
+            .word32_constant()
+            .map(|value| format!("{}", value as i32)),
+        MachineIntegerType::UInt32 => word.word32_constant().map(|value| format!("{value}u32")),
+        MachineIntegerType::UInt64 => word.uint64_constant().map(|value| format!("{value}u64")),
+        MachineIntegerType::Int64 => word.int64_constant().map(|value| format!("{value}i64")),
+        _ => None,
+    }
+}
+
 /// The identity spelling of a measure, which [`loop_measures_name_same_declaration`]
 /// compares a pure component's written source against and which a pure
 /// component's source is built from. It must keep telling different measures
@@ -2107,15 +2122,7 @@ fn termination_measure_key(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(value)
-            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
-                value.value().written_machine() =>
-        {
-            match word.written_input_view().word32_constant() {
-                Some(value) => format!("{}", value as i32),
-                None => format!("{measure:?}"),
-            }
-        }
+        Value(value) => measure_constant_spelling(value).unwrap_or_else(|| format!("{measure:?}")),
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2158,15 +2165,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
     };
     match measure {
         Variable(name) => name.to_string(),
-        Value(value)
-            if let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt8, word)) =
-                value.value().written_machine() =>
-        {
-            match word.written_input_view().word32_constant() {
-                Some(value) => format!("{}", value as i32),
-                None => "…".to_string(),
-            }
-        }
+        Value(value) => measure_constant_spelling(value).unwrap_or_else(|| "…".to_string()),
         Add(left, right) => binary(left, right, "+"),
         Subtract(left, right) => binary(left, right, "-"),
         Multiply(left, right) => binary(left, right, "*"),
@@ -2226,8 +2225,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         | EnumField { .. }
         | EnumIs { .. }
         | StepResult { .. }
-        | StringLiteral(_)
-        | Value(_) => "…".to_string(),
+        | StringLiteral(_) => "…".to_string(),
     }
 }
 

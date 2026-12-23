@@ -5,6 +5,45 @@
 use super::*;
 use SyntaxTerm as T;
 
+/// The item type of a `.all`/`.any` range: a `uint64` when either endpoint
+/// is one, as for a range fold, and otherwise an `int32`.
+pub(super) fn range_item_type(
+    start: Option<InterfaceType>,
+    end: Option<InterfaceType>,
+) -> InterfaceType {
+    if matches!(start, Some(InterfaceType::UInt64(_)))
+        || matches!(end, Some(InterfaceType::UInt64(_)))
+    {
+        InterfaceType::UInt64(LongRank::Long)
+    } else {
+        InterfaceType::Int32
+    }
+}
+
+/// The types in the body of a valid fold. Mathematical bounds make
+/// both names exact. A wide index also requires an exact accumulator,
+/// whereas int32 bounds allow either kind. Validation checks the
+/// endpoints, the initial value and the body independently.
+pub(super) fn fold_binders(
+    start: Option<ClickType>,
+    end: Option<ClickType>,
+    integer_accumulator: bool,
+) -> (ClickType, ClickType) {
+    if start == Some(ClickType::Integer) || end == Some(ClickType::Integer) {
+        return (ClickType::Integer, ClickType::Integer);
+    }
+    let item = range_item_type(
+        start.and_then(|ty| ty.interface_type()),
+        end.and_then(|ty| ty.interface_type()),
+    );
+    let accumulator = if integer_accumulator || item != InterfaceType::Int32 {
+        ClickType::Integer
+    } else {
+        ClickType::Program(InterfaceType::Int32)
+    };
+    (accumulator, ClickType::Program(item))
+}
+
 /// Independent operands in source order, followed by each operation that
 /// combines them. A scoped result has its own annotation inside the scope.
 pub(super) enum Part<'a> {
