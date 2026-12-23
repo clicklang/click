@@ -125,13 +125,13 @@ local libc++ copy, which is not included.
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
 | 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13, written (about 230 lines), after 92 |
 | 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | FIXED, PR #7603 merged |
-| 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | lane 4 fixing |
-| 23 | 4 | a local that shadows a typedef name is still read as a type | small | lane 4 fixing |
-| 24 | 4 | a function-pointer local that shadows a function calls the function | small | lane 4 fixing |
-| 25 | 4 | preprocessor obeys directives inside some block comments | small | lane 4 fixing |
-| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4 fixing |
-| 27 | 4 | self-referential object macro expands twice as a macro argument | small | lane 4 fixing |
-| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
+| 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | PR #7626 |
+| 23 | 4 | a local that shadows a typedef name is still read as a type | small | PR #7626 |
+| 24 | 4 | a function-pointer local that shadows a function calls the function | small | lane 4, done, waiting for #7626 |
+| 25 | 4 | preprocessor obeys directives inside some block comments | small | lane 4, done, waiting for #7626 |
+| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4, done, waiting for #7626 |
+| 27 | 4 | self-referential object macro expands twice as a macro argument | small | lane 4, done, waiting for #7626 |
+| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4, done, waiting for #7626 |
 | 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; by text search a refusal breaks nothing in the repository, but `#ifdef __GNUC__` in users' code would be refused |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | FIXED, PR #7594 merged |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | FIXED, PR #7593 merged |
@@ -205,7 +205,7 @@ local libc++ copy, which is not included.
 | 99 | 28, 10 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | PR #7615 refuses it; true claims about unread fields need a written step |
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`); `vector_state` has the same gap, shown with a user-written `extern` contract (one design for both) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | PR #7616 |
-| 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | unassigned; lane 4 after its PRs |
+| 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | lane 4, reproduced; after 24 to 28 |
 | 103 | 28, 10 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | lane 28 prototyping |
 | 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | needs user decision |
 | 105 | 28 | `memcpy` from unwritten bytes over an initialized scalar local leaves it readable as initialized; clang gives a different result (`eval/statements.rs` ~7178, `refresh_scalar_local_binding`) | small if ordinary locals keep verifying | PR #7615 |
