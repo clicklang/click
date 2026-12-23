@@ -47,6 +47,7 @@ finding has a row in the table, don't trace it again.
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | 25 |
+| 149 | 5; measuring with lane 1's 51 |
 | 148 | 17; after 73, no PR |
 | 145 | 14; after 64 and 97 |
 | 141, 143 | 10; one rule at the definition |
@@ -202,14 +203,14 @@ local libc++ copy, which is not included.
 | 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | small | PR #7608 |
 | 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | PR #7610 |
 | 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
-| 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | lane 5, PR after #7596 |
+| 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | lane 5, fix ready, after #7596 |
 | 113 | 24, 11 | Rust recursion through a function pointer plus a generic instance or trait call is not checked, so `1 == 0` verifies; still open with #7595 applied | unknown | lane 11 |
 | 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 16, one rule with 56 |
 | 115 | 21 | C++: a local passed next to a call that changes it through its address is read after the change; clang gives 2 where 7 is proved (`languages/cpp/schema.rs` ~4721, `tools/cpp-exporter/main.cpp` ~3299) | small if no example relies on it | lane 21, PR after 70 |
 | 116 | 29 | stale guard cells (40) again, with #7589 applied: a call writes a global guard array that the resource names through an equal parameter (`primitives/resource_algebra.rs` ~5130, `facts_in_block`) | small if an index suffices | lane 15, follow-up to #7589; also reached by a direct store, without a call (`plan_iterated_guard_store`) |
 | 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | PR #7606 |
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | PR #7605 |
-| 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, one PR with 112 |
+| 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, fix ready, after #7596 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
 | 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13 to judge |
 | 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, after 101 |
@@ -220,7 +221,7 @@ local libc++ copy, which is not included.
 | 127 | 7 | in an `ensures`, a bound variable named `result` is read as the function's return value, so `forall (result: int32) { result == k }` verifies (`surface/lowering/annotations.rs` ~7695); `program::k` under a binder `k` reads the binder | LARGE to fix fully; a refusal is small | needs user decision; lane 7 counting what a refusal affects; proof binders already may not hide a C variable |
 | 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | a few lines; five mdtests to rewrite | needs user decision; refusal recommended, lane 10 preparing it |
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
-| 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
+| 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision; lane 5's fix is ready and tested, held because it may refuse valid C |
 | 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | PR #7606 |
 | 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473); compiler import at -O0 also accepts `const` and `noreturn`, which gcc acts on even there, contrary to `capture.md` (small in code) | LARGE; 9 mdtests use one of these | needs user decision; found independently by lanes 20 and 26; lane 20 measuring a refusal |
 | 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | lane 25 |
@@ -239,6 +240,7 @@ local libc++ copy, which is not included.
 | 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | lane 20, follow-up to #7600 |
 | 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | unknown; sequential proofs could stay as they are | needs user decision; lane 18 measuring |
 | 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits) | probably a few lines | lane 17 trying a fix, no PR; a `throws` contract has no way to hand a block back, so it may need a user decision |
+| 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5 measuring with lane 1 |
 
 ## Large findings
 
