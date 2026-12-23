@@ -21,8 +21,10 @@ pub(super) use arithmetic::Site;
 
 use super::*;
 use crate::surface::generics::{TypeSubstitution, unify_click_type};
-use crate::surface::scoped_names::Scope;
 use std::borrow::Cow;
+use std::sync::Arc;
+
+pub(super) type Scope = PersistentBinderMap<Option<ClickType>>;
 
 /// A Rust tuple in a program signature carries the same component types
 /// as a specification tuple. Use them both when building a tuple and when
@@ -66,10 +68,10 @@ pub(super) enum CallKind {
 
 /// Keep source names independent of specification binders. In particular
 /// `program::result` names a parameter or local even in a postcondition.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ProgramBindings {
-    parameters: BTreeMap<String, ClickType>,
-    locals: Option<std::sync::Arc<BTreeMap<String, InterfaceType>>>,
+    parameters: Arc<BTreeMap<String, ClickType>>,
+    locals: Option<Arc<BTreeMap<String, InterfaceType>>>,
 }
 
 impl ProgramBindings {
@@ -88,6 +90,28 @@ impl ProgramBindings {
 /// the types of the names in scope. `None` for a name marks a binder that
 /// shadows an outer name with a type inference does not know.
 pub(super) struct ConstructorTypes {
+    declarations: Arc<Declarations>,
+    variables: std::cell::RefCell<Scope>,
+    program: std::cell::RefCell<ProgramBindings>,
+}
+
+pub(super) struct SavedTypes {
+    declarations: Arc<Declarations>,
+    variables: Scope,
+    program: ProgramBindings,
+}
+
+impl SavedTypes {
+    pub(super) fn open(&self) -> ConstructorTypes {
+        ConstructorTypes {
+            declarations: self.declarations.clone(),
+            variables: self.variables.clone().into(),
+            program: self.program.clone().into(),
+        }
+    }
+}
+
+struct Declarations {
     datatypes: BTreeMap<String, AlgebraicTypeDefinition>,
     variants: BTreeMap<(String, String), usize>,
     functions: BTreeMap<String, Signature>,
@@ -97,14 +121,20 @@ pub(super) struct ConstructorTypes {
     /// by the type's name, the method's name and its argument count. A name
     /// two library functions share is ambiguous and maps to `None`.
     methods: BTreeMap<(String, String, usize), Option<String>>,
-    variables: std::cell::RefCell<ScopedBinders<Option<ClickType>>>,
-    program: std::cell::RefCell<ProgramBindings>,
     /// Skip constructor inference when no datatype takes arguments.
     /// Machine calculations still need signatures and lexical bindings.
     generic_datatypes: bool,
 }
 
 impl ConstructorTypes {
+    pub(super) fn snapshot(&self) -> SavedTypes {
+        SavedTypes {
+            declarations: self.declarations.clone(),
+            variables: self.variables.borrow().clone(),
+            program: self.program.borrow().clone(),
+        }
+    }
+
     pub(super) fn new<'a>(
         datatypes: impl IntoIterator<Item = &'a AlgebraicTypeDefinition>,
         functions: impl IntoIterator<Item = &'a ClickFunctionDefinition>,
@@ -156,31 +186,33 @@ impl ConstructorTypes {
             }
         }
         Self {
-            datatypes,
-            variants,
-            functions,
-            methods,
-            predicates: predicates
-                .into_iter()
-                .map(|definition| {
-                    (
-                        definition.name().to_string(),
-                        Signature::new(definition.type_parameters(), definition.parameters()),
-                    )
-                })
-                .collect(),
-            theorems: theorems
-                .into_iter()
-                .map(|definition| {
-                    (
-                        definition.name().to_string(),
-                        Signature::new(definition.type_parameters(), definition.parameters()),
-                    )
-                })
-                .collect(),
+            declarations: Arc::new(Declarations {
+                datatypes,
+                variants,
+                functions,
+                methods,
+                predicates: predicates
+                    .into_iter()
+                    .map(|definition| {
+                        (
+                            definition.name().to_string(),
+                            Signature::new(definition.type_parameters(), definition.parameters()),
+                        )
+                    })
+                    .collect(),
+                theorems: theorems
+                    .into_iter()
+                    .map(|definition| {
+                        (
+                            definition.name().to_string(),
+                            Signature::new(definition.type_parameters(), definition.parameters()),
+                        )
+                    })
+                    .collect(),
+                generic_datatypes,
+            }),
             variables: Default::default(),
             program: Default::default(),
-            generic_datatypes,
         }
     }
 
@@ -190,10 +222,11 @@ impl ConstructorTypes {
         parameters: impl IntoIterator<Item = (String, ClickType)>,
     ) {
         self.program.take();
-        self.variables.borrow_mut().reset(
+        self.variables.replace(
             parameters
                 .into_iter()
-                .map(|(name, click_type)| (name, Some(click_type))),
+                .map(|(name, click_type)| (name, Some(click_type)))
+                .collect(),
         );
     }
 
@@ -206,12 +239,20 @@ impl ConstructorTypes {
             (signature.return_type() != InterfaceType::Void)
                 .then(|| ("result".to_string(), signature.return_click_type())),
         );
+        self.enter_program_parameters(signature.parameters(), locals);
+    }
+
+    pub(super) fn enter_program_parameters(
+        &self,
+        parameters: &[FunctionParameter],
+        locals: Option<&parser::FunctionLocals>,
+    ) {
         self.program.replace(ProgramBindings {
-            parameters: signature
-                .parameters()
+            parameters: parameters
                 .iter()
                 .map(|p| (p.name().to_owned(), p.click_type().clone()))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             locals: locals.map(|l| l.types.clone()),
         });
     }
@@ -224,14 +265,14 @@ impl ConstructorTypes {
         click_type: Option<ClickType>,
     ) -> Scope {
         let mut variables = self.variables.borrow_mut();
-        let scope = variables.scope();
-        variables.bind(name, click_type);
+        let scope = variables.clone();
+        variables.insert(name, click_type);
         scope
     }
 
     /// End the bindings made since `scope`.
     pub(super) fn restore(&self, scope: Scope) {
-        self.variables.borrow_mut().end(scope);
+        self.variables.replace(scope);
     }
 
     fn variant_fields<'a>(
@@ -241,6 +282,7 @@ impl ConstructorTypes {
         arity: usize,
     ) -> Option<&'a [AlgebraicFieldType]> {
         let index = self
+            .declarations
             .variants
             .get(&(definition.name().to_owned(), variant.to_owned()))?;
         let fields = definition.variants().get(*index)?.fields();
@@ -253,6 +295,7 @@ impl ConstructorTypes {
         !application.rigid
             && application.arguments.is_empty()
             && self
+                .declarations
                 .datatypes
                 .get(&application.name)
                 .is_some_and(|definition| !definition.type_parameters().is_empty())
@@ -339,7 +382,7 @@ impl ConstructorTypes {
                     .cloned()
             }
             SyntaxTerm::Call { name, arguments } => {
-                let signature = self.functions.get(name)?;
+                let signature = self.declarations.functions.get(name)?;
                 let result = signature.result.as_ref()?;
                 if signature.type_parameters.is_empty() {
                     return Some(result.clone());
@@ -402,7 +445,7 @@ impl ConstructorTypes {
         &self,
         expression: &mut SyntaxTerm,
     ) -> Result<(), ClickError> {
-        if !self.generic_datatypes {
+        if !self.declarations.generic_datatypes {
             return Ok(());
         }
         let SyntaxTerm::AlgebraicConstructor {
@@ -414,7 +457,7 @@ impl ConstructorTypes {
             return Ok(());
         };
         if self.unapplied(algebraic_type) {
-            let Some(definition) = self.datatypes.get(&algebraic_type.name) else {
+            let Some(definition) = self.declarations.datatypes.get(&algebraic_type.name) else {
                 return Ok(());
             };
             let Some(fields) = self.variant_fields(definition, variant, arguments.len()) else {
@@ -474,7 +517,7 @@ impl ConstructorTypes {
         {
             return Ok(());
         }
-        let Some(definition) = self.datatypes.get(&application.name) else {
+        let Some(definition) = self.declarations.datatypes.get(&application.name) else {
             return Ok(());
         };
         let Some(fields) = self.variant_fields(definition, variant, arguments.len()) else {
@@ -503,7 +546,7 @@ impl ConstructorTypes {
         expression: &mut SyntaxTerm,
         expected: &ClickType,
     ) -> Result<(), ClickError> {
-        if !self.generic_datatypes {
+        if !self.declarations.generic_datatypes {
             return Ok(());
         }
         let Some(expected_application) = constructor_application(expected) else {
@@ -517,6 +560,7 @@ impl ConstructorTypes {
             } => {
                 if self.unapplied(algebraic_type) {
                     let arity = self
+                        .declarations
                         .datatypes
                         .get(&algebraic_type.name)
                         .map_or(0, |definition| definition.type_parameters().len());
@@ -566,7 +610,8 @@ impl ConstructorTypes {
         arguments: &mut CallArguments,
     ) -> Result<(), ClickError> {
         let explicit = !arguments.types.is_empty();
-        let pending = self.generic_datatypes && arguments.iter().any(|arg| self.pending(arg));
+        let pending =
+            self.declarations.generic_datatypes && arguments.iter().any(|arg| self.pending(arg));
         let calculation = |arg: &SyntaxTerm| {
             integer_inference::contextual(arg) && !integer_inference::is_bare_numeral(arg)
         };
@@ -574,12 +619,14 @@ impl ConstructorTypes {
             return Ok(());
         }
         let (kind, signature) = match kind {
-            CallKind::Definition if self.predicates.contains_key(name) => {
-                ("predicate", self.predicates.get(name))
+            CallKind::Definition if self.declarations.predicates.contains_key(name) => {
+                ("predicate", self.declarations.predicates.get(name))
             }
-            CallKind::Definition | CallKind::Function => ("function", self.functions.get(name)),
-            CallKind::Predicate => ("predicate", self.predicates.get(name)),
-            CallKind::Theorem => ("theorem", self.theorems.get(name)),
+            CallKind::Definition | CallKind::Function => {
+                ("function", self.declarations.functions.get(name))
+            }
+            CallKind::Predicate => ("predicate", self.declarations.predicates.get(name)),
+            CallKind::Theorem => ("theorem", self.declarations.theorems.get(name)),
         };
         let Some(signature) = signature else {
             return if explicit {
@@ -635,7 +682,9 @@ impl ConstructorTypes {
 
     fn validate_type_argument(&self, ty: &ClickType, name: &str) -> Result<(), ClickError> {
         match ty {
-            ClickType::Algebraic(app) => validate_type_application(app, &self.datatypes, name),
+            ClickType::Algebraic(app) => {
+                validate_type_application(app, &self.declarations.datatypes, name)
+            }
             ClickType::Resource
             | ClickType::Proposition
             | ClickType::Function { .. }
@@ -655,7 +704,8 @@ impl ConstructorTypes {
     /// functions are not methods. One lookup in the index built with the
     /// signatures.
     fn library_method(&self, type_name: &str, method: &str, arguments: usize) -> Option<&str> {
-        self.methods
+        self.declarations
+            .methods
             .get(&(type_name.to_string(), method.to_string(), arguments))?
             .as_deref()
     }
@@ -789,7 +839,7 @@ impl ConstructorTypes {
     pub(super) fn observe_generic_comparison(&self, left: &mut SyntaxTerm, right: &mut SyntaxTerm) {
         let exact_call = |term: &SyntaxTerm| {
             matches!(term, SyntaxTerm::Call { name, .. }
-                if self.functions.get(name).is_some_and(|signature|
+                if self.declarations.functions.get(name).is_some_and(|signature|
                     matches!(signature.result, Some(ClickType::Parameter(_)))))
                 && self.known_type(term) == Some(ClickType::Integer)
         };
@@ -818,7 +868,7 @@ impl ConstructorTypes {
         left: &mut SyntaxTerm,
         right: &mut SyntaxTerm,
     ) -> Result<(), ClickError> {
-        if !self.generic_datatypes {
+        if !self.declarations.generic_datatypes {
             return Ok(());
         }
         if self.pending(left) {
@@ -867,7 +917,7 @@ impl ConstructorTypes {
         let Some(application) = scrutinee.and_then(constructor_application) else {
             return unknown();
         };
-        let Some(definition) = self.datatypes.get(&application.name) else {
+        let Some(definition) = self.declarations.datatypes.get(&application.name) else {
             return unknown();
         };
         let Some(fields) = self.variant_fields(definition, variant, arity) else {
@@ -881,7 +931,7 @@ impl ConstructorTypes {
 
     /// Restore lexical bindings together, including on an expansion error.
     pub(super) fn with_scope<T>(&self, body: impl FnOnce() -> T) -> T {
-        let scope = self.variables.borrow().scope();
+        let scope = self.variables.borrow().clone();
         let result = body();
         self.restore(scope);
         result

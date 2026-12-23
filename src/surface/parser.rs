@@ -12834,7 +12834,7 @@ impl Parser {
             self.skip_redundant_semicolon();
             return Ok(ProofTactic::StepProved {
                 step: Box::new(step),
-                proof: StepProof::By(body),
+                proof: StepProof::By(body.into()),
             });
         }
         if self.peek() == Some(&Token::LBrace) {

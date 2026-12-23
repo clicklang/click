@@ -4933,6 +4933,20 @@ fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
 }
 
 #[test]
+fn generic_arithmetic_in_a_step_proof_reports_a_type_error() {
+    for case in ["ambiguous", "range"] {
+        let path =
+            crate::workspace_root().join(format!("mdtests/generic_arithmetic_step_{case}.md"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let fixture = crate::inputs::parse_mdtest(&path, &source).unwrap();
+        let click = fixture.click_source.as_deref().unwrap();
+        let sources = crate::source::source_refs(&fixture.c_sources);
+        let error = verify_c_sources(click, &sources).expect_err(case);
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{}", error.report());
+    }
+}
+
+#[test]
 fn a_range_over_a_function_pointer_is_a_type_error() {
     // A function pointer points to code, which has no cells, so a range
     // over one is refused in the clause, not reported as unclassified.

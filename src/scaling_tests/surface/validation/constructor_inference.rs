@@ -46,14 +46,15 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
     for size in [16, 64, 256] {
         // A generic function needs no unrelated generic datatype.
         let mut types = ConstructorTypes::new([], [], [], []);
+        let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let signature = || Signature {
             type_parameters: vec!["T".into()],
             parameters: vec![ClickType::Parameter("T".into())],
             result: Some(ClickType::Parameter("T".into())),
         };
-        types.functions.insert("id".into(), signature());
+        functions.insert("id".into(), signature());
         for index in 0..size {
-            types.functions.insert(format!("other{index}"), signature());
+            functions.insert(format!("other{index}"), signature());
         }
         types.enter_declaration([("x".into(), byte.clone())]);
         let cost = |width| {
@@ -110,18 +111,17 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let mut types = ConstructorTypes::new([], [], [], []);
+        let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let parameter = ClickType::Parameter("T".into());
         let signature = |arity| Signature {
             type_parameters: vec!["T".into()],
             parameters: vec![parameter.clone(); arity],
             result: Some(parameter.clone()),
         };
-        types.functions.insert("first".into(), signature(2));
-        types.functions.insert("wide".into(), signature(size));
+        functions.insert("first".into(), signature(2));
+        functions.insert("wide".into(), signature(size));
         for index in 0..size {
-            types
-                .functions
-                .insert(format!("other{index}"), signature(2));
+            functions.insert(format!("other{index}"), signature(2));
         }
         let fixed = [
             ("x".to_owned(), ClickType::Program(InterfaceType::UInt8)),
@@ -143,9 +143,29 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
                         ClickType::Program(InterfaceType::Int32),
                     )
                 }))
-                .collect();
+                .collect::<BTreeMap<_, _>>()
+                .into();
 
+        // The caller may rebind a name and leave the entire declaration
+        // before execution reaches this obligation. Saving and re-opening
+        // its scope must share all the original indices, at every size.
+        let previous = types.bind("local", Some(ClickType::Integer));
+        let saved = types.snapshot();
+        assert!(saved.variables.shares_root_with(&types.variables.borrow()));
+        types.restore(previous);
+        let opened = saved.open();
+        assert!(saved.variables.shares_root_with(&opened.variables.borrow()));
+        assert!(Arc::ptr_eq(&types.declarations, &opened.declarations));
+        assert!(Arc::ptr_eq(
+            &types.program.borrow().parameters,
+            &opened.program.borrow().parameters,
+        ));
         let name = |n: &str| T::Binding(n.into());
+        assert_eq!(types.binding_type(&name("local")), None);
+        assert_eq!(
+            opened.binding_type(&name("local")),
+            Some(ClickType::Integer)
+        );
         let sum = |width| {
             (0..width).fold(name("x"), |a, _| {
                 T::Add(Box::new(a), Box::new(T::IntegerLiteral("1".into())))
@@ -155,7 +175,7 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             let function = if values.len() == 2 { "first" } else { "wide" };
             let mut arguments = CallArguments::from(values);
             let (result, work) = measure_deterministic_work(|| {
-                types.resolve_call(CallKind::Function, function, &mut arguments)
+                opened.resolve_call(CallKind::Function, function, &mut arguments)
             });
             if let Some(error) = error {
                 let message = result.unwrap_err();
@@ -194,6 +214,7 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         samples.push((
             [
                 measure(vec![sum(4), name("x")], None),
+                measure(vec![sum(4), name("local")], None),
                 measure(vec![sum(4), T::ProgramBinding("y".into())], None),
                 measure(vec![sum(1), sum(1)], Some("ambiguous arithmetic")),
             ],

@@ -1249,7 +1249,15 @@ Without a written type list, Click first collects types from independent
 arguments. A variable, suffixed literal, cast, resolved call or annotated
 expression supplies a type. A bare numeral or a calculation waiting for a
 domain can use the type fixed by another argument, in either order.
-An enclosing comparison, result type or proof cannot select that domain.
+An enclosing comparison, result type or proof fact cannot select that domain.
+
+A proof variable supplies its declared type like any other variable. In an
+`executes` proof, use the parameter names in the written call. Inside
+`step() by { intro() { ... } }`, a quantified variable gets its type from
+the obligation being introduced. It can shadow a parameter, which remains
+accessible through `program::`. See `mdtests/generic_arithmetic_execution.md`,
+`mdtests/generic_arithmetic_step.md` and
+`mdtests/generic_arithmetic_step_names.md`.
 
 The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
 

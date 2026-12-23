@@ -21,7 +21,8 @@ fn authority_test_scope(
                 child_slots: Default::default(),
                 arm_child_slots: Default::default(),
             },
-        )]),
+        )])
+        .into(),
         families: Default::default(),
         family_log: Default::default(),
         selected_arms: Default::default(),
@@ -35,8 +36,11 @@ fn authority_test_scope(
 fn negated_resource_fields_receive_their_declared_metadata() {
     let mut scope = authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), true);
     let field_type = ClickType::Program(InterfaceType::Int32);
-    scope.definitions.get_mut("reference").unwrap().fields =
-        std::sync::Arc::new(BTreeMap::from([("value".into(), (3, field_type.clone()))]));
+    Arc::get_mut(&mut scope.definitions)
+        .unwrap()
+        .get_mut("reference")
+        .unwrap()
+        .fields = std::sync::Arc::new(BTreeMap::from([("value".into(), (3, field_type.clone()))]));
     for name in ["value", "missing"] {
         let expression = SyntaxTerm::Negate(Box::new(SyntaxTerm::Negate(Box::new(
             SyntaxTerm::ResourceField(ResourceFieldAccess {
@@ -482,11 +486,14 @@ fn certification_checks_only_the_cited_library_theorem() {
 fn authority_field_schema_and_count_admission_are_independent_of_instance_fields() {
     let pointer = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into()));
     let mut scope = authority_test_scope(ResourceKind::Composite, InterfaceType::Int32.ptr(), true);
-    scope.definitions.get_mut("reference").unwrap().fields =
-        std::sync::Arc::new(BTreeMap::from([(
-            "serial".into(),
-            (0, ClickType::Program(InterfaceType::Int32)),
-        )]));
+    Arc::get_mut(&mut scope.definitions)
+        .unwrap()
+        .get_mut("reference")
+        .unwrap()
+        .fields = std::sync::Arc::new(BTreeMap::from([(
+        "serial".into(),
+        (0, ClickType::Program(InterfaceType::Int32)),
+    )]));
     let accepted = expand_resource_type_arguments(
         "authority",
         vec![authority_test_protected(pointer.clone())],
@@ -522,7 +529,10 @@ fn authorization_not_field_presence_selects_countability() {
                 has_fields,
             );
             scope.family_rules = true;
-            let info = scope.definitions.get_mut("reference").unwrap();
+            let info = Arc::get_mut(&mut scope.definitions)
+                .unwrap()
+                .get_mut("reference")
+                .unwrap();
             info.authorized = authorized;
             if has_fields {
                 info.fields = std::sync::Arc::new(BTreeMap::from([(
