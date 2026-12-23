@@ -111,7 +111,7 @@ local libc++ copy, which is not included.
 | 5 | 3 | unary `+` does not promote | small | FIXED, PR #7587 merged |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small, about 70 lines | lane 3, fixed, after 53 and 81 |
 | 7 | 3, 26 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
-| 8 | 17, 6, 8, 5, 1, 7 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
+| 8 | 17, 6, 8, 5, 1, 7 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | option D in its shipping form: all 6,015 mdtests and 17 example tests pass (one mdtest needs one more `views`), 7,558 kernel tests, no measurable slowdown, all 12 cJSON files | needs user decision, but only once 175 is answered: D alone leaves one route open |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | FIXED, PR #7579 merged |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | FIXED, PR #7581 merged |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | FIXED, PR #7581 merged |
