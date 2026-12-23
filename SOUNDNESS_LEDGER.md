@@ -34,6 +34,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
 | 29 | 4 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | size not settled; partly documented | lane 4 assessing |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | lane 7 fixing |
+| 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | size not settled | lane 17 sizing |
+| 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | size not settled | lane 17 sizing |
 
 ## Large findings
 
