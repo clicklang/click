@@ -7312,16 +7312,11 @@ impl Parser {
         Self::new_with_source_identity(source, abi, None)
     }
 
-    /// The value of the character constant whose byte is `byte`. C11
-    /// 6.4.4.4p10 gives it the `int` value of a plain `char` holding the
-    /// byte, so under a signed plain `char` a byte of 0x80 or more is
-    /// negative. A byte below 0x80 has the same value under either target
-    /// and keeps its unsigned-byte literal.
+    /// The character constant whose byte is `byte`. C11 6.4.4.4p10 gives it
+    /// type `int` and the value of a plain `char` holding the byte, so under a
+    /// signed plain `char` a byte of 0x80 or more is negative.
     fn character_constant(&self, byte: u8) -> CExpression {
-        match self.plain_char.character_value(byte) {
-            value if value < 0 => CExpression::Int32Literal(value as i32 as u32),
-            _ => CExpression::UInt8Literal(byte),
-        }
+        CExpression::Int32Literal(self.plain_char.character_value(byte) as i32 as u32)
     }
 
     /// A character constant written as an array designator index.
