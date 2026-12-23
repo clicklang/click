@@ -384,6 +384,7 @@ local libc++ copy, which is not included.
 | 278 | 4 | a loop invariant `p != 0` holds of a pointer to a dead local at the end of the body, and after the loop the program's own `p != 0` is proved 1; gcc returns 0 (`278`); same root as 265, 271 and maybe 130 | open, one shared rule being measured | lane 4 prototypes "a contract or invariant may not compare a dead pointer", numbers only |
 | 279 | 20 | an `#include` path that steps back over a symbolic link is shortened as text, so Click reads a different header than the compiler: C proves 7, gcc returns 5 (`279`); C++ records the wrong file, so an edit after the capture goes unnoticed | ~35 lines | lane 20, one PR with 277 and the `static` advice, ~60 lines |
 | 280 | 20 | a captured C unit keeps its old proof when a symlinked header is pointed at another file: 7 still proved, gcc returns 5 (`280/run.sh`); editing the header itself is noticed, and C++ already checks this | low, ~40 lines, adds an optional field to the C lock file | lane 20 writes a local commit; needs the user's yes (lock file format) |
+| 281 | 7 | Rust: a library type such as `Option<u8>` or `Vec<u8>` is taken as 8 bytes, so `address(p + 1) == address(p) + 8` is proved where the size is 2 or 24 (`281`, not rerun here); no compiled program shows it yet | step part small, untested; byte ranges large | lane 7 prototypes the step part on top of #7750, separately; needs the user |
 
 ## Large findings
 
