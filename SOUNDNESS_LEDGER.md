@@ -344,6 +344,7 @@ local libc++ copy, which is not included.
 | 238 | 20 | low: a global variable named like a library function (`int strlen;` in another file) takes its symbol, so the call jumps into data and crashes with gcc while the caller is proved to return (`238`) | probably small | lane 20, after the 226 PR |
 | 239 | 9 | a resource's `fact viewable(q[..])` about memory the resource doesn't hold stays true after that memory is freed; by hand-written fold and unfold (`239`); same family: `fact live(q)` through a predicate or a rebound name lets such a resource be lent (`definition_validation.rs` ResourceReadCollector, `expression_analysis.rs`) | small | lane 9 fixing |
 | 240 | 22 | low, C++: a `static` `extern "C"` function in a namespace, marked `used`, takes the symbol of a declared `extern "C"` function of that name under g++ -O2 (2 where 1 is proved; clang gives 1); also definitions spelled `_Z1gv` (a reserved name) | small | lane 22, after 236 and 237 |
+| 241 | 13 | a call may read a cell its caller holds as unwritten when the range's index sum wraps in int32 (`241`, reproduced on a0f4ce70); needs a block of 2 GB or more; an undefined read, no wrong value yet (`unwritten_overlap.rs` `proven_apart`) | small | lane 13, after #7702 |
 
 ## Large findings
 
