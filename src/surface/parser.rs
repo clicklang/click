@@ -2603,7 +2603,6 @@ impl Parser {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
-                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(name.clone(), positions);
@@ -2613,7 +2612,6 @@ impl Parser {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
-                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(declaration.name, positions);
@@ -6424,8 +6422,12 @@ impl Parser {
                             )
                         },
                     )?;
-                    if click_type == Some(ClickType::Integer) {
-                        self.at_integer_position(value)
+                    if click_type == Some(ClickType::Integer)
+                        && !matches!(value, SyntaxTerm::IntegerContext(_))
+                    {
+                        // Retain the inferred type on the value as well as
+                        // its name, including through old, at and nested lets.
+                        self.integer_type_context(value, ClickType::Integer)?
                     } else {
                         value
                     }

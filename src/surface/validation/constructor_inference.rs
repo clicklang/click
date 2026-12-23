@@ -761,9 +761,9 @@ impl ConstructorTypes {
         let explicit = !arguments.types.is_empty();
         let pending =
             self.declarations.generic_datatypes && arguments.iter().any(|arg| self.pending(arg));
-        let calculation = |arg: &SyntaxTerm| {
-            integer_inference::contextual(arg) && !integer_inference::is_bare_numeral(arg)
-        };
+        // Give even a single numeral its selected domain before an
+        // argument validator can ask for a native type (it may have none).
+        let calculation = integer_inference::contextual;
         if !explicit && !pending && !arguments.iter().any(calculation) {
             return Ok(());
         }
@@ -999,7 +999,12 @@ impl ConstructorTypes {
         } else {
             return;
         };
-        if matches!(self.known_type(machine), Some(ClickType::Program(ty)) if ty.is_c_integer())
+        // The result also types a flexible operand on the other side.
+        // In particular a numeral may exceed every native width.
+        if integer_inference::literal_across_states(machine) {
+            let literal = std::mem::replace(machine, SyntaxTerm::ResourceWildcard);
+            *machine = SyntaxTerm::IntegerContext(Box::new(literal));
+        } else if matches!(self.known_type(machine), Some(ClickType::Program(ty)) if ty.is_c_integer())
             || matches!(machine, SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
                 if crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_some())
         {

@@ -5849,6 +5849,14 @@ fn raise_call_argument(
     let argument = unsuffixed_int32_literal(&argument).unwrap_or(argument);
     Some(match term.ty() {
         crate::kernel::KernelType::Program(ty) => typed_call_argument(argument, *ty),
+        // A raised call bypasses the parser's parameter contexts. Keep
+        // the exact domain of a calculation such as first<Integer>(1 + 2, 0).
+        crate::kernel::KernelType::Integer
+            if !integer_inference::is_bare_numeral(&argument)
+                && integer_inference::contextual(&argument) =>
+        {
+            integer_typed_expression(argument)
+        }
         _ => argument,
     })
 }
@@ -6199,7 +6207,11 @@ fn raise_kernel_term_unaudited(
             return Some(difference);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
-            let expression = inputs.term(child)?;
+            let mut expression = inputs.term(child)?;
+            // The low-word cast decides the C type of the whole operation.
+            if *format == MachineIntegerType::Int32 {
+                spell_signed_low_word_operand(MachineOperandView::Shared(child), &mut expression);
+            }
             if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
                 synthesize_signed_wide_operand(expression, parameter_binding, state)
             } else {
@@ -7814,6 +7826,18 @@ fn raise_kernel_term_dispatch(
                             ));
                         }
                         value = synthesize_observation_operand(value, *ty)?;
+                    }
+                    if let Ty::Program(ty) = key
+                        && MachineIntegerType::from_program_type(*ty).is_some()
+                        && (integer_inference::contextual(&value)
+                            || matches!(
+                                value,
+                                SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                            ))
+                    {
+                        // A field has a declared type, but pack must carry the
+                        // machine domain even when a literal prints without a suffix.
+                        value = SyntaxTerm::MachineContext((*ty).into(), Box::new(value));
                     }
                     PackageForm::Pack.apply(value)
                 }
@@ -10407,21 +10431,45 @@ pub(super) fn synthesize_surface_resource_subject(
     // particular, naming the address of a cast parameter alone (a worker's
     // void * argument, for example) would drop the record type and stride.
     let owner = if !wide && !matches!(width, 1 | 2 | 4 | 8) {
+        // `m` for an `int *m` cannot name `struct s` elements. Another
+        // pointer to the same address, `struct s *p = (void *)m`, does.
+        let other_stride = || {
+            let mut displaced = &semantic_base;
+            while let ProgramExpression::Add(pointer, _) = displaced {
+                displaced = pointer.as_ref();
+            }
+            let displaced = SyntaxTerm::ProgramExpression(displaced.clone());
+            spelled_declared_type(&displaced, parameter_binding, state)
+                .and_then(ProgramType::pointee_type)
+                .is_some_and(|pointee| {
+                    !matches!(pointee, ProgramType::Void | ProgramType::Opaque)
+                        && pointee.byte_width() != width
+                })
+        };
+        let mut other_name = None;
         range_struct_owners(parameter_binding, state)
             .into_iter()
-            .find(|owner| {
-                let names_base = owner.base == semantic_base
-                    || matches!(&owner.base, ProgramExpression::Cast { expression, .. }
-                    if **expression == semantic_base);
-                names_base
-                    && owner.layout.size().bytes() == Some(width)
+            .find_map(|owner| {
+                let names_range = owner.layout.size().bytes() == Some(width)
                     && crate::kernel::MemoryRange::from_pointer_value(
                         &owner.pointer,
                         start_term,
                         end_term,
                         width,
-                    ) == *range
+                    ) == *range;
+                if !names_range {
+                    return None;
+                }
+                let names_base = owner.base == semantic_base
+                    || matches!(&owner.base, ProgramExpression::Cast { expression, .. }
+                    if **expression == semantic_base);
+                if names_base {
+                    return Some(owner);
+                }
+                other_name.get_or_insert(owner);
+                None
             })
+            .or_else(|| other_name.filter(|_| other_stride()))
     } else {
         None
     };

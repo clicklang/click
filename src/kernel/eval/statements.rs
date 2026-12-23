@@ -1649,6 +1649,86 @@ fn memory_region_write_obligation_outcome(
     None
 }
 
+/// The spans a copy of `layout` writes, each as its offset, its length and the
+/// width of one element: its fields, its unions and, since the copy may change
+/// it, its padding. For a layout of known size they cover the whole object.
+fn aggregate_write_spans(layout: &AggregateLayout) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+    let whole = |(offset, bytes)| (offset, bytes, bytes);
+    layout
+        .fields()
+        .iter()
+        .map(|field| {
+            let ty = field.program_type();
+            let element = ty.flat_array_parts().map_or(ty, |(element, _)| element);
+            (field.offset_bytes(), ty.byte_width(), element.byte_width())
+        })
+        .chain(
+            layout
+                .unions()
+                .iter()
+                .map(|union| (union.offset_bytes(), union.size_bytes()))
+                .map(whole),
+        )
+        .chain(
+            crate::kernel::functions::padding_gaps(layout)
+                .into_iter()
+                .map(whole),
+        )
+}
+
+/// What `refusal` reports for the first part of `span` that is not held, or
+/// `None` when all of it is, in one piece or in several that meet between
+/// elements. Halving asks about as many ranges as there are pieces, times the
+/// logarithm of the length.
+fn unheld_part<T>(
+    (offset, bytes, element): (u32, u32, u32),
+    refusal: &impl Fn(u32, u32) -> Option<T>,
+) -> Option<T> {
+    crate::instrumentation::record_deterministic_work(1);
+    let refused = refusal(offset, bytes)?;
+    let count = bytes.checked_div(element).unwrap_or(0);
+    if count < 2 {
+        return Some(refused);
+    }
+    let first = count / 2 * element;
+    unheld_part((offset, first, element), refusal)
+        .or_else(|| unheld_part((offset + first, bytes - first, element), refusal))
+}
+
+/// [`memory_region_write_obligation_outcome`] for a whole object of `layout`.
+/// The object can be owned in pieces, as after a call took and returned one
+/// field; the pieces must then own every span the copy writes.
+fn aggregate_write_obligation_outcome(
+    state: &ExecutionState,
+    pointer: &Address,
+    layout: &AggregateLayout,
+    destination: &MemoryRange,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) -> Option<StatementOutcome> {
+    let storage = storage_range(pointer, layout.size().into());
+    if let Some(error) = super::super::mutexes::storage_write_refusal(state, &storage, assumptions)
+    {
+        return Some(StatementOutcome::RuntimeError(error));
+    }
+    if let Some(whole) = memory_write_ownership_outcome(state, storage, assumptions) {
+        // Without a known size the spans need not cover the object.
+        if layout.size().bytes().is_none() {
+            return Some(whole);
+        }
+        let refusal = |offset, bytes: u32| {
+            let span = storage_range(&pointer.offset_by_bytes(offset), bytes.into());
+            memory_write_ownership_outcome(state, span, assumptions)
+        };
+        let unowned = aggregate_write_spans(layout).find_map(|span| unheld_part(span, &refusal));
+        if unowned.is_some() {
+            return unowned;
+        }
+    }
+    require_write_borrow_separation(state, destination, obligations);
+    None
+}
+
 /// The object an aggregate copy's operand designates, or the outcome the copy
 /// ends in when evaluating the operand designates none. Every operand path
 /// yields one of the two: a dropped path would leave the others, and their
@@ -1938,10 +2018,10 @@ fn execute_program_aggregate_copy_paths(
                     let range = AllocationSize::of_layout(layout.size())
                         .local_storage_range(byte_pointer.address().clone())
                         .with_pointer_carrier(&byte_pointer);
-                    memory_region_write_obligation_outcome(
+                    aggregate_write_obligation_outcome(
                         state,
                         target_pointer.address(),
-                        layout.size(),
+                        layout,
                         &range,
                         &copy_assumptions,
                         &mut obligations,
@@ -2054,40 +2134,25 @@ fn missing_aggregate_copy_write_resource(
     {
         return None;
     }
-    let ranges = layout
-        .fields()
-        .iter()
-        .map(|field| (field.offset_bytes(), field.program_type().byte_width()))
-        .chain(
-            layout
-                .unions()
-                .iter()
-                .map(|union| (union.offset_bytes(), union.size_bytes())),
-        )
-        // The copy may change the padding, so its writer must own it too.
-        .chain(crate::kernel::functions::padding_gaps(layout));
-    for (offset, bytes) in ranges {
+    let refusal = |offset, bytes| {
         let pointer = target.offset_by_bytes(offset);
-        if state
-            .resources()
-            .designated_memory_write_range(
-                &pointer,
-                Some(target.access_provenance()),
-                bytes,
-                assumptions,
-            )
-            .is_none()
+        let provenance = Some(target.access_provenance());
+        let resources = state.resources();
+        if resources
+            .designated_memory_write_range(&pointer, provenance, bytes, assumptions)
+            .is_some()
         {
-            return Some(ResourceFact::own_memory(MemoryRange::from_bound_operands(
-                pointer,
-                0u32.into(),
-                1u32.into(),
-                bytes,
-                crate::kernel::RangeIndexKind::Int32,
-            )));
+            return None;
         }
-    }
-    None
+        Some(ResourceFact::own_memory(MemoryRange::from_bound_operands(
+            pointer,
+            0u32.into(),
+            1u32.into(),
+            bytes,
+            crate::kernel::RangeIndexKind::Int32,
+        )))
+    };
+    aggregate_write_spans(layout).find_map(|span| unheld_part(span, &refusal))
 }
 
 pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
@@ -2144,19 +2209,34 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             }
             continue;
         }
-        if !state.resources().permits_designated_memory_read(
-            &source.offset_by_layout(field.offset()),
-            Some(source.access_provenance()),
-            field.program_type().byte_width(),
-            assumptions,
-        ) {
-            return Some(ResourceFact::view_memory(MemoryRange::from_bound_operands(
-                source.offset_by_layout(field.offset()),
-                0u32.into(),
-                1u32.into(),
-                field.program_type().byte_width(),
-                crate::kernel::RangeIndexKind::Int32,
-            )));
+        let start = source.offset_by_layout(field.offset());
+        let ty = field.program_type();
+        let element = ty.flat_array_parts().map_or(ty, |(element, _)| element);
+        let missing = unheld_part(
+            (0, ty.byte_width(), element.byte_width()),
+            &|offset, bytes| {
+                let pointer = start.offset_by_bytes(offset);
+                let provenance = Some(source.access_provenance());
+                let resources = state.resources();
+                if resources.permits_designated_memory_read(
+                    &pointer,
+                    provenance,
+                    bytes,
+                    assumptions,
+                ) {
+                    return None;
+                }
+                Some(ResourceFact::view_memory(MemoryRange::from_bound_operands(
+                    pointer,
+                    0u32.into(),
+                    1u32.into(),
+                    bytes,
+                    crate::kernel::RangeIndexKind::Int32,
+                )))
+            },
+        );
+        if missing.is_some() {
+            return missing;
         }
     }
     for union in layout.unions() {
@@ -5557,9 +5637,16 @@ fn execute_execution_statement_leaf_paths(
             assumptions,
             budget,
         )?,
-        ProgramStatement::Assert { condition, label } => {
-            execute_program_assert_paths(state, condition, label.as_deref(), assumptions, budget)?
+        ProgramStatement::Assert {
+            condition: ProgramExpression::Equal(left, right),
+            exact: true,
+            label,
+        } => {
+            execute_assert_exact_equal(state, [left, right], label.as_deref(), assumptions, budget)?
         }
+        ProgramStatement::Assert {
+            condition, label, ..
+        } => execute_program_assert_paths(state, condition, label.as_deref(), assumptions, budget)?,
         ProgramStatement::CreateClosure {
             step,
             closure,
@@ -6554,6 +6641,21 @@ fn assertion_truthiness_obligation(value: &ExecutionValue, label: Option<&str>) 
     )
 }
 
+fn execute_assert_exact_equal(
+    state: &ExecutionState,
+    operands: [&ProgramExpression; 2],
+    label: Option<&str>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    execute_operand_assertion(state, operands, assumptions, budget, |values| {
+        let equality = values[0]
+            .float()?
+            .exact_equality(values[1].float()?, true)?;
+        Some(assertion_proposition_obligation(equality, label))
+    })
+}
+
 fn execute_assert_separate(
     state: &ExecutionState,
     addresses: [&ProgramExpression; 2],
@@ -6562,9 +6664,36 @@ fn execute_assert_separate(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    execute_operand_assertion(state, addresses, assumptions, budget, |values| {
+        let range = |index: usize| {
+            let pointer = values[index].pointer()?;
+            Some(Box::new(Resource::Memory(MemoryRange::access_through(
+                pointer,
+                access_types[index],
+            ))))
+        };
+        Some(assertion_proposition_obligation(
+            Proposition::ResourceSeparate {
+                left: range(0)?,
+                right: range(1)?,
+            },
+            Some(label),
+        ))
+    })
+}
+
+/// Evaluates two operands and requires what `assertion` says of their values;
+/// `None` is a type mismatch.
+fn execute_operand_assertion(
+    state: &ExecutionState,
+    operands: [&ProgramExpression; 2],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    assertion: impl Fn(&[ExecutionValue]) -> Option<ProofObligation>,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let paths = super::super::functions::evaluate_retained_program_arguments_paths(
         state,
-        addresses,
+        operands,
         assumptions,
         budget,
         None,
@@ -6592,30 +6721,15 @@ fn execute_assert_separate(
                         StatementOutcome::VerificationDiverges
                     }
                     Some(FunctionOutcome::Return { .. }) => {
-                        unreachable!("evaluating an address does not return from its function")
+                        unreachable!("evaluating an operand does not return from its function")
                     }
-                    None => {
-                        let range = |index: usize| {
-                            let pointer = values[index].pointer()?;
-                            Some(Box::new(Resource::Memory(MemoryRange::access_through(
-                                pointer,
-                                access_types[index],
-                            ))))
-                        };
-                        match (range(0), range(1)) {
-                            (Some(left), Some(right)) => {
-                                obligations.push(
-                                    assertion_proposition_obligation(
-                                        Proposition::ResourceSeparate { left, right },
-                                        Some(label),
-                                    )
-                                    .with_statement_entry_required(true),
-                                );
-                                StatementOutcome::Normal(Box::new(state.clone()))
-                            }
-                            _ => StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                    None => match assertion(&values) {
+                        Some(obligation) => {
+                            obligations.push(obligation.with_statement_entry_required(true));
+                            StatementOutcome::Normal(Box::new(state.clone()))
                         }
-                    }
+                        None => StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                    },
                 };
                 StatementExecutionPath::new(outcome, facts, obligations)
             },
@@ -7235,13 +7349,31 @@ fn begin_aggregate_construction(
 /// the local only by a separation fact, and otherwise counts as overlapping.
 ///
 /// Bounded: one slot lookup keyed by the written block, then the shared byte
-/// comparison against that one object. No scan of the frame.
+/// comparison against that one object. No scan of the frame. A store through a
+/// pointer value is [`refresh_locals_a_pointer_may_reach`]'s.
 pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     state: &mut ExecutionState,
     pointer: &Address,
     bytes: impl Into<crate::kernel::AccessExtent>,
     assumptions: &PureFactContext,
 ) {
+    if !pointer.base.is_local_block() {
+        // The members a state owns share no byte, so a local whose whole cell
+        // is one of them keeps its value when the bytes written all lie in
+        // another.
+        let resources = state.resources().clone();
+        let written = resources
+            .owned_memory_member_covering_extent(pointer, bytes.into(), assumptions)
+            .map(|(member, _)| member);
+        refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+            written.is_some_and(|written| {
+                resources
+                    .owned_memory_member_covering_access(slot, width, assumptions)
+                    .is_some_and(|(member, _)| member != written)
+            })
+        });
+        return;
+    }
     let slot = pointer.with_offset(AddressOffset::constant(0));
     let Some(name) = state.locals.name_for_slot(&slot).cloned() else {
         return;
@@ -7260,6 +7392,80 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
         return;
     }
     refresh_scalar_local_binding(state, name, slot, program_type, assumptions, false);
+}
+
+/// Brings scalar locals back in step with memory after a write through
+/// `pointer`, whose block is not itself a local's.
+///
+/// Where the facts equate the pointer with a local's address, that local is
+/// the one written. Otherwise the pointer may still hold a local's address: a
+/// contract or resource can load it from a cell that nothing here has read,
+/// and having no such fact does not separate the two. So every local a pointer
+/// can designate is reconciled, unless its block is proven distinct from the
+/// pointer's or the write kept its cached cell, which is what the binding
+/// already says.
+///
+/// Costs one index lookup, and in the second case the locals whose address the
+/// program takes, which the write's own havoc visits too.
+///
+/// `kept` is what the writer was not given, such as what a caller held back
+/// from a call. A local whose whole cell is in it was not written.
+pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
+    state: &mut ExecutionState,
+    pointer: &Address,
+    kept: &crate::kernel::ResourceContext,
+    assumptions: &PureFactContext,
+) {
+    refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+        kept.owned_memory_member_covering_access(slot, width, assumptions)
+            .is_some()
+    });
+}
+
+/// The body of [`refresh_locals_a_pointer_may_reach`]. `owned_apart` says that
+/// ownership separates a local's cell, of the given width, from the write; it
+/// is asked once for each local that nothing cheaper settles.
+fn refresh_unnamed_locals(
+    state: &mut ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+    owned_apart: impl Fn(&Address, u32) -> bool,
+) {
+    let named = assumptions.equality_graph.local_slot_alias_blocks(pointer);
+    let slots = if named.is_empty() {
+        if !matches!(
+            pointer.base,
+            AddressBase::Symbolic(_) | AddressBase::Load(_)
+        ) {
+            return;
+        }
+        let owned_apart = |slot: &Address| {
+            state
+                .locals
+                .name_for_slot(slot)
+                .and_then(|name| state.locals.scalar_object_type(name))
+                .is_some_and(|program_type| owned_apart(slot, program_type.byte_width()))
+        };
+        state
+            .locals
+            .pointer_reachable_slots()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|slot| {
+                state.memory().known_value(slot).is_none()
+                    && !pointer.base.proven_distinct(&slot.base)
+                    && !owned_apart(slot)
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    } else {
+        named
+            .into_iter()
+            .map(|block| Address::new(block, AddressOffset::constant(0)))
+            .collect()
+    };
+    for slot in slots {
+        refresh_scalar_local_from_memory(state, &slot, assumptions);
+    }
 }
 
 /// Reconcile one address-backed scalar after a checked call effect. SymbolicMemory
@@ -7558,3 +7764,6 @@ pub(in crate::kernel) fn rebase_resolved_allocation(
 #[cfg(test)]
 #[path = "../../scaling_tests/kernel/eval/statements/heap_allocation.rs"]
 mod heap_allocation_scaling_tests;
+#[cfg(test)]
+#[path = "../../scaling_tests/kernel/eval/statements/pointer_written_locals.rs"]
+mod pointer_written_locals_scaling_tests;

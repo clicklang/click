@@ -59,6 +59,30 @@ int f(char** out, int* q) {
 }
 
 #[test]
+fn expanding_a_package_match_preserves_unsuffixed_payload_types() {
+    let source = r#"
+        function kind(x: any) -> int32 {
+            match x {
+                pack<Integer>(_) => 1,
+                pack<int32>(_) => 2,
+                _ => 3,
+            }
+        }
+        theorem machine() {
+            ensures kind(pack((1 : int32))) == 2;
+        }
+    "#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    assert!(
+        expanded.contains("reveal(kind(pack((1 : int32))))"),
+        "{expanded}"
+    );
+    replay_expanded_theorem(source, &expanded, &claim)
+        .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+}
+
+#[test]
 fn an_exact_increment_after_a_byte_sum_replays_without_search() {
     for sum in [
         "(a + b : uint8)",
@@ -3478,9 +3502,9 @@ verifying "out.c";
 const char *run() {
     ensures result == run.string_literal(0);
 } by {
-    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack(17))) by close();
+    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack((17 : int32)))) by close();
     have stdio::buffer_fields(run.string_literal(0), 0u64, 7,
-        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack(17)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack((17 : int32))), List<VarArg>::Nil),
         List<uint64>::Nil, 0, false, 0u64, 0u64)
         == List<PrintField>::Cons(PrintField::Invalid, List<PrintField>::Nil) by close();
     step_until(function.exit);
@@ -4102,10 +4126,10 @@ fn sequence_equality_children_retain_state_spellings() {
                 proof.push_str(&format!(
                     r#"
                     have contains(memory(dst[0..{length}]), memory(dst[{i}])) by {{
-                        apply(click::separation::contains_element(dst, 0, {length}, {i}));
+                        apply(click::separation::contains_element(dst, (0 : int32), {length}, {i}));
                     }}
                     have contains(memory(src[0..{length}]), memory(src[{j}])) by {{
-                        apply(click::separation::contains_element(src, 0, {length}, {j}));
+                        apply(click::separation::contains_element(src, (0 : int32), {length}, {j}));
                     }}
                     have separate(memory(dst[{i}]), memory(src[{j}])) by {{
                         apply(click::separation::separate_restrict(
@@ -26316,6 +26340,10 @@ fn ambiguous_view_bucket_search_expands_to_selected_transport() {
     )
     .expect("the selected view should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
+    assert!(
+        expanded.contains("contains_subrange(data, (0 : int32),"),
+        "{expanded}"
+    );
     assert!(expanded.contains("viewable_restrict"), "{expanded}");
     assert!(!expanded.contains("using {"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");

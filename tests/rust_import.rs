@@ -2535,7 +2535,9 @@ fn rust_items_linked_under_library_symbols_are_refused() {
         .unwrap();
         match (p.refresh(), expected) {
             (Err(error), Some(expected)) => assert!(error.contains(expected), "{error}"),
-            (result, None) => drop(result.unwrap()),
+            (result, None) => {
+                result.unwrap();
+            }
             (Ok(_), Some(_)) => panic!("accepted: {unreached}"),
         }
     }
@@ -5756,6 +5758,43 @@ fn charon_resource_fact_reads_a_usize_field_of_a_generic_instance() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+/// A generic function is verified once, and `p + 1` moves by `size_of::<T>()`,
+/// which its contract does not know. Taking `T` as 8 bytes would prove 8 for
+/// the `u32` of `caller`, whose own step is 4.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs the Rust exporter"]
+fn charon_a_generic_contract_cannot_step_over_its_type_parameter() {
+    let p = Project::isolated(
+        "pub fn unit<T>(p: &T) -> i32 { 1 }
+pub fn caller(p: &u32) -> i32 { unit(p) }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::caller"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+fn borrow::unit<T>(p: &T) -> i32 { views *p; ensures result == 1; }
+fn borrow::caller(p: &u32) -> i32 { views *p; ensures address(p + 1) == address(p) + 4u64; }
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let stepping = sidecar
+        .replace("result == 1", "address(p + 1) == address(p) + 8u64")
+        .replace("4u64", "8u64");
+    let error = ProgramVerificationSession::new_program_prepared(&stepping, &prepared)
+        .err()
+        .expect("a step over `T` must be refused");
+    assert!(error.message().contains("no known step"), "{error:?}");
 }
 
 /// A generic struct's size is a term, not a number of bytes. A call may
@@ -10141,4 +10180,45 @@ pub fn put<'a>(head: &mut Head<'a>, rest: &'a [u32]) { head.rest = rest; }
         error.contains("storing a slice or string reference in memory is unsupported"),
         "{error}"
     );
+}
+
+/// A borrow stored in a boxed struct still reaches the local it was taken
+/// from: each write through `d.p` changes `x`, not only the first, and `y`,
+/// which is not borrowed there, keeps its value.
+#[test]
+fn writes_through_a_borrow_in_a_box_update_the_borrowed_local() {
+    let p = Project::isolated(
+        "pub struct Bx<'a> { p: &'a mut i32, v: i32 }
+pub fn s7(a: &mut i32) { *a = 7; }
+pub fn s5(a: &mut i32) { *a = 5; }
+pub fn borrowed() -> i32 { let mut x = 2; { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } x }
+pub fn beside() -> i32 { let mut x = 2; let mut y = 1; s7(&mut y); { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } y }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"m": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "m", "edition": "2021", "features": [],
+                "roots": ["m::s7", "m::s5", "m::borrowed", "m::beside"],
+                "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let verify = |borrowed: &str, beside: &str| {
+        ProgramVerificationSession::new_program_prepared(
+            &format!(
+                "verifying \"borrow.rs\";
+fn m::s7(a: &mut i32) {{ owns *a; ensures *a == 7; }}
+fn m::s5(a: &mut i32) {{ owns *a; ensures *a == 5; }}
+fn m::borrowed() -> i32 {{ ensures {borrowed}; }}
+fn m::beside() -> i32 {{ ensures {beside}; }}
+"
+            ),
+            &prepared,
+        )
+    };
+    verify("result == 5", "result == 7").unwrap();
+    assert!(verify("result == 7", "result == 7").is_err());
+    assert!(verify("result == 5", "result == 5").is_err());
 }

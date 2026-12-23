@@ -15240,6 +15240,57 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
 /// machine type. One at another type, a static one, or a mere declaration is
 /// accepted.
 #[test]
+fn external_objects_named_as_library_functions_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for source in [
+        "int strlen;",
+        "extern int strlen; int strlen = 5;",
+        "int memcpy[4];",
+        "struct s { int a; }; struct s free;",
+        "struct s { int a; }; struct s puts[2];",
+        "int first, stdout;",
+    ] {
+        let error = parse(source).expect_err(source);
+        assert!(
+            error
+                .to_string()
+                .contains("with external linkage is not supported"),
+            "{source}: {error}"
+        );
+    }
+    // The compiler's own calls can reach a `static` one of these names.
+    for (source, advised) in [
+        ("int memcpy;", false),
+        ("int puts;", false),
+        ("int free;", true),
+        (
+            "void *memset(void *p, int c, unsigned long n) { return p; }",
+            false,
+        ),
+        ("void free(void *p) { }", true),
+    ] {
+        let error = parse(source).expect_err(source);
+        assert_eq!(
+            error.contains("with `static`"),
+            advised,
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        "static int strlen;",
+        "extern int strlen;",
+        "int index; int log; int time;",
+        "int f(void) { int strlen; strlen = 7; return strlen; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+#[test]
 fn external_definitions_that_compilers_replace_are_refused() {
     let parse = |source: &str| {
         parse_import_with(source, syntax::PromiseAttributes::Accept)
