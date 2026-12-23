@@ -8696,7 +8696,8 @@ fn run_slots_clear_of_loop_summaries(
     Some(run.with_holes(holes))
 }
 
-/// Locals whose storage may be reached by a pointer held at loop entry.
+/// Locals whose storage may be reached by a pointer held at loop entry, or
+/// by an address held in an integer local that `body` names.
 /// Interior pointers name their containing aggregate or array as well.
 pub(super) fn address_escaped_locals(
     state: &ExecutionState,
@@ -8749,6 +8750,21 @@ pub(super) fn address_escaped_locals(
     }
     for value in state.memory().union_cells.values() {
         record_pointer(value.native(), &mut escaped);
+    }
+    // An integer local can hold an address too. The body can write through
+    // it only by naming it, so visit the names in the body, not the frame.
+    let mut named = BTreeSet::new();
+    for_each_statement_expression(body, IndirectCallees::Include, &mut |expression| {
+        collect_variable_names(expression, &mut named);
+    });
+    for name in &named {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(value) = state.locals.get(name)
+            && value.is_pointer_integer()
+            && let ProgramValue::PointerInteger(word) = value.native().as_ref()
+        {
+            record_address(word.pointer.address(), &mut escaped);
+        }
     }
     escaped
 }
