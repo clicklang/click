@@ -814,6 +814,11 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 10:36 UTC: no bypass in #7649, #7655 (threads and mutex programs not
+  reached) or #7657 (19 ways to keep an old value, all refused; loops and
+  function pointers not reached). A refinement may still drop `from`, but a call
+  through the weaker contract is refused. 83 also works when the resource views
+  memory directly.
 - Nightly, not from the hunt: `mdtests/forall_viewable_range.md` fails on
   d45483ed and 34a5f578, passes on 213e9857 ("ambiguous arithmetic in theorem
   `contains_subrange` argument for `I`"), and so does
