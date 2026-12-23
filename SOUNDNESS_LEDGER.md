@@ -73,6 +73,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 67 | 22 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, after 36 |
 | 68 | 22 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | design question; `cpp.md` documents trusting overrides in other translation units | needs user decision |
 | 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | lane 15, fix written, one PR with 2 and 40 |
+| 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
+| 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
 
 ## Large findings
 
