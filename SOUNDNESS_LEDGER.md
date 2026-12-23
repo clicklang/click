@@ -855,6 +855,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Correct program refused, before the hunt too (0cf8a7f8): an undecided `break` or
+  `continue` in a loop run pass by pass (`for (int i = 0; i < 2; i++) { if (p) break; }`,
+  no invariant) stops with "recorded statement evidence the proof object rejected / loop
+  control has no enclosing loop". Lane 2.
+- Lane 2's random programs, restated: 4,300 (estimated from a sample) of 7,013 plus 1,715
+  of 6,625 really tested a proved true value against a false one; 4,560 more judged by gcc.
 - "reused addresses" (option D; rows 8, 34, 86, rest of 175, and 74 until lane 4's own
   fix lands), measured 14:13 UTC on 42385e10: +220 source lines, 10,783 library tests and
   all examples pass, 2 gate mdtests need one `views` line; 52 of 57 saved false cases
