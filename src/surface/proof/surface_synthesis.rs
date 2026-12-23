@@ -5939,6 +5939,77 @@ fn raise_call(
     arguments: &[crate::kernel::KernelTerm],
     inputs: SynthesisInputs<'_>,
 ) -> Option<SyntaxTerm> {
+    let raise = |selected: &ExecutionState| {
+        raise_call_at_state(
+            name,
+            arguments,
+            SynthesisInputs {
+                state: selected,
+                ..inputs
+            },
+        )
+    };
+    // A call reads its slices at the state the call itself is written at,
+    // so that state is spelled around the call, not around an argument.
+    let slices = || arguments.iter().filter_map(slice_argument_point);
+    let read_at = |selected: &ExecutionState| {
+        slices().all(|(point, pointer)| array_reference_names_version(point, pointer, selected))
+    };
+    let Some((point, _)) = slices().next() else {
+        return raise(inputs.state);
+    };
+    if read_at(inputs.state) {
+        raise(inputs.state)
+    } else if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+        && read_at(&entry)
+    {
+        Some(SyntaxTerm::Old(Box::new(raise(&entry)?)))
+    } else {
+        synthesize_at_read_origin(point, inputs.state, raise)
+    }
+}
+
+/// The recorded point and the wide pointer of a slice argument that a
+/// memory-reading function was applied to.
+fn slice_argument_point(
+    argument: &crate::kernel::KernelTerm,
+) -> Option<(&crate::kernel::ProgramPoint, &crate::kernel::KernelTerm)> {
+    let crate::kernel::KernelTermNode::ArrayReference {
+        point: Some(point),
+        pointer,
+    } = argument.node()
+    else {
+        return None;
+    };
+    argument
+        .ty()
+        .array_reference_element()?
+        .ptr()
+        .is_slice_pointer()
+        .then_some((point, pointer))
+}
+
+/// Whether `selected` reads the block `pointer` addresses at the version
+/// `point` records.
+fn array_reference_names_version(
+    point: &crate::kernel::ProgramPoint,
+    pointer: &crate::kernel::KernelTerm,
+    selected: &ExecutionState,
+) -> bool {
+    pointer.pointer_payload().is_some_and(|value| {
+        selected
+            .program_point()
+            .indexed_array_version(value.node().address.atom())
+            .as_ref()
+            == Some(point)
+    })
+}
+
+fn raise_call_at_state(
+    name: &str,
+    arguments: &[crate::kernel::KernelTerm],
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
     let values = arguments
         .iter()
         .map(|argument| raise_call_argument(argument, inputs))
@@ -8207,6 +8278,18 @@ fn raise_kernel_term_dispatch(
         {
             SyntaxTerm::IntegerLiteral("0".into())
         }
+        // The call that takes a slice spells the state it is read at.
+        Node::ArrayReference { pointer, .. }
+            if term
+                .ty()
+                .array_reference_element()
+                .is_some_and(|element| element.ptr().is_slice_pointer()) =>
+        {
+            let ProgramValue::Pointer(slice) = pointer.old_pointer_value()? else {
+                return None;
+            };
+            slices::raise_slice(slice, parameter_binding, state, bound_variables)?
+        }
         Node::ArrayReference { point, pointer } => {
             let raise = |selected: &ExecutionState| {
                 let expression = match raise_call_argument(
@@ -8229,17 +8312,8 @@ fn raise_kernel_term_dispatch(
                 Some(point) => {
                     // The view at a named state can select the same indexed
                     // version as the write that introduced the array contents.
-                    let block = pointer
-                        .pointer_payload()
-                        .map(|value| value.node().address.atom());
                     let names_version = |selected: &ExecutionState| {
-                        block.is_some_and(|block| {
-                            selected
-                                .program_point()
-                                .indexed_array_version(block)
-                                .as_ref()
-                                == Some(point)
-                        })
+                        array_reference_names_version(point, pointer, selected)
                     };
                     if names_version(state) {
                         raise(state)?
@@ -12721,14 +12795,14 @@ fn synthesize_surface_call_with_inputs<T>(
             if !consume_surface_synthesis_work("function-argument") {
                 return None;
             }
-            raise_call_argument(
-                &argument(&mut importer, value),
-                SynthesisInputs::new(parameter_binding, state, bound_variables),
-            )
+            Some(argument(&mut importer, value))
         })
         .collect::<Option<Vec<_>>>()?;
-    let (name, arguments) = generics::raise_call(name, arguments)?;
-    Some(SyntaxTerm::Call { name, arguments })
+    raise_call(
+        name,
+        &arguments,
+        SynthesisInputs::new(parameter_binding, state, bound_variables),
+    )
 }
 
 /// Name the originating view when the argument retained a recorded point.
