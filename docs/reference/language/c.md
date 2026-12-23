@@ -1255,7 +1255,8 @@ Supported C surface includes:
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in
   replacements become whitespace; quoted text is preserved. Backslash-newline
-  continuation is processed before comments and directives. `#undef NAME`
+  continuation, with optional white space between the two as in GCC and Clang,
+  is processed before comments and directives. `#undef NAME`
   removes a macro from later expansion and conditions.
 - one- to three-parameter function-like macros in C sources and local headers,
   such as `#define ADD(left, right) ((left) + (right))`; whitespace and block
