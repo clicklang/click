@@ -26340,6 +26340,10 @@ fn ambiguous_view_bucket_search_expands_to_selected_transport() {
     )
     .expect("the selected view should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
+    assert!(
+        expanded.contains("contains_subrange(data, (0 : int32),"),
+        "{expanded}"
+    );
     assert!(expanded.contains("viewable_restrict"), "{expanded}");
     assert!(!expanded.contains("using {"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
