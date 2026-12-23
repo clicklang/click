@@ -1220,6 +1220,7 @@ pub(super) fn copy_aggregate_fields_from(
                 .as_ref()
                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
             if let Some(value) = known.filter(|_| !holds_other_width) {
+                let value = copied_cell_value(value, element_type, source_point, &source_field);
                 memory = memory.store_retained_invalidating_with_context(
                     destination_field,
                     value,
@@ -1280,7 +1281,13 @@ pub(super) fn copy_aggregate_fields_from(
                             &source_field,
                             element_type,
                         )?;
-                        Some(crate::kernel::cell_run_value(element_type, read))
+                        // A copied word still represents the pointer it holds.
+                        crate::kernel::eval::complete_loaded_word(
+                            crate::kernel::cell_run_value(element_type, read),
+                            source_point,
+                            &source_field,
+                        )
+                        .ok()
                     }
                     ty if ty.is_object_pointer() => {
                         // Keep the caller's entry version or the complete
@@ -1369,6 +1376,25 @@ pub(super) fn copy_aggregate_fields_from(
         );
     }
     memory
+}
+
+/// The cell a copy writes for a field whose source cell holds `value`. A
+/// 64-bit word keeps the pointer its bytes represent, as reading the field
+/// and storing it does.
+fn copied_cell_value(
+    value: ExecutionValue,
+    element_type: ProgramType,
+    source_point: &ProgramPoint,
+    source_field: &Address,
+) -> ExecutionValue {
+    if !matches!(element_type, ProgramType::Int64 | ProgramType::UInt64)
+        || value.is_pointer_integer()
+    {
+        return value;
+    }
+    let native = value.native().into_owned();
+    crate::kernel::eval::complete_loaded_word(native, source_point, source_field)
+        .map_or(value, ExecutionValue::Native)
 }
 
 fn aggregate_field_load(

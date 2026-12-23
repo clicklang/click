@@ -3956,7 +3956,9 @@ fn complete_registered_loaded_word(
     ))
 }
 
-fn complete_loaded_word(
+/// The value a C read of a 64-bit integer cell gives: its number, and the
+/// pointer those bytes represent if they hold one.
+pub(in crate::kernel) fn complete_loaded_word(
     value: ProgramValue,
     site: &ProgramPoint,
     address: &Address,
