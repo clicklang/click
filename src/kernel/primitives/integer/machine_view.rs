@@ -405,6 +405,12 @@ pub(super) fn cast_reading(
             return Some(CastReading::Operand(ty));
         }
         if destination != ty {
+            // Conversion to either signedness of one width keeps the bits, so
+            // a source value that `ty` holds reads as itself:
+            // `(a as uint64) as int64` is the value of an `int8` `a`.
+            if destination.bits() == ty.bits() && ty.bits() > source.bits() && ty.contains(source) {
+                return Some(CastReading::Operand(source));
+            }
             return (ty.bits() <= 32 && ty.contains(destination))
                 .then_some(CastReading::Destination);
         }
@@ -2808,6 +2814,11 @@ mod cast_tests {
             (Generic, UInt8, UInt32, Int16, None),
             (Int64FromUInt32, UInt32, Int64, Int64, Some(UInt32)),
             (UInt64FromInt32, Int32, UInt64, UInt64, Some(UInt64)),
+            (Generic, Int8, UInt64, Int64, Some(Int8)),
+            (Generic, UInt16, UInt64, Int64, Some(UInt16)),
+            (Generic, UInt8, Int64, UInt64, Some(UInt8)),
+            // A negative value is another number at the unsigned type.
+            (Generic, Int8, Int64, UInt64, None),
         ] {
             let operand = machine_variable(source, Variable(985001));
             let cast =
