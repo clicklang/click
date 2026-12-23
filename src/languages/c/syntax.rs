@@ -4772,6 +4772,29 @@ pub fn parse_translation_unit_for_target(
     Ok(unit)
 }
 
+/// Parses a translation unit only to compare its definitions with those of
+/// another file: a file static or a statement step has the same identity in
+/// both, whatever each file declares before it. Such a unit is not verified.
+pub fn parse_translation_unit_for_comparison(
+    source: &str,
+    source_identity: &str,
+    line_map: &ExpandedLineMap,
+    target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
+    variadic_types: super::variadic::Resolver,
+) -> Result<CTranslationUnit, CSyntaxError> {
+    let mut parser = Parser::new_with_source_identity_and_line_map(
+        source,
+        target.abi(),
+        Some(source_identity),
+        line_map,
+    )?
+    .with_interfaces(interfaces, variadic_types)
+    .with_target(target);
+    parser.for_comparison = true;
+    parser.parse_translation_unit()
+}
+
 /// Parses compiler-preprocessed C while retaining original file/line
 /// locations from validated line markers. `source_identity` remains the
 /// translation-unit linkage identity and is deliberately independent of the
@@ -7112,6 +7135,8 @@ struct Parser {
     /// The number the next call inside an expression gets: its result is
     /// `CExpression::StepResult` with that number.
     next_call_result: u32,
+    /// See [`parse_translation_unit_for_comparison`].
+    for_comparison: bool,
     aggregate_expression_steps: Vec<u32>,
     callback_statement_sources: imbl::OrdMap<BindingName, CExpression>,
     next_field_source_ordinal: u32,
@@ -7576,6 +7601,7 @@ impl Parser {
             next_static_binding: 0,
             file_static_bindings: BTreeMap::new(),
             next_call_result: 0,
+            for_comparison: false,
             aggregate_expression_steps: Vec::new(),
             callback_statement_sources: imbl::OrdMap::new(),
             next_field_source_ordinal: 0,
@@ -8449,7 +8475,12 @@ impl Parser {
     }
 
     fn file_static_kernel_name(&mut self, source_name: &str) -> BindingName {
-        let next = self.file_static_bindings.len() as u32;
+        // The spelling alone identifies a file static within its file.
+        let next = if self.for_comparison {
+            0
+        } else {
+            self.file_static_bindings.len() as u32
+        };
         self.file_static_bindings
             .entry(source_name.to_owned())
             .or_insert_with(|| {
@@ -9094,6 +9125,9 @@ impl Parser {
         header: CFunctionHeader,
     ) -> Result<ImportedFunction, CSyntaxError> {
         self.next_static_binding = 0;
+        if self.for_comparison {
+            self.next_call_result = 0;
+        }
         let previous_function_source_name = self
             .current_function_source_name
             .replace(header.source_name.clone());

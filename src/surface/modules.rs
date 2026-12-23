@@ -687,6 +687,54 @@ fn merge_imports(
     Ok(merged)
 }
 
+/// The sidecar an imported contract comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct ContractOrigin {
+    pub(in crate::surface) module: String,
+    /// The C sources it verifies, by project-relative path.
+    pub(in crate::surface) sources: BTreeSet<String>,
+    /// The importing sidecar's own `verifying` paths that name one of them.
+    pub(in crate::surface) shared: BTreeSet<String>,
+}
+
+impl ContractOrigin {
+    fn new(entry: &ClickFile, module: &str, local: &ClickFile) -> Self {
+        let entry_module = entry.entry_module.as_deref().unwrap_or_default();
+        let sources = local
+            .verifying_sources
+            .iter()
+            .map(|source| project_relative_source(module, source))
+            .collect::<BTreeSet<_>>();
+        let shared = entry
+            .verifying_sources
+            .iter()
+            .filter(|source| sources.contains(&project_relative_source(entry_module, source)))
+            .cloned()
+            .collect();
+        Self {
+            module: module.to_owned(),
+            sources,
+            shared,
+        }
+    }
+}
+
+/// The project-relative path of `source` as the sidecar `module` names it.
+pub(crate) fn project_relative_source(module: &str, source: &str) -> String {
+    let mut path = module.split('/').collect::<Vec<_>>();
+    path.pop();
+    for part in source.split('/') {
+        match part {
+            "." | "" => {}
+            ".." if path.last().is_some_and(|last| *last != "..") => {
+                path.pop();
+            }
+            part => path.push(part),
+        }
+    }
+    path.join("/")
+}
+
 fn append_declarations(
     merged: &mut ClickFile,
     identity: &str,
@@ -698,12 +746,15 @@ fn append_declarations(
         .extend(local.contract_definitions.iter().cloned());
     // A selection belongs to this entry only. Retain the declaration's
     // origin and check the imported clauses as an ordinary body proof.
+    let origin = std::sync::Arc::new(ContractOrigin::new(merged, identity, local));
     for mut block in local.function_blocks.iter().cloned() {
         let name = block.signature().name();
         if block.is_external() && identity.ends_with(".interface.click") && requested.contains(name)
         {
             merged.verify_interfaces.insert(name.to_owned());
             block.external = false;
+        } else if merged.entry_module.as_deref() != Some(identity) {
+            block.signature.origin = Some(origin.clone());
         }
         merged.function_blocks.push(block);
     }

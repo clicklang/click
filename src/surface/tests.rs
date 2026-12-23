@@ -2727,6 +2727,7 @@ mod diagnostic_tests;
 mod execution_tests;
 mod expansion_tests;
 mod fold_body_tests;
+mod imported_contract_tests;
 mod loop_tests;
 mod project_tests;
 mod rust_literals;

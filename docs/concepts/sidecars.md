@@ -134,6 +134,18 @@ verified itself; they do not add translation units to the importer. The entry
 file selects the C sources for its own verification, including implementations
 whose imported contracts it uses.
 
+A contract belongs to the definition it was proved for. An imported one applies
+to a definition in a source both sidecars verify. It applies to a definition of
+that name in another C source only if Click can show that it is the same one,
+as with a `static inline` function of a shared header: the same lowered body,
+reaching the same functions, with no object, record or type name declared
+differently in the two sidecars' sources. Otherwise the import is refused, naming
+what differs. Two C++ or Rust sources, or C sources of a project unit, are not
+compared, so there the two sidecars must verify the same source
+(`imported_contracts_apply_only_to_the_definition_they_were_proved_for`).
+An `extern` contract written in the sidecar is refused for a function its own
+sources define, `static` ones included.
+
 An import provides declarations, not a request to run proofs. Verifying an
 entry sidecar checks only theorem, C function, and tactic proofs owned by that
 entry. It may assume imported theorem statements and the well-formed contracts

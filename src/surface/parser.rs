@@ -6482,6 +6482,7 @@ impl Parser {
             return Ok(ParsedFunctionSignature {
                 signature: FunctionSignature {
                     c_source: None,
+                    origin: None,
                     return_type: InterfaceType::Void,
                     return_pointee_constant: false,
                     return_reference: false,
@@ -6679,6 +6680,7 @@ impl Parser {
         let parsed = ParsedFunctionSignature {
             signature: FunctionSignature {
                 c_source,
+                origin: None,
                 return_type,
                 return_pointee_constant: parsed_return_type.pointee_constant,
                 return_reference: parsed_return_type.reference,

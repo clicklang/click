@@ -445,10 +445,47 @@ fn read_click_project_at_root_with_offset(
         Some(project_root) => read_c_project_profile(&project_root, &project_root)?,
         None => None,
     };
-    Ok(match profile {
+    let project = match profile {
         Some(profile) => project.with_c_profile(profile),
         None => project,
-    })
+    };
+    let sources = read_imported_c_sources(&root, &project);
+    Ok(project.with_imported_c_sources(sources))
+}
+
+/// Reads the C sources the imported modules verify, with their local
+/// headers. One that cannot be read, or that a project unit compiles with
+/// its own flags, is left out: the verifier then refuses a contract that
+/// depends on it.
+fn read_imported_c_sources(root: &Path, project: &ClickProject) -> Vec<(String, String)> {
+    let Ok(target) = crate::surface::selected_project_c_target(project) else {
+        return Vec::new();
+    };
+    let mut roots = std::collections::BTreeSet::new();
+    for module in project.modules() {
+        if module.identity() == project.entry()
+            || !matches!(
+                project_unit_selection(&root.join(module.identity()), module.source()),
+                Ok(None)
+            )
+        {
+            continue;
+        }
+        for source in verifying_source_paths(module.source()).unwrap_or_default() {
+            roots.insert(crate::surface::project_relative_source(
+                module.identity(),
+                &source,
+            ));
+        }
+    }
+    let read = |name: &str| fs::read_to_string(root.join(name)).map_err(|error| error.to_string());
+    roots
+        .into_iter()
+        .filter_map(|source| {
+            load_c_source_bundle(vec![source], target, read, |error| error.to_string()).ok()
+        })
+        .flatten()
+        .collect()
 }
 
 fn load_click_module(

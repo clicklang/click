@@ -362,6 +362,7 @@ impl Parser {
         Ok(ParsedFunctionSignature {
             signature: FunctionSignature {
                 c_source: None,
+                origin: None,
                 return_type,
                 return_pointee_constant: false,
                 return_reference: false,

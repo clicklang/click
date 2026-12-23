@@ -138,6 +138,7 @@ use expansion::{
     verification_target_at_context,
 };
 use lowering::*;
+pub(crate) use modules::project_relative_source;
 pub use modules::resolve_click_project;
 
 /// Whether a `.click` source is a declaration module: it declares only
@@ -1051,6 +1052,9 @@ pub struct ClickProject {
     /// C bundle sources extracted from a larger file, by bundle path, so
     /// their diagnostics name that file and line. Empty for C files on disk.
     c_source_containers: BTreeMap<String, crate::source::SourceContainer>,
+    /// The C sources the imported modules verify, with their local headers,
+    /// by project-relative path.
+    imported_c_sources: std::sync::Arc<BTreeMap<String, String>>,
 }
 
 /// One project-wide C implementation selection. Files loaded without a
@@ -1071,7 +1075,19 @@ impl ClickProject {
             modules: modules.into_iter().collect(),
             c_profile: None,
             c_source_containers: BTreeMap::new(),
+            imported_c_sources: Default::default(),
         }
+    }
+
+    /// Supplies the C sources the imported modules verify. An imported
+    /// contract applies to a definition in another file only if these show
+    /// that it is the definition the contract was proved for.
+    pub fn with_imported_c_sources(
+        mut self,
+        sources: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        self.imported_c_sources = std::sync::Arc::new(sources.into_iter().collect());
+        self
     }
 
     /// Records that the C bundle source `path` is a block of a larger file,
@@ -1943,6 +1959,9 @@ pub struct FunctionSignature {
     name: String,
     /// Translation unit selected by a file-qualified C contract head.
     c_source: Option<String>,
+    /// The sidecar an imported contract was written in, which proved it for
+    /// the definitions in the C sources that sidecar verifies.
+    origin: Option<std::sync::Arc<modules::ContractOrigin>>,
     parameters: Vec<FunctionParameter>,
     /// The payload type of the function's declared exceptional outcome.
     /// This surface slice currently accepts only `throws int32`.

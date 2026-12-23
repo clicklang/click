@@ -52,6 +52,33 @@ impl PartialEq for LocalTypes {
 
 impl Eq for LocalTypes {}
 
+impl ImportedFunction {
+    /// Whether two C functions have the same linkage name, signature and
+    /// lowered body, so that a proof about one is a proof about the other.
+    /// The declarations of the rest of their translation units, which each
+    /// function carries, take no part, nor do source positions.
+    pub fn same_c_definition(&self, other: &Self) -> bool {
+        let own = |function: &Self| {
+            Self {
+                program_entry_state: None,
+                callee_static_storage: Vec::new(),
+                globals: Default::default(),
+                global_arrays: Default::default(),
+                global_aggregates: Default::default(),
+                global_aggregate_arrays: Default::default(),
+                storage_types: Default::default(),
+                file_literals: Default::default(),
+                ..function.clone()
+            }
+            .to_kernel_function()
+        };
+        self.return_type == other.return_type
+            && self.return_pointee_constant == other.return_pointee_constant
+            && self.parameters == other.parameters
+            && own(self) == own(other)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
     pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
