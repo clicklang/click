@@ -4256,14 +4256,10 @@ fn fold_composite_resources_on_outcome_with_facts(
                         // it, and can write or free the memory after the
                         // fold. A view may be stored without a borrow only if
                         // an owned resource this path opened already held it,
-                        // or if its memory is a static constant or a literal,
-                        // which nothing can write or free.
-                        if !post_state.opened_resource_held_view(&lowered, assumptions)
-                            && !lowered.memory_view_range().is_some_and(|range| {
-                                post_state
-                                    .memory()
-                                    .is_permanent_constant_block(&range.base().base)
-                            })
+                        // if its memory is a static constant or a literal,
+                        // which nothing can write or free, or if its range is
+                        // proved empty.
+                        if !post_state.unborrowed_view_is_stable(&lowered, assumptions)
                             && post_state.resources().satisfies_fact(&lowered, assumptions)
                         {
                             let view = render_resource_fact_diagnostic(&lowered, parameter_binding);

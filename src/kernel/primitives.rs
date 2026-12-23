@@ -11724,6 +11724,22 @@ impl ExecutionState {
         }
     }
 
+    /// Whether a resource may keep `view` though no borrow holds it: an opened
+    /// resource already held it, nothing in the program can write or end its
+    /// memory, or its range is proved empty and names no memory.
+    pub fn unborrowed_view_is_stable(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.opened_resource_held_view(view, assumptions)
+            || view.memory_view_range().is_some_and(|range| {
+                self.memory()
+                    .is_permanent_constant_block(&range.base().base)
+                    || resource_algebra::memory_range_is_proven_empty(range, assumptions)
+            })
+    }
+
     /// Whether `view` is one an opened resource already held. Cost is the
     /// occurrences the view index gives for it.
     pub fn opened_resource_held_view(

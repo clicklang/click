@@ -375,8 +375,10 @@ claims allocation liveness is not borrow-stable and such a composite cannot be
 lent. A `fold`, or the close of a `with`, stores a view only when something
 keeps the viewed memory unchanged: a tracked borrow on the view (a `views`
 input of the function has one), an owned resource this path opened that
-already held the view (`OpenedResourceViews`), or memory that is never
-written, such as a `static const` object. Any other view is only an
+already held the view (`OpenedResourceViews`), or memory that nothing can
+write or end: a constant of static storage or a string literal, but not a
+`const` local, whose storage ends with its scope. A view of a range proved
+empty names no memory and may always be stored. Any other view is only an
 observation of an owner somewhere in the function. That owner could still
 write or free the memory, so the stored facts would outlive the values they
 describe. This holds however deep the owner is folded, whether a loop keeps
@@ -384,8 +386,20 @@ it from the body, and whether or not the resource body states a fact of its
 own (`mdtests/fold_cannot_view_memory_its_context_owns.md`,
 `mdtests/a_folded_view_of_a_resource_its_context_owns_is_refused.md`). To
 store the memory, write `owns` for it in the resource body, or lend it to a
-function that takes it as a `views` input and folds there. A valid context
-is a partition: distinct owned occurrences are bytewise disjoint, composites
+function that takes it as a `views` input and folds there. With `owns` in
+the body the owner can still lend the resource to a function that only views
+it:
+
+```click
+resource tb(t: int32*) { views *t; }  // refused: `f` owns `*t` and folds this
+resource tb(t: int32*) { owns *t; }   // accepted
+
+int32 get(int32* t) { views tb(t); }  // the same for both
+int32 f(int32* t) { owns *t; }        // folds `tb(t)`, calls `get`, unfolds
+```
+
+(`mdtests/an_owner_lends_its_memory_through_a_resource_that_owns_it.md`). A
+valid context is a partition: distinct owned occurrences are bytewise disjoint, composites
 included, and the kernel does not reason inside a folded composite beyond
 its one-level frontier. Frame queries that keep a loaded cell's name across
 a call or loop havoc read indexed separation facts and exposed owned-memory
