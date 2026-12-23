@@ -24,7 +24,7 @@ finding has a row in the table, don't trace it again.
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
 | 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6, 53 and 81 only |
-| 91 | 26 |
+| 91 | done, PR #7597 |
 | 76, 77 (struct assignment) | 5; no PR |
 | 64 (`&` hides a read in a fact) | 14 |
 | 92, 93 (range checked by first byte; address spelled another way) | 13 |
@@ -153,7 +153,7 @@ Don't push only to update from `master`, reword or tidy.
 | 88 | 6, 27 | same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s | LARGE for now | lane 6 tracing |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
-| 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | lane 26 |
+| 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | PR #7597 |
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, next PR |
 | 93 | 13, 17 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
