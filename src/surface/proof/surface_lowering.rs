@@ -640,6 +640,8 @@ impl<'a> Proof<'a> {
         description: &str,
         is_conjunct_label: bool,
     ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
+        #[cfg(test)]
+        FRONTIER_LOWERINGS.with(|count| count.set(count.get() + 1));
         let execution = self.execution().ok_or_else(|| {
             self.step_error("execution proposition proof lost its semantic frontier")
         })?;
@@ -1227,6 +1229,11 @@ impl<'a> Proof<'a> {
             parameter_types: parameter_types.clone(),
         })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FRONTIER_LOWERINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

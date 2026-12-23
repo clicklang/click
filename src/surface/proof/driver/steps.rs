@@ -261,9 +261,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     driver_proof.driver().apply_step_with_obligation_proofs(
                         inner.as_ref().clone(),
                         None,
-                        &mut |proof, proposition, _| {
-                            proof.driver().apply_have_step(&proposition, body)
-                        },
+                        &mut |_, scope, _, _| Self::finish_have_step(scope, body),
                     )
                 }
                 StepProofCertificate::Requires(certificates) => {
@@ -274,9 +272,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     driver_proof.driver().apply_step_with_obligation_proofs(
                         inner.as_ref().clone(),
                         Some(&entries),
-                        &mut |proof, proposition, index| {
+                        &mut |_, scope, _, index| {
                             let body = &certificates[index.expect("a `requires` entry")].proof;
-                            proof.driver().apply_have_step(&proposition, body)
+                            Self::finish_have_step(scope, body)
                         },
                     )
                 }
@@ -886,11 +884,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         proposition: &SyntaxProposition,
         proof: &ProofCertificate,
     ) -> Result<Proof<'a>, ClickError> {
-        let mut scope = self
+        let scope = self
             .proof
             .driver()
             .open_have_as_written(proposition.clone())?
             .name_have(name);
+        Self::finish_have_step(scope, proof)
+    }
+
+    fn finish_have_step(
+        mut scope: ProofScope<'a>,
+        proof: &ProofCertificate,
+    ) -> Result<Proof<'a>, ClickError> {
         for step in proof.steps() {
             scope = scope.driver().apply_step(step.clone())?;
         }

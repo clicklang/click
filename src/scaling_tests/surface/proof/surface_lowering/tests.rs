@@ -93,3 +93,55 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
         );
     }
 }
+
+/// Matching a written requirement and opening its body share one goal,
+/// even if the proof orders the requirements differently from the callee.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.3s in the parallel gate"]
+fn one_frontier_lowering_per_written_requirement() {
+    let c = "int32 caller(int32 a, int32 spare) { return callee(a); }";
+    let clauses = |name: &str, count: usize| {
+        (1..=count)
+            .map(|i| format!("    requires {name} != -{i};\n"))
+            .collect::<String>()
+    };
+    for count in [1, 2, 4, 8] {
+        for spare in [1, 16] {
+            let entries = (1..=count)
+                .rev()
+                .map(|i| format!("        requires a != -{i} by {{ close(); }}\n"))
+                .collect::<String>();
+            let source = format!(
+                r#"verifying "call.c";
+extern int32 callee(int32 x) {{
+{}    ensures result == x;
+}}
+int32 caller(int32 a, int32 spare) {{
+{}{}    ensures result == a;
+}} by {{
+    step() {{
+{entries}    }}
+    step();
+    close();
+}}"#,
+                clauses("x", count),
+                clauses("spare", spare),
+                clauses("a", count)
+            );
+            let inputs = [("call.c", c)];
+            let label =
+                crate::surface::claim_labels::claim(&source, &inputs, "ensures result == a");
+            FRONTIER_LOWERINGS.set(0);
+            crate::surface::without_implicit_solve_for_claim(&label, || {
+                crate::surface::verify_c_sources(&source, &inputs).map_err(|error| error.report())
+            })
+            .unwrap();
+            assert_eq!(
+                FRONTIER_LOWERINGS.get(),
+                count,
+                "{count} entries, {spare} unrelated premises"
+            );
+        }
+    }
+}

@@ -340,8 +340,11 @@ pub(in crate::surface::proof) fn apply_source_step_proofs<'a>(
     let Some(step) = SourceContext::ExecutionFrontier.leaf_step(step) else {
         return Err(proof.step_error("obligation proofs follow a `step` form"));
     };
-    let solve = |proof: &Proof<'a>, have: &ProofHave| -> Result<Proof<'a>, ClickError> {
-        let nested = proof.driver().open_source_have(have)?;
+    let solve = |proof: &Proof<'a>,
+                 nested: ProofScope<'a>,
+                 have: &ProofHave|
+     -> Result<Proof<'a>, ClickError> {
+        let nested = nested.name_have(have.name.clone());
         let goal = nested.goal().cloned();
         let mut failed_check = None;
         let selected = solve_nested_have(nested, have, &mut failed_check)
@@ -364,12 +367,13 @@ pub(in crate::surface::proof) fn apply_source_step_proofs<'a>(
         StepProof::By(body) => proof.driver().apply_step_with_obligation_proofs(
             step,
             None,
-            &mut |proof, proposition, _| {
+            &mut |proof, scope, proposition, _| {
                 solve(
                     proof,
+                    scope,
                     &ProofHave {
                         name: None,
-                        proposition,
+                        proposition: proposition.clone(),
                         proof: SourceProof::Script(body.clone()),
                     },
                 )
@@ -383,8 +387,12 @@ pub(in crate::surface::proof) fn apply_source_step_proofs<'a>(
             proof.driver().apply_step_with_obligation_proofs(
                 step,
                 Some(&written),
-                &mut |proof, _, index| {
-                    solve(proof, &entries[index.expect("a `requires` entry")].have)
+                &mut |proof, scope, _, index| {
+                    solve(
+                        proof,
+                        scope,
+                        &entries[index.expect("a `requires` entry")].have,
+                    )
                 },
             )
         }

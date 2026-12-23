@@ -538,7 +538,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         proposition: SyntaxProposition,
     ) -> Result<ProofScope<'a>, ClickError> {
-        self.open_have_with_presentation(proposition, true)
+        self.open_have_with_presentation(proposition, HaveForm::Observed)
     }
 
     /// Open a generated have on a kernel proposition the closer built. It
@@ -563,16 +563,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         proposition: SyntaxProposition,
     ) -> Result<ProofScope<'a>, ClickError> {
-        self.open_have_with_presentation(proposition, false)
+        self.open_have_with_presentation(proposition, HaveForm::Written)
     }
 
     fn open_have_with_presentation(
         &self,
         proposition: SyntaxProposition,
-        observed_spelling: bool,
+        form: HaveForm,
     ) -> Result<ProofScope<'a>, ClickError> {
-        let operation =
-            |proof: &Proof<'a>| proof.begin_have(proposition.clone(), observed_spelling);
+        let operation = |proof: &Proof<'a>| proof.begin_have(proposition.clone(), form);
         if super::execution_statements::implicit_solve_disabled() {
             return operation(self.proof);
         }
