@@ -319,17 +319,15 @@ impl<'a> Proof<'a> {
             // exhausting it reaches the typed region boundary, and the join
             // restores the parent frontier. Enclosing continuations belong
             // to the parent, never to a bounded arm.
-            arm_execution.core.frontier.continuations = PersistentSequence::default();
-            arm_execution.core.frontier.region = ExecutionRegionKind::BranchArm;
+            arm_execution.core.frontier.enter_branch_arm();
             arm_execution.presentation.private_arm_depth = 0;
             if matches!(selected_branch, ProgramStatement::Skip) {
-                record_statement_program_state(
-                    &mut arm_execution.presentation.recorded_states,
-                    context.function_block,
-                    statement_index,
-                    ProgramPointKind::Exit,
-                    (*arm_execution.core.state).clone(),
-                );
+                let arm_index = arm_execution.core.frontier.next_statement_index;
+                crate::surface::proof::cursor_execution::leave_empty_branch_arm(
+                    &mut arm_execution,
+                    context,
+                    arm_index,
+                )?;
                 arm_execution.core.frontier.position = FrontierPosition::RegionBoundary;
             } else {
                 arm_execution.core.frontier.position = FrontierPosition::StatementEntry {
@@ -3696,7 +3694,9 @@ impl<'a> Proof<'a> {
         // sole arm ended at its typed boundary or returned: a function-exit
         // frontier reached inside an arm belongs to the enclosing region, so
         // source-ordered outcome tactics see it as the function's exit.
-        execution.core.frontier.region = record.parent_execution.core.frontier.region;
+        let parent = &record.parent_execution.core.frontier;
+        execution.core.frontier.region = parent.region;
+        execution.core.frontier.enclosing_control = parent.enclosing_control;
         if !execution.core.frontier.is_at_region_boundary() {
             return Ok(());
         }
@@ -3837,9 +3837,47 @@ impl<'a> Proof<'a> {
         if !transferred && self.is_at_region_boundary() {
             return self.continue_arm_into_parent_frontier(record);
         }
-        let mut execution = execution.clone();
+        self.leave_bounded_arm(record, transferred)
+    }
+
+    /// Whether the next statement can transfer control to a frame around
+    /// this arm, which the arm does not hold.
+    pub(in crate::surface::proof) fn next_statement_leaves_arm(&self) -> bool {
+        let Some(execution) = self.execution() else {
+            return false;
+        };
+        let frontier = &execution.core.frontier;
+        let FrontierPosition::StatementEntry { remaining } = &frontier.position else {
+            return false;
+        };
+        let mut head = remaining.as_ref();
+        while let ProgramStatement::Seq(statements) = head {
+            crate::instrumentation::record_deterministic_work(1);
+            head = statements.first();
+        }
+        match head {
+            ProgramStatement::Break => frontier.break_leaves_arm(),
+            ProgramStatement::Continue => frontier.continue_leaves_arm(),
+            // A call can throw as well as a `throw`.
+            _ => frontier.throw_leaves_arm(),
+        }
+    }
+
+    /// Hand this arm its parent's frames, after its own unexecuted
+    /// statements. An arm that already transferred needs none.
+    pub(in crate::surface::proof) fn leave_bounded_arm(
+        &self,
+        record: &ExecutionSplit<'a>,
+        transferred: bool,
+    ) -> Result<Self, ClickError> {
+        let owner = &record.parent_execution.core.frontier;
+        let mut execution = self
+            .execution()
+            .ok_or_else(|| self.step_error("finishing branch lost its frontier"))?
+            .clone();
         let frontier = &mut execution.core.frontier;
         frontier.region = owner.region;
+        frontier.enclosing_control = owner.enclosing_control;
         execution.presentation.private_arm_depth +=
             1 + record.parent_execution.presentation.private_arm_depth;
         if !transferred {
