@@ -2309,6 +2309,11 @@ fn append_composite_resource_loadable_facts<F: ResourcePureFacts>(
     propositions: &mut F,
 ) {
     for child in contained_resources.facts() {
+        if let Resource::Iterated(clause) = child.resource() {
+            for bound in clause.index_bound_facts() {
+                propositions.insert(bound);
+            }
+        }
         let Some(range) = child
             .memory_view_range()
             .or_else(|| child.memory_own_range())
