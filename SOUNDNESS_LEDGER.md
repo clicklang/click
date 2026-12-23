@@ -36,7 +36,7 @@ finding has a row in the table, don't trace it again.
 | 68 | 22; sizing, no PR |
 | 112, 119 | 5; first thing after #7596 |
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
-| 115, 70 | 21 |
+| 115, 70, 123 | 21 |
 | 116 | 15; before 87 |
 | 79, 80, 117 | 23 |
 | 118 | 10 |
@@ -46,7 +46,7 @@ finding has a row in the table, don't trace it again.
 | 105 | 28 |
 | 108 | 12 |
 | 98 | 27 |
-| 101 | 24 |
+| 101, 122 | 24 |
 | 102 | 4, after its PRs |
 
 Lane 29 reviews the fix PRs and does not hunt while one is waiting.
@@ -192,6 +192,8 @@ local libc++ copy, which is not included.
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, one PR with 112 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
 | 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13 to judge |
+| 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, after 101 |
+| 123 | 29 | C++: a default argument using `__builtin_LINE()` or similar is evaluated where it is written, not at the call; 3 at run time where 1 is proved; still open with #7588 applied | small | lane 21, with 70 |
 
 ## Large findings
 
