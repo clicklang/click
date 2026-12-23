@@ -1431,6 +1431,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut exits_at_head = false;
     let mut next_kernel_variable = preservation.next_kernel_variable();
 
     let mut nested_loop_rules = Vec::new();
@@ -1646,6 +1647,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         if let Some(state) = boundary.as_ref().and_then(LoopBoundary::back_edge_state) {
             back_edge_states.push(state.clone());
         }
+        exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
         let checked_execution = checked.execution_view()?.execution.clone();
         next_kernel_variable =
             next_kernel_variable.max(checked_execution.core.kernel_variable_mark());
@@ -1960,7 +1962,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         return_exits,
         nested_loop_rules,
         exit_points,
-        back_edges: preservation.back_edges(back_edge_states),
+        back_edges: preservation.back_edges(back_edge_states, exits_at_head),
     })
 }
 

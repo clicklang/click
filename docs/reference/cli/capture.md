@@ -633,8 +633,9 @@ A C++ unit refuses, at an optimizing level, `nonnull` (on the function or a
 parameter), `returns_nonnull`, `const`, `pure`, `leaf`, `noreturn` (also as
 `[[noreturn]]`), `returns_twice`, `malloc`, `alloc_size`, `alloc_align` and
 `assume_aligned` on every declaration of a function it exports from the
-project; `restrict`, and statement attributes other than `likely` and
-`unlikely`, are refused in every mode. A function declared in a system
+project; `restrict`, on a pointer, a reference or a method's `this`, and
+statement attributes other than `likely` and `unlikely`, are refused in every
+mode. A function declared in a system
 header is an axiom whose contract Click supplies, so its attributes are not
 refused (`tests/cpp_import.rs`,
 `cpp_optimizer_promises_are_refused_at_an_optimizing_level`).
