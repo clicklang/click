@@ -163,9 +163,15 @@ fn aggregate_copy_array_keeps_its_caller_source_point_after_an_earlier_field() {
             .with_block(target.base.clone(), layout.size_bytes()),
     );
     let point = state.program_point();
-    let copied =
-        copy_aggregate_fields_checked_at(&state, &state.program_point(), &source, &target, &layout)
-            .unwrap();
+    let copied = copy_aggregate_fields_checked_at(
+        &state,
+        &state.program_point(),
+        &source,
+        &target,
+        &layout,
+        &PureFactContext::new(),
+    )
+    .unwrap();
     assert!(
         copied.known_value(&target).is_some(),
         "the earlier scalar field was copied"
@@ -211,9 +217,15 @@ fn aggregate_copy_names_uncached_scalar_fields_at_the_caller_versions() {
     let entry_id = entry.program_point_id();
     let copy_id = state.observation_point_id();
     assert_ne!(entry_id, copy_id);
-    let copied =
-        copy_aggregate_fields_checked_at(&state, &state.program_point(), &source, &target, &layout)
-            .unwrap();
+    let copied = copy_aggregate_fields_checked_at(
+        &state,
+        &state.program_point(),
+        &source,
+        &target,
+        &layout,
+        &PureFactContext::new(),
+    )
+    .unwrap();
     for (offset, ty, expected) in [
         (0, ProgramType::Int32, entry_id),
         (4, ProgramType::UInt32, entry_id),
@@ -267,9 +279,15 @@ fn aggregate_copy_keeps_the_entry_version_of_an_uncached_opaque_field() {
     assert!(state.memory().known_value(&source).is_none());
     assert_ne!(state.observation_point_id(), entry.program_point_id());
 
-    let copied =
-        copy_aggregate_fields_checked_at(&state, &state.program_point(), &source, &target, &layout)
-            .unwrap();
+    let copied = copy_aggregate_fields_checked_at(
+        &state,
+        &state.program_point(),
+        &source,
+        &target,
+        &layout,
+        &PureFactContext::new(),
+    )
+    .unwrap();
     let Some(ProgramValue::Parameter(read)) = copied.known_value(&target) else {
         panic!("the copy contains a read of the opaque source field");
     };
@@ -308,6 +326,7 @@ fn aggregate_copy_names_forgotten_integer_fields_by_their_typed_stores() {
             &source,
             &target,
             &layout,
+            &PureFactContext::new(),
         )
         .unwrap();
         let value = copied.known_value(&target).unwrap();
@@ -369,6 +388,7 @@ fn aggregate_copy_names_forgotten_pointer_fields_by_the_complete_typed_store() {
             &source,
             &target,
             &layout,
+            &PureFactContext::new(),
         )
         .unwrap();
         let Some(ProgramValue::Pointer(read)) = copied.known_value(&target.offset_by_bytes(8))
@@ -427,6 +447,7 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
         &source,
         &target,
         &layout,
+        &PureFactContext::new(),
     )
     .unwrap();
     let Some(ProgramValue::Int32(word)) =
@@ -461,6 +482,7 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
         &source,
         &target,
         &layout,
+        &PureFactContext::new(),
     )
     .unwrap();
     let Some(ProgramValue::Pointer(read)) = copied.known_union_value(&target_member, pointer_type)
