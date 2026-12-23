@@ -380,10 +380,13 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
         step();
         step();
         step();
-        have input_end - program::second_sequence == (input_end - input_pointer) - 6i64 by { close(); }
+        apply(integer::uint8_pointer_distance_after_step(input_pointer, input_end, 6u64));
+        have to_integer(input_end - program::second_sequence) == to_integer(input_end - input_pointer) - 6 by { close(); }
         if to_integer(input_end - input_pointer) < 12 {
+            have to_integer(input_end - program::second_sequence) < 6 by { close(); }
             step_until(function.exit);
         } else {
+            have to_integer(input_end - program::second_sequence) >= 6 by { close(); }
             if input_pointer[6] == 92u8 and input_pointer[7] == 117u8 {
                 step_until(statement(10).statement(5).entry);
                 // The length check now justifies bytes 8 through 11 at entry.
