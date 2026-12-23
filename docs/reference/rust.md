@@ -923,7 +923,10 @@ declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
 at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 `u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. At a struct, `exchange<T: Copy>(left: &mut T, right:
+calling generic code. A struct whose drop runs the crate's code, one with an
+`impl Drop` or a box field, is refused as a type argument, and so is a box of
+one: generic code drops a `T` by the abstract drop, whose contract states no
+effect on memory. At a struct, `exchange<T: Copy>(left: &mut T, right:
 &mut T)` called with two `&mut generic_struct_values::Pair` is the instance
 `exchange<generic_struct_values::Pair>`, and its `ensures *left ==
 old(*right)` compares two struct values: every field of one equal to the
