@@ -77,7 +77,7 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 - #7688: a label before a call inside a statement expression is refused; an 11-line repair is on `claude/soundness-03-label-checks`.
 
 **Speed**
-- #7767 repairs a slowdown from #7668. #7705 (275 lines, draft, GitHub tests pass) makes allocation facts cheaper.
+- #7767 (merged) repaired a slowdown from #7668. #7705 (275 lines, draft, GitHub tests pass) makes allocation facts cheaper.
 
 **Crashes and internal errors worth fixing first**
 - a declared function returning a struct by value; a Rust contract reading a slice field
