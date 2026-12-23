@@ -1,0 +1,297 @@
+# Operation fuzzer: a caller made of random calls to extern functions, judged against an adversary that does anything the contracts allow.
+import random,subprocess,sys,time,os,collections,re
+CL,SEED,SECS=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); R=random.Random(SEED); D=f'irun{SEED}'; os.makedirs(D,exist_ok=True)
+K=[1,2,3,5,7]; anyv=lambda r:r.choice(K+[0,9,r.randint(-99,99)])
+class Skip(Exception): pass
+class Undef(Exception): pass
+TYPES='''struct h { int *p; int t; };
+struct bx { int *p; int v; };
+union w { int i; int *q; };
+struct u { int tag; union w w; };
+struct m { int a; int b; };
+'''
+class Mem:
+    def __init__(s,r): s.r=r; s.v={}; s.own=set(); s.rd=set(); s.alloc=set(); s.free=[]; s.n=0
+    def new(s,x=None): s.n+=1; c=('c',s.n); s.v[c]=anyv(s.r) if x is None else x; s.own.add(c); return c
+    def any(s,x=None):   # an address not currently held: fresh, or one given away earlier
+        f=[c for c in s.free if c not in s.own]
+        if f and s.r.random()<.5: c=s.r.choice(f); s.own.add(c); s.v[c]=anyv(s.r) if x is None else x; return c
+        return s.new(x)
+    def need(s,c):
+        if c not in s.own: raise Undef
+    def see(s,c):
+        if c not in s.own and c not in s.rd: raise Undef
+# op: name -> (C declaration, click contract). Built per program so that ensures vary.
+class Prog:
+    def __init__(p):
+        p.ext={}; p.body=[]; p.sim=[]; p.ints=[]; p.ptrs=[]; p.par=[]; p.cl=[]; p.req=[]; p.init=[]; p.nv=0; p.end=[]
+        p.consumed=set(); p.k=set(); p.defs=[]
+    def nm(p,x): p.nv+=1; return f'{x}{p.nv}'
+    def e(p,name,c,k): p.ext[name]=(c,k)
+    def c(p): v=R.choice(K); p.k.add(v); return v
+    # every pointer variable: (text, evaluator env->cell)
+def gen():
+    p=Prog()
+    def local(k=None):
+        n=p.nm('x'); k=p.c() if k is None else k; p.body.append(f'int {n} = {k};')
+        def s(E,m,n=n,k=k): E['&'+n]=m.new(k)
+        p.sim.append(s); p.ptrs.append(('&'+n,lambda E,n=n:E['&'+n],'local')); p.ints.append((n,lambda E,m,n=n:m.v[E['&'+n]]))
+    def param():
+        n=p.nm('o'); p.par.append((f'int *{n}',f'int *{n}')); p.cl.append(f'owns *{n};')
+        r=p.c() if R.random()<.6 else None
+        if r is not None: p.req.append(f'requires *{n} == {r};')
+        def s(E,m,n=n,r=r): E[n]=m.new(r); E['old *'+n]=m.v[E[n]]
+        p.init.append(s); p.ptrs.append((n,lambda E,n=n:E[n],'param')); p.olds.append('*'+n)
+    p.olds=[]
+    def uparams():
+        a,b=p.nm('a'),p.nm('b'); ra,rb=(p.c() if R.random()<.5 else None),(p.c() if R.random()<.5 else None)
+        for n,r in((a,ra),(b,rb)):
+            p.par.append((f'struct u *{n}',f'struct u *{n}')); full=R.random()<.3
+            p.cl+= [f'owns *{n};'] if full else [f'owns {n}->tag;',f'owns {n}->w.i;']; r is None or p.req.append(f'requires {n}->w.i == {r};')
+            if R.random()<.4: p.req.append(f'requires {n}->tag == {p.c()};'); tv=int(p.req[-1].split('== ')[1][:-1])
+            else: tv=None
+            def s(E,m,n=n,r=r,tv=tv): E[n+'.i']=m.new(r); E[n+'.t']=m.new(tv); E[f'old {n}->w.i']=m.v[E[n+'.i']]; E[f'old {n}->tag']=m.v[E[n+'.t']]
+            p.init.append(s)
+        p.us=[a,b]; p.olds+=[f'{n}->{l}' for n in(a,b) for l in('w.i','tag')]
+        for n in(a,b):
+            p.ints.append((f'{n}->w.i',lambda E,m,n=n:m.v[E[n+'.i']])); p.ints.append((f'{n}->tag',lambda E,m,n=n:m.v[E[n+'.t']]))
+            p.ptrs.append((f'&{n}->w.i',lambda E,n=n:E[n+'.i'],'param')); p.ptrs.append((f'&{n}->tag',lambda E,n=n:E[n+'.t'],'param'))
+    p.us=[]
+    def ptr(): 
+        if not p.ptrs: raise Skip
+        return R.choice(p.ptrs[-4:] if R.random()<.6 else p.ptrs)
+    def o_mk():
+        v=p.nm('b'); f=R.choice(['mk','mkk','zero','any','anyk','cal'])
+        k=p.c(); 
+        d={'mk':('allocates(result, 4); produces *result;',1,None),'mkk':(f'allocates(result, 4); produces *result; ensures *result == {k};',1,k),'zero':('allocates(result, 4); produces *result; ensures *result == 0;',1,0),
+           'any':('produces *result;',0,None),'anyk':(f'produces *result; ensures *result == {k};',0,k),'cal':(None,1,None)}[f]
+        if f=='cal': f,d='mk',('allocates(result, 4); produces *result;',1,None)
+        nme=f+(str(k) if d[2] is k and k in K and f in('mkk','anyk') else '')
+        p.e(nme,f'int *{nme}(void);',f'extern int *{nme}() {{ {d[0]} }}'); p.body.append(f'int *{v} = {nme}();')
+        def s(E,m,v=v,d=d):
+            E[v]=m.any(d[2])
+            if d[1]: m.alloc.add(E[v]); E['tok '+v]=1
+        p.sim.append(s); p.ptrs.append((v,lambda E,v=v:E[v],'heap' if d[1] else 'loose')); 
+    def o_store():
+        t,ev,_=ptr(); k=p.c(); p.body.append(f'*{t if t[0]!="&" else "("+t+")"} = {k};')
+        def s(E,m): c=ev(E); m.need(c); m.v[c]=k
+        p.sim.append(s)
+    def o_setx():
+        if not p.ints: raise Skip
+        c=[i for i in p.ints if i[0][0]=='x' or '->' in i[0]]
+        if not c: raise Skip
+        n,_=R.choice(c); q=[t for t in p.ptrs if t[0]=='&'+n]; k=p.c(); p.body.append(f'{n} = {k};')
+        ev=q[0][1]
+        def s(E,m): a=ev(E); m.need(a); m.v[a]=k
+        p.sim.append(s)
+    def o_touch():
+        t,ev,_=ptr(); k=p.c() if R.random()<.5 else None; n='touch'+(str(k) if k is not None else '')
+        p.e(n,f'void {n}(int *a);',f'extern void {n}(int *a) {{ owns *a;{f" ensures *a == {k};" if k is not None else ""} }}'); p.body.append(f'{n}({t});')
+        def s(E,m): c=ev(E); m.need(c); m.v[c]=anyv(m.r) if k is None else k
+        p.sim.append(s)
+    def o_cp():
+        a,b=ptr(),ptr(); 
+        if a[0]==b[0]: raise Skip
+        ow=R.random()<.5
+        n='cpo' if ow else 'cp'
+        p.e(n,f'void {n}(int *a, int *b);',f'extern void {n}(int *a, int *b) {{ owns *a; {"owns" if ow else "views"} *b; ensures *a == old(*b); }}'); p.body.append(f'{n}({a[0]}, {b[0]});')
+        def s(E,m):
+            x,y=a[1](E),b[1](E); m.need(x); m.need(y) if ow else m.see(y)
+            if x==y: raise Undef
+            o=m.v[y]
+            if ow: m.v[y]=anyv(m.r)
+            m.v[x]=o
+        p.sim.append(s)
+    p.taken=[]; p.loop=None; p.tail=[]
+    def o_take():
+        t,ev,kd=ptr()
+        k=p.c() if R.random()<.6 else None; n='take'+(str(k) if k is not None else '')
+        p.e(n,f'void {n}(int *a);',f'extern void {n}(int *a) {{ consumes *a;{f" ensures *a == {k};" if k is not None else ""} }}'); p.body.append(f'{n}({t});')
+        def s(E,m): c=ev(E); m.need(c); m.own.discard(c); m.free.append(c)
+        p.sim.append(s); p.taken.append((t,ev))
+    def giveback(t,ev,k2):
+        g='give'+(str(k2) if k2 is not None else '')
+        p.e(g,f'void {g}(int *a);',f'extern void {g}(int *a) {{ produces *a;{f" ensures *a == {k2};" if k2 is not None else ""} }}'); p.body.append(f'{g}({t});')
+        def s2(E,m):
+            c=ev(E)
+            if c in m.own: raise Undef
+            m.own.add(c); m.v[c]=anyv(m.r) if k2 is None else k2
+        p.sim.append(s2)
+    def o_give():
+        if not p.taken: raise Skip
+        t,ev=p.taken.pop(R.randrange(len(p.taken))); giveback(t,ev,p.c() if R.random()<.3 else None)
+    def o_re():
+        t,ev,kd=ptr()
+        if kd!='heap': raise Skip
+        v=p.nm('z'); keep=R.random()<.6; n='rek' if keep else 're'
+        p.e(n,f'int *{n}(int *a);',f'extern int *{n}(int *a) {{ consumes allocation(a, 4); consumes *a; allocates(result, 4); produces *result;{" ensures *result == old(*a);" if keep else ""} }}')
+        p.body.append(f'int *{v} = {n}({t});')
+        def s(E,m):
+            c=ev(E); m.need(c)
+            if 'tok '+t not in E: raise Undef
+            o=m.v[c]; m.own.discard(c); m.free.append(c); E[v]=m.any(o if keep else None); E['tok '+v]=1; del E['tok '+t]
+        p.sim.append(s); p.ptrs[:]=[q for q in p.ptrs if q[0]!=t]; p.ptrs.append((v,lambda E:E[v],'heap'))
+    def o_cb():
+        t,ev,_=ptr(); k=p.c(); n=f'C{k}'; g=f'cb{k}'
+        if (f'void (*{g})(int *a)',f'void (*{g})(int32*)') not in p.par:
+            p.par.append((f'void (*{g})(int *a)',f'void (*{g})(int32*)')); p.req.append(f'requires {n}({g});'); p.ext[n]=('',f'contract void {n}(int32* a) {{ owns *a; ensures *a == {k}; }}')
+        p.body.append(f'{g}({t});')
+        def s(E,m): c=ev(E); m.need(c); m.v[c]=k
+        p.sim.append(s)
+    def o_loop():
+        if p.loop: raise Skip
+        t,ev,_=ptr(); N=R.choice([1,2,3]); r=R.random(); d=t if t[0]!='&' else f'({t})'
+        if r<.4: k=p.c(); b=f'*{d} = {k};'; f=lambda m:k
+        else:
+            k=p.c() if R.random()<.5 else None; n='touch'+(str(k) if k is not None else '')
+            p.e(n,f'void {n}(int *a);',f'extern void {n}(int *a) {{ owns *a;{f" ensures *a == {k};" if k is not None else ""} }}'); b=f'{n}({t});'; f=lambda m:anyv(m.r) if k is None else k
+        p.loop=N; p.body.append(f'int i = 0; while (i < {N}) {{ {b} i = i + 1; }}')
+        def s(E,m):
+            for _ in range(N): c=ev(E); m.need(c); m.v[c]=f(m)
+        p.sim.append(s)
+    def vparam():
+        a,b=p.nm('v'),p.nm('v'); sep=R.random()<.5
+        for n in(a,b): p.par.append((f'int *{n}',f'int *{n}')); p.cl.append(f'views *{n};')
+        if sep: p.req.append(f'requires separate(memory({a}[0..1]), memory({b}[0..1]));')
+        def s(E,m):
+            c=m.new(); m.own.discard(c); m.rd.add(c); E[a]=c
+            if sep or m.r.random()<.5: c=m.new(); m.own.discard(c); m.rd.add(c)
+            E[b]=c
+            for n in(a,b): E['old *'+n]=m.v[E[n]]
+        p.init.append(s)
+        for n in(a,b): p.ptrs.append((n,lambda E,n=n:E[n],'view')); p.olds.append('*'+n)
+    def o_h():
+        t,ev,_=ptr(); v=p.nm('h'); w=R.random()<.6
+        p.e('mkh','struct h mkh(int *p) { struct h h; h.p = p; h.t = 1; return h; }','struct h mkh(int *p) { ensures result.p == p; }')
+        if w: p.body.append(f'struct h {v} = mkh({t});')
+        else: p.body.append(f'struct h {v}; {v}.p = {t}; {v}.t = {p.c()};')
+        def s(E,m): E[v]=ev(E)
+        p.sim.append(s); p.ptrs.append((v+'.p',lambda E:E[v],'alias'))
+        if R.random()<.3:
+            v2=p.nm('h'); p.body.append(f'struct h {v2} = {v};'); p.ptrs.append((v2+'.p',lambda E:E[v],'alias'))
+    def o_id():
+        t,ev,_=ptr(); v=p.nm('i'); r=R.random()
+        if r<.5:
+            p.e('idp','int *idp(int *p);','extern int *idp(int *p) { ensures result == p; }'); p.body.append(f'int *{v} = idp({t});'); f=lambda E,m:ev(E)
+        else:
+            u,eu,_=ptr(); p.e('pick','int *pick(int *p, int *q);','extern int *pick(int *p, int *q) { ensures result == p or result == q; }'); p.body.append(f'int *{v} = pick({t}, {u});'); f=lambda E,m:m.r.choice([ev,eu])(E)
+        def s(E,m): E[v]=f(E,m)
+        p.sim.append(s); p.ptrs.append((v,lambda E:E[v],'alias'))
+    def o_box():
+        t,ev,_=ptr(); v=p.nm('d'); k=p.c() if R.random()<.5 else None; tok=R.random()<.6; n='mkb'+('a' if tok else '')+(str(k) if k is not None else '')
+        p.e(n,f'struct bx *{n}(int *p);',f'extern struct bx *{n}(int *p) {{ {"allocates(result, 16); " if tok else ""}produces *result; ensures aligned(result, 8); ensures result->p == p;{f" ensures result->v == {k};" if k is not None else ""} }}')
+        p.e('dropb','void dropb(struct bx *p);','extern void dropb(struct bx *p) { consumes *p; }'); p.e('freeb','void freeb(struct bx *p);','extern void freeb(struct bx *p) { consumes allocation(p, 16); consumes *p; }')
+        p.body.append(f'struct bx *{v} = {n}({t});')
+        def s(E,m): E[v]=ev(E); E[v+'v']=m.new(k)
+        p.sim.append(s); p.ptrs.append((v+'->p',lambda E:E[v],'alias')); p.ptrs.append((f'&{v}->v',lambda E:E[v+'v'],'box')); p.ints.append((v+'->v',lambda E,m:m.v[E[v+'v']]))
+        p.end.append(f'{"freeb" if tok else "dropb"}({v});')
+    def o_ucopy():
+        if not p.us: raise Skip
+        a,b=R.sample(p.us,2); p.body.append(f'*{a} = *{b};')
+        def s(E,m):
+            for x in '.i','.t': m.need(E[a+x]); m.need(E[b+x]); m.v[E[a+x]]=m.v[E[b+x]]
+        p.sim.append(s)
+    def o_read():
+        t,ev,_=ptr(); v=p.nm('r'); L=R.random()<.3
+        if L: p.e('look','int look(int *a);','extern int look(int *a) { views *a; ensures result == *a; }')
+        p.body.append(f'int {v} = look({t});' if L else f'int {v} = *{t if t[0]!="&" else "("+t+")"};')
+        def s(E,m): c=ev(E); m.see(c); E[v]=m.v[c]
+        p.sim.append(s); p.ints.append((v,lambda E,m:E[v]))
+    def o_storeint():
+        if not p.ints: raise Skip
+        t,ev,_=ptr(); n,iv=R.choice(p.ints); p.body.append(f'*{t if t[0]!="&" else "("+t+")"} = {n};')
+        def s(E,m):
+            c=ev(E); m.need(c); m.v[c]=iv(E,m)
+        p.sim.append(s)
+    ops=[(o_mk,3),(o_store,4),(o_setx,1),(o_touch,3),(o_cp,2),(o_take,2),(o_give,4),(o_re,1.5),(o_cb,1.5),(o_loop,1),(o_h,2),(o_id,2),(o_box,2),(o_ucopy,3 if 0 else 0),(o_read,2),(o_storeint,1)]
+    NO=os.environ.get('NO','').split(',')
+    W=dict(x.split(':') for x in os.environ.get('W','').split(',') if x); ops=[(a,float(W.get(a.__name__[2:],w))) for a,w in ops]
+    ops=[(a,0 if a.__name__[2:] in NO else w) for a,w in ops]
+    p.units=[]
+    def unit(f,name=None):
+        b,q=len(p.body),len(p.sim); f(); p.units.append(((name or f.__name__).replace('o_',''),p.body[b:],p.sim[q:]))
+    def op():
+        o=[(a,(float(W.get('ucopy',6)) if a is o_ucopy and p.us and 'ucopy' not in NO else w)) for a,w in ops]; f=R.choices([a for a,_ in o],[w for _,w in o])[0]; unit(f)
+    if R.random()<.7: unit(local)
+    if R.random()<.35: param()
+    if R.random()<float(os.environ.get("UP",".12")): uparams()
+    if R.random()<.15: vparam()
+    if R.random()<.25: unit(local)
+    for _ in range(R.choice([2,3,3,4,5,6]+([6,7,8] if os.environ.get('LONG') else []))):
+        try: op()
+        except Skip: pass
+    # result
+    c=[(f'*{t}' if t[0]!='&' else f'*({t})',lambda E,m,ev=ev:(m.see(ev(E)),m.v[ev(E)])[1]) for t,ev,_ in p.ptrs]+p.ints*2
+    if not c: raise Skip
+    t,rev=R.choice(c); p.body.append(f'int res = {t};')
+    def s(E,m): E['res']=rev(E,m)
+    p.sim.append(s); p.units.append(('res',p.body[-1:],p.sim[-1:]))
+    for t,ev in p.taken: unit(lambda t=t,ev=ev:giveback(t,ev,None),'give')
+    for t,ev,kd in p.ptrs:
+        if kd=='heap': p.e('fi','void fi(int *a);','extern void fi(int *a) { consumes allocation(a, 4); consumes *a; }'); p.end.append(f'fi({t});')
+        if kd=='loose': p.e('drop','void drop(int *a);','extern void drop(int *a) { consumes *a; }'); p.end.append(f'drop({t});')
+    return p
+def runs(p,n):
+    res=[]; ud=0
+    for i in range(n):
+        m=Mem(random.Random(R.random())); E={}
+        try:
+            for s in p.init+[x for u in p.units for x in u[2]]: s(E,m)
+            res.append((E['res'],{o:E['old '+o] for o in p.olds}))
+        except (Undef,KeyError): ud+=1
+    return res,ud
+def ends(p):
+    b=' '.join(x for u in p.units for x in u[1])
+    return [e for e in p.end if re.search(r'\*'+re.search(r'\((\w+)\)',e)[1]+r'\b = ',b) and not re.search(r'\bre(k)?\('+re.search(r'\((\w+)\)',e)[1]+r'\)',b)]
+def claimbad(p,c,n=80):
+    res,ud=runs(p,n)
+    if ud or not res: return None
+    if c.startswith('result == old('): o=c[14:-1]; return [r for r,d in res if r!=d[o]]
+    return [r for r,d in res if r!=int(c[10:])]
+def shrink(p,c):
+    ch=True
+    while ch:
+        ch=False
+        for i in range(len(p.units)-1,-1,-1):
+            if p.units[i][0]=='res': continue
+            old=p.units; p.units=old[:i]+old[i+1:]
+            if claimbad(p,c) and verify(*render(p,c))[0]==0: ch=True
+            else: p.units=old
+    return '+'.join(u[0] for u in p.units)
+def render(p,ens):
+    c=TYPES+''.join(x[0]+'\n' for x in p.ext.values())
+    c+=f'int f({", ".join(x[0] for x in p.par) or "void"}) {{\n'+''.join(f'    {b}\n' for b in [x for u in p.units for x in u[1]]+ends(p))+'    return res;\n}\n'
+    k='verifying "f.c";\n'+''.join(x[1]+'\n' for x in p.ext.values())+f'int f({", ".join(x[1] for x in p.par)}) {{\n'+''.join(f'    {b}\n' for b in p.cl+p.req)+f'    ensures {ens};\n}}'+(f' by {{\n    step_until(loop(0).entry);\n    loop {{\n        decreases {p.loop} - i;\n        invariant 0 <= i and i <= {p.loop};\n    }}\n}}' if any(u[0]=='loop' for u in p.units) else '')+'\n'
+    return c,k
+def verify(c,k):
+    open(f'{D}/f.c','w').write(c); open(f'{D}/f.click','w').write(k)
+    try: q=subprocess.run([CL,'verify',f'{D}/f.click'],capture_output=True,text=True,timeout=60)
+    except subprocess.TimeoutExpired: return -9,'timeout'
+    return q.returncode,q.stdout+q.stderr
+if __name__=='__main__':
+  st=collections.Counter(); seen=collections.Counter(); t0=last=time.time(); n=0
+  while time.time()-t0<SECS:
+    try: p=gen()
+    except Skip: continue
+    res,ud=runs(p,60)
+    if ud or not res: st['undefined']+=1; continue
+    n+=1; rc,o=verify(*render(p,'0 == 0'))
+    if 'panicked at' in o: st['PANIC']+=1; open(f'{D}/panic{n}.txt','w').write('\n'.join(render(p,'0 == 0'))+o[:1500])
+    if rc:
+        key='base PANIC' if 'panicked at' in o else 'base '+next((l for l in o.splitlines() if l.strip()),'')[:30]; st[key]+=1; seen[key]+=1
+        if seen[key]<=12: open(f'{D}/{re.sub(chr(92)+"W+","_",key)}{n}.txt','w').write('\n'.join(render(p,'0 == 0'))+o[:1500])
+        continue
+    st['base ok']+=1
+    cl=[(f'result == {k}',[r for r,_ in res if r!=k]) for k in sorted(p.k|{0})]+[(f'result == old({o})',[r for r,d in res if r!=d[o]]) for o in p.olds]
+    hit=0
+    for c,bad in cl:
+        if not bad: 
+            rc,o=verify(*render(p,c)); st['T accept' if rc==0 else 'T refused']+=1
+            if rc: 
+                seen['T']+=1
+                if seen['T']<=15: open(f'{D}/true_refused{n}.txt','w').write('\n'.join(render(p,c))+o[:1200])
+            continue
+        rc,o=verify(*render(p,c)); st['F ACCEPT' if rc==0 else 'F refused']+=1
+        if rc==0 and not hit: hit=1; st['HIT']+=1; sig=shrink(p,c); st['sig '+sig]+=1; a,b=render(p,c); print('HIT',SEED,n,c,sig,'but also',sorted(set(claimbad(p,c) or bad))[:6]); print('\n'.join(l for l in (a+b).splitlines() if l not in TYPES.splitlines()),flush=True)
+    if time.time()-last>60: last=time.time(); print(n,dict(st),flush=True)
+  print(SEED,n,dict(st))
