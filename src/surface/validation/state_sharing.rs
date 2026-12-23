@@ -161,6 +161,11 @@ impl<'a> ArrayUses<'a> {
                 let name = generic_instance_source_name(name);
                 match name {
                     crate::surface::RUST_SLICE_LEN | crate::surface::RUST_STR_LEN => {}
+                    "to_integer" => {
+                        for argument in arguments {
+                            self.visit(Term(argument), ADDRESSED);
+                        }
+                    }
                     crate::surface::RUST_SLICE_AS_PTR | crate::surface::RUST_STR_AS_PTR => {
                         for argument in arguments {
                             self.visit(Term(argument), used);

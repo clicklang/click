@@ -2880,6 +2880,10 @@ each indexed read `q[i]` and each `q` passed to a function or predicate uses
 its own argument's state. `apply` refuses such an application if a clause has
 any other read through an earlier array
 (`mdtests/a_theorem_over_arrays_at_two_states_refuses_a_dereference.md`).
+It also refuses one whose statement both reads two arrays and uses their
+addresses, for example `requires q == r; ensures q[0] == r[0]`, when those two
+arguments name different states: equal addresses hold equal values only in one
+memory (`mdtests/a_theorem_that_compares_two_addresses_needs_one_state.md`).
 
 **Failure, checking, and tools:**
 
