@@ -891,7 +891,9 @@ Supported C surface includes:
   hexadecimal escapes such as `'\x7f'`. A numeric escape must fit one byte.
   A character constant has the `int` value of a plain `char` holding the byte
   (C11 6.4.4.4p10): `'\377'` is 255 on the kernel target and -1 on the
-  user-space target. String literals are arrays of plain `char`.
+  user-space target. Its type is `int`, as `sizeof('a')` and `typeof('a')`
+  observe (`mdtests/a_character_constant_has_type_int.md`). String literals are
+  arrays of plain `char`.
   Multi-character literals and universal character names are rejected. See
   `mdtests/c_numeric_character_escapes.md`
 - signed `+`, `-`, `*`, `/`, and `%`; in a proof, `defined(a + b)` or
@@ -986,7 +988,13 @@ Supported C surface includes:
   named scalar locals other than the assigned ones, and nothing else (no
   load through a pointer and no call), so it cannot read or write an
   assigned variable. This covers `p->field = local = value`, whose store is
-  sequenced after `value` is read whether or not the pointers alias. An
+  sequenced after `value` is read. An assignment and another update of its own
+  target with no sequence point between them, as in `x = x++`, is undefined in
+  C and rejected. When the stored object is reached through a pointer and the
+  updated name is a global or has its address taken, as in `a[n++] = v`, the
+  store requires the two objects to be separate
+  (`mdtests/assignments_with_sequenced_or_separate_updates_are_supported.md`,
+  `mdtests/a_store_and_an_update_of_its_object_are_undefined.md`). An
   lvalue that reads an assigned variable, as in `p->next = p = q`, is
   undefined in C and stays rejected. See `mdtests/c_chained_assignment.md`.
   Click also accepts `p->left = p->right = value` for disjoint scalar fields
@@ -1098,6 +1106,13 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  The same limits apply between the called function pointer and the arguments
+  (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`) and between
+  the elements of one automatic array's initializer list
+  (`mdtests/array_initializers_with_effects_are_not_ordered.md`). An
+  address-stable local in a loop stays stable only if the same loop does not
+  take its address later
+  (`mdtests/an_address_taken_later_in_a_loop_reaches_earlier_reads.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
   scalars, pointer loads, field loads, and indexed loads, and any such read
   between function arguments, are still conservatively rejected because
@@ -1328,6 +1343,10 @@ Supported C surface includes:
   pointer expression. The body and final value are lowered into an explicit
   temporary in source order, preserving assignments and calls; `return`,
   `break`, and `continue` inside the statement expression remain unsupported.
+  An assignment in the body to a name declared outside it, or a call or store
+  there, counts as an effect of the operand when Click checks unsequenced
+  operands
+  (`mdtests/statement_expression_effects_are_ordered_with_operands.md`).
   As a statement, such as Linux's `do_div(n, base);`, its value is discarded,
   and so is the value of an operand cast to `void`, such as `(void)(x = 1);`.
   The value is still computed, so an operation that is undefined there is

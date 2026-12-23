@@ -5892,9 +5892,11 @@ fn execute_execution_statement_leaf_paths(
         )?,
     };
     // A statement's steps come just before it, and each result ends with
-    // the statement that reads it: none is left at a loop head or a join.
+    // the statement that reads it: none is left at a loop head or a join. A
+    // separation check of a store's address leaves them for that store.
     let mut paths = paths;
-    if state.step_results.is_some() {
+    if state.step_results.is_some() && !matches!(statement, ProgramStatement::AssertSeparate { .. })
+    {
         let read = step_results_read(statement);
         if !read.is_empty() {
             for path in &mut paths {

@@ -11643,6 +11643,7 @@ impl Parser {
                         {
                             return Ok(statement);
                         }
+                        self.validate_named_callback_argument_order(&source_name, &arguments)?;
                         Ok(CStatement::Call {
                             function_name: self.call_target(&source_name),
                             arguments,
@@ -14078,8 +14079,9 @@ impl Parser {
                 prior_result,
             } => {
                 let expression = self.convert_struct_array_decay(&name, expression);
-                self.reject_unsequenced_target_update(&name, &expression)?;
-                let (prefix, expression) = self.lower_expression_calls(expression)?;
+                let checks = self.reject_unsequenced_target_update(&name, &expression)?;
+                let (mut prefix, expression) = self.lower_expression_calls(expression)?;
+                prefix.extend(checks);
                 Ok(prepend_statements(
                     prefix,
                     CStatement::Assign {
@@ -14501,6 +14503,20 @@ impl Parser {
             ));
         }
         Ok((prefix, lowered_arguments))
+    }
+
+    /// The same check for `f(...)` where `f` names a function-pointer
+    /// object. It runs while the name is still in scope.
+    fn validate_named_callback_argument_order(
+        &mut self,
+        source_name: &str,
+        arguments: &[CExpression],
+    ) -> Result<(), CSyntaxError> {
+        let name = self.resolve_name(source_name);
+        if self.variable_types.callback(&name).is_none() {
+            return Ok(());
+        }
+        self.validate_function_designator_argument_order(&CExpression::Variable(name), arguments)
     }
 
     fn validate_function_designator_argument_order(
@@ -15050,23 +15066,41 @@ impl Parser {
     /// C leaves an assignment's store unsequenced relative to every other
     /// side effect of the same expression, so an update of the assigned
     /// object there is undefined (C11 6.5p2).
+    /// Returns the checks that every member the expression also stores is
+    /// separate from the target, to run before the assignment.
     fn reject_unsequenced_target_update(
-        &self,
+        &mut self,
         target: &BindingName,
         value: &CExpression,
-    ) -> Result<(), CSyntaxError> {
+    ) -> Result<Vec<CStatement>, CSyntaxError> {
         let Some(position) = first_assignment_position(value) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let mut updated = Vec::new();
-        updated_names(value, true, &mut updated);
-        if updated.contains(target) {
+        let mut members = Vec::new();
+        updated_objects(value, true, &mut updated, &mut members);
+        if !members.is_empty() {
+            self.assume_unaddressed(&CExpression::Variable(target.clone()));
+        }
+        if !self.name_is_addressable(target) {
+            members.clear();
+        }
+        if updated.contains(target)
+            || members
+                .iter()
+                .any(|(pointer, _)| !self.reads_only_locals_other_than(pointer, &updated))
+        {
             return Err(self.error_at_position(
                 Some(position),
                 format!("`{target}` is assigned and updated in one expression without a sequence point between them"),
             ));
         }
-        Ok(())
+        Ok(members
+            .into_iter()
+            .flat_map(|(pointer, stored_type)| {
+                self.stored_object_checks(vec![target.clone()], pointer, stored_type)
+            })
+            .collect())
     }
 
     /// The same rule for a store through a pointer: the updated names and
@@ -15188,8 +15222,9 @@ impl Parser {
                 ..
             } => {
                 let value = self.convert_struct_array_decay(&name, *value);
-                self.reject_unsequenced_target_update(&name, &value)?;
+                let checks = self.reject_unsequenced_target_update(&name, &value)?;
                 let (mut prefix, value) = self.lower_expression_calls(value)?;
+                prefix.extend(checks);
                 // The assignment is a step of its own; the expression's value
                 // is the target's value after it, which C gives the
                 // assignment (C11 6.5.16p3). A volatile target is read again,
@@ -17396,6 +17431,7 @@ impl Parser {
                             format!("unsupported GNU builtin `{source_name}`"),
                         ));
                     }
+                    self.validate_named_callback_argument_order(&source_name, &arguments)?;
                     let function_name = self.call_target(&source_name);
                     expression = CExpression::Call {
                         function_name,
@@ -17723,7 +17759,8 @@ impl Parser {
             CExpression::BuiltinConstantP { .. } | CExpression::Int32Literal(_) => {
                 Some(InterfaceType::Int32)
             }
-            CExpression::UInt8Literal(_) => Some(InterfaceType::UInt8),
+            // A character constant, which has type `int` (C11 6.4.4.4p10).
+            CExpression::UInt8Literal(_) => Some(InterfaceType::Int32),
             CExpression::UInt32Literal(_) => Some(InterfaceType::UInt32),
             CExpression::Int64Literal(_, rank) => Some(InterfaceType::Int64(*rank)),
             CExpression::UInt64Literal(_, rank) => Some(InterfaceType::UInt64(*rank)),
@@ -19740,26 +19777,42 @@ fn updated_names(
     unsequenced: bool,
     names: &mut Vec<BindingName>,
 ) -> bool {
+    let mut members = Vec::new();
+    updated_objects(expression, unsequenced, names, &mut members) && members.is_empty()
+}
+
+/// [`updated_names`], with the address and type of each member assigned.
+/// Returns whether these are all the objects the expression assigns.
+fn updated_objects<'a>(
+    expression: &'a CExpression,
+    unsequenced: bool,
+    names: &mut Vec<BindingName>,
+    members: &mut Vec<(&'a CExpression, InterfaceType)>,
+) -> bool {
     let mut children = Vec::new();
     let mut statements = Vec::new();
-    let mut only_names = true;
+    let mut complete = true;
     match expression {
         CExpression::ScalarUpdate { name, .. } => names.push(name.clone()),
-        CExpression::Assignment { target, .. } => match target {
+        CExpression::Assignment {
+            target,
+            interface_type,
+            ..
+        } => match target {
             CAssignmentTarget::Variable(name) => names.push(name.clone()),
-            CAssignmentTarget::Field { .. } => only_names = false,
+            CAssignmentTarget::Field { pointer, .. } => members.push((pointer, *interface_type)),
         },
         CExpression::Call { .. } | CExpression::IndirectCall { .. } if unsequenced => return true,
         CExpression::And(_, right) | CExpression::Or(_, right) if unsequenced => {
-            return updated_names(right, unsequenced, names);
+            return updated_objects(right, unsequenced, names, members);
         }
         CExpression::Ternary {
             then_branch,
             else_branch,
             ..
         } if unsequenced => {
-            return updated_names(then_branch, unsequenced, names)
-                & updated_names(else_branch, unsequenced, names);
+            return updated_objects(then_branch, unsequenced, names, members)
+                & updated_objects(else_branch, unsequenced, names, members);
         }
         CExpression::StatementExpression {
             aggregate_lvalue: false,
@@ -19770,7 +19823,8 @@ fn updated_names(
             if unsequenced {
                 return true;
             }
-            return initializer_assignment.is_none() & updated_names(value, unsequenced, names);
+            return initializer_assignment.is_none()
+                & updated_objects(value, unsequenced, names, members);
         }
         _ => {}
     }
@@ -19780,9 +19834,9 @@ fn updated_names(
         super::address_taken::child_statements(statement, &mut children, &mut statements);
     }
     for child in children {
-        only_names &= updated_names(child, unsequenced, names);
+        complete &= updated_objects(child, unsequenced, names, members);
     }
-    only_names
+    complete
 }
 
 /// Whether a statement expression's lowered body can change memory, and
