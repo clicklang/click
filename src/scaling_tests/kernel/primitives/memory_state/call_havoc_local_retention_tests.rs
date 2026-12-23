@@ -186,3 +186,63 @@ fn exact_call_havoc_ignores_disjoint_run_slots_and_holes() {
         assert!(samples[3].1 > samples[0].1 + 128, "{samples:?}");
     }
 }
+
+#[test]
+fn a_call_over_a_constant_range_does_not_visit_the_elements_of_a_run() {
+    // The callee may write elements 2..count - 2 of an `int32` array the
+    // caller read before, or all of it; the other elements keep their values.
+    let facts = PureFactContext::new();
+    let mut samples = Vec::new();
+    for count in [16i64, 256, 4_096, 65_536, 1 << 24] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(944_030));
+        let other = Address::symbolic(Variable(944_031));
+        let before = SymbolicMemory::new().with_seeded_cells(
+            base.clone(),
+            4,
+            ProgramType::Int32,
+            0,
+            count as u32,
+            intern_memory(SymbolicMemory::new()),
+        );
+        let range = |base: &Address, start: i64, end: i64| {
+            crate::kernel::test_terms::int32_width_range(base.clone(), start as u32, end as u32, 4)
+        };
+        let live = |memory: &SymbolicMemory| {
+            memory.cells.runs().map(CellRun::live_count).sum::<u64>() as i64
+        };
+        for (case, ranges, kept) in [
+            (0, vec![range(&base, 2, count - 2)], 4),
+            (1, vec![range(&base, 0, count)], 0),
+            // Another written block does not matter once the whole run goes.
+            (2, vec![range(&other, 0, 1), range(&base, 0, count)], 0),
+        ] {
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                before
+                    .clone()
+                    .with_call_memory_havoc(Variable(944_032), &ranges, &facts, None)
+            });
+            assert_eq!(live(&after), kept, "case {case} at {count}");
+            for element in [0, 1, count - 2, count - 1] {
+                let pointer = base.offset_by_bytes(4 * element as u32);
+                assert_eq!(after.known_value(&pointer).is_some(), kept != 0);
+            }
+            for element in [2, count - 3] {
+                let pointer = base.offset_by_bytes(4 * element as u32);
+                assert!(after.known_value(&pointer).is_none());
+            }
+            samples.push((case, count, work));
+        }
+    }
+    for case in 0..3 {
+        let works = samples
+            .iter()
+            .filter(|sample| sample.0 == case)
+            .map(|sample| sample.2)
+            .collect::<Vec<_>>();
+        assert!(
+            works.iter().all(|work| *work <= works[0] + 8),
+            "a call must not visit the elements it may write: {samples:?}"
+        );
+    }
+}

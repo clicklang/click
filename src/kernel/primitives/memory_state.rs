@@ -3911,6 +3911,80 @@ fn call_havoc_run_window(write: Option<&(Address, u32)>, run: &CellRun) -> Optio
     ))
 }
 
+/// What a call leaves of a whole run when its write set has constant bounds
+/// on the run's own address line. The slots a range's bytes meet are dropped
+/// together, whatever else the call writes and whatever the run's length:
+/// dropping a slot only forgets its cached value. The other slots are kept
+/// only when every range is placed exactly, so their bytes miss them all.
+/// `None` leaves the run to the per-slot rule.
+fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option<SlotSet> {
+    use crate::kernel::reasoning::memory_resolution::{
+        RunAccess, cell_access_byte_width, run_access, run_elements_meeting,
+    };
+    use crate::kernel::reasoning::store_gap::{CONSTANT_LIMIT, store_gap_skip_disabled};
+
+    if store_gap_skip_disabled()
+        || matches!(run.base().base, AddressBase::StringLiteral { .. })
+        || run.element_width() == 0
+        || run.value_width() == 0
+        || matches!(run.element_type(), ProgramType::Parameter(_))
+        || matches!(run.value_mode(), cell_store::RunValueMode::Constant(value)
+            if cell_access_byte_width(value) > run.value_width())
+    {
+        return None;
+    }
+    let exact = -CONSTANT_LIMIT..=CONSTANT_LIMIT;
+    let run_bytes = i64::from(run.count()).checked_mul(i64::from(run.element_width()))?;
+    let mut keeps_the_rest = exact.contains(&run_bytes);
+    let mut written = cell_store::IndexIntervals::default();
+    for range in mutable_ranges {
+        crate::instrumentation::record_deterministic_work(1);
+        let count = match range.wide_bound_operands() {
+            Some((start, end)) => start
+                .written_unsigned64_constant()
+                .zip(end.written_unsigned64_constant())
+                .and_then(|(start, end)| i64::try_from(end.checked_sub(start)?).ok()),
+            None => range
+                .signed_constant_start()
+                .zip(range.signed_constant_end())
+                .map(|(start, end)| end - start),
+        };
+        let bytes = count
+            .filter(|count| *count > 0)
+            .and_then(|count| count.checked_mul(i64::from(range.element_width())));
+        let shift = match run_access(run, &range.start_pointer()) {
+            RunAccess::DistinctBlock => continue,
+            _ if count == Some(0) => continue,
+            RunAccess::Shift(shift) => shift,
+            _ => {
+                keeps_the_rest = false;
+                continue;
+            }
+        };
+        let Some(bytes) = bytes else {
+            keeps_the_rest = false;
+            continue;
+        };
+        if shift.checked_add(bytes).is_none() || shift.checked_sub(8).is_none() {
+            return None;
+        }
+        keeps_the_rest &= exact.contains(&shift) && exact.contains(&(shift + bytes));
+        let (low, high) = run_elements_meeting(run, shift, bytes);
+        written.insert_range(low, high);
+    }
+    if written.covers_range(0, run.count()) {
+        return Some(SlotSet::Nothing);
+    }
+    if !keeps_the_rest {
+        return None;
+    }
+    match written.intervals().as_slice() {
+        [] => Some(SlotSet::All),
+        [(low, high)] => Some(SlotSet::Except(*low, *high)),
+        _ => None,
+    }
+}
+
 /// What a caller keeps unchanged across one call: the residual resource context
 /// left once the call's consumed and borrowed resources are transferred, the
 /// owned memory of that residual's owned instances and folded composites,
@@ -6955,9 +7029,14 @@ impl SymbolicMemory {
                 CallHavocCellRule::KeptByCaller => CachedValueFate::Forgotten,
                 CallHavocCellRule::Dropped => CachedValueFate::Forgotten,
             },
-            |run| match call_havoc_run_window(exact_write.as_ref(), run) {
-                Some((low, high)) => (SlotSet::PerSlotIn(low, high), RuleAnswer::Exact),
-                None => ask_every_slot(run),
+            |run| {
+                if let Some(slots) = call_havoc_run_slots(mutable_ranges, run) {
+                    return (slots, RuleAnswer::Sound);
+                }
+                match call_havoc_run_window(exact_write.as_ref(), run) {
+                    Some((low, high)) => (SlotSet::PerSlotIn(low, high), RuleAnswer::Exact),
+                    None => ask_every_slot(run),
+                }
             },
         );
         if let (Some(copy), Some(before)) = (copy, &base) {
