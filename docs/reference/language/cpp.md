@@ -1498,10 +1498,14 @@ none of its resources, so an override whose contract needs its fields does
 not refine it. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
-selected and dependency sources; a call through a virtual
-method reaches its overrides, so a call back through the interface from an
-override is refused as recursion. Overrides in other translation units are
-not seen, and are trusted to keep the interface, as any unverified code is.
+selected and dependency sources. That includes a method of a class nested in a
+template instance or local to a function template's or generic lambda's
+instance
+(`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
+through a virtual method reaches its overrides, so a call back through the
+interface from an override is refused as recursion. Overrides in other
+translation units are not seen, and are trusted to keep the interface, as any
+unverified code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its
