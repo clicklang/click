@@ -36,9 +36,16 @@ pub(super) fn prepare(
         })
         .collect::<Vec<_>>();
     // A diagnostic prints each record by its C++ path.
-    for record in &import.export().records {
-        super::names::register_record_display(&record.name, &record.path.join("::"));
-    }
+    let cpp_record_paths = super::names::RecordPaths::new(
+        import
+            .export()
+            .records
+            .iter()
+            .map(|record| (record.name.clone(), record.path.join("::")))
+            .filter(|(name, path)| name != path)
+            .collect(),
+    );
+    super::names::register_record_paths(&cpp_record_paths);
     let record_spellings = import
         .export()
         .records
@@ -60,6 +67,7 @@ pub(super) fn prepare(
         library_contracts,
         library_models: BTreeSet::new(),
         record_spellings,
+        cpp_record_paths,
         overload_paths,
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,

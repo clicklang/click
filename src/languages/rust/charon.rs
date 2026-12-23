@@ -523,14 +523,14 @@ fn dependency_function(
     let Some(name) = dependency_name(krate, &f.item_meta.name, f.item_meta.span, cargo)? else {
         return Ok(None);
     };
-    let canonical = crate::languages::display_source_names(&name);
+    let canonical = crate::languages::rust::names::display_rust_names(&name);
     let name = match cargo.exports.get(canonical.as_ref()) {
         Some(alias) if !interfaces.contains(canonical.as_ref()) => {
             super::names::qualified_name(alias.split("::"))
         }
         _ => name,
     };
-    let path = crate::languages::display_source_names(&name);
+    let path = crate::languages::rust::names::display_rust_names(&name);
     if !interfaces.contains(path.as_ref()) {
         return Err(format!(
             "Cargo dependency function `{path}` requires an imported .interface.click contract"
@@ -1091,7 +1091,7 @@ impl Adapter<'_> {
                 self.cargo,
             )?
         {
-            let path = crate::languages::display_source_names(&name);
+            let path = crate::languages::rust::names::display_rust_names(&name);
             return Err(unsupported(&format!(
                 "dependency type `{path}` (type interfaces are not yet supported)"
             )));
@@ -4240,7 +4240,8 @@ pub(super) fn decode_with_interfaces(
         // function covered by a project interface.
         if matches!(&f.body, a::Body::Extern(_))
             || (!interfaces.is_empty()
-                && interfaces.contains(crate::languages::display_source_names(name).as_ref()))
+                && interfaces
+                    .contains(crate::languages::rust::names::display_rust_names(name).as_ref()))
         {
             functions.push(adapter.external_function(name, f)?);
             continue;
