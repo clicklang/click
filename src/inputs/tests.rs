@@ -606,6 +606,46 @@ fn sidecars_load_transitive_local_headers_after_declared_sources() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A compiler opens `link/..` as the parent of the link's target, not as the
+/// directory that holds the link.
+#[cfg(unix)]
+#[test]
+fn an_include_may_not_step_back_over_a_symbolic_link() {
+    let root = std::env::temp_dir().join(format!("click-linked-include-{}", std::process::id()));
+    fs::create_dir_all(root.join("sub/deep")).unwrap();
+    std::os::unix::fs::symlink(root.join("sub/deep"), root.join("link")).unwrap();
+    for (directory, value) in [("", 7), ("sub/", 5), ("sub/deep/", 3)] {
+        let header = format!("static inline int32 n(void) {{ return {value}; }}\n");
+        fs::write(root.join(format!("{directory}x.h")), header).unwrap();
+    }
+    fs::write(root.join("sub/deep/back.h"), "#include \"../x.h\"\n").unwrap();
+    let load = |source: &str, text: &str| {
+        fs::write(root.join(source), text).unwrap();
+        let sidecar = format!("verifying \"{source}\";");
+        read_verifying_sources(&root.join("proof.click"), &sidecar)
+    };
+    for (source, text) in [
+        ("main.c", "#include \"link/../x.h\"\n"),
+        // The header holding the include was itself reached over the link.
+        ("main.c", "#include \"link/back.h\"\n"),
+        ("link/main.c", "#include \"../x.h\"\n"),
+    ] {
+        let error = load(source, text).expect_err(text);
+        assert!(
+            error.contains("steps back over the symbolic link `link`"),
+            "{error}"
+        );
+    }
+    for (text, value) in [
+        ("#include \"sub/deep/../x.h\"\n", "5"),
+        ("#include \"link/x.h\"\n", "3"),
+    ] {
+        let sources = load("main.c", text).unwrap();
+        assert!(sources[1].1.contains(value), "{sources:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn click_modules_load_transitively_with_stable_relative_identities() {
     let root = std::env::temp_dir().join(format!(

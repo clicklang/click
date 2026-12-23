@@ -534,6 +534,11 @@ pub(in crate::kernel) fn next_read_definition_generation() -> u64 {
     NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::kernel) static ADDRESS_CLASS_REGISTRATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 thread_local! {
     // Session-local term definitions, like the kernel's load-variable
     // interner. Context reconstruction may not forget how a logical term was
@@ -740,6 +745,14 @@ pub(in crate::kernel) struct PointerClassMerge {
     pub(in crate::kernel) moved: AddressBase,
     pub(in crate::kernel) kept: AddressBase,
     pub(in crate::kernel) moved_from_kept: AffineOffset,
+}
+
+/// Class handles for one range in one graph. Registration of other
+/// entries can change their roots before the payloads are filed.
+pub(in crate::kernel) struct RangeClasses {
+    pub(in crate::kernel) base: Option<u64>,
+    pub(in crate::kernel) start: Option<u64>,
+    pub(in crate::kernel) footprint: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -1188,6 +1201,8 @@ impl EqualityGraph {
     /// trusted index registration, not an additional premise or a new pointer
     /// representation. Only registered addresses are propagated by merges.
     pub(in crate::kernel) fn address_class(&self, pointer: &Address) -> Option<u64> {
+        #[cfg(test)]
+        ADDRESS_CLASS_REGISTRATIONS.with(|count| count.set(count.get() + 1));
         let mut state = self.state.lock().expect("equality graph");
         // Class lookup and equality must see the same producer definitions.
         // Register only this term's retained dependencies; never recover them
@@ -1277,6 +1292,35 @@ impl EqualityGraph {
         range: &crate::kernel::MemoryRange,
     ) -> Option<u64> {
         let start = self.address_class(&range.start_pointer())?;
+        self.footprint_from_start(range, start)
+    }
+
+    /// Register each range endpoint once in this graph. A written zero
+    /// starts at the base. A symbolic footprint uses the same start as
+    /// the point index, even if registering its end merges classes.
+    pub(in crate::kernel) fn range_classes(
+        &self,
+        range: &crate::kernel::MemoryRange,
+    ) -> RangeClasses {
+        let base = self.address_class(range.base());
+        let start = if range.starts_at_base() {
+            base
+        } else {
+            self.address_class(&range.start_pointer())
+        };
+        let footprint = if range.has_symbolic_bounds() {
+            start.and_then(|id| self.footprint_from_start(range, id))
+        } else {
+            None
+        };
+        RangeClasses {
+            base,
+            start,
+            footprint,
+        }
+    }
+
+    fn footprint_from_start(&self, range: &crate::kernel::MemoryRange, start: u64) -> Option<u64> {
         let end = self.address_class(&range.end_pointer())?;
         Some(
             self.state

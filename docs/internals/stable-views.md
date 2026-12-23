@@ -372,21 +372,43 @@ permission to load needs current authority.
 A composite body's facts may be covered by a stable view when they depend
 only on memory the borrow stabilizes; a fact that counts a population or
 claims allocation liveness is not borrow-stable and such a composite cannot be
-lent. A fold whose body has facts cannot view memory the folding context
-itself owns: that view is only an observation, the owner could still write
-the bytes, and the folded facts would outlive the values they describe
-(`mdtests/fold_cannot_view_memory_its_context_owns.md`). A body without
-facts of its own may observe its context's owner. A valid context is a partition: distinct owned occurrences are
-bytewise disjoint, composites included, and the kernel does not reason
-inside a folded composite beyond its one-level frontier. Frame queries
-that keep a loaded cell's name across a call or loop havoc read indexed
-separation facts and exposed owned-memory members. They do not open recorded
-composites automatically; expose the selected ownership with explicit
-observation or unfolding when the existing facts do not establish the frame.
-The separate store path may open selected live instances through its cached-cell
-argument index. The
-viewed pieces of an observed population family, or of more than one unit, are
-observations rather than escaping borrows.
+lent. A `fold`, or the close of a `with`, stores a view only when something
+keeps the viewed memory unchanged: a tracked borrow on the view (a `views`
+input of the function has one), an owned resource this path opened that
+already held the view (`OpenedResourceViews`), or memory that nothing can
+write or end: a constant of static storage or a string literal, but not a
+`const` local, whose storage ends with its scope. A view of a range proved
+empty names no memory and may always be stored. Any other view is only an
+observation of an owner somewhere in the function. That owner could still
+write or free the memory, so the stored facts would outlive the values they
+describe. This holds however deep the owner is folded, whether a loop keeps
+it from the body, and whether or not the resource body states a fact of its
+own (`mdtests/fold_cannot_view_memory_its_context_owns.md`,
+`mdtests/a_folded_view_of_a_resource_its_context_owns_is_refused.md`). To
+store the memory, write `owns` for it in the resource body, or lend it to a
+function that takes it as a `views` input and folds there. An owner can still
+lend a resource it folds to a function that only views it, if the body owns
+the memory. For `resource tb(t: int32*)`, a body of `views *t;` is refused when
+a function that owns `*t` folds it. With this body the fold is accepted, and
+the callee's `views tb(t);` stays as it was:
+
+<!-- verified-example: mdtests/an_owner_lends_its_memory_through_a_resource_that_owns_it.md -->
+```click
+resource tb(t: int32*) {
+    owns *t;
+}
+```
+
+A valid context is a partition: distinct owned occurrences are bytewise
+disjoint, composites included, and the kernel does not reason inside a
+folded composite beyond its one-level frontier. Frame queries that keep a
+loaded cell's name across a call or loop havoc read indexed separation facts
+and exposed owned-memory members. They do not open recorded composites
+automatically; expose the selected ownership with explicit observation or
+unfolding when the existing facts do not establish the frame. The separate
+store path may open selected live instances through its cached-cell argument
+index. The viewed pieces of an observed population family, or of more than
+one unit, are observations rather than escaping borrows.
 
 ## Loops and branches
 
@@ -399,14 +421,12 @@ unconditional ownership. Proof rebases require identical borrow authority.
 A loop that declares resources gives its body plain views of what the function
 keeps. No borrow holds those views, and the function owns the memory again
 after the loop. Inside such a loop `fold`, and the close of a `with`, refuse to
-store a view that no tracked borrow backs
+store a view that nothing keeps stable, as they do everywhere
 (`mdtests/a_loop_body_may_not_store_a_view_of_memory_the_function_owns.md`).
-The rule does not look for the outside owner, so it holds however deep that
-owner is folded. A view of a function input carries its borrow into the loop
-and can be stored (`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). So
-can a view of memory the body itself owns, and a view that came out of an owned
-resource the body opened (`OpenedResourceViews`,
-`mdtests/a_scope_in_a_loop_may_keep_the_view_it_opened.md`).
+A view of a function input carries its borrow into the loop and can be stored
+(`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). So can a view that came
+out of an owned resource the body opened
+(`mdtests/a_scope_in_a_loop_may_keep_the_view_it_opened.md`).
 
 ## Certificates, diagnostics, and complexity
 

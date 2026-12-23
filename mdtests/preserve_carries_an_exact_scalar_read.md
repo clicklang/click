@@ -20,7 +20,7 @@ void touch(struct Pair* p) {
     owns p->second;
     ensures true;
 } by {
-    apply(click::separation::separate_adjacent_ranges(p as (int32 *), 0, 2, 4));
+    apply(click::separation::separate_adjacent_ranges(p as (int32 *), (0 : int32), 2, 4));
     have contains(memory(p->second), memory((&p->second)[0..1])) by { close(); }
     apply(click::separation::contains_refl(memory(p->first)));
     apply(click::separation::separate_restrict(memory(p->first), memory(p->second),

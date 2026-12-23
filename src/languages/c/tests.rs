@@ -15262,6 +15262,24 @@ fn external_objects_named_as_library_functions_are_refused() {
             "{source}: {error}"
         );
     }
+    // The compiler's own calls can reach a `static` one of these names.
+    for (source, advised) in [
+        ("int memcpy;", false),
+        ("int puts;", false),
+        ("int free;", true),
+        (
+            "void *memset(void *p, int c, unsigned long n) { return p; }",
+            false,
+        ),
+        ("void free(void *p) { }", true),
+    ] {
+        let error = parse(source).expect_err(source);
+        assert_eq!(
+            error.contains("with `static`"),
+            advised,
+            "{source}: {error}"
+        );
+    }
     for source in [
         "static int strlen;",
         "extern int strlen;",
