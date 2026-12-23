@@ -206,7 +206,7 @@ local libc++ copy, which is not included.
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`); `vector_state` has the same gap, shown with a user-written `extern` contract (one design for both) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | FIXED, PR #7616 merged |
 | 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | lane 4, reproduced; after 24 to 28 |
-| 103 | 28, 10 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | needs user decision (keyword \"refuse mixed moments\"); written on `claude/soundness-10-two-state-theorems` (348f7fe1), about 250 lines; one Rust Adler line needs another proof, zlib Adler unaffected; full run pending |
+| 103 | 28, 10 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | needs user decision (keyword \"refuse mixed moments\", recommended); written on `claude/soundness-10-two-state-theorems` (348f7fe1), about 250 lines; the full gate passes and 147 files that use `old` or `at` keep their verdicts; one Rust Adler line needs another proof (lane 24) |
 | 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`); also `printf` running the program's own `putchar` or `puts` (`104/putchar`); also a C++ unit's own `extern "C"` `memcpy` breaking struct assignment: its four names are refused in C++ as they already are in C, so a correct freestanding `memcpy` in C++ is refused too | LARGE | lane 20, written (254 names); PR after #7656; also in C++ with clang at -O0 (`extern "C" int abs` returns 4 where 7 is proved), sized next; no opt-out for verifying a libc, a `-fno-builtin` setting would need user decision |
 | 105 | 28 | `memcpy` from unwritten bytes over an initialized scalar local leaves it readable as initialized; clang gives a different result (`eval/statements.rs` ~7178, `refresh_scalar_local_binding`) | small if ordinary locals keep verifying | FIXED, PR #7615 merged |
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | FIXED, PR #7638 merged |
@@ -822,6 +822,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 10, 12:00 UTC, values that lose their moment: 42 forms across 8 kinds of
+  store, 29 through struct fields, 38 at past states: only known causes (156,
+  151). 156's 8 timeouts pass; its Rust tests are with lane 24.
 - Internal error, older than the hunt (lane 25): a parameter that hides a global
   and appears in `requires` gives "could not lower requirement ... unbound
   variable".
