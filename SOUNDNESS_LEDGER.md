@@ -82,6 +82,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 76 | 5 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | LARGE | needs user decision |
 | 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | LARGE | needs user decision |
 | 78 | 10 | a lambda parameter named like the measure defeats the recursion check and proves `0 == 1` (`surface/validation/expression_analysis.rs`, `RecursionValidator`) | small | PR #7585 |
+| 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
+| 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
 
 ## Large findings
 
