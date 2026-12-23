@@ -3777,8 +3777,8 @@ fn charon_return_expression_result_survives_cleanup() {
 
 const OPTION_BOX_SIDECAR: &str = include_str!("../design/charon-trial/option-boxes/options.click");
 
-// An `Option<Box<R>>` is the box's address or null: `Some` and `None` make
-// it, a `match` reads its payload, and its drop frees a `Some`. A call's
+// An `Option<Box<R>>` owns the active variant's payload. A `match` reads
+// it and dropping a `Some` frees its box. A call's
 // returned one is matched, or tested by `?`, as the call step's result.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -5363,12 +5363,8 @@ fn charon_option_take_moves_out_and_leaves_none() {
 
 const BOX_FIELD_SIDECAR: &str = include_str!("../design/charon-trial/box-fields/holder.click");
 
-// A struct's `Option<Box<Cell>>` field is owned through its type resource,
-// with no proof: `self.slot.take()` moves the box out and leaves `None`, and
-// assigning the field drops the old value in place. The closer splits on
-// whether the field held a box at entry where a claim reads its contents
-// there. False claims fail, and a field the function does not own cannot be
-// taken.
+// Owning an `Option<Box<Cell>>` field grants its type resource. Match
+// before unfolding to expose the active arm's resources for drop.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.0s in the parallel gate"]
@@ -5380,9 +5376,9 @@ fn charon_box_fields_take_and_assign_through_self() {
         .unwrap_or_else(|error| panic!("{error:?}"));
     for (before, after, expected) in [
         (
-            "implies result == old(self.slot.value);",
-            "implies result == 0u32;",
-            "ensures old(self.slot) != Option<Box<box_fields::Cell>>::None implies result == 0u32;",
+            "ensures result == old(match self.slot { Option::Some(b) => b.value, Option::None => 0u32 });",
+            "ensures result == 0u32;",
+            "ensures result == 0u32;",
         ),
         (
             "ensures self.slot == Option<Box<box_fields::Cell>>::None;",
@@ -5390,16 +5386,14 @@ fn charon_box_fields_take_and_assign_through_self() {
             "ensures self.slot == old(self.slot);",
         ),
         (
-            "ensures self.slot.value == x;",
-            "ensures self.slot.value == 0u32;",
-            "ensures self.slot.value == 0u32;",
+            "ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == x;",
+            "ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == 0u32;",
+            "ensures (match self.slot { Option::Some(b) => b.value, Option::None => 0u32 }) == 0u32;",
         ),
         (
             "    fn read(&mut self) -> u32 {\n        owns self.slot;\n",
             "    fn read(&mut self) -> u32 {\n",
-            // Holder contains only slot. Its full byte range is *self,
-            // and the operation still identifies the field being taken.
-            "message: missing resource fact `views *self`\n  C operation: value self.slot",
+            "message: missing resource fact `owns Option<Box<box_fields::Cell>>(old(*self))`",
         ),
     ] {
         assert!(BOX_FIELD_SIDECAR.contains(before), "{before}");
@@ -5513,10 +5507,11 @@ fn charon_recursive_drop_frees_every_node() {
     // The returned stack's list is the one its struct holds: a proof that
     // folds another is refused, checked alone in the retained session.
     let invalid = RECURSIVE_DROP_SIDECAR.replacen(
-        "let after = fold(nodes(result.head), { values: List<u32>::Nil });",
-        "let after = fold(nodes(result.head), { values: List::Cons(0u32, List<u32>::Nil) });",
+        "values: List<u32>::Nil,",
+        "values: List::Cons(0u32, List<u32>::Nil),",
         1,
     );
+    assert_ne!(invalid, RECURSIVE_DROP_SIDECAR);
     let proof = invalid.find("fn new(").unwrap();
     let proof = proof + invalid[proof..].find("} by {").unwrap() + "} by {".len();
     let offset = proof + invalid[proof..].find(|c: char| !c.is_whitespace()).unwrap();
@@ -5544,7 +5539,7 @@ fn charon_recursive_drop_glue_needs_ownership_and_a_measure() {
         &prepared,
         "            owns allocation(p, sizeof(recursive_drop::Node));\n",
         "",
-        "missing resource fact `owns allocation(old(self.next), 16)`",
+        "missing resource fact `owns allocation(<pointer A>, 16)`",
     );
     assert_recursive_drop_refused(
         &prepared,
@@ -6112,6 +6107,229 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     }
 }
 
+// The compiler uses raw pointers to dereference boxes. A source pointer
+// with the same representation cannot be imported as an owning payload.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of raw pointer payloads"]
+fn charon_raw_pointer_fields_cannot_acquire_a_box_resource() {
+    for ty in [
+        "Option<*const u32>",
+        "Option<*mut u32>",
+        "Result<*mut u32, u8>",
+    ] {
+        let p = Project::new(&format!("pub fn pass(input: {ty}) -> {ty} {{ input }}"));
+        let error = p
+            .refresh()
+            .expect_err("a raw pointer cannot be imported as a box");
+        assert!(error.contains("raw pointer type"), "{ty}: {error}");
+        assert!(!p.artifact("borrow.rs").exists());
+    }
+}
+
+// An address can survive a write to a box. Equal box *values* at the
+// two states would require the old contents to have survived it too.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust quantified owner values"]
+fn charon_quantified_owner_equality_includes_entry_contents() {
+    let p = Project::new("pub fn change(mut b: Box<u32>) -> Box<u32> { *b = 0; b }");
+    let source = r#"verifying "borrow.rs";
+fn change(b: Box<u32>) -> Box<u32> {
+    consumes Box<u32>(b);
+    produces Box<u32>(result);
+    requires *b == 1u32;
+    ensures forall (v: Box<u32>) { b == old(v) implies result == old(v) };
+} by {
+    unfold(Box<u32>(b));
+    step_until(function.exit);
+    have *result == 0u32;
+    fold(Box<u32>(result));
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = verify_rust_proof_after(source, &prepared, "fn change(")
+        .expect_err("the payload changed even though the address is the same");
+    let report = error.report();
+    assert!(
+        report.contains("ensures forall") && report.contains("old(*v)"),
+        "{report}"
+    );
+}
+
+const OWNED_OPTIONS_SIDECAR: &str = include_str!("../design/charon-trial/owned-options/slot.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner contracts"]
+fn charon_owned_options_transfer_the_payload_once() {
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    let source = OWNED_OPTIONS_SIDECAR;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (before, after, function) in [
+        // Moving ownership into Some cannot leave another T with the caller.
+        (
+            "    produces Option<Box<T>>(result);",
+            "    owns T(x);\n    produces Option<Box<T>>(result);",
+            "full",
+        ),
+        // The result is the only owner of T after two takes.
+        (
+            "fn owned_options::round_trip<T>(x: T) -> T {",
+            "fn owned_options::round_trip<T>(x: T) -> T {\n    owns T(x);\n    produces T(result);",
+            "round_trip",
+        ),
+        // An abstract option can be instantiated with a box. Forwarding it
+        // cannot both retain and return the same resource.
+        (
+            "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {",
+            "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {\n    owns Option<U>(slot);\n    produces Option<U>(result);",
+            "forward",
+        ),
+        // Unwrap moves a payload. The caller cannot keep ownership of
+        // the enclosing option on top of the box it receives.
+        (
+            "fn owned_options::extract<T>(slot: Option<Box<T>>) -> Box<T> {",
+            "fn owned_options::extract<T>(slot: Option<Box<T>>) -> Box<T> {\n    owns Option<Box<T>>(slot);",
+            "extract",
+        ),
+        ("    requires slot != Option<Box<T>>::None;", "", "extract"),
+        (
+            "    consumes Box<T>(fallback);",
+            "    owns Box<T>(fallback);",
+            "or_default",
+        ),
+        (
+            "    requires exists (v: T) { input == Result<T, u32>::Ok(v) };",
+            "",
+            "extract_ok",
+        ),
+        // The Some arm drops the allocation and cannot also return it.
+        (
+            "fn owned_options::discard<T>(slot: Option<Box<T>>) {",
+            "fn owned_options::discard<T>(slot: Option<Box<T>>) {\n    owns Option<Box<T>>(slot);",
+            "discard",
+        ),
+        // The empty constructor really returns the empty variant.
+        (
+            "    ensures result == Option<Box<T>>::None;",
+            "    ensures result != Option<Box<T>>::None;",
+            "empty",
+        ),
+        (
+            "    ensures *slot == Option<Box<T>>::None;",
+            "    ensures *slot == old(*slot);",
+            "take",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(source, invalid);
+        let error = verify_rust_proof_after(
+            &invalid,
+            &prepared,
+            &format!("fn owned_options::{function}"),
+        )
+        .expect_err("an invalid optional ownership contract must be refused");
+        let report =
+            click::languages::rust::names::display_rust_names(&error.report()).into_owned();
+        assert!(
+            report.contains(&format!("owned_options::{function}")),
+            "{report}"
+        );
+    }
+
+    // A constructor must have the type the resource declares.
+    let wrong_index = source.replace(
+        "fold(Option<Box<T>>(Option<Box<T>>::Some(ptr)));",
+        "fold(Option<Box<T>>(Option<Box<u32>>::Some(ptr)));",
+    );
+    let error = verify_rust_proof_after(&wrong_index, &prepared, "fn owned_options::direct<")
+        .expect_err("a mismatched enum type cannot supply an owning resource");
+    assert!(
+        error
+            .report()
+            .contains("constructor does not match the resource's enum type"),
+        "{}",
+        error.report()
+    );
+
+    // An explicit output with no input grants no authority to unfold the
+    // argument. The diagnostic must name the source slot and its type.
+    let no_input = source.replacen(
+        "fn owned_options::discard<T>(slot: Option<Box<T>>) {",
+        "fn owned_options::discard<T>(slot: Option<Box<T>>) {\n    produces Option<Box<T>>(slot);",
+        1,
+    );
+    let error = verify_rust_proof_after(&no_input, &prepared, "fn owned_options::discard<")
+        .expect_err("the caller must supply the option resource");
+    let report = click::languages::rust::names::display_rust_names(&error.report()).into_owned();
+    assert!(report.contains("unfold(Option<Box<T>>(slot))"), "{report}");
+    assert!(report.contains("owns Option<Box<T>>(slot)"), "{report}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner certificates"]
+fn charon_owned_option_proofs_expand_and_replay() {
+    // Full's certificate names the abstract pointer in both the
+    // existential binder and the logical Option constructor.
+    replay_owned_options(&[
+        "full",
+        "discard",
+        "take",
+        "round_trip",
+        "nested",
+        "owner_trip",
+    ]);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust enum method certificates"]
+fn charon_owned_option_methods_expand_and_replay() {
+    replay_owned_options(&["dispose", "direct", "or_default", "drop_result"]);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn replay_owned_options(functions: &[&str]) {
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    let source = OWNED_OPTIONS_SIDECAR;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let inputs = click::surface::ProgramInputs::program(&prepared);
+    for &function in functions {
+        let declaration = format!("fn owned_options::{function}");
+        let start = source.find(&declaration).unwrap();
+        let end = start + source[start..].find("\n}").unwrap() + 2;
+        let by = format!("{} ‸by {{", &source[start..end]);
+        let location = if source[end..].starts_with(" by {") {
+            by.clone()
+        } else {
+            format!("fn ‸owned_options::{function}")
+        };
+        let claim = claims::claim_prepared(source, &prepared, &location);
+        let expanded = click::surface::expand_program_prepared_claim_source_by_label(
+            source, &prepared, &claim,
+        )
+        .unwrap_or_else(|error| panic!("{function}: {}", error.report()));
+        // Expansion gives an implicit proof its own location at `by`.
+        let claim = claims::claim_prepared(&expanded, &prepared, &by);
+        click::surface::without_proof_search_for_claim(&claim, || {
+            let at = click::surface::tactic_source_position(&expanded, &inputs, &claim, 0)
+                .map_err(|error| error.report())?;
+            click::surface::verify_sources_at(&expanded, &inputs, at.line, at.column)
+                .map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{function}: {error}"));
+    }
+}
+
 const OWNED_GENERICS_SIDECAR: &str =
     include_str!("../design/charon-trial/owned-generics/owned.click");
 
@@ -6300,8 +6518,8 @@ const BORROWED_BOX_SIDECAR: &str =
 // A reference to a box points at the box's address: a sidecar reads the
 // struct the box holds as `b.value`, a callee reads and writes it through
 // `&Box<R>` and `&mut Box<R>`, and a caller lends its own box. A reference
-// to an option of a box is the box's address or null: storing `None` or a
-// new box through it drops the box it held.
+// to an option of a box points at the enum slot. Replacing its contents
+// drops the old box exactly when the previous variant was `Some`.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust box borrow fixture"]
@@ -6329,13 +6547,13 @@ fn charon_borrowed_boxes_read_and_write_through_the_box() {
         ),
         (
             "    ensures *o == Option<Box<borrowed_boxes::Cell>>::None;",
-            "    ensures *o != 0;",
-            "fn borrowed_boxes::clear(o: &mut Option<Box<borrowed_boxes::Cell>>) {\n    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ‸ensures *o != 0;",
+            "    ensures *o != Option<Box<borrowed_boxes::Cell>>::None;",
+            "fn borrowed_boxes::clear(o: &mut Option<Box<borrowed_boxes::Cell>>) {\n    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ‸ensures *o != Option<Box<borrowed_boxes::Cell>>::None;",
         ),
         (
-            "    ensures o.value == x;",
-            "    ensures o.value == x + 1u32;",
-            "ensures o.value == x + 1u32;",
+            "    ensures (match *o { Option::Some(b) => b.value, Option::None => 0u32 }) == x;",
+            "    ensures (match *o { Option::Some(b) => b.value, Option::None => 0u32 }) == x + 1u32;",
+            "ensures (match *o { Option::Some(b) => b.value, Option::None => 0u32 }) == x + 1u32;",
         ),
     ] {
         assert!(BORROWED_BOX_SIDECAR.contains(before), "{before}");

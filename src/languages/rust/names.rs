@@ -483,7 +483,7 @@ fn decode(text: &str) -> Option<(String, &str)> {
             // A crate type argument is its own importer name, read as its path.
             let segment = match decode(segment) {
                 Some((path, "")) => path,
-                _ => segment.to_string(),
+                _ => resource_instance_display(segment).unwrap_or_else(|| segment.to_string()),
             };
             match last.strip_suffix('>') {
                 Some(open) => *last = format!("{open}, {segment}>"),
@@ -528,12 +528,6 @@ const SCALAR_NAMES: &[&str] = &[
     "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "bool",
 ];
 
-/// Whether `word` names a box's type resource at a scalar, or an option of
-/// one: `Box_A3_u64` or `Option_A10_Box_A3_u64`.
-fn boxed_scalar_instance(word: &str) -> bool {
-    word.starts_with("Box_A") || word.starts_with("Option_A") && word.contains("Box_A")
-}
-
 /// `text` with each whole identifier that names a generic resource's
 /// instance at Rust types, `Option_A39_Box_A31___rust_q_I10_box_fields_I4_Cell`,
 /// spelled as a sidecar writes it, `Option<Box<box_fields::Cell>>`.
@@ -554,7 +548,7 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
         }
         let word = &text[start..at];
         if word.contains("_A")
-            && (word.contains(PREFIX) || boxed_scalar_instance(word))
+            && (word.contains(PREFIX) || word.contains("Box_A"))
             && let Some(display) = resource_instance_display(word)
         {
             output.push_str(&text[copied..start]);
@@ -586,16 +580,16 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
             .map(|argument| {
                 rust_display_name(argument)
                     .or_else(|| resource_instance_display(argument))
-                    // A box's type resource at a scalar, `Box<u64>`, or at a
-                    // type parameter, `Box<T>`.
+                    // A scalar or type parameter may appear alongside an
+                    // owner, as in Result<Box<T>, u32>.
                     .or_else(|| {
                         let type_parameter = argument
                             .chars()
                             .next()
                             .is_some_and(|first| first.is_ascii_uppercase())
                             && argument.chars().all(|c| c.is_ascii_alphanumeric());
-                        ((base == "Box" && SCALAR_NAMES.contains(&argument.as_str()))
-                            || (base == "Box" && type_parameter))
+                        ((name.contains("Box_A") || name.contains(PREFIX))
+                            && (SCALAR_NAMES.contains(&argument.as_str()) || type_parameter))
                             .then(|| argument.to_string())
                     })
             })
@@ -646,6 +640,19 @@ mod tests {
         assert_eq!(
             display_rust_names(&format!("owns {generic}(b);")),
             "owns Box<T>(b);"
+        );
+        let mut take = qualified_name(["Option", "take"]);
+        push_type_argument(&mut take, &generic);
+        assert_eq!(
+            rust_display_name(&take).as_deref(),
+            Some("Option::take<Box<T>>")
+        );
+        let mut result = "Result".to_string();
+        push_type_argument(&mut result, &generic);
+        push_type_argument(&mut result, "u32");
+        assert_eq!(
+            display_rust_names(&format!("unfold({result}(r));")),
+            "unfold(Result<Box<T>, u32>(r));"
         );
         let mut scalar = "Box".to_string();
         push_type_argument(&mut scalar, "u64");

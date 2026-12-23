@@ -62,6 +62,16 @@ pub(crate) fn resource_field_values_proven_equal(
     assumptions: &PureFactContext,
 ) -> bool {
     match (left, right) {
+        // A program enum carries the same algebraic value as a model
+        // field. Match its resource index with the same typed evidence.
+        (
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(left)),
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(right)),
+        ) => resource_field_values_proven_equal(
+            crate::kernel::ResourceFieldValue::Algebraic(left),
+            crate::kernel::ResourceFieldValue::Algebraic(right),
+            assumptions,
+        ),
         (
             crate::kernel::ResourceFieldValue::Program(left),
             crate::kernel::ResourceFieldValue::Program(right),
@@ -80,6 +90,10 @@ pub(crate) fn resource_field_values_proven_equal(
         ) => {
             left.algebraic_type == right.algebraic_type
                 && (left == right
+                    || matches!((&left.node, &right.node),
+                        (AlgebraicTermNode::MemoryLoad { point: a, pointer: pa },
+                         AlgebraicTermNode::MemoryLoad { point: b, pointer: pb })
+                            if pa == pb && same_algebraic_cell(a, b, pa, &left.algebraic_type, assumptions))
                     || assumptions.proves_exact(&Proposition::Equal(
                         Term::Algebraic(left.clone().into()),
                         Term::Algebraic(right.clone().into()),
@@ -138,6 +152,12 @@ pub fn resource_field_roots_proven_equal(
     use crate::kernel::ResourceFieldRoot as Field;
     match (left, right) {
         (Field::Program(left), Field::Program(right)) => {
+            if matches!(left.program_type(), ProgramType::Parameter(_))
+                && let (Some(left), Some(right)) =
+                    (left.value().algebraic(), right.value().algebraic())
+            {
+                return algebraic_roots_proven_equal(&left, &right, assumptions);
+            }
             retained_program_values_proven_equal_for_memory_resolution(left, right, assumptions)
         }
         (Field::Algebraic(left), Field::Algebraic(right)) => {
@@ -180,6 +200,44 @@ pub(crate) fn instance_field_roots_proven_equal(
     resource_field_roots_proven_equal(left, right, assumptions)
 }
 
+/// An unchanged resource argument may name a parameter cell before and
+/// after a call. Use the recorded call edge and the one value the caller
+/// held in the cell. Never infer preservation merely from an equal address.
+fn same_algebraic_cell(
+    a: &ProgramPoint,
+    b: &ProgramPoint,
+    cell: &Address,
+    ty: &AlgebraicType,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(width) = AccessExtent::of_algebraic(ty).bytes() else {
+        return false;
+    };
+    let framed = |old: &ProgramPoint, new: &ProgramPoint| {
+        let current = new.seen_memory();
+        let Some(step) = current.derivation() else {
+            return false;
+        };
+        let MemoryDerivation::CallHavoc { base, .. } = step.as_ref() else {
+            return false;
+        };
+        let holds_old = old.seen_memory() == *base
+            || matches!(base.memory().known_value(cell),
+            Some(ProgramValue::Parameter(term)) if term.algebraic_type == *ty
+                && matches!(&term.node, AlgebraicTermNode::MemoryLoad { point, pointer }
+                    if point == old && pointer.as_ref() == cell));
+        holds_old
+            && typed_read_has_same_memory_source(
+                base.memory(),
+                current.memory(),
+                cell,
+                width,
+                assumptions,
+            )
+    };
+    framed(a, b) || framed(b, a)
+}
+
 /// The algebraic comparison of [`resource_field_values_proven_equal`] over
 /// two retained roots of one algebraic type.
 fn algebraic_roots_proven_equal(
@@ -193,6 +251,17 @@ fn algebraic_roots_proven_equal(
     // Identity, then the context's equality. Interned roots of one syntax are
     // one root, so no structural comparison of the two terms is made.
     if left == right {
+        return true;
+    }
+    if let (
+        KernelType::Algebraic(ty),
+        KernelTermNode::AlgebraicRead(a),
+        KernelTermNode::AlgebraicRead(b),
+    ) = (left.ty(), left.node(), right.node())
+        && a.parts().1 == b.parts().1
+        && let Ok(cell) = a.parts().1.written()
+        && same_algebraic_cell(a.parts().0, b.parts().0, cell, ty, assumptions)
+    {
         return true;
     }
     let (Some(left), Some(right)) = (

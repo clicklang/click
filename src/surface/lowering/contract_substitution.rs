@@ -4052,6 +4052,7 @@ fn substitute_contract_expression_node(
                     | SyntaxTerm::At { .. }
                     | SyntaxTerm::Exact(_)
                     | SyntaxTerm::RegionParameter { .. }
+                    | SyntaxTerm::RegionResult(_)
             ) || super::annotations::region_parameter_read(&substituted_base)
                 .is_some();
             Ok(SyntaxTerm::Field {

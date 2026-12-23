@@ -9,12 +9,13 @@
 //!   clauses at its arguments, whatever they are: `Box<u32>`,
 //!   `Box<Box<u32>>` or `Box<Wrap<T>>`;
 //! - a type parameter not bound by `Copy` holds its abstract resource,
-//!   `T(v)`; a scalar, or a struct with no parameter-typed field, owns
-//!   nothing;
-//! - a generic struct holds what its parameter-typed fields' values hold,
-//!   `Wrap<T>(w)` being `T(w.value)`;
-//! - an option of a box, stored as the box's address or null, holds the
-//!   box's resource when it is `Some`.
+//!   `T(v)`. A scalar or a `Copy` parameter owns nothing;
+//! - a generic struct without a separate drop invariant holds what its
+//!   fields' values hold, `Wrap<T>(w)` being `T(w.value)` and
+//!   `Wrap<Box<u32>>(w)` being `Box<u32>(w.value)`;
+//! - an enum holds what the fields of its active variant own. The
+//!   imported declaration retains each field's source type even when
+//!   several distinct types have the same representation.
 //!
 //! A sidecar names a type resource as that type applied to a value,
 //! `unfold(Option<Box<box_fields::Cell>>(self.slot))`, and each declared
@@ -29,21 +30,7 @@ use super::rust_trait_objects::{Spanned, is_ident, matching};
 use super::*;
 use crate::languages::interface::RecordLayout;
 
-/// The type resource of a box of the struct `record`, or of an option of
-/// one: its resource name.
-fn resource_name(record: &str, optional: bool) -> String {
-    use crate::languages::rust::names::push_type_argument;
-
-    let mut boxed = String::from("Box");
-    push_type_argument(&mut boxed, record);
-    if optional {
-        let mut option = String::from("Option");
-        push_type_argument(&mut option, &boxed);
-        option
-    } else {
-        boxed
-    }
-}
+use crate::languages::rust::EnumInstances;
 
 /// The sidecar's type parameters.
 struct TypeParameters {
@@ -171,7 +158,7 @@ fn concrete_type_name(name: &str) -> bool {
 /// is `Box` at `[u32]`, a crate struct's instance
 /// `__rust_q_I14_owned_generics_I4_Wrap_A1_T` its path at `[T]`. A name
 /// without arguments is itself, with none.
-fn split_type(name: &str) -> (String, Vec<String>) {
+pub(super) fn split_type(name: &str) -> (String, Vec<String>) {
     if name.starts_with("__rust_q") {
         return crate::languages::rust::names::split_type_arguments(name);
     }
@@ -240,19 +227,40 @@ fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<St
     Some(name)
 }
 
+/// Canonicalize the short spelling of a library type just as a type in
+/// the signature is canonicalized. Crate paths are already encoded.
+fn instance_name(name: &str, base: String, arguments: &[String]) -> String {
+    if name.starts_with("__rust_q") {
+        name.to_string()
+    } else {
+        super::rust_syntax::rust_type_instance_name(&[base], arguments)
+    }
+}
+
+/// A complete type in a signature, for looking up its imported declaration.
+pub(super) fn signature_type(source: &[Spanned]) -> Option<String> {
+    let mut at = 0;
+    let mut pending = 0;
+    let name = type_at(source, &mut at, &mut pending)?;
+    if at != source.len() || pending != 0 {
+        return None;
+    }
+    let (base, arguments) = split_type(&name);
+    Some(instance_name(&name, base, &arguments))
+}
+
 /// What a value of a type owns (`design/abstract-types.md`, section 3).
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Owned {
-    /// Nothing: a scalar, a `Copy` type parameter, or a crate struct.
+    /// No implicit transfer, as for a scalar or a `Copy` parameter.
     Nothing,
     /// A type parameter's abstract type resource, `T(v)`.
     Abstract(String),
     /// A type the library declares a type resource for, `type Box<T>`: that
     /// resource at the type's arguments, named as the type is.
     Declared(String),
-    /// An option of a box, stored as the box's address or null: the box's
-    /// resource when it is not null.
-    OptionBox(String),
+    /// An enum's resource name and the importer name of its declaration.
+    Enum { name: String, instance: String },
     /// An instance of a generic crate struct: what each field's value owns,
     /// `Wrap<T>(w)` being `T(w.value)`.
     Fields(Vec<(String, Owned)>),
@@ -261,7 +269,7 @@ enum Owned {
 /// The types a sidecar names, and what their values own.
 struct Types<'a> {
     struct_layouts: &'a BTreeMap<String, RecordLayout>,
-    generics: GenericLayouts<'a>,
+    enums: &'a EnumInstances,
     parameters: TypeParameters,
     /// The resources the sidecar declares, which a type's name never
     /// shadows.
@@ -291,30 +299,21 @@ impl Types<'_> {
             if super::rust_reference_authority::declares_type_resource(&base) {
                 return Some(Owned::Declared(name.to_string()));
             }
-            if base == "Option"
-                && let [boxed] = arguments.as_slice()
-                && super::rust_reference_authority::declares_type_resource(&split_type(boxed).0)
-            {
-                return Some(Owned::OptionBox(name.to_string()));
-            }
-            if let Some((own, generic)) = self.generics.get(&base)
-                && own.len() == arguments.len()
-            {
-                // A struct holding a box, a list's node, owns what its box
-                // owns in turn, a recursive resource that is not derived
-                // yet: its sidecar states it.
-                if generic.fields().values().any(|field| {
-                    field.boxed().is_some() || field.interface_type().is_thin_pointer()
-                }) {
+            // Resolve this instance's fields directly. A crate may only
+            // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
+            // in the sidecar. The compiler substitutes the fields in both.
+            if let Some(layout) = self.struct_layouts.get(name) {
+                if layout.has_rust_drop_glue() {
+                    // The explicit destructor contract carries the recursive
+                    // invariant instead of expanding it one link at a time.
                     return Some(Owned::Nothing);
                 }
                 let mut fields = Vec::new();
-                for (field, layout) in generic.fields_in_order() {
-                    let InterfaceType::Parameter(parameter) = layout.interface_type() else {
+                for (field, layout) in layout.fields_in_order() {
+                    let Some(ty) = layout.rust_type() else {
                         continue;
                     };
-                    let index = own.iter().position(|name| name == parameter.term_name())?;
-                    let owned = self.owned(&arguments[index])?;
+                    let owned = self.owned(ty)?;
                     if owned != Owned::Nothing {
                         fields.push((field.to_string(), owned));
                     }
@@ -326,9 +325,45 @@ impl Types<'_> {
                 });
             }
         }
+        let instance = instance_name(name, base, &arguments);
+        if let Some(imported) = self.enums.get(&instance) {
+            let declaration = &imported.declaration;
+            let mut holds = false;
+            for field in declaration.variants.iter().flat_map(|v| &v.fields) {
+                if let Some(ty) = field.resource_type_name() {
+                    holds |= self.owned(&ty)? != Owned::Nothing;
+                }
+            }
+            if !holds {
+                return Some(Owned::Nothing);
+            }
+            let mut resource = declaration
+                .generic
+                .clone()
+                .unwrap_or_else(|| instance.clone());
+            if declaration.generic.is_some() {
+                for argument in &arguments {
+                    crate::languages::rust::names::push_type_argument(&mut resource, argument);
+                }
+            }
+            return Some(Owned::Enum {
+                name: resource,
+                instance,
+            });
+        }
         self.struct_layouts
             .contains_key(name)
             .then_some(Owned::Nothing)
+    }
+
+    /// An explicitly modeled recursive record keeps its own invariant.
+    /// Its owning fields are described by that invariant, not added a
+    /// second time by the implicit field rule.
+    fn implicit_field(&self, name: &str) -> bool {
+        if let Some(layout) = self.struct_layouts.get(name) {
+            return !layout.has_rust_drop_glue();
+        }
+        split_type(name).1.iter().all(|ty| self.implicit_field(ty))
     }
 
     /// The type parameters `name` is written at, `T` of `Box<Wrap<T>>`, in
@@ -368,7 +403,7 @@ impl Writer<'_> {
                 self.abstract_owners.insert(parameter.clone());
                 Some(parameter.clone())
             }
-            Owned::Declared(name) | Owned::OptionBox(name) => {
+            Owned::Declared(name) | Owned::Enum { name, .. } => {
                 if self.defined.insert(name.clone()) {
                     self.pending.push((name.clone(), owned.clone()));
                 }
@@ -436,35 +471,22 @@ impl Writer<'_> {
                     .collect::<Vec<_>>();
                 receiver = path_type_name(&path).map(|name| (name, close));
             }
-            if let Some((some, variant)) = option_box_variant(source, index) {
-                if !some {
-                    output.push((Token::Number(0), source[index].1.clone()));
-                }
-                // `Some`'s parenthesized payload is kept.
-                index = variant + 1;
-                continue;
-            }
-            if let Some((access, field, record, optional, semicolon)) = owned_box_field(
+            if let Some((access, field, ty, semicolon)) = owned_field(
                 source,
                 index,
                 receiver
                     .as_ref()
                     .and_then(|(name, _)| self.types.struct_layouts.get(name)),
-                self.types.struct_layouts,
-            ) {
+            ) && self.types.implicit_field(ty)
+                && let Some(owned) = self.types.owned(ty)
+                && let Some(resource) = self.resource(&owned)
+            {
                 for (at, token) in source.iter().enumerate().take(semicolon + 1).skip(index) {
                     if written.contains(&at) {
                         moved.insert(output.len());
                     }
                     output.push(token.clone());
                 }
-                let name = resource_name(&record, optional);
-                let owned = if optional {
-                    Owned::OptionBox(name)
-                } else {
-                    Owned::Declared(name)
-                };
-                let resource = self.resource(&owned).expect("a box's resource");
                 let position = source[index].1.clone();
                 // The type resource is the value's, so a place owned across
                 // the call gives up its entry value's and gets its exit
@@ -551,7 +573,7 @@ impl Writer<'_> {
             if let Some((owned, open)) = self.application(source, index)
                 && matches!(
                     owned,
-                    Owned::Abstract(_) | Owned::Declared(_) | Owned::OptionBox(_)
+                    Owned::Abstract(_) | Owned::Declared(_) | Owned::Enum { .. }
                 )
             {
                 self.validate(source, index, &owned)?;
@@ -575,16 +597,10 @@ impl Writer<'_> {
     /// A declared type's arguments are each a type: `Box<Integer>(b)` is a
     /// type error where it is written.
     fn validate(&self, source: &[Spanned], index: usize, owned: &Owned) -> Result<(), ClickError> {
-        let (Owned::Declared(name) | Owned::OptionBox(name)) = owned else {
+        let (Owned::Declared(name) | Owned::Enum { name, .. }) = owned else {
             return Ok(());
         };
-        let mut arguments = split_type(name).1;
-        if matches!(owned, Owned::OptionBox(_)) {
-            arguments = arguments
-                .first()
-                .map(|boxed| split_type(boxed).1)
-                .unwrap_or_default();
-        }
+        let arguments = split_type(name).1;
         for argument in arguments {
             if self.types.owned(&argument).is_some() {
                 continue;
@@ -624,26 +640,37 @@ impl Writer<'_> {
         if !parameters.is_empty() {
             definition.extend(text(format!("<{}>", parameters.join(", ")))?);
         }
-        let Some(first) = arguments.first() else {
-            return Err(ClickError::new(format!("`{name}` names no type argument")));
-        };
-        // A value of the type is its address, `*mut T`: the box's `self`.
-        let pointee = match owned {
-            Owned::OptionBox(_) => split_type(first).1.first().cloned().unwrap_or_default(),
-            _ => first.clone(),
-        };
-        definition.extend(text(format!("(p: *mut {}) {{", spelled(&pointee)))?);
         let mut body = Vec::new();
         match owned {
-            Owned::OptionBox(_) => {
-                let boxed = self
-                    .types
-                    .owned(first)
-                    .and_then(|boxed| self.resource(&boxed))
-                    .ok_or_else(|| ClickError::new(format!("`{name}` holds no box")))?;
-                body.extend(text(format!("if p != 0 {{ owns {boxed}(p); }}"))?);
+            Owned::Enum { instance, .. } => {
+                // Bind the actual program value. Each arm mentions the
+                // resource of its fields, leaving all nested owners folded.
+                let declaration = &self.types.enums[instance].declaration;
+                let datatype = declaration.generic.as_ref().unwrap_or(instance);
+                definition.extend(text(format!("(p: {instance}) {{ match p {{"))?);
+                for variant in &declaration.variants {
+                    let bindings = (0..variant.fields.len())
+                        .map(|index| format!("payload{index}"))
+                        .collect::<Vec<_>>();
+                    body.extend(text(format!("{datatype}::{}", variant.name))?);
+                    if !bindings.is_empty() {
+                        body.extend(text(format!("({})", bindings.join(", ")))?);
+                    }
+                    body.extend([Token::FatArrow, Token::LBrace]);
+                    for (field, binding) in variant.fields.iter().zip(bindings) {
+                        if let Some(ty) = field.resource_type_name() {
+                            body.extend(text(format!("owns {ty}({binding});"))?);
+                        }
+                    }
+                    body.extend([Token::RBrace, Token::Comma]);
+                }
+                body.push(Token::RBrace);
             }
             _ => {
+                let Some(first) = arguments.first() else {
+                    return Err(ClickError::new(format!("`{name}` names no type argument")));
+                };
+                definition.extend(text(format!("(p: *mut {}) {{", spelled(first)))?);
                 let arguments = arguments
                     .iter()
                     .map(|argument| text(spelled(argument)))
@@ -664,7 +691,7 @@ impl Writer<'_> {
                 }
             }
         }
-        definition.extend(body.into_iter().collect::<Vec<_>>());
+        definition.extend(body);
         definition.push(Token::RBrace);
         let source = definition
             .into_iter()
@@ -673,6 +700,113 @@ impl Writer<'_> {
         let mut moved = BTreeSet::new();
         self.write(&source, &BTreeSet::new(), output, &mut moved)
     }
+}
+
+/// Match a Rust program value directly. Unlike a hidden model field,
+/// this value is already a parameter, so a guard and the projections of
+/// the selected variant suffice. A payload can only be read under its
+/// own guard. The ordinary composite-resource checker handles the result.
+pub(super) fn guard_payload(
+    parameters: &[FunctionParameter],
+    body: &mut CompositeResourceBody,
+) -> Result<(), ClickError> {
+    let Some(matched) = &body.matched else {
+        return Ok(());
+    };
+    let Some(ClickType::Program(InterfaceType::Parameter(ty))) = parameters
+        .iter()
+        .find(|parameter| parameter.name() == matched.field)
+        .map(FunctionParameter::click_type)
+    else {
+        return Ok(());
+    };
+    if !crate::surface::holds_spec_value(*ty) {
+        return Ok(());
+    }
+    let ty = ty.algebraic_type();
+    let matched = body.matched.take().unwrap();
+    let value = Box::new(ProgramExpression::Variable(matched.field.into()));
+    let mut seen = BTreeSet::new();
+    for arm in matched.arms {
+        let Some(variant) = ty.variant(&arm.variant) else {
+            return Err(ClickError::new("unknown resource match variant"));
+        };
+        if arm.type_name != ty.name()
+            || !seen.insert(arm.variant.clone())
+            || variant.fields.len() != arm.bindings.len()
+        {
+            return Err(ClickError::new("invalid resource match pattern"));
+        }
+        let indices = arm
+            .bindings
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name, index))
+            .collect::<BTreeMap<_, _>>();
+        if indices.len() != arm.bindings.len()
+            || !arm.body.facts.is_empty()
+            || !arm.body.children.is_empty()
+        {
+            return Err(ClickError::new(
+                "a program enum resource match holds only its payload resources",
+            ));
+        }
+        if arm.body.contains.is_empty() {
+            continue;
+        }
+        if body.condition.is_some() {
+            return Err(ClickError::new(
+                "a program enum resource currently supports one owning variant",
+            ));
+        }
+        body.condition = Some(SyntaxProposition::Comparison {
+            left: SyntaxTerm::AlgebraicMatch {
+                scrutinee: Box::new(SyntaxTerm::ProgramExpression(*value.clone())),
+                arms: ty
+                    .variants()
+                    .iter()
+                    .map(|variant| AlgebraicMatchArm {
+                        type_name: arm.type_name.clone(),
+                        variant: variant.name.clone(),
+                        bindings: variant
+                            .fields
+                            .iter()
+                            .map(|_| SurfaceBinder::fresh())
+                            .collect(),
+                        body: crate::surface::bool_literal(variant.name == arm.variant),
+                    })
+                    .collect(),
+            },
+            operator: ComparisonOperator::Equal,
+            right: crate::surface::bool_literal(true),
+        });
+        for mut clause in arm.body.contains {
+            let ResourceClause::Declared { arguments, .. } = &mut clause else {
+                return Err(ClickError::new(
+                    "a program enum resource match holds only its payload resources",
+                ));
+            };
+            for argument in arguments {
+                let index = match argument {
+                    SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+                        indices.get(name)
+                    }
+                    _ => None,
+                }
+                .ok_or_else(|| ClickError::new("expected a program enum payload binding"))?;
+                *argument = SyntaxTerm::ProgramExpression(ProgramExpression::EnumField {
+                    value: value.clone(),
+                    variant: arm.variant.clone(),
+                    index: *index,
+                });
+            }
+            body.contains.push(clause);
+        }
+    }
+    if seen.len() != ty.variants().len() {
+        return Err(ClickError::new("non-exhaustive resource match"));
+    }
+    Ok(())
 }
 
 /// Each resource `owned` holds, with the fields of the value it is reached
@@ -691,90 +825,12 @@ fn leaves_of(owned: &Owned, fields: &mut Vec<String>, leaves: &mut Vec<(Vec<Stri
     }
 }
 
-/// The generic crate structs' own layouts, by path: each one's type
-/// parameters and its layout at them, for a struct one of whose fields is a
-/// value of a type parameter, `Wrap<T>`'s `value`.
-type GenericLayouts<'a> = BTreeMap<String, (Vec<String>, &'a RecordLayout)>;
-
-fn generic_layouts(struct_layouts: &BTreeMap<String, RecordLayout>) -> GenericLayouts<'_> {
-    struct_layouts
-        .iter()
-        .filter(|(_, layout)| {
-            layout
-                .fields()
-                .values()
-                .any(|field| matches!(field.interface_type(), InterfaceType::Parameter(_)))
-        })
-        .map(|(name, layout)| {
-            let (path, own) = crate::languages::rust::names::split_type_arguments(name);
-            (path, (own, layout))
-        })
-        .collect()
-}
-
-/// `Option<Box<R>>::None` or `Option<Box<R>>::Some` at the cursor: whether
-/// it is `Some`, and the index of the variant's name. An option of a box is
-/// the box's address, or null, so `None` is `0` and `Some(b)` is `(b)`.
-fn option_box_variant(source: &[Spanned], index: usize) -> Option<(bool, usize)> {
-    let token = |at: usize| source.get(at).map(|(token, _)| token);
-    if !(is_ident(source.get(index), "Option")
-        && token(index + 1) == Some(&Token::LessThan)
-        && is_ident(source.get(index + 2), "Box")
-        && token(index + 3) == Some(&Token::LessThan))
-    {
-        return None;
-    }
-    // The boxed type may have arguments of its own, `Node<T>`: read to the
-    // `>` that closes `Option`.
-    let mut at = index + 4;
-    let mut depth = 2usize;
-    while depth > 0 {
-        match token(at)? {
-            Token::LessThan => depth += 1,
-            Token::GreaterThan => depth -= 1,
-            Token::ShiftRight => depth = depth.checked_sub(2)?,
-            Token::Ident(_) | Token::ColonColon | Token::Comma => {}
-            _ => return None,
-        }
-        at += 1;
-    }
-    if token(at) != Some(&Token::ColonColon) {
-        return None;
-    }
-    let some = match token(at + 1) {
-        Some(Token::Ident(variant)) if variant == "None" => false,
-        Some(Token::Ident(variant)) if variant == "Some" => {
-            if token(at + 2) != Some(&Token::LParen) {
-                return None;
-            }
-            true
-        }
-        _ => return None,
-    };
-    Some((some, at + 1))
-}
-
-/// Whether the struct `record` holds no box of its own: its box's type
-/// resource is then its allocation and its bytes. A struct that holds a box,
-/// a list's node, needs its own type resource, which is not derived yet.
-fn flat_record(record: &str, struct_layouts: &BTreeMap<String, RecordLayout>) -> bool {
-    struct_layouts.get(record).is_some_and(|layout| {
-        layout
-            .fields()
-            .values()
-            .all(|field| field.boxed().is_none())
-    })
-}
-
-/// `access self.field;` at the cursor, where the receiver's field holds a
-/// box or an option of one: the access, the field, the box's struct and
-/// whether it is an option, and the index of the `;`.
-fn owned_box_field(
+/// A clause on a field whose source type is known, `owns self.slot;`.
+fn owned_field<'a>(
     source: &[Spanned],
     index: usize,
-    receiver: Option<&RecordLayout>,
-    struct_layouts: &BTreeMap<String, RecordLayout>,
-) -> Option<(String, String, String, bool, usize)> {
+    receiver: Option<&'a RecordLayout>,
+) -> Option<(String, String, &'a str, usize)> {
     let Some((Token::Ident(access), _)) = source.get(index) else {
         return None;
     };
@@ -798,29 +854,20 @@ fn owned_box_field(
     if base != "self" {
         return None;
     }
-    let boxed = receiver?.field(field)?.boxed()?;
-    if !flat_record(&boxed.record, struct_layouts) {
-        return None;
-    }
-    Some((
-        access.clone(),
-        field.clone(),
-        boxed.record.clone(),
-        boxed.optional,
-        index + 4,
-    ))
+    let ty = receiver?.field(field)?.rust_type()?;
+    Some((access.clone(), field.clone(), ty, index + 4))
 }
 
 /// Writes each type resource a Rust sidecar names out of the types it names:
 /// what a value of each type owns (`Writer`), and a definition of each
 /// declared type's resource instance named, from the library's `type`
-/// declaration at its arguments. A struct field holding a box gains its
-/// box's resource, and an option of a box's `None` is `0`.
+/// declaration or the imported variants at their arguments.
 pub(super) fn write_type_resources(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
     written: BTreeSet<usize>,
     struct_layouts: &BTreeMap<String, RecordLayout>,
+    enums: &EnumInstances,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output: Vec<Spanned> = Vec::with_capacity(source.len());
@@ -837,7 +884,7 @@ pub(super) fn write_type_resources(
     let mut writer = Writer {
         types: Types {
             struct_layouts,
-            generics: generic_layouts(struct_layouts),
+            enums,
             parameters: type_parameters(&source)?,
             declared,
         },
@@ -882,8 +929,14 @@ mod tests {
 
     fn written(source: &str) -> Result<Vec<Token>, ClickError> {
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
-        write_type_resources(tokens, positions, BTreeSet::new(), &BTreeMap::new())
-            .map(|(tokens, _, _)| tokens)
+        write_type_resources(
+            tokens,
+            positions,
+            BTreeSet::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .map(|(tokens, _, _)| tokens)
     }
 
     // A box holds a struct of the crate, a scalar, another box, or a type

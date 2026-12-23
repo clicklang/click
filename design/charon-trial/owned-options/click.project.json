@@ -1,0 +1,34 @@
+{
+  "units": {
+    "owned_options": {
+      "language": "rust",
+      "sources": { "slot.rs": {} },
+      "crate": {
+        "name": "owned_options",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "owned_options::full",
+          "owned_options::empty",
+          "owned_options::discard",
+          "owned_options::dispose",
+          "owned_options::take",
+          "owned_options::round_trip",
+          "owned_options::nested",
+          "owned_options::forward",
+          "owned_options::pass",
+          "owned_options::scalar",
+          "owned_options::extract",
+          "owned_options::direct",
+          "owned_options::or_default",
+          "owned_options::clear",
+          "owned_options::marker_trip",
+          "owned_options::extract_ok",
+          "owned_options::drop_result",
+          "owned_options::owner_trip"
+        ],
+        "files": ["slot.rs"]
+      }
+    }
+  }
+}
