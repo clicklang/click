@@ -10388,8 +10388,8 @@ impl ExecutionState {
                 self.borrow_participant != other.borrow_participant,
             ),
             (
-                "the resources kept outside the loop",
-                self.kept_outside_loop != other.kept_outside_loop,
+                "the loops withholding resources",
+                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",

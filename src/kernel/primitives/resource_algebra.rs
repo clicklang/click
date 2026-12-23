@@ -5036,24 +5036,6 @@ impl ResourceContext {
             .then(|| self.occurrence(*entries.iter().next().expect("singleton view bucket")))
     }
 
-    /// Whether the owned resource at `owner` itself supplies `view`: a view it
-    /// published, still attached to it. Closing a scope over an opened body
-    /// asks this to tell a view the resource already held from one the scope
-    /// put there. Cost is the occurrences of this one view.
-    pub fn owner_occurrence_supplies_view(
-        &self,
-        owner: ResourceOccurrenceId,
-        view: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        self.view_occurrences_for_fact(view, assumptions)
-            .into_iter()
-            .any(|occurrence| {
-                self.owned_projection_support(occurrence)
-                    .is_some_and(|(support, _)| support == owner)
-            })
-    }
-
     /// The live owned support a projected view occurrence was published
     /// from, when `occurrence` is such a projection. A projection carries no
     /// borrow of its own: its authority is the exact owned occurrence it is

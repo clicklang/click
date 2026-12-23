@@ -1054,8 +1054,11 @@ fn loop_state_components_match_at_back_edge_inner(
         aggregate_destination: _,
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
-        // Installed by the head for every visit and removed only by an exit.
-        kept_outside_loop: _,
+        // Set by the head for every visit and lowered only by an exit.
+        loops_withholding: _,
+        // Which views opened resources held: provenance, and every pass
+        // starts from the head's.
+        opened_resource_views: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -3571,7 +3574,9 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
-        kept_outside_loop,
+        loops_withholding,
+        // Provenance, like the mint log below.
+        opened_resource_views: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -3655,7 +3660,7 @@ fn loop_exit_state_difference(
     }
     component!(borrow_ledger, "stable-view borrow authority");
     component!(borrow_participant, "stable-view borrow participant");
-    component!(kept_outside_loop, "resources kept outside the loop");
+    component!(loops_withholding, "loops withholding resources", values);
     if left.borrow_bindings() != right.borrow_bindings() {
         differences.push("stable-view occurrence bindings".to_string());
     }
@@ -5339,10 +5344,7 @@ pub(crate) fn restore_loop_exit_state(
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let outside = |mut state: ExecutionState| {
-        state.kept_outside_loop = state
-            .kept_outside_loop
-            .as_ref()
-            .and_then(|kept| kept.enclosing.clone());
+        state.loops_withholding = state.loops_withholding.saturating_sub(1);
         state
     };
     if state.resources() == body {
@@ -5881,7 +5883,7 @@ pub(super) fn prepare_loop_top_state(
         );
         top_state = top_state.with_resource_context(refreshed);
     }
-    let (mut body_state, body_failures, kept_outside) = loop_body_resource_context(
+    let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
         &top_state,
         &ordinary_specs,
@@ -5978,10 +5980,10 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
-    // A body that holds what the head holds has nothing kept from it, and
+    // A body that holds what the head holds has nothing withheld from it, and
     // its exits restore no frame (`LoopHead::narrows_resources`).
     if body_state.resources() != top_state.resources() {
-        body_state.kept_outside_loop = kept_outside.map(std::sync::Arc::new);
+        body_state.loops_withholding = top_state.loops_withholding + 1;
     }
     Ok(LoopHead {
         top: top_state,
@@ -6169,101 +6171,6 @@ mod written_automatic_objects_tests {
 #[cfg(test)]
 mod arm_view_support_tests {
     include!("../scaling_tests/kernel/loops/arm_view_support.rs");
-}
-
-/// What the enclosing function keeps while a declaring loop runs.
-///
-/// The body reads the kept memory through views, but no borrow holds it: the
-/// function owns it again after the loop and may write or free it. A resource
-/// the body leaves behind may not store such a view, and only this record
-/// tells it from a view the function itself was given.
-///
-/// Entering the loop shares these contexts and looks nothing up. The step
-/// that would store a view asks who owns its memory.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct KeptOutsideLoop {
-    /// The function's resources where the loop starts.
-    entry: ResourceContext,
-    /// Those resources without the ones the loop declares.
-    withheld: ResourceContext,
-    /// The views the loop declares, whose memory `entry` may own.
-    declared_views: ResourceContext,
-    /// The same record of the loop around this one.
-    enclosing: Option<std::sync::Arc<KeptOutsideLoop>>,
-}
-
-/// The nesting depth, which equal records share. The contexts are not
-/// hashed: a body state already carries its own.
-impl std::hash::Hash for KeptOutsideLoop {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::iter::successors(Some(self), |kept| kept.enclosing.as_deref())
-            .count()
-            .hash(state);
-    }
-}
-
-impl KeptOutsideLoop {
-    /// Cost is the loop's own resource clauses.
-    fn new(
-        entry_state: &ExecutionState,
-        declared: &ResourceContext,
-        withheld: ResourceContext,
-        assumptions: &PureFactContext,
-    ) -> Self {
-        Self {
-            entry: entry_state.resources().clone(),
-            withheld,
-            declared_views: ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(
-                declared
-                    .facts()
-                    .iter()
-                    .filter(|fact| fact.is_view())
-                    .cloned(),
-            ),
-            enclosing: entry_state.kept_outside_loop.clone(),
-        }
-    }
-
-    pub(super) fn map_resources(&self, map: impl Fn(&ResourceContext) -> ResourceContext) -> Self {
-        fn mapped(
-            kept: &KeptOutsideLoop,
-            map: &impl Fn(&ResourceContext) -> ResourceContext,
-        ) -> KeptOutsideLoop {
-            KeptOutsideLoop {
-                entry: map(&kept.entry),
-                withheld: map(&kept.withheld),
-                declared_views: map(&kept.declared_views),
-                enclosing: kept
-                    .enclosing
-                    .as_ref()
-                    .map(|kept| std::sync::Arc::new(mapped(kept, map))),
-            }
-        }
-        mapped(self, &map)
-    }
-
-    fn owns_behind(&self, view: &ResourceFact, assumptions: &PureFactContext) -> bool {
-        self.withheld
-            .owner_supplying_view(view, assumptions)
-            .is_some()
-            || self.declared_views.satisfies_fact(view, assumptions)
-                && self.entry.owner_supplying_view(view, assumptions).is_some()
-    }
-}
-
-impl ExecutionState {
-    /// Whether `view` reads memory that a function owns outside a loop this
-    /// state is inside. Cost is one owner lookup for each such loop.
-    pub fn views_memory_kept_outside_loop(
-        &self,
-        view: &ResourceFact,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        std::iter::successors(self.kept_outside_loop.as_deref(), |kept| {
-            kept.enclosing.as_deref()
-        })
-        .any(|kept| kept.owns_behind(view, assumptions))
-    }
 }
 
 /// Builds the resource context a declaring loop's body executes with.
@@ -6458,13 +6365,9 @@ fn loop_body_resource_context(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<(
-    ExecutionState,
-    Vec<LoopResourceFailure>,
-    Option<KeptOutsideLoop>,
-)> {
+) -> ExecutionResult<(ExecutionState, Vec<LoopResourceFailure>)> {
     if resource_specs.is_empty() {
-        return Ok((top_state.clone(), Vec::new(), None));
+        return Ok((top_state.clone(), Vec::new()));
     }
     let (declared, withheld) = match loop_declared_and_withheld_resources(
         entry_state,
@@ -6474,7 +6377,7 @@ fn loop_body_resource_context(
         true,
     )? {
         Ok(split) => split,
-        Err(failure) => return Ok((top_state.clone(), vec![failure], None)),
+        Err(failure) => return Ok((top_state.clone(), vec![failure])),
     };
     let mut body_resources = with_loop_frame_resources(
         declared.clone(),
@@ -6506,12 +6409,6 @@ fn loop_body_resource_context(
             .with_resource_context(body_resources)
             .with_borrow_bindings(body_bindings),
         Vec::new(),
-        Some(KeptOutsideLoop::new(
-            entry_state,
-            &declared,
-            withheld,
-            assumptions,
-        )),
     ))
 }
 

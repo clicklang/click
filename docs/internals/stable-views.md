@@ -398,12 +398,15 @@ unconditional ownership. Proof rebases require identical borrow authority.
 
 A loop that declares resources gives its body plain views of what the function
 keeps. No borrow holds those views, and the function owns the memory again
-after the loop, so `fold` and the close of a `with` refuse to store one in a
-resource. The body state records what is kept (`KeptOutsideLoop`), so a view
-the function was itself given can still be stored
-(`mdtests/a_loop_body_may_not_store_a_view_of_memory_the_function_owns.md`,
-`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). A scope may keep a view
-the opened resource already held.
+after the loop. Inside such a loop `fold`, and the close of a `with`, refuse to
+store a view that no tracked borrow backs
+(`mdtests/a_loop_body_may_not_store_a_view_of_memory_the_function_owns.md`).
+The rule does not look for the outside owner, so it holds however deep that
+owner is folded. A view of a function input carries its borrow into the loop
+and can be stored (`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). So
+can a view of memory the body itself owns, and a view that came out of an owned
+resource the body opened (`OpenedResourceViews`,
+`mdtests/a_scope_in_a_loop_may_keep_the_view_it_opened.md`).
 
 ## Certificates, diagnostics, and complexity
 

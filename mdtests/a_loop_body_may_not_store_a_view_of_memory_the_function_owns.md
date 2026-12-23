@@ -55,5 +55,5 @@ int32 run(int32** z, int32* y) {
 ```
 
 ```expect
-fail: body views memory the function owns outside this loop
+fail: body views memory this loop only reads
 ```

@@ -163,7 +163,7 @@ fn loop_binding_carryover_ignores_ambient_observations() {
                             )
                         })
                     });
-                let (body, failures, _) = result.expect("construct the loop body");
+                let (body, failures) = result.expect("construct the loop body");
                 assert!(failures.is_empty(), "{case}/{count}: {failures:?}");
                 let held = body
                     .resources()
@@ -210,68 +210,6 @@ fn loop_binding_carryover_ignores_ambient_observations() {
             "loop binding carryover walks ambient state ({case}): {samples:?}"
         );
     }
-}
-
-/// Entering a loop only shares what the function keeps, whatever it holds.
-/// The one step that would store a view pays for the lookup, and unrelated
-/// owners do not make that dearer.
-#[test]
-fn what_a_loop_keeps_outside_costs_nothing_until_a_view_is_stored() {
-    let assumptions = PureFactContext::new();
-    let base = Address::symbolic(Variable(9_390_001));
-    let cells =
-        |from: u32, to: u32| crate::kernel::test_terms::int32_literal_range(base.clone(), from, to);
-    let (kept_view, lent_view) = (cells(0, 4), cells(4, 8));
-    let mut samples = Vec::new();
-    for count in [4u32, 16, 64, 256] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let withheld = ResourceContext::new_with_equalities(&assumptions)
-            .unchecked_with_fact(ResourceFact::own_memory(kept_view.clone()))
-            .unchecked_with_facts(
-                (0..count)
-                    .map(|index| ResourceFact::own_memory(cells(8 + 4 * index, 12 + 4 * index))),
-            );
-        let declared = ResourceContext::new_with_equalities(&assumptions)
-            .unchecked_with_fact(ResourceFact::view_memory(lent_view.clone()));
-        let entry = ExecutionState::new().with_resource_context(
-            withheld
-                .clone()
-                .unchecked_with_fact(ResourceFact::view_memory(lent_view.clone())),
-        );
-        withheld.synchronize_memory_equalities(&assumptions);
-        entry
-            .resources()
-            .synchronize_memory_equalities(&assumptions);
-        let ((kept, enter), enter_maps) = crate::persistent::measure_persistent_work(|| {
-            crate::instrumentation::measure_deterministic_work(|| {
-                KeptOutsideLoop::new(&entry, &declared, withheld, &assumptions)
-            })
-        });
-        let mut body = ExecutionState::new();
-        body.kept_outside_loop = Some(std::sync::Arc::new(kept));
-        let ((), store) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(body.views_memory_kept_outside_loop(
-                &ResourceFact::view_memory(kept_view.clone()),
-                &assumptions
-            ));
-            assert!(
-                !body.views_memory_kept_outside_loop(
-                    &ResourceFact::view_memory(lent_view.clone()),
-                    &assumptions
-                ),
-                "the function only views this memory itself"
-            );
-        });
-        samples.push((enter, enter_maps, store));
-    }
-    assert!(
-        samples.iter().all(|sample| sample.0 == samples[0].0),
-        "entering a loop looked at what the function keeps: {samples:?}"
-    );
-    assert!(
-        samples[3].1 <= samples[0].1 + 64 && samples[3].2 <= samples[0].2 * 2 + 16,
-        "{samples:?}"
-    );
 }
 
 #[test]
@@ -397,7 +335,7 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
                         )
                     })
                 });
-            let (((body, failures, _), body_work), body_maps) =
+            let (((body, failures), body_work), body_maps) =
                 crate::persistent::measure_persistent_work(|| {
                     crate::instrumentation::measure_deterministic_work(|| {
                         loop_body_resource_context(
