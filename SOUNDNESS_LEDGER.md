@@ -854,6 +854,11 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- "reused addresses" (option D; rows 8, 34, 86, rest of 175, and 74 until lane 4's own
+  fix lands), measured 14:13 UTC on 42385e10: +220 source lines, 10,783 library tests and
+  all examples pass, 2 gate mdtests need one `views` line; 52 of 57 saved false cases
+  refused, the other 5 belong to 35, 51, 130, 136; four true forms need a
+  `views`/`owns`/`have`. Needs the user's yes.
 - `bound_class_object_call_obligations_expand_and_cold_replay` takes 29.7 to 30.8 s
   on master on lane 22's machine, against the 30 s limit; may fail at random.
 - PR #7709 (lane 26) repairs #7680's nightly damage: three shared-heap proofs were a
