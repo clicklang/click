@@ -799,6 +799,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 09:37 UTC: no bypass in #7643, #7646, #7647, #7648. Master
+  d45483ed: 2,356 corpus cases, no false claim newly accepted, 32 true ones
+  newly refused (mainly #7611, #7615), to be grouped by cause.
 - C++ `const` and `pure` at -O0 (lane 21): clang and g++ drop an unused call
   even without optimizing, so `g(p); return p[0];` is proved 7 and returns 0. An
   existing test asserts -O0 accepts them, so the refusal is held on its own
