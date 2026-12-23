@@ -73,7 +73,8 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 **True programs our own fixes made harder**
 - #7746 and #7762: one more `have` line in a few proofs. #7766: some loops calling an inlined setter through a pointer from a
   contract are refused. #7713: structs with padding copied one member at a time are refused.
-- #7737: the Adler proof ran out of budget; #7775 repairs that proof, not the higher cost.
+- #7737: the Adler proof ran out of budget; #7775 repairs 9 of the 10 failing nightly tests. The tenth
+  fails because #7737 also stops one proof that verifies from being expanded (an internal error).
 - #7688: a label before a call inside a statement expression is refused; an 11-line repair is on `claude/soundness-03-label-checks`.
 
 **Speed**

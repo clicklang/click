@@ -8,3 +8,8 @@ member about 2.7 times dearer (85,933 to 235,056). Cause not traced.
 Defects: division by zero for an empty struct as `T` with `&mut T` (resource_lowering.rs:714); "scalar cell read kind" panic; internal
 errors for two `Vec`s of one name and two `?`; budget runs out on a small generic swap and small `Vec` programs.
 Not checked: C++; contracts in library/rust one by one.
+
+Addendum (19:41): #7775 passes 14 of 15; `charon_adler2_small_batch_compute_tools_recheck_original_contract` fails: the expanded
+`have` for `val.0[1] == (byte_vec[1] as u32)` in loop 2 stops with "could not lower `rewrite` equality: internal error: elaboration
+could not type this C value". Four builds point at #7737 (edd95ed8 with only #7737 reverted expands and replays).
+Reproduce: the assembled sidecar with #7775's file, `click expand --claim borrow.click:3703:7 borrow.click`.
