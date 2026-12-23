@@ -8230,6 +8230,9 @@ pub enum RuntimeError {
         operation: &'static str,
     },
     IndeterminatePointeeType,
+    /// `defined(&p[i])`. The address is defined where it stays in its object,
+    /// and a state need not know the object's extent.
+    ElementAddressDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8672,6 +8675,10 @@ impl RuntimeError {
             _ => None,
         }
     }
+
+    /// Why `defined(&p[i])` was refused
+    /// ([`Self::ElementAddressDefinedness`]).
+    pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
 
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).
