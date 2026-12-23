@@ -3317,6 +3317,16 @@ pub(crate) const RUST_STR_AS_BYTES: &str = "click::rust::str::as_bytes";
 pub(crate) const RUST_STR_FROM_UTF8_UNCHECKED: &str = "click::rust::str::from_utf8_unchecked";
 
 impl SyntaxTerm {
+    /// A scalar reference names the first element behind its carrier.
+    fn reference_read(carrier: crate::kernel::BindingName) -> Self {
+        Self::Index(
+            Box::new(Self::ProgramExpression(ProgramExpression::Variable(
+                carrier,
+            ))),
+            Box::new(Self::IntegerLiteral("0".to_owned())),
+        )
+    }
+
     fn signed_literal(value: impl Into<i128>) -> Self {
         let value = value.into();
         let magnitude = Self::IntegerLiteral(value.unsigned_abs().to_string());

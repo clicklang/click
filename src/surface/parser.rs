@@ -318,7 +318,7 @@ pub(in crate::surface) struct FunctionLocals {
     pub(in crate::surface) types: std::sync::Arc<BTreeMap<String, InterfaceType>>,
     /// The locals of reference type, which a proof names by their referent
     /// as it names a reference parameter.
-    pub(in crate::surface) references: BTreeSet<String>,
+    pub(in crate::surface) references: std::sync::Arc<BTreeSet<String>>,
     /// For a Rust function, the iterator each loop advances, by loop index.
     pub(in crate::surface) loop_iterators:
         Vec<Option<crate::languages::interface::RustLoopIterator>>,
@@ -1468,6 +1468,10 @@ struct Parser {
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
     current_reference_result: bool,
+    /// An unnamed introduction gets its binder from the focused goal
+    /// during declaration expansion. Keep bare reference names lexical
+    /// until then. Explicit addresses still name their pointer carriers.
+    implicit_intro: bool,
     /// The C type of the current function's `result`, which keeps its C
     /// meaning in a comparison when it is a pointer or a float.
     current_result_interface_type: Option<InterfaceType>,
@@ -2475,6 +2479,7 @@ impl Parser {
             object_declarations_by_function,
             locals_by_function: BTreeMap::new(),
             current_reference_result: false,
+            implicit_intro: false,
             current_result_interface_type: None,
             names: NameTable::default(),
             entry_resource_targets: ResourceTargets::default(),
@@ -5387,7 +5392,7 @@ impl Parser {
             .as_ref()
             .and_then(|name| self.locals_by_function.get(name))
             .into_iter()
-            .flat_map(|locals| &locals.references)
+            .flat_map(|locals| locals.references.iter())
         {
             if !signature
                 .parameters()
@@ -12413,12 +12418,15 @@ impl Parser {
         }
         let scope = self.names.scope();
         let old_names = self.names.take(NameKind::ProofBinder);
+        let old_implicit = self.implicit_intro;
+        self.implicit_intro |= binder.is_none();
         let body = (|| {
             if let Some(name) = binder.as_ref() {
                 self.named_intro(name.clone())?;
             }
             self.parse_possibly_empty_tactic_block()
         })();
+        self.implicit_intro = old_implicit;
         self.names.end(scope);
         self.names.replace(NameKind::ProofBinder, old_names);
         Ok(ProofTactic::IntroBlock {
@@ -16386,17 +16394,19 @@ impl Parser {
                     "`{name}` is a struct reference; name a field as `{name}.field`, or its address as `&{name}`"
                 )));
             }
-            expression = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier));
-            if !is_struct {
+            if is_struct {
+                expression = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier));
+            } else {
                 if self.peek() == Some(&Token::LBracket) {
                     return Err(self.error(format!(
                         "`{name}` is a reference and names the value it refers to, so it takes no index; write `{name}`"
                     )));
                 }
-                expression = SyntaxTerm::Index(
-                    Box::new(expression),
-                    Box::new(SyntaxTerm::IntegerLiteral("0".to_string())),
-                );
+                expression = if self.implicit_intro && carrier.reference_referent().is_some() {
+                    SyntaxTerm::Binding(name)
+                } else {
+                    SyntaxTerm::reference_read(carrier)
+                };
             }
         }
         Ok(expression)

@@ -135,16 +135,22 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         );
         // A source parameter and a lexical binder can have the same name.
         // Qualified lookup must still select the byte in the source index.
-        types.program.borrow_mut().parameters =
-            std::iter::once(("y".into(), ClickType::Program(InterfaceType::UInt8)))
-                .chain((0..size).map(|i| {
-                    (
-                        format!("source{i}"),
-                        ClickType::Program(InterfaceType::Int32),
-                    )
-                }))
-                .collect::<BTreeMap<_, _>>()
-                .into();
+        types.program.borrow_mut().parameters = std::iter::once((
+            "y".into(),
+            (ClickType::Program(InterfaceType::UInt8), false),
+        ))
+        .chain((0..size).map(|i| {
+            (
+                format!("source{i}"),
+                (ClickType::Program(InterfaceType::Int32), false),
+            )
+        }))
+        .collect::<BTreeMap<_, _>>()
+        .into();
+
+        types.program.borrow_mut().local_references = Some(Arc::new(
+            (0..size).map(|i| format!("reference{i}")).collect(),
+        ));
 
         // The caller may rebind a name and leave the entire declaration
         // before execution reaches this obligation. Saving and re-opening
@@ -170,6 +176,15 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             &types.program.borrow().parameters,
             &opened.program.borrow().parameters,
         ));
+        assert!(Arc::ptr_eq(
+            types.program.borrow().local_references.as_ref().unwrap(),
+            opened.program.borrow().local_references.as_ref().unwrap(),
+        ));
+        assert!(opened.reads_reference("reference0"));
+        let shadow = opened.introduce(None, &"reference0".into(), None, ClickType::Integer);
+        assert!(!opened.reads_reference("reference0"));
+        opened.restore(shadow);
+        assert!(opened.reads_reference("reference0"));
         let name = |n: &str| T::Binding(n.into());
         let x = SurfaceBinder::from("x");
         let scope = opened.introduce(None, &x, None, ClickType::Integer);

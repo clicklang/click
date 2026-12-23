@@ -3539,6 +3539,11 @@ fn expand_declared_resource_expression_node(
         } if resource_definitions.constructors.intro_shadows(&name) => {
             Ok(SyntaxTerm::Binding(name))
         }
+        SyntaxTerm::Binding(name) if resource_definitions.constructors.reads_reference(&name) => {
+            Ok(SyntaxTerm::reference_read(
+                crate::kernel::BindingName::reference_carrier(name),
+            ))
+        }
         SyntaxTerm::Resource(subject) => Ok(SyntaxTerm::Resource(Box::new(
             expand_declared_resource_subject(*subject, resource_definitions)?,
         ))),

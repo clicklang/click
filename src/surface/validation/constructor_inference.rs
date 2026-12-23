@@ -97,19 +97,32 @@ pub(super) enum CallKind {
 /// `program::result` names a parameter or local even in a postcondition.
 #[derive(Default, Clone)]
 struct ProgramBindings {
-    parameters: Arc<BTreeMap<String, ClickType>>,
+    parameters: Arc<BTreeMap<String, (ClickType, bool)>>,
     locals: Option<Arc<BTreeMap<String, InterfaceType>>>,
+    local_references: Option<Arc<BTreeSet<String>>>,
 }
 
 impl ProgramBindings {
     fn get(&self, name: &str) -> Option<ClickType> {
-        self.parameters.get(name).cloned().or_else(|| {
-            self.locals
-                .as_ref()?
-                .get(name)
-                .copied()
-                .map(ClickType::Program)
-        })
+        self.parameters
+            .get(name)
+            .map(|(ty, _)| ty.clone())
+            .or_else(|| {
+                self.locals
+                    .as_ref()?
+                    .get(name)
+                    .copied()
+                    .map(ClickType::Program)
+            })
+    }
+
+    fn is_reference(&self, name: &str) -> bool {
+        if let Some((_, reference)) = self.parameters.get(name) {
+            return *reference;
+        }
+        self.local_references
+            .as_ref()
+            .is_some_and(|refs| refs.contains(name))
     }
 }
 
@@ -278,10 +291,16 @@ impl ConstructorTypes {
         self.program.replace(ProgramBindings {
             parameters: parameters
                 .iter()
-                .map(|p| (p.name().to_owned(), p.click_type().clone()))
+                .map(|p| {
+                    (
+                        p.name().to_owned(),
+                        (p.click_type().clone(), p.is_reference()),
+                    )
+                })
                 .collect::<BTreeMap<_, _>>()
                 .into(),
             locals: locals.map(|l| l.types.clone()),
+            local_references: locals.map(|l| l.references.clone()),
         });
     }
 
@@ -329,6 +348,14 @@ impl ConstructorTypes {
 
     pub(super) fn intro_shadows(&self, name: &str) -> bool {
         self.variables.borrow().outer.contains_key(name)
+    }
+
+    /// The parser leaves bare scalar references as bindings in an
+    /// implicit intro. Any nearer specification name wins, including
+    /// let bindings nested inside the introduction.
+    pub(super) fn reads_reference(&self, name: &str) -> bool {
+        self.program.borrow().is_reference(name)
+            && !self.variables.borrow().names.contains_key(name)
     }
 
     /// Read both endpoints before introducing the item, which can shadow
@@ -459,6 +486,11 @@ impl ConstructorTypes {
             .then(|| ClickType::Algebraic(algebraic_type.clone())),
             SyntaxTerm::ResourceField(access) => access.click_type.clone(),
             SyntaxTerm::ProgramBinding(name) => self.program.borrow().get(name),
+            // An address is the program's pointer even under a binder
+            // with the same spelling. Indexing it reads the referent.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::ReferenceCarrier(referent),
+            )) => self.program.borrow().get(referent.named()?),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
