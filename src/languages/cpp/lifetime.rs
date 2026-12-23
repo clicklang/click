@@ -241,7 +241,7 @@ mod tests {
             byte_template_arguments: vec![],
             base: None,
             polymorphic: false,
-            virtual_methods: Vec::new(),
+            virtual_methods: None,
             path: Vec::new(),
             declaration_id: "Guard".into(),
             name: "Guard".into(),
