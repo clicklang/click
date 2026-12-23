@@ -2856,6 +2856,19 @@ impl AddressBase {
         }
     }
 
+    /// Whether addresses in the two blocks are proven to differ because the
+    /// blocks do. Distinct blocks hold disjoint bytes, but a block that may be
+    /// empty, a Rust box of a zero-sized type, can share its address with
+    /// another: only nonempty blocks' addresses differ. No block's address is
+    /// null.
+    pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
+        let null = |base: &Self| matches!(base, Self::Concrete(name) if name == "null");
+        self.proven_distinct(other)
+            && (null(self)
+                || null(other)
+                || !self.is_possibly_empty_heap() && !other.is_possibly_empty_heap())
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
