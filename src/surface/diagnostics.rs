@@ -2105,6 +2105,22 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::UnresolvedAllocationOutcome => {
             "malloc result was neither refined by a null check nor returned".to_string()
         }
+        crate::kernel::RuntimeError::UnopenedAllocationHolder { resource } => {
+            let (left, remedy) = match resource.resource() {
+                crate::kernel::Resource::Publication(_) => (
+                    "received",
+                    "receive its payload, or return the right",
+                ),
+                _ => (
+                    "unfolded",
+                    "unfold it, or prove on this path that it is empty",
+                ),
+            };
+            format!(
+                "resource may still own a live allocation, and is neither returned nor {left}: `{}`; {remedy}",
+                render_resource_fact_diagnostic(resource, parameter_binding)
+            )
+        }
         crate::kernel::RuntimeError::LiveAllocationLeak {
             allocation,
             resource,

@@ -22483,16 +22483,28 @@ fn unreturned_allocation_obligation(
 }
 
 fn could_hold_packaged_allocation(state: &ExecutionState, function: &ProgramFunction) -> bool {
-    state.resources().has_owned_composites()
-        && function
-            .composite_resource_definitions()
-            .iter()
-            .any(|definition| {
-                definition.contains().iter().any(|resource| {
-                    resource.family() == ResourceFamily::Token
-                        && resource.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
-                })
-            })
+    folded_allocation_owners(state.resources(), function)
+        .next()
+        .is_some()
+}
+
+/// The owned folded resources and instances whose body can own an allocation,
+/// and the rights to receive a published resource that can.
+fn folded_allocation_owners<'a>(
+    resources: &'a ResourceContext,
+    function: &'a ProgramFunction,
+) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+    let may_own = move |name: &str| {
+        function
+            .composite_resource_definition(name)
+            .is_some_and(CompositeResourceDefinition::may_own_allocation)
+    };
+    resources.owned_folded_of_families(may_own).chain(
+        resources
+            .owned_subscribers()
+            .filter(move |(_, payload)| may_own(payload))
+            .map(|(right, _)| right),
+    )
 }
 
 /// Skip allocation projection when neither a token nor a folded owner can
@@ -22503,7 +22515,8 @@ fn project_exit_allocations(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Result<Option<ResourceContext>, RuntimeError> {
-    if !state.resources().has_owned_composites() && !state.resources().has_owned_allocation_tokens()
+    if !state.resources().has_owned_allocation_tokens()
+        && !could_hold_packaged_allocation(state, function)
     {
         return Ok(None);
     }
@@ -22521,7 +22534,9 @@ fn project_exit_allocations(
             "could not inspect allocation obligations at function return".to_string(),
         )
     })?;
-    Ok(actual.has_owned_allocation_tokens().then_some(actual))
+    let holds = actual.has_owned_allocation_tokens()
+        || folded_allocation_owners(&actual, function).next().is_some();
+    Ok(holds.then_some(actual))
 }
 
 fn unreturned_allocation_from_projection(
@@ -22692,6 +22707,16 @@ fn unreturned_allocation_from_projection(
     let returned_resources = returned_resources
         .clone()
         .unchecked_with_facts(population_bodies.facts().iter().cloned());
+    // What expansion left folded is undecided, recursive, or an instance: it
+    // may hold an allocation that the token walk below cannot see.
+    if let Some(holder) = folded_allocation_owners(actual, function).find(|fact| {
+        !checked_return_frontier.satisfies_fact(fact, assumptions)
+            && !returned_resources.satisfies_fact(fact, assumptions)
+    }) {
+        return Err(RuntimeError::UnopenedAllocationHolder {
+            resource: Box::new(holder.clone()),
+        });
+    }
     let allocation = actual
         .owned_allocation_tokens()
         .find(|allocation| {

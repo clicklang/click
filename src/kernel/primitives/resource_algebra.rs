@@ -7523,10 +7523,6 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
-    pub(in crate::kernel) fn has_owned_composites(&self) -> bool {
-        self.storage.index.owned_composite_count != 0
-    }
-
     pub(in crate::kernel) fn has_folded_composites(&self) -> bool {
         // This index contains only composites and tokens, with composites first.
         self.storage
@@ -7535,6 +7531,60 @@ impl ResourceContext {
             .keys()
             .next()
             .is_some_and(|(family, _, _)| *family == ResourceFamily::Composite)
+    }
+
+    /// The owned folded resources, instances included, of each family `selects`
+    /// accepts. The shape indexes are keyed by family, so a family it refuses
+    /// costs one question, not a visit to its members.
+    pub(in crate::kernel) fn owned_folded_of_families<'a>(
+        &'a self,
+        selects: impl Fn(&str) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+        let composites = self
+            .storage
+            .index
+            .exact_shapes
+            .iter()
+            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
+            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .filter(move |((_, name, _), _)| selects(name))
+            .flat_map(|(_, entries)| entries.iter().copied());
+        let instances = self
+            .storage
+            .index
+            .instance_shapes
+            .iter()
+            .filter(move |((name, _), _)| selects(name))
+            .flat_map(|(_, entries)| entries.iter().copied());
+        composites
+            .chain(instances)
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|fact| fact.is_own())
+    }
+
+    /// The rights to receive a published payload, each with the payload's
+    /// family.
+    pub(in crate::kernel) fn owned_subscribers(
+        &self,
+    ) -> impl Iterator<Item = (&ResourceFact, &str)> {
+        self.storage
+            .index
+            .mutex_authorities
+            .iter()
+            .skip_while(|((family, _), _)| *family < ResourceFamily::Publication)
+            .take_while(|((family, _), _)| *family == ResourceFamily::Publication)
+            .flat_map(|(_, entries)| entries.iter().copied())
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter_map(|fact| match fact {
+                ResourceFact::Own(Resource::Publication(right), _)
+                    if right.side() == super::PublicationSide::Subscriber =>
+                {
+                    Some((fact, right.payload().family()))
+                }
+                _ => None,
+            })
     }
 
     /// Select folded composites without materializing unrelated memory facts.

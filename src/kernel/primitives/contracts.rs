@@ -2202,6 +2202,7 @@ impl CompositeResourceDefinition {
             contains_mutex_authority: false,
             authorized: false,
             reaches_population: false,
+            may_own_allocation: false,
             owned_footprint_unnamed: false,
             facts_claim_liveness: false,
             contains,
@@ -2504,6 +2505,12 @@ impl CompositeResourceDefinition {
     /// population: see the `reaches_population` field.
     pub fn reaches_population(&self) -> bool {
         self.reaches_population
+    }
+
+    /// Whether an instance can own a heap allocation: see the
+    /// `may_own_allocation` field.
+    pub fn may_own_allocation(&self) -> bool {
+        self.may_own_allocation
     }
 
     pub fn is_thread_confined(&self) -> bool {
