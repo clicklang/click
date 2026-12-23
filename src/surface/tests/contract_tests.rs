@@ -3441,9 +3441,16 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
     let expanded = expand_checked_grouped_claim(proof, &verified, "write").unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, &inputs)).unwrap();
 
-    let missing_ownership = proof.replace("owns counter;", "");
+    let taken = [(
+        "closing.c",
+        "int counter; void take(void); int write(void) { take(); counter = 9; return 0; }",
+    )];
+    let taken_ownership = proof.replace("owns counter;", "").replace(
+        "int32 write",
+        "extern void take() { produces counter; } int32 write",
+    );
     let (result, events) =
-        crate::instrumentation::collect(|| verify_c_sources(&missing_ownership, &inputs));
+        crate::instrumentation::collect(|| verify_c_sources(&taken_ownership, &taken));
     assert!(
         result
             .unwrap_err()
