@@ -149,7 +149,7 @@ local libc++ copy, which is not included.
 | 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
 | 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, one PR with 53; gcc and clang both give 6 where 10 is proved |
-| 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; lane 25 measuring one design |
+| 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; option 2 measured below |
 | 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | being measured | needs user decision if closed for bodies without facts, since that changes a documented rule; lanes 14 and 16; also a use-after-free |
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9 fixing |
@@ -617,6 +617,16 @@ changes. It is complete only with the storage rule for 56 and 114. Correct
 programs it refuses: reading the flag again after receiving the payload, and a
 second thread that only polls. The alternative is to document a valid,
 initialized flag pointer as the user's assumption.
+
+### 82. Option 2 measured (lane 25)
+
+When a sidecar imports a contract, prove it again against the importer's own
+copy of the function. All 33 cases in `examples/rbtree` (17 functions, 8
+sidecars) pass, and every false reproduction is refused. Checking those sidecars
+goes from about 199 to 547 seconds in a debug build, summed (one loaded run).
+Lane 25 estimates that proving each contract once per source file saves about
+125 of the extra 350. Undecided: what `click verify one.click` does alone, and
+`docs/concepts/sidecars.md` would change.
 
 ## Other notes
 
