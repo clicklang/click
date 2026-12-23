@@ -52,7 +52,6 @@ finding has a row in the table, don't trace it again.
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
 | 151, 156 | 10; after 141 and 143 |
-| 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
 | 148 | 17; after 73 |
 | 145 | 14; after 64 and 97 |
@@ -135,7 +134,7 @@ local libc++ copy, which is not included.
 | 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | LARGE | needs user decision with 8 |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | PR #7613 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
-| 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision; accepting null with size 0 also contradicts what `capture.md` says about -O2 |
+| 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | requiring non-null breaks 8 of 93 proofs, 3 of them only through an internal error on constant sizes | needs user decision: say in the docs that plain GCC builds need `-fno-delete-null-pointer-checks`, which capture's optimizing builds already use and which stops it (leaning), or require non-null |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | FIXED, PR #7589 merged |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's updated draft a3dd4fdd passes 303 of 304 pthread mdtests; one scaling test fails for memory not reached through parameters |
