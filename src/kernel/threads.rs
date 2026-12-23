@@ -390,16 +390,17 @@ impl PendingThreadCreate {
             selected.carry_mint_log(&mints);
             // The visible path's locals have not been through the worker's
             // writes, which the success memory holds.
-            let handle =
-                super::MachineOperandView::Shared(&self.storage.handle_value).thread_handle()?;
-            let ledger = self.storage.success.thread_ledger.as_ref()?;
-            let kept = selected.resources().clone();
-            super::functions::refresh_locals_after_forgetting(
-                &mut selected,
-                &ledger.right(handle)?.completion.effects,
-                &kept,
-                assumptions,
-            );
+            if let Some(ledger) = &self.storage.success.thread_ledger {
+                let handle = super::MachineOperandView::Shared(&self.storage.handle_value)
+                    .thread_handle()?;
+                let kept = selected.resources().clone();
+                super::functions::refresh_locals_after_forgetting(
+                    &mut selected,
+                    &ledger.right(handle)?.completion.effects,
+                    &kept,
+                    assumptions,
+                );
+            }
             super::pthread::refresh_local_holding_handle(
                 &mut selected,
                 &self.storage.handle_slot,
