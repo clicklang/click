@@ -5771,9 +5771,26 @@ impl SymbolicMemory {
         // and the retired alias blocks are not proven distinct from it.
         let candidates = AliasCandidates::of_block(&base.base);
         let heap = std::sync::Arc::make_mut(&mut self.heap);
+        // Dropping the claims must not make a block look unallocated: a
+        // pointer read after this call can still point into it.
+        let mut retired_heap = retired_blocks
+            .iter()
+            .filter(|block| matches!(block, AddressBase::Heap(_)))
+            .cloned()
+            .collect::<Vec<_>>();
         candidates.retain_map(&mut heap.live_allocations, |candidate, _| {
-            !retired_claim(candidate)
+            let retired = retired_claim(candidate);
+            if retired && matches!(candidate.base, AddressBase::Heap(_)) {
+                retired_heap.push(candidate.base.clone());
+            }
+            !retired
         });
+        if !retired_heap.is_empty() {
+            let retired = &mut std::sync::Arc::make_mut(&mut self.forgotten).retired_heap_blocks;
+            for block in retired_heap {
+                retired.insert(block);
+            }
+        }
         candidates.retain_set(&mut heap.uninitialized_allocations, |candidate| {
             !retired_claim(candidate)
         });
@@ -5959,6 +5976,11 @@ impl SymbolicMemory {
                 .heap
                 .pending_allocations
                 .contains_key(&base(AddressBase::Symbolic(Variable(identity))))
+            // A block a call may have freed, claimed no longer.
+            || self
+                .forgotten
+                .retired_heap_blocks
+                .contains(&AddressBase::Heap(identity))
     }
 
     /// Every heap identity [`Self::heap_identity_allocated`] answers true
@@ -6001,6 +6023,15 @@ impl SymbolicMemory {
                     .keys()
                     .filter_map(|base| match base.base {
                         AddressBase::Symbolic(variable) => Some(variable.0),
+                        _ => None,
+                    }),
+            )
+            .chain(
+                self.forgotten
+                    .retired_heap_blocks
+                    .iter()
+                    .filter_map(|block| match block {
+                        AddressBase::Heap(identity) => Some(*identity),
                         _ => None,
                     }),
             )
@@ -6407,6 +6438,12 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.forgotten.ended_addressable_local_blocks),
         );
+        let retired_heap_blocks = union_of_arm_sets(
+            &first.forgotten.retired_heap_blocks,
+            others
+                .iter()
+                .map(|memory| &memory.forgotten.retired_heap_blocks),
+        );
         let live_allocations = union_of_arm_maps(
             &first.heap.live_allocations,
             others.iter().map(|memory| &memory.heap.live_allocations),
@@ -6656,6 +6693,7 @@ impl SymbolicMemory {
         let forgotten = std::sync::Arc::make_mut(&mut self.forgotten);
         forgotten.ended_local_blocks = ended_local_blocks;
         forgotten.ended_addressable_local_blocks = ended_addressable_local_blocks;
+        forgotten.retired_heap_blocks = retired_heap_blocks;
         // A forget mark says this state is some earlier one with cached
         // values dropped and the memory itself unchanged. The joined memory
         // is no arm's memory: it is their abstraction, named by its own
