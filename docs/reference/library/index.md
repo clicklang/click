@@ -11346,12 +11346,15 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires p != 0 and q != 0;
     requires same_allocation(p, q);
     requires q == p + k;
+    requires k <= 9223372036854775807u64;
     ensures to_integer(q - p) == to_integer(k);
 }
 ```
 
 **Axiom:** trusted, not proved. Two byte pointers into one allocation, one
-formed from the other by an offset, are that offset apart (C11 6.5.6p9).
+formed from the other by an offset, are that offset apart (C11 6.5.6p9). The
+offset must fit in `ptrdiff_t`, since the signed difference never equals a
+larger one.
 Pointer equality relates addresses, not the element coordinates a
 subtraction reads, so `e == p + 6u64` alone does not give `e - p == 6`.
 
