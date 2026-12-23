@@ -107,6 +107,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
     let mut layouts = BTreeMap::new();
     let mut layout_sources = BTreeMap::<&str, &str>::new();
     let mut record_spellings = BTreeMap::new();
+    let mut record_paths = BTreeMap::<String, String>::new();
     let mut spelling_sources = BTreeMap::<&str, &str>::new();
     let mut contract_blocks = BTreeSet::new();
     let mut library_contracts = String::new();
@@ -179,9 +180,19 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
         }
         for (name, layout) in execution.layouts.iter() {
             crate::instrumentation::record_deterministic_work(1);
+            // A name two sources give to different records prints as it is.
+            let path = execution.cpp_record_paths.get(name).unwrap_or(name);
+            record_paths
+                .entry(name.clone())
+                .and_modify(|kept| {
+                    if kept != path {
+                        kept.clone_from(name);
+                    }
+                })
+                .or_insert_with(|| path.clone());
             if let Some(kept) = layouts.get(name) {
                 if kept != layout {
-                    let display = crate::languages::display_source_names(name).into_owned();
+                    let display = &record_paths[name];
                     return Err(format!(
                         "the C++ sources `{}` and `{source}` lay out record `{display}` differently",
                         layout_sources[name.as_str()]
@@ -251,12 +262,14 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                 .map(|(name, path)| (name.clone(), path.clone())),
         );
     }
+    record_paths.retain(|name, path| name != path);
     Ok(PreparedExecution {
         functions,
         layouts: std::sync::Arc::new(layouts),
         library_contracts,
         library_models,
         record_spellings,
+        cpp_record_paths: Arc::new(record_paths),
         overload_paths,
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,

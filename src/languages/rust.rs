@@ -36,6 +36,7 @@ pub(crate) fn prepare_execution(
         library_models,
         record_spellings: Default::default(),
         cpp_virtual_methods: Default::default(),
+        cpp_record_paths: Default::default(),
         overload_paths: Default::default(),
         rust_binding_conversions: import
             .export()
