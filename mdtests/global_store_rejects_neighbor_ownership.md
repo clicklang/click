@@ -14,5 +14,5 @@ void set_second() {
 ```
 
 ```expect
-fail: outside the owned footprint
+fail: missing resource fact `owns (char *)&words + 4`
 ```

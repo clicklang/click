@@ -1054,11 +1054,8 @@ pub(crate) fn instantiate_universal(
         (Sort::Algebraic(ty), InstanceArgument::Algebraic(value))
             if ty == &value.algebraic_type =>
         {
-            Ok(
-                crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-                    body, **var, value,
-                ),
-            )
+            crate::kernel::reasoning::open_algebraic_variable_in_proposition(body, **var, value)
+                .map_err(ForallInstantiationError::SubstitutionRefused)
         }
         (Sort::Integer, InstanceArgument::Integer(value)) => {
             crate::kernel::substitute_shared_integer_variable_in_pure_proposition(

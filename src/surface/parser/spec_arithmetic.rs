@@ -243,7 +243,8 @@ impl Parser {
     /// `to_integer(x) + 1 > to_integer(x)`. A population count is a
     /// quantity, so a comparison with a `count(...)` operand compares
     /// Integers too. A comparison with a pointer operand keeps its C
-    /// meaning.
+    /// meaning. One of unsuffixed literals alone has no operand to observe,
+    /// so `specification_comparison` marks it when C's reading could differ.
     pub(super) fn reads_as_integer_comparison(
         &self,
         left: &SyntaxTerm,
@@ -270,6 +271,16 @@ impl Parser {
         operator: ComparisonOperator,
         right: SyntaxTerm,
     ) -> SyntaxProposition {
+        if self.integer_arithmetic
+            && operator != ComparisonOperator::In
+            && wide_literal_results(&left, &right)
+        {
+            return SyntaxProposition::Comparison {
+                left: SyntaxTerm::IntegerContext(Box::new(left)),
+                operator,
+                right,
+            };
+        }
         if self.reads_as_integer_comparison(&left, operator, &right) {
             return SyntaxProposition::Comparison {
                 left: self.observe_machine_operands(left),
@@ -935,6 +946,40 @@ impl Parser {
             _ => None,
         }
     }
+}
+
+/// Whether `left` and `right` have only unsuffixed literals, and arithmetic
+/// on them, as results, one of them above the `int64` maximum. No operand
+/// gives such literals a machine type, so they are Integers, but C types the
+/// large one `uint64` and converts the others to it: `0 - 1` would equal
+/// `18446744073709551615`. Smaller literals are all signed in C, where each
+/// operation is exact or undefined, so both readings agree on them.
+fn wide_literal_results(left: &SyntaxTerm, right: &SyntaxTerm) -> bool {
+    let mut wide = false;
+    let mut pending = vec![left, right];
+    while let Some(term) = pending.pop() {
+        match term {
+            SyntaxTerm::IntegerLiteral(text) => wide |= text.parse::<i64>().is_err(),
+            SyntaxTerm::Negate(inner)
+            | SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => pending.push(inner),
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right)
+            | SyntaxTerm::If {
+                then_branch: left,
+                else_branch: right,
+                ..
+            } => pending.extend([left.as_ref(), right.as_ref()]),
+            SyntaxTerm::AlgebraicMatch { arms, .. } => {
+                pending.extend(arms.iter().map(|arm| &arm.body));
+            }
+            _ => return false,
+        }
+    }
+    wide
 }
 
 /// Whether `expression` is `+ - * & | ^ ~` at its root, the arithmetic a

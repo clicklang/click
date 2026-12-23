@@ -3775,7 +3775,12 @@ fn execute_program_loop_exit_paths(
         Some(condition) => loop_condition_feasibility(state, condition, assumptions)?,
     };
     let initial_may_continue = initial_test.may_continue();
-    let initial_may_exit = initial_test.may_exit();
+    // A guard that is true at entry rules out only the exit before the first
+    // pass. A later pass may still leave at the head, unless the checked back
+    // edges say that every false guard after a pass has its own candidate.
+    let initial_may_exit = initial_test.may_exit()
+        || (condition.is_some()
+            && (back_edges.is_empty() || back_edges.iter().any(|edges| edges.exits_at_head)));
     let mut paths = Vec::new();
     paths.append(&mut final_exit_paths);
     // Every `return` a checked preservation proof reached is one more way
@@ -5194,6 +5199,9 @@ pub(super) struct LoopHead {
     /// from the checked evaluation of the loop's own resource specs at entry.
     /// Every later check of this loop reads these, never the originals.
     pub(super) effect_checks: Vec<LoopEffectCheck>,
+    /// The memory the head forgot: the loop's write set with the automatic
+    /// objects its body may write. `None` when it forgot all memory.
+    pub(super) forgotten: Option<Vec<MemoryRange>>,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -5846,6 +5854,7 @@ pub(super) fn prepare_loop_top_state(
     let guard_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
+        &entry_state,
         invariant_checks,
         &iterations,
         definitions,
@@ -5855,6 +5864,7 @@ pub(super) fn prepare_loop_top_state(
     let body_state = with_selected_arm_views_attached(
         body_state,
         &top_state,
+        &entry_state,
         invariant_checks,
         &iterations,
         definitions,
@@ -5864,6 +5874,7 @@ pub(super) fn prepare_loop_top_state(
     let guard_state = with_selected_arm_views(
         &guard_state,
         &top_state,
+        &entry_state,
         invariant_checks,
         &iterations,
         definitions,
@@ -5873,6 +5884,7 @@ pub(super) fn prepare_loop_top_state(
     let body_state = with_selected_arm_views(
         &body_state,
         &top_state,
+        &entry_state,
         invariant_checks,
         &iterations,
         definitions,
@@ -5884,6 +5896,7 @@ pub(super) fn prepare_loop_top_state(
     let top_state = with_selected_arm_views_attached(
         top_state,
         &premise_state,
+        &entry_state,
         invariant_checks,
         &iterations,
         definitions,
@@ -5899,6 +5912,7 @@ pub(super) fn prepare_loop_top_state(
         resource_failures,
         borrow_requirements,
         effect_checks,
+        forgotten: loop_havoc_ranges,
     })
 }
 
@@ -5913,6 +5927,7 @@ pub(super) fn prepare_loop_top_state(
 fn with_selected_arm_views_attached(
     state: ExecutionState,
     premise_state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
     invariant_checks: &[LoopInvariantCheck],
     iterations: &IntegerTerm,
     definitions: &[CompositeResourceDefinition],
@@ -5924,7 +5939,7 @@ fn with_selected_arm_views_attached(
     }
     let contexts = assume_invariant_checks(
         premise_state,
-        premise_state,
+        loop_entry_state,
         invariant_checks,
         iterations,
         assumptions,
@@ -5997,7 +6012,8 @@ fn with_selected_arm_views_attached(
 /// `state` with the cells of every folded matched instance's selected arm
 /// published as read authority (D7).
 ///
-/// The premises are this loop's own invariants, assumed at `premise_state`.
+/// The premises are this loop's own invariants, assumed at `premise_state`
+/// with `at(loop.entry, ...)` read at `loop_entry_state`.
 /// The decision itself is [`crate::kernel::select_resource_model_arm`], the
 /// one arm-selection mechanism; nothing here proves by cases, and ownership
 /// is untouched. An instance whose arm the invariants do not select publishes
@@ -6007,6 +6023,7 @@ fn with_selected_arm_views_attached(
 fn with_selected_arm_views(
     state: &ExecutionState,
     premise_state: &ExecutionState,
+    loop_entry_state: &ExecutionState,
     invariant_checks: &[LoopInvariantCheck],
     iterations: &IntegerTerm,
     definitions: &[CompositeResourceDefinition],
@@ -6018,7 +6035,7 @@ fn with_selected_arm_views(
     }
     let contexts = assume_invariant_checks(
         premise_state,
-        premise_state,
+        loop_entry_state,
         invariant_checks,
         iterations,
         assumptions,
@@ -7033,6 +7050,152 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
             _,
         ) => None,
     }
+}
+
+/// A write one pass made to storage the loop head keeps at its loop-entry
+/// value, or keeps initialized, described for the refusal. The head stands for every pass, so such
+/// a pass may not return to it.
+///
+/// A store needs ownership, so a pass writes automatic objects, memory the
+/// loop was entered with, and memory it gained itself, which the head knows
+/// nothing about. A loop's own `owns` clauses are its whole write set, but an
+/// inherited write set is the function's memory at function entry. Memory the
+/// function gained between there and the loop, by `malloc` or a call's
+/// `produces`, is owned at the head and outside that set.
+pub(super) fn unabstracted_loop_write(
+    head: &LoopHead,
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Option<String> {
+    let entry_locals = &head.entry.locals;
+    for name in head.body.locals.differing_names(&state.locals) {
+        // A pass may initialize a local the head reads as uninitialized: a
+        // read there is refused, so no stale value is used.
+        let Some(at_head @ LocalBinding::Object { .. }) = head.body.locals.binding(name) else {
+            continue;
+        };
+        if state.locals.is_uninitialized_object(name) {
+            return Some(format!(
+                "the loop body leaves the local `{name}` uninitialized, which was initialized at the loop head"
+            ));
+        }
+        if entry_locals.binding(name) == Some(at_head)
+            && state.locals.binding(name).is_some_and(|end| end != at_head)
+        {
+            return Some(format!(
+                "the loop body writes the local `{name}` through a pointer the loop head does not know points to it"
+            ));
+        }
+    }
+    // The head forgets values, never that their bytes were initialized.
+    if !state.memory().keeps_initialization_of(head.body.memory()) {
+        return Some(
+            "the loop body leaves memory uninitialized that was initialized at the loop head"
+                .to_owned(),
+        );
+    }
+    // A head without a write set kept no other memory.
+    let forgotten = head.forgotten.as_ref()?;
+    let recorded = crate::kernel::RecordedWrites::between(head.body.path_link(), state.path_link())
+        .filter(|recorded| !recorded.unbounded_loop);
+    let Some(recorded) = recorded else {
+        return Some("the loop body's writes are not all known".to_owned());
+    };
+    let writes_kept_object = |base: &AddressBase| {
+        !recorded.created.contains(base)
+            && !forgotten.iter().any(|range| range.base().base == *base)
+            && entry_locals.names_with_slot_in(base).iter().any(|name| {
+                matches!(
+                    entry_locals.binding(name),
+                    Some(LocalBinding::AggregateObject { .. } | LocalBinding::ArrayObject { .. })
+                )
+            })
+    };
+    let accesses = recorded.accesses.iter().map(|(pointer, _)| pointer);
+    let ranges = recorded.ranges.iter().map(|(range, _)| range);
+    if accesses
+        .clone()
+        .chain(ranges.clone().map(MemoryRange::base))
+        .any(|pointer| pointer.base.is_local_block() && writes_kept_object(&pointer.base))
+    {
+        return Some(
+            "the loop body writes a local object through a pointer the loop head does not know points to it"
+                .to_owned(),
+        );
+    }
+    if !head
+        .effect_checks
+        .iter()
+        .any(|check| check.origin() == LoopEffectOrigin::InheritedResourceDerived)
+    {
+        return None;
+    }
+    let outside = |pointer: &Address| {
+        is_loop_effect_relevant_pointer(pointer) && !recorded.created.contains(&pointer.base)
+    };
+    let accesses = recorded
+        .accesses
+        .iter()
+        .filter(|(pointer, bytes)| {
+            outside(pointer)
+                && !bytes.bytes().is_some_and(|bytes| {
+                    forgotten.iter().any(|range| {
+                        loop_effect_segment_contains_pointer(range, pointer, bytes, assumptions)
+                    })
+                })
+        })
+        .collect::<Vec<_>>();
+    let ranges = ranges
+        .filter(|written| {
+            outside(written.base())
+                && !forgotten.iter().any(|range| {
+                    range == *written
+                        || loop_effect_segment_contains_range(range, written, assumptions)
+                })
+        })
+        .collect::<Vec<_>>();
+    if accesses.is_empty() && ranges.is_empty() {
+        return None;
+    }
+    // Some write is not shown to be inside the write set. It is still one the
+    // head allows for unless it may reach memory gained before the loop.
+    for fact in head
+        .entry
+        .resources()
+        .facts()
+        .iter()
+        .filter(|fact| fact.is_own())
+    {
+        crate::instrumentation::record_deterministic_work(1);
+        let owned = super::functions::checked_owned_memory_ranges(
+            fact,
+            definitions,
+            &head.entry,
+            assumptions,
+        )
+        .unwrap_or_else(|| vec![MemoryRange::unnamed_footprint()]);
+        for gained in owned.iter().filter(|owned| {
+            is_loop_effect_relevant_pointer(owned.base())
+                && !forgotten.iter().any(|range| {
+                    range == *owned || loop_effect_segment_contains_range(range, owned, assumptions)
+                })
+        }) {
+            let may_reach = accesses.iter().any(|(pointer, _)| {
+                !assumptions
+                    .ranges_proven_disjoint_from_pointer(std::slice::from_ref(gained), pointer)
+            }) || ranges
+                .iter()
+                .any(|written| !written.base().blocks_proven_distinct(gained.base()));
+            if may_reach {
+                return Some(
+                    "the loop body may write memory the function gained after it was entered, which is outside the write set the loop inherits from the function's contract; declare what the loop writes with an `owns` clause on the loop"
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn collect_loop_effect_check_obligations(
@@ -8804,18 +8967,8 @@ pub fn memory_range_bounds_refusal(
         });
     let Some(offset) = respelled
         .as_ref()
-        .and_then(|respelled| {
-            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(
-                respelled,
-                bounds.start(),
-            )
-        })
-        .or_else(|| {
-            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(
-                base.address(),
-                bounds.start(),
-            )
-        })
+        .and_then(|respelled| assumptions.exact_byte_offset_from_base(respelled, bounds.start()))
+        .or_else(|| assumptions.exact_byte_offset_from_base(base.address(), bounds.start()))
     else {
         return refusal();
     };

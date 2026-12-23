@@ -522,7 +522,9 @@ non-`constexpr`, `noexcept` helper with no arguments, such as `limit()` for
 nested-call sequencing checks and runs once before `limit` is entered.
 The import tracks the source supplying the default and records the nested
 call at the omission site. An explicit argument uses the ordinary call path.
-Integral constant defaults continue to use Clang's evaluated value.
+Integral constant defaults continue to use Clang's evaluated value, and are
+refused when that value depends on constant-evaluation context: the call
+evaluates its default at run time.
 
 Each nested result has a checked typed capture. An inner exception skips the
 outer call and uses the return's cleanup edge. The validator checks each
@@ -570,6 +572,11 @@ points can be named in proofs. Construction-return calls instead use
 `CallConstruct` to initialize the supplied destination directly, without a copy.
 Later reads and assignments use the existing scalar rules. This makes call results usable
 without treating a compiler-resolved C++ expression as C source text.
+
+A local may carry `[[maybe_unused]]`, `[[deprecated]]`, `annotate`, `used`, or an
+alignment at least its type's; any other attribute, such as `cleanup`, is
+refused. A `_BitInt(N)` and an alias that changes its type's alignment are
+refused wherever they occur.
 
 Ordinary narrow string literals can decay to `const char*` in expressions.
 Clang supplies up to 4096 bytes after escape processing and concatenation.
@@ -1491,10 +1498,14 @@ none of its resources, so an override whose contract needs its fields does
 not refine it. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
-selected and dependency sources; a call through a virtual
-method reaches its overrides, so a call back through the interface from an
-override is refused as recursion. Overrides in other translation units are
-not seen, and are trusted to keep the interface, as any unverified code is.
+selected and dependency sources. That includes a method of a class nested in a
+template instance or local to a function template's or generic lambda's
+instance
+(`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
+through a virtual method reaches its overrides, so a call back through the
+interface from an override is refused as recursion. Overrides in other
+translation units are not seen, and are trusted to keep the interface, as any
+unverified code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its

@@ -387,6 +387,9 @@ impl ProofCertificate {
             } = step
                 && remaining.len() == 0
                 && else_proof.execution_arm == Some(ExecutionArm::Continuation)
+                // A written finish transfers control inside the arm. Moving
+                // its proof after the branch would lose the split it names.
+                && !else_proof.steps().iter().any(|step| matches!(step, ProofStep::Finish))
             {
                 tactics.push(ProofTactic::Branch(ProofBranch {
                     ensuring: None,
