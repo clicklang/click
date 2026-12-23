@@ -5126,6 +5126,68 @@ impl PureFactContext {
         self.opaque_domain_covers(origin, value.address(), position, bytes)
     }
 
+    /// Whether `position` lies between `value` and the start of a nonempty
+    /// range its opaque domain is stated to cover. The domain is one contiguous
+    /// subobject holding both, so it holds every position between them. This
+    /// places the pointer only: no byte there becomes readable.
+    pub(in crate::kernel) fn opaque_pointer_spans(
+        &self,
+        value: &Pointer,
+        position: &Address,
+    ) -> bool {
+        let Some(origin) = value.bounds_owner() else {
+            return false;
+        };
+        let address = value.address();
+        let Some(distance) = self.exact_byte_offset_from_base(position, address) else {
+            return false;
+        };
+        let zero = int32_literal_root(0);
+        let ordered = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            self.decide_boolean_operand(
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    relation,
+                    [left, right],
+                )
+                .producer_view(),
+            ) == Some(true)
+        };
+        self.equality_graph
+            .subobject_coverage_facts(origin)
+            .iter()
+            .any(|fact| {
+                let Proposition::Predicate { arguments, .. } = fact else {
+                    return false;
+                };
+                let Some(ProgramValue::Pointer(source)) =
+                    arguments.first().and_then(Term::program_value_native)
+                else {
+                    return false;
+                };
+                let spans = self.bounds_owners_equal(origin, source.address())
+                    && SubobjectBounds::covered_range(fact)
+                        .and_then(|(from, count, _)| {
+                            let start = self.exact_byte_offset_from_base(&from, address)?;
+                            Some((start, count))
+                        })
+                        .is_some_and(|(start, count)| {
+                            use CompareRelation::{LessEqual, LessThan};
+                            let zero = MachineOperandView::Shared(&zero);
+                            let (at, start) = (distance.operand_view(), start.operand_view());
+                            // An empty range places nothing in the subobject.
+                            ordered(LessThan, zero, count.operand_view())
+                                && (ordered(LessEqual, zero, at) && ordered(LessEqual, at, start)
+                                    || ordered(LessEqual, start, at)
+                                        && ordered(LessEqual, at, zero))
+                        });
+                if spans {
+                    record_consulted_premises(self, fact);
+                }
+                spans
+            })
+    }
+
     /// Coverage evidence that the opaque domain `origin` contains the
     /// `bytes` at `position`, for a pointer at `address` in that domain.
     pub(in crate::kernel) fn opaque_domain_covers(

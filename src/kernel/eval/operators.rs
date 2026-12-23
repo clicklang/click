@@ -3669,6 +3669,12 @@ fn pointer_offset_by_elements_paths(
                     };
                     owed = refused;
                 }
+                // A function's own entry clauses state the ranges it holds, in
+                // any order: the ones read so far are not all of them. A range
+                // does not place a pointer on the way to it outside the object.
+                HeldRangeMembership::Outside
+                    if assumptions.should_assume_entry_clause_spans()
+                        || assumptions.opaque_pointer_spans(&value, &checked) => {}
                 HeldRangeMembership::Outside => {
                     return vec![ExpressionPath {
                         outcome: ExpressionOutcome::UndefinedBehavior(
@@ -6998,6 +7004,7 @@ fn subobject_formation_guards(
         }
         if context.pointers_known_equal(result, value.address())
             || context.opaque_pointer_covers(value, result, 0)
+            || context.opaque_pointer_spans(value, result)
         {
             return Ok(Vec::new());
         }
