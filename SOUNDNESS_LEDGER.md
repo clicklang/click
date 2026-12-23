@@ -822,6 +822,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- REGRESSION on master from our merged #7657 (177, 175): the nightly-only Rust
+  test `charon_adler2_small_batch_compute_proves_original_body` fails at
+  `small-batch-compute.click:1166` (passes on e85f79cf, fails on 84d3a754; lane
+  24). A true proof lost, nothing false accepted. Lane 8 repairs it; lanes 19 and
+  24 rerun all nightly import tests on current master. It also blocks testing
+  103's replacement line.
 - 29 also covers plain `#if __STDC__` and `#if __LINE__ == 2`, not only `#ifdef`
   (lane 4).
 - Lane 10, 12:00 UTC, values that lose their moment: 42 forms across 8 kinds of
