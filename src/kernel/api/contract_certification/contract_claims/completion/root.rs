@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kernel::proof::PersistentVector;
+use crate::kernel::termination::loop_evidence::LoopEvidence;
 use std::sync::Mutex;
 
 #[derive(Clone)]
@@ -19,6 +20,10 @@ struct RootState {
     preferred_subject: bool,
     concrete_loop_exits: Option<Arc<crate::kernel::termination::loop_evidence::ConcreteLoopExits>>,
     loop_rules: PersistentVector<VerifiedLoopRule>,
+    /// Every loop this root's proof summarized, recorded when its rule was
+    /// constructed. A path refuted after the loop publishes no execution, so
+    /// `loop_rules` misses a loop that only such a path summarized.
+    summarized_loops: PersistentVector<LoopEvidence>,
     completed: Option<Arc<ContractBodyProof>>,
 }
 
@@ -65,6 +70,7 @@ impl WholeContractRoot {
                 preferred_subject: false,
                 concrete_loop_exits: None,
                 loop_rules: PersistentVector::default(),
+                summarized_loops: PersistentVector::default(),
                 completed: None,
             }))),
         }
@@ -76,7 +82,16 @@ impl WholeContractRoot {
         index: usize,
         statement: ProgramStatement,
     ) -> Result<crate::kernel::StatementProofInput, TerminationError> {
-        self.plan.entry.function.open_loop_proof(index, statement)
+        let mut input = self.plan.entry.function.open_loop_proof(index, statement)?;
+        input.root = Some(self.clone());
+        Ok(input)
+    }
+
+    /// Record a loop whose rule was just constructed from this root's opening.
+    pub(in crate::kernel) fn record_summarized_loop(&self, evidence: LoopEvidence) {
+        let mut state = self.state.lock().expect("contract root");
+        let state = state.as_mut().expect("the strategy's script is still open");
+        state.summarized_loops.push(evidence);
     }
 
     pub(in crate::kernel) fn plan(&self) -> &WholeContractProof {
@@ -177,13 +192,17 @@ impl WholeContractRoot {
             crate::instrumentation::record_deterministic_work(execution.applied_tactics.len() + 1);
             applied_tactics.extend(execution.applied_tactics.iter().cloned());
         }
+        let summarized_loops: Arc<[LoopEvidence]> =
+            state.summarized_loops.iter().cloned().collect();
         let exits = state
             .concrete_loop_exits
             .clone()
-            .unwrap_or_else(|| self.plan.loop_exits.unknown());
+            .unwrap_or_else(|| self.plan.loop_exits.unknown())
+            .without_summarized(&summarized_loops);
         let termination =
             crate::kernel::termination::inputs::CompletedBodyTermination::from_completed_root(
                 exits.clone(),
+                summarized_loops,
             );
         let rule = VerifiedFunctionRule {
             pointer_result,
@@ -235,6 +254,10 @@ impl ContractRootAttempt {
         for rule in child.loop_rules.iter() {
             crate::instrumentation::record_deterministic_work(1);
             parent.loop_rules.push(rule.clone());
+        }
+        for evidence in child.summarized_loops.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            parent.summarized_loops.push(evidence.clone());
         }
         if let Some(exits) = child.concrete_loop_exits {
             parent.concrete_loop_exits = Some(match &parent.concrete_loop_exits {

@@ -37,12 +37,20 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
     );
 }
 
+/// A pointer parameter's address. All of them share one block.
+fn parameter_address(variable: u64) -> Address {
+    Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::variable(Variable(variable)),
+    )
+}
+
 /// Work of one range check at `p`, with unwritten objects in other blocks and
 /// at other parameters, and with equalities about `p` and about other pointers.
 fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: u32) -> usize {
     let _session = crate::kernel::VerificationSession::enter();
-    let pointer = Address::symbolic(Variable(990_000));
-    let other = |start: u64, index: u32| Address::symbolic(Variable(start + u64::from(index)));
+    let pointer = parameter_address(990_000);
+    let other = |start: u64, index: u32| parameter_address(start + u64::from(index));
     let mut memory = SymbolicMemory::new();
     for index in 0..elsewhere {
         let block = format!("local:unrelated-{index}");
@@ -97,6 +105,7 @@ fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
         [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1)),
         [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1)),
     ] {
+        assert!(work[1] > work[0], "{work:?}");
         assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
     }
 }

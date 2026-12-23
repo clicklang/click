@@ -1029,3 +1029,49 @@ fn a_parameter_cell_keeps_its_write_version_across_reference_lifetime_ends() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn a_block_a_call_creates_is_read_no_earlier_than_that_call() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let held = Address::new(AddressBase::Heap(38_160), AddressOffset::constant(0));
+    let start = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(held.base.clone(), 8))
+        .begin_function_entry_memory();
+    let version = |state: &ExecutionState, address: &Address| {
+        state
+            .program_point()
+            .unchanged_since(address, 4)
+            .and_then(|version| version.id())
+    };
+    let creating_call = |state: &ExecutionState, block: &AddressBase| {
+        let mut state = state.clone();
+        state.complete_staged_memory_as_call_effect(Some(block));
+        state
+    };
+    let entry = version(&start, &held).expect("a version at entry");
+    for block in [AddressBase::Heap(38_161), AddressBase::Temporary(38_162)] {
+        let created = Address::new(block.clone(), AddressOffset::constant(0));
+        let called = creating_call(&start, &block);
+        let effect = called.program_point_id();
+        assert_ne!(effect, Some(entry));
+        let mut samples = Vec::new();
+        for count in [4, 64, 1024] {
+            let (state, building) = crate::instrumentation::measure_deterministic_work(|| {
+                (0..count).fold(called.clone(), |state, index| {
+                    creating_call(&state, &AddressBase::Heap(39_000 + index))
+                })
+            });
+            let ((), reading) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(version(&state, &created), effect, "after {count} calls");
+                assert_eq!(version(&state, &held), Some(entry), "after {count} calls");
+            });
+            samples.push((building, reading));
+        }
+        assert!(
+            samples.iter().all(|&(_, reading)| reading == samples[0].1),
+            "{samples:?}"
+        );
+        // Each call adds one entry to an indexed map.
+        assert!(samples[2].0 <= 256 * 4 * samples[0].0, "{samples:?}");
+    }
+}
