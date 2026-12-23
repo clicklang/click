@@ -11601,6 +11601,7 @@ impl Parser {
                         {
                             return Ok(statement);
                         }
+                        self.validate_named_callback_argument_order(&source_name, &arguments)?;
                         Ok(CStatement::Call {
                             function_name: self.call_target(&source_name),
                             arguments,
@@ -14440,11 +14441,37 @@ impl Parser {
         Ok((prefix, lowered_arguments))
     }
 
+    /// The same check for `f(...)` where `f` names a function-pointer
+    /// object. It runs while the name is still in scope.
+    fn validate_named_callback_argument_order(
+        &self,
+        source_name: &str,
+        arguments: &[CExpression],
+    ) -> Result<(), CSyntaxError> {
+        let name = self.resolve_name(source_name);
+        if self.variable_types.callback(&name).is_none() {
+            return Ok(());
+        }
+        self.validate_function_designator_argument_order(&CExpression::Variable(name), arguments)
+    }
+
     fn validate_function_designator_argument_order(
         &self,
         function: &CExpression,
         arguments: &[CExpression],
     ) -> Result<(), CSyntaxError> {
+        for argument in arguments {
+            for (updating, reading) in [(argument, function), (function, argument)] {
+                if let Some(position) = first_assignment_position(updating)
+                    && !self.updates_are_disjoint_from(updating, reading)
+                {
+                    return Err(self.error_at_position(
+                        Some(position),
+                        "an assignment expression and an unsequenced read in a function designator or its arguments are not supported",
+                    ));
+                }
+            }
+        }
         let argument_call_position = arguments.iter().find_map(first_embedded_call_position);
         if self.expression_reads_potentially_changed_value(function)
             && argument_call_position.is_some()
@@ -14720,6 +14747,10 @@ impl Parser {
         let right_rereads = (right_reads && left_position.is_some())
             .then(|| self.reread_storage_names(&right))
             .flatten();
+        // The second read below covers the call's effects only: an update in
+        // the call's own arguments must not reach the other operand.
+        let left_rereads = left_rereads.filter(|_| self.updates_are_disjoint_from(&right, &left));
+        let right_rereads = right_rereads.filter(|_| self.updates_are_disjoint_from(&left, &right));
         let (left_prefix, left) = self.lower_expression_calls(left)?;
         let (right_prefix, right) = self.lower_expression_calls(right)?;
         if let Some(names) = right_rereads
@@ -14889,6 +14920,34 @@ impl Parser {
         prefix
     }
 
+    /// Whether no object `updating` assigns outside its calls' bodies can be
+    /// one `reading` reads.
+    fn updates_are_disjoint_from(&self, updating: &CExpression, reading: &CExpression) -> bool {
+        if first_assignment_position(updating).is_none() {
+            return true;
+        }
+        let mut updated = Vec::new();
+        if !updated_names(updating, &mut updated)
+            && self.expression_reads_potentially_changed_value(reading)
+        {
+            return false;
+        }
+        let mut read = BTreeSet::new();
+        super::address_taken::mentioned_names(reading, &mut read);
+        if updated.iter().any(|name| read.contains(name)) {
+            return false;
+        }
+        // Reading other named objects cannot reach an updated one. A memory
+        // read can, unless no pointer to the updated names exists.
+        self.reread_storage_names(reading).is_some()
+            || !expression_reads_runtime_value(reading)
+            || !updated.iter().any(|name| self.name_is_addressable(name))
+    }
+
+    fn name_is_addressable(&self, name: &BindingName) -> bool {
+        self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
+    }
+
     fn reject_unsequenced_updated_memory_read(
         &self,
         expression: &CExpression,
@@ -14903,9 +14962,7 @@ impl Parser {
             return Err(self.error_at_position(Some(position),
                 "an expression update and a potentially aliased memory read require a separation model"));
         };
-        if targets.iter().any(|name| {
-            self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
-        }) {
+        if targets.iter().any(|name| self.name_is_addressable(name)) {
             return Err(self.error_at_position(Some(position),
                 "an expression update and a potentially aliased memory read require a separation model"));
         }
@@ -17152,6 +17209,7 @@ impl Parser {
                             format!("unsupported GNU builtin `{source_name}`"),
                         ));
                     }
+                    self.validate_named_callback_argument_order(&source_name, &arguments)?;
                     let function_name = self.call_target(&source_name);
                     expression = CExpression::Call {
                         function_name,
@@ -19591,6 +19649,31 @@ fn first_effect_position(
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => None,
     }
+}
+
+/// Collects the names `expression` assigns outside called functions' bodies.
+/// Returns whether it assigns nothing there through a pointer.
+fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool {
+    let mut only_names = true;
+    let mut expressions = vec![expression];
+    let mut statements = Vec::new();
+    while let Some(expression) = expressions.pop() {
+        match expression {
+            CExpression::ScalarUpdate { name, .. }
+            | CExpression::Assignment {
+                target: CAssignmentTarget::Variable(name),
+                ..
+            } => names.push(name.clone()),
+            CExpression::Assignment { .. } => only_names = false,
+            _ => {}
+        }
+        super::address_taken::child_expressions(expression, &mut expressions, &mut statements);
+        // A compound literal's body holds its initializers.
+        while let Some(statement) = statements.pop() {
+            super::address_taken::child_statements(statement, &mut expressions, &mut statements);
+        }
+    }
+    only_names
 }
 
 /// The names a chain of simple assignments `a = b = value` assigns, when
