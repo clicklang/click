@@ -83,3 +83,16 @@ Options: make `==` on floats stop distinguishing NaNs (changes the documented
 `==` and breaks `mdtests/float_bit_literals_preserve_ieee_values.md`), or keep
 arithmetic NaN results symbolic (two evaluations of one expression can then no
 longer be treated as identical bits when they may be NaN).
+
+Addendum to 8: also accepted when `(uint64) s->data` is compared with the
+address of a local array. The "loaded pointer predates the block" rule
+(`loaded_before`) has the same gap, so a fix must cover it too.
+
+## Other notes
+
+- Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
+  pointer (`eval/statements.rs:3726`); `free(p)` under
+  `consumes allocation(p, 0)` (`eval/statements.rs:3610`).
+- Lane 7: `requires u > -1` with `u: uint64` proves `false`. The literal
+  conversion is documented, but the reference also says such comparisons have
+  "the same truth either way", which is wrong for a negative literal.
