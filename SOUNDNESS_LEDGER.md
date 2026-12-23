@@ -86,6 +86,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
 | 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, with PR B |
 | 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | small | lane 25, after #7579 merges |
+| 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | size not settled | lane 16, with lane 14 (same gap as part of 62) |
 
 ## Large findings
 
