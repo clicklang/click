@@ -676,11 +676,11 @@ impl Elaborator<'_> {
             name: "to_integer".into(),
             arguments: vec![term.clone()].into(),
         };
-        let exact = if integer_inference::is_wide_literal(right)
+        let exact = if crate::surface::parser::wide_literal_results(vec![right])
             && self.wide_literal_converts(left, typing)
         {
             Some((observed(left), right.clone()))
-        } else if integer_inference::is_wide_literal(left)
+        } else if crate::surface::parser::wide_literal_results(vec![left])
             && self.wide_literal_converts(right, typing)
         {
             Some((left.clone(), observed(right)))

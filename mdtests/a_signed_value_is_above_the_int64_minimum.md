@@ -5,8 +5,9 @@ An unsuffixed literal above the `int64` maximum states an Integer, so
 every machine integer that does not hold the literal. A `uint64` holds it and
 keeps the C comparison.
 
-`a_signed_value_is_not_below_the_int64_minimum.md` and
-`a_negative_value_is_not_above_a_wide_literal.md` are the refused
+`a_signed_value_is_not_below_the_int64_minimum.md`,
+`a_negative_value_is_not_above_a_wide_literal.md` and
+`a_conditional_of_wide_literals_does_not_convert_a_value.md` are the refused
 counterparts.
 
 ```c filename=five.c
@@ -18,6 +19,7 @@ verifying "five.c";
 int64 five() {
     ensures result > -9223372036854775808;
     ensures result < 9223372036854775808;
+    ensures result > (if result == 5 { -9223372036854775808 } else { -9223372036854775808 });
 }
 
 theorem negative_below_wide_literal(x: int64) {
