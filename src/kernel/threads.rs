@@ -400,6 +400,11 @@ impl PendingThreadCreate {
                 &kept,
                 assumptions,
             );
+            super::pthread::refresh_local_holding_handle(
+                &mut selected,
+                &self.storage.handle_slot,
+                assumptions,
+            );
             if let Some(name) = selected
                 .locals
                 .slots
