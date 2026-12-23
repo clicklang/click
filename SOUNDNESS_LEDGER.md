@@ -304,6 +304,7 @@ local libc++ copy, which is not included.
 | 198 | 20 | clang at -O1 and up also replaces a program's own `static` function named `abs`, `strlen`, `floor` and 55 others; Click proves 7, clang returns 4; gcc replaces none; `c.md` says `static` is safe | LARGE only because it reverses that sentence and one mdtest | needs user decision: refuse those 58 as `static` too, or document `-fno-builtin` for clang (recommended; a C capture accepts only gcc) |
 | 199 | 13 | SEVERE: whether a call returns a new block can be decided by another clause's `if`, so a result that may be null is taken as a fresh block; proves 0 where 1 is returned when `malloc` fails (`primitives/contracts.rs` ~804, `fresh_result_allocation_guard`) | likely small | lane 13, after 20 |
 | 200 | 13 | a leak hidden by a named contract: it says `consumes allocation(o, 4)` while the function hands the block back, and nobody owns it afterwards; no false value | being sized | lane 13, after 199 and 158 |
+| 201 | 25 | when a statement contains `&&`, `\|\|` or `?:` whose operand calls a function, `at(statement(n).exit, e)` reads the state right after the operator, before the statement acts; the true claim is refused (`surface/lowering/source_layout.rs` ~2706, `source_statement_exit`) | small, a few lines | lane 25, after #7649 |
 
 ## Large findings
 
