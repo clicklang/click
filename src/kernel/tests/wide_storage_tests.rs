@@ -48,6 +48,14 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
                 .with_block("local:wide-storage", 32)
                 .with_initialized_object(&address(0), 32),
         );
+        let resources = state
+            .resources()
+            .clone()
+            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+                address(0),
+                crate::kernel::LayoutSize::Bytes(32),
+            )));
+        let state = state.with_resource_context(resources);
         let statement = program_typed_store(
             crate::kernel::program_expression::typed_pointer_value(
                 address(0),

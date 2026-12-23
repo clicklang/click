@@ -167,7 +167,7 @@ fn proposition_closers_name_the_pending_closing_goal() {
 fn footprint_refusal_names_the_goal_and_the_closing_operation() {
     let inputs = [(
         "writes.c",
-        "int counter; int write(void) { counter = 9; return 0; }",
+        "int counter; void take(void); int write(void) { take(); counter = 9; return 0; }",
     )];
     for (steps, expected) in [
         (
@@ -181,8 +181,9 @@ fn footprint_refusal_names_the_goal_and_the_closing_operation() {
     ] {
         let source = format!(
             r#"verifying "writes.c";
+            extern void take() {{ produces counter; }}
             int32 write() {{ ensures result == 0; }} by {{
-                step(); step(); {steps}
+                step(); step(); step(); {steps}
             }}"#
         );
         let error = verify_c_sources(&source, &inputs).unwrap_err();

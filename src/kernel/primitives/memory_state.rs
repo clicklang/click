@@ -4837,6 +4837,19 @@ impl SymbolicMemory {
             .is_some_and(|block| block.declared_scalar_type.is_some())
     }
 
+    /// Whether a store at `pointer` must find the owner of the bytes it
+    /// writes. Every declared object, automatic or static, has one explicit
+    /// owner. Folding or transferring that owner leaves no second right to
+    /// write the object by name, so a folded fact cannot outlive its cells.
+    pub(in crate::kernel) fn store_requires_held_owner(&self, pointer: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.blocks.get(&pointer.base).is_some_and(|block| {
+            block.declared_scalar_type.is_some()
+                || pointer.base.is_local_block()
+                || pointer.base.is_static_storage_block()
+        })
+    }
+
     /// The declared class of the object `pointer` lies in, when its block
     /// records one (`design/effective-types.md`).
     pub(in crate::kernel) fn declared_class(
@@ -8643,6 +8656,32 @@ impl SymbolicMemory {
             }
         }
         true
+    }
+
+    /// Whether every byte and bit `earlier` records as initialized still is.
+    /// Execution mostly adds initialization, but a byte copy carries its
+    /// source's unwritten bytes over the destination. The work is the
+    /// entries the two records do not share.
+    pub(in crate::kernel) fn keeps_initialization_of(&self, earlier: &Self) -> bool {
+        let (before, after) = (&earlier.heap.initialized, &self.heap.initialized);
+        before.as_map().diff(after.as_map()).all(|change| {
+            crate::instrumentation::record_deterministic_work(1);
+            let pointer = change.key();
+            let Some(length) = before.as_map().get(pointer) else {
+                return true;
+            };
+            after.covers(pointer, *length)
+                || pointer.offset.as_const().is_some_and(|start| {
+                    self.written_interval(&pointer.base, start, start + i64::from(*length))
+                })
+        }) && before
+            .partial_map()
+            .diff(after.partial_map())
+            .all(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                let mask = before.mask_at(change.key());
+                after.mask_at(change.key()) & mask == mask
+            })
     }
 
     /// Whether the `byte_width` bytes at `pointer` were written, by the

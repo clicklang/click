@@ -976,6 +976,11 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
         state
             .locals
             .set_aggregate_object_at(name, layout.clone(), slot.clone());
+        // A frontend declares the object it prepares, so it owns its bytes.
+        state.resources = state
+            .resources
+            .clone()
+            .unchecked_with_fact(private_aggregate_storage_owner(slot.clone(), layout));
         arguments[index] =
             ProgramExpression::value(ProgramValue::typed_pointer(slot, layout.address_type()));
     }

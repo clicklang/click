@@ -335,6 +335,7 @@ impl Parser {
                     break;
                 }
                 self.position += 1;
+                self.consume_later_declarator_stars(&field_type)?;
             }
             self.expect(Token::Semicolon)?;
         }
@@ -415,6 +416,7 @@ impl Parser {
                         break;
                     }
                     self.position += 1;
+                    self.consume_later_declarator_stars(&field_type)?;
                     continue;
                 } else {
                     let field_name = self.expect_ident("struct field name")?;
@@ -452,6 +454,7 @@ impl Parser {
                     break;
                 }
                 self.position += 1;
+                self.consume_later_declarator_stars(&field_type)?;
             }
             self.expect(Token::Semicolon)?;
         }

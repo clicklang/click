@@ -1757,6 +1757,64 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
     );
 }
 
+/// Proving that a byte distance is exact asks bounded overflow questions of
+/// its own indices. It reads no bound another index has, and its work is
+/// linear in the number of indices the address adds.
+#[test]
+fn exact_byte_distances_ignore_unrelated_bounds_and_are_linear_in_the_offset() {
+    let base = || crate::kernel::AddressBase::Concrete("data".to_string());
+    let measure = |indices: u64, unrelated: u64, bounded: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut facts = PureFactContext::new();
+        let mut offset = AddressOffset::constant(0);
+        for id in 0..indices {
+            let index = int32_var(Variable(96_000 + id));
+            if bounded {
+                facts = facts
+                    .assume_condition_field(
+                        root_condition::signed_less_equal(int32_literal(0), index.clone()),
+                        true,
+                    )
+                    .assume_condition_field(
+                        root_condition::signed_less_equal(index.clone(), int32_literal(100)),
+                        true,
+                    );
+            }
+            offset = AddressOffset::raw_add(offset, scale_int32_root(index, 8));
+        }
+        for id in 0..unrelated {
+            facts = facts.assume_condition_field(
+                root_condition::signed_less_equal(
+                    int32_var(Variable(97_000 + id)),
+                    int32_literal(100),
+                ),
+                true,
+            );
+        }
+        let start = Address::new(base(), AddressOffset::constant(0));
+        let pointer = Address::new(base(), offset);
+        let (exact, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts
+                .exact_byte_offset_from_base(&pointer, &start)
+                .is_some()
+        });
+        assert_eq!(exact, bounded);
+        work
+    };
+    for bounded in [true, false] {
+        let unrelated = [16, 64, 256].map(|size| measure(2, size, bounded));
+        assert!(
+            unrelated.windows(2).all(|pair| pair[0] == pair[1]),
+            "exactness read unrelated bounds: {unrelated:?}"
+        );
+    }
+    let depth = [4, 8, 16].map(|indices| measure(indices, 0, true));
+    assert!(
+        depth.windows(2).all(|pair| pair[1] <= pair[0] * 5 / 2),
+        "exactness is not linear in the offset: {depth:?}"
+    );
+}
+
 /// [`symbolic_range_membership_ignores_unrelated_index_bounds`] for a range
 /// with unsigned 64-bit bounds. The access at index `i` is placed in
 /// `base[0..end]` by deciding `i < end` and the span limit on `end`; the
