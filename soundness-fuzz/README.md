@@ -50,3 +50,6 @@ Only their refused false claims show that something was tested. `#203` and
 - `compare_builds.py`: pass it as the CLICK argument, with `NEW` and `OLD` set
   to the absolute paths of two builds and `DIFF` to a directory. It answers as
   `NEW` and saves each input on which the builds differ.
+- `produced_memory.py CLICK [CLICK...]`: a fixed table for known hole 178. One
+  call consumes a cell and promises its value, another produces it again, and
+  the promised value must be refused.
