@@ -2,16 +2,47 @@
 
 As reported by the workers; the coordinator has not rerun these unless noted.
 
+## Assignments: read this before you start any fix
+
+Coordinator messages often go unread until a session's turn ends, so this list
+is the authority. Fetch it (`git fetch origin claude/gracious-brahmagupta-y7lqmm`)
+before you size, prototype or fix anything, and after every finding. If your
+finding has a row in the table, don't trace it again.
+
+| Rows | Only this lane works on it |
+| --- | --- |
+| 8, 34, 74, 86 (which addresses may be equal) | 8; one design, no PR |
+| 51, 35 (distances and wraparound) | 1 |
+| 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
+| 17 (`free`, allocators, `isnan`, ...) | 20 |
+| 22, 23 (typedefs and shadowed type names) | 4 |
+| 29 (`#ifdef` on unknown names) | 20 measures; no PR |
+| 54, 55, 63 (termination) | 11 |
+| 40 (stale guard cells after a call) | done, PR #7589 |
+| 44 | 6: byte distance PR, then element index PR; 88 no PR |
+| 46, 95 folded form (uninitialized in resources) | 13; no PR |
+| 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
+| 99 | 28; refusal PR first. 103 prototype, no PR |
+| 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; a PR only for a fix that is small and stands alone |
+| 91 | 26 |
+| 98 | 27 |
+| 101 | 24 |
+| 102 | 4, after its PRs |
+
+Lane 29 reviews the fix PRs and does not hunt while one is waiting.
+A change of more than about 150 lines is large. Splitting it does not make it
+small: each PR must be a complete fix on its own.
+
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
 | 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | FIXED, PR #7576 merged |
 | 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | PR #7589 |
-| 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | lane 2 fixing |
+| 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | PR #7592 |
 | 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | PR #7587 |
 | 5 | 3 | unary `+` does not promote | small | PR #7587 |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
-| 8 | 17, 6, 8, 5 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
+| 8 | 17, 6, 8, 5, 1 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | PR #7579, auto-merge requested; also covers changed `static` functions and constant function tables |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
@@ -37,7 +68,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | lane 17, fix written, tests running |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | lane 17, fix written, tests running |
 | 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16, prototype under test |
-| 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
+| 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | PR #7583 |
@@ -102,11 +133,12 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/memory_history.rs` ~2856) | small | lane 27 fixing |
-| 99 | 28 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | lane 28, refusal first |
+| 99 | 28, 10 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | lane 28, refusal first |
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | lane 24, after 49 |
 | 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | unassigned; lane 4 after its PRs |
 | 103 | 28 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | lane 28 prototyping |
+| 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | needs user decision |
 
 ## Large findings
 
@@ -491,6 +523,17 @@ Suggested fix: each pointer parameter gets its own memory point, and every read
 rooted at a parameter uses it, field reads and derived `let`s included. That
 should cover 99 too. Risk: theorems that use `a == b` to equate reads stop
 verifying; 124 files have a theorem with two or more pointer parameters.
+
+### 104. A program's own definition of a compiler builtin
+
+`int abs(int x) { return 7; }  int f(void) { return abs(-3); }` with
+`ensures result == 7` on both verifies; gcc 13 and clang 18 return 3 from `f`
+at `-O0` and `-O2`, because they compile the call as their builtin. gcc also
+ignores a program's `isdigit`, `isinf` and `isnan`. Click already refuses such
+definitions for functions it models, such as `strlen`. About 330 more names
+have ordinary types. Options: refuse those definitions (rejects some C accepted
+today); allow the definition and refuse calls that would use its contract; or
+document that the program must be built with `-fno-builtin`.
 
 ## Other notes
 
