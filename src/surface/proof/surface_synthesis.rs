@@ -6199,7 +6199,11 @@ fn raise_kernel_term_unaudited(
             return Some(difference);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
-            let expression = inputs.term(child)?;
+            let mut expression = inputs.term(child)?;
+            // The low-word cast decides the C type of the whole operation.
+            if *format == MachineIntegerType::Int32 {
+                spell_signed_low_word_operand(MachineOperandView::Shared(child), &mut expression);
+            }
             if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
                 synthesize_signed_wide_operand(expression, parameter_binding, state)
             } else {
@@ -10407,21 +10411,45 @@ pub(super) fn synthesize_surface_resource_subject(
     // particular, naming the address of a cast parameter alone (a worker's
     // void * argument, for example) would drop the record type and stride.
     let owner = if !wide && !matches!(width, 1 | 2 | 4 | 8) {
+        // `m` for an `int *m` cannot name `struct s` elements. Another
+        // pointer to the same address, `struct s *p = (void *)m`, does.
+        let other_stride = || {
+            let mut displaced = &semantic_base;
+            while let ProgramExpression::Add(pointer, _) = displaced {
+                displaced = pointer.as_ref();
+            }
+            let displaced = SyntaxTerm::ProgramExpression(displaced.clone());
+            spelled_declared_type(&displaced, parameter_binding, state)
+                .and_then(ProgramType::pointee_type)
+                .is_some_and(|pointee| {
+                    !matches!(pointee, ProgramType::Void | ProgramType::Opaque)
+                        && pointee.byte_width() != width
+                })
+        };
+        let mut other_name = None;
         range_struct_owners(parameter_binding, state)
             .into_iter()
-            .find(|owner| {
-                let names_base = owner.base == semantic_base
-                    || matches!(&owner.base, ProgramExpression::Cast { expression, .. }
-                    if **expression == semantic_base);
-                names_base
-                    && owner.layout.size().bytes() == Some(width)
+            .find_map(|owner| {
+                let names_range = owner.layout.size().bytes() == Some(width)
                     && crate::kernel::MemoryRange::from_pointer_value(
                         &owner.pointer,
                         start_term,
                         end_term,
                         width,
-                    ) == *range
+                    ) == *range;
+                if !names_range {
+                    return None;
+                }
+                let names_base = owner.base == semantic_base
+                    || matches!(&owner.base, ProgramExpression::Cast { expression, .. }
+                    if **expression == semantic_base);
+                if names_base {
+                    return Some(owner);
+                }
+                other_name.get_or_insert(owner);
+                None
             })
+            .or_else(|| other_name.filter(|_| other_stride()))
     } else {
         None
     };

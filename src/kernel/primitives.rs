@@ -2856,6 +2856,19 @@ impl AddressBase {
         }
     }
 
+    /// Whether addresses in the two blocks are proven to differ because the
+    /// blocks do. Distinct blocks hold disjoint bytes, but a block that may be
+    /// empty, a Rust box of a zero-sized type, can share its address with
+    /// another: only nonempty blocks' addresses differ. No block's address is
+    /// null.
+    pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
+        let null = |base: &Self| matches!(base, Self::Concrete(name) if name == "null");
+        self.proven_distinct(other)
+            && (null(self)
+                || null(other)
+                || !self.is_possibly_empty_heap() && !other.is_possibly_empty_heap())
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
@@ -5613,8 +5626,12 @@ pub enum ProgramStatement {
         access_types: [ProgramType; 2],
         label: String,
     },
+    /// With `exact`, `condition` equates two values by representation, for
+    /// which C has no operator: its `==` equates signed zeros and refuses a
+    /// NaN.
     Assert {
         condition: ProgramExpression,
+        exact: bool,
         label: Option<String>,
     },
     /// Statements run in order: a source block, or a statement region an
@@ -8977,7 +8994,9 @@ pub struct LocalEnvironment {
     pub(super) slots: crate::persistent::PersistentMap<Address, BindingName>,
     /// The slots that can designate automatic storage. Value-only parameter
     /// pseudo-slots never have a block and do not participate in lifetime ends.
-    automatic_slots: crate::persistent::PersistentMap<Address, ()>,
+    /// Each is keyed after whether its local's address is never taken, so the
+    /// slots a pointer value can designate are the first ones.
+    automatic_slots: crate::persistent::PersistentMap<(bool, Address), ()>,
     /// Each scalar object's name under a fingerprint of the integer term it
     /// holds, kept with `bindings`: naming a value looks up the objects that
     /// may hold it instead of comparing it with every binding.

@@ -284,10 +284,19 @@ impl Parser {
             };
         }
         if self.reads_as_integer_comparison(&left, operator, &right) {
+            let exact = |operand: SyntaxTerm| {
+                let unknown = self.has_unknown_operand(&operand, &mut LocalOperands::new());
+                let operand = self.observe_machine_operands(operand);
+                if unknown {
+                    SyntaxTerm::IntegerContext(Box::new(operand))
+                } else {
+                    operand
+                }
+            };
             return SyntaxProposition::Comparison {
-                left: self.observe_machine_operands(left),
+                left: exact(left),
                 operator,
-                right: self.observe_machine_operands(right),
+                right: exact(right),
             };
         }
         SyntaxProposition::Comparison {
@@ -558,6 +567,28 @@ impl Parser {
                     self.has_c_only_operand_in_scope(&arm.body, scope)
                 })
             }),
+            // This asks only whether the binding is `COnly`, so it does not
+            // classify the value as an Integer, which would walk it twice.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let c_only = match click_type {
+                    Some(ClickType::Program(ty)) => c_only_type(*ty),
+                    Some(_) => false,
+                    None => self.has_c_only_operand_in_scope(value, scope),
+                };
+                let operand = if c_only {
+                    LocalOperand::COnly
+                } else {
+                    LocalOperand::Machine
+                };
+                with_locals(scope, vec![(name.clone(), operand)], |scope| {
+                    self.has_c_only_operand_in_scope(body, scope)
+                })
+            }
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -651,9 +682,53 @@ impl Parser {
         }
     }
 
+    /// Whether an arithmetic operand of `expression` is a field whose type the
+    /// parser doesn't know, such as `T`. `observe_machine_operands` leaves it
+    /// as written, so the position's Integer context has to be written out for
+    /// declaration expansion to observe it once the type is resolved.
+    fn has_unknown_operand(&self, expression: &SyntaxTerm, scope: &mut LocalOperands) -> bool {
+        match expression {
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right)
+            | SyntaxTerm::If {
+                then_branch: left,
+                else_branch: right,
+                ..
+            } => self.has_unknown_operand(left, scope) || self.has_unknown_operand(right, scope),
+            SyntaxTerm::Negate(inner)
+            | SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => self.has_unknown_operand(inner, scope),
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let operand = self.let_arithmetic_operand(click_type.as_ref(), value, scope);
+                with_locals(scope, vec![(name.clone(), operand)], |scope| {
+                    self.has_unknown_operand(body, scope)
+                })
+            }
+            SyntaxTerm::AlgebraicMatch { arms, .. } => arms.iter().any(|arm| {
+                with_locals(scope, self.arm_operands(arm), |scope| {
+                    self.has_unknown_operand(&arm.body, scope)
+                })
+            }),
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramBinding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => self.local_operand(scope, name) == Some(LocalOperand::Unknown),
+            _ => false,
+        }
+    }
+
     /// `expression` with each machine operand of its arithmetic observed
-    /// with `to_integer`, in every arm of a match and branch of a conditional
-    /// it produces. Unsuffixed literals take the Integer type from context,
+    /// with `to_integer`, in every arm of a match, branch of a conditional and
+    /// body of a `let` it produces. Unsuffixed literals take the Integer type from context,
     /// and Integer operands are left as they are.
     pub(super) fn observe_machine_operands(&self, expression: SyntaxTerm) -> SyntaxTerm {
         self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new())
@@ -728,6 +803,25 @@ impl Parser {
                     })
                     .collect(),
             },
+            // The body is in the position the `let` is in. The bound value
+            // keeps the meaning its own type gives it.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } if has_arithmetic_spine(&body) => {
+                let operand = self.let_arithmetic_operand(click_type.as_ref(), &value, scope);
+                let body = with_locals(scope, vec![(name.clone(), operand)], |scope| {
+                    observe(body, scope)
+                });
+                SyntaxTerm::Let {
+                    name,
+                    click_type,
+                    value,
+                    body,
+                }
+            }
             SyntaxTerm::IntegerLiteral(value) => SyntaxTerm::IntegerLiteral(value),
             SyntaxTerm::Binding(ref name)
             | SyntaxTerm::ProgramBinding(ref name)
@@ -834,6 +928,7 @@ pub(in crate::surface) fn wide_literal_results(operands: Vec<&SyntaxTerm>) -> bo
             SyntaxTerm::AlgebraicMatch { arms, .. } => {
                 pending.extend(arms.iter().map(|arm| &arm.body));
             }
+            SyntaxTerm::Let { body, .. } => pending.push(body),
             _ => return false,
         }
     }
@@ -886,8 +981,8 @@ pub(super) fn has_count_operand(expression: &SyntaxTerm) -> bool {
 }
 
 /// Whether `expression` does `+`, `-`, `*` or negation at its top, looking
-/// through `old`, `at`, the arms of a match and the branches of a
-/// conditional, each of which is in the position the whole is in.
+/// through `old`, `at`, the arms of a match, the branches of a conditional and
+/// the body of a `let`, each of which is in the position the whole is in.
 pub(in crate::surface) fn has_arithmetic_spine(expression: &SyntaxTerm) -> bool {
     has_result_operation(expression, false)
 }
@@ -915,6 +1010,7 @@ fn has_result_operation(expression: &SyntaxTerm, narrow: bool) -> bool {
         SyntaxTerm::AlgebraicMatch { arms, .. } => arms
             .iter()
             .any(|arm| has_result_operation(&arm.body, narrow)),
+        SyntaxTerm::Let { body, .. } => has_result_operation(body, narrow),
         _ => narrow && is_narrow_arithmetic(expression),
     }
 }

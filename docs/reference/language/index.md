@@ -1245,7 +1245,7 @@ divisor.
 | an operand of a comparison that does `+`, `-`, `*` or negation, compares an Integer with a machine value, or has a `count(...)` operand | Integer |
 | an argument for an `Integer` parameter of a pure function or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
 | the value of `let s: Integer = ...`, an `Integer` constructor field, an `Integer` resource field's value in a `fold` map, the body of a `-> Integer` function | Integer |
-| an arm of a `match` or a branch of an `if` in an Integer position (the `if`'s condition is a proposition) | Integer |
+| an arm of a `match`, a branch of an `if` or the body of a `let` in an Integer position (the `if`'s condition is a proposition) | Integer |
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
 | an untyped `let s = ...` | none. The initializer needs an annotation when both exact and machine arithmetic are possible |
@@ -1371,7 +1371,9 @@ machine value is a machine operand where it is used
 (`mdtests/a_c_valued_contract_let_in_integer_arithmetic.md`). Integer
 parameters, fields and results:
 `mdtests/integer_parameters_fields_and_results_read_machine_arithmetic_exactly.md`;
-match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`.
+match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`;
+`let` bodies: `mdtests/a_let_body_in_a_comparison_is_exact.md`;
+fields of generic type: `mdtests/a_generic_field_in_a_comparison_is_exact.md`.
 
 A comparison with a pointer (a parameter of a C function or a theorem, a
 local, a struct field, a pointer `result`, or an `address(p)`) or a
@@ -5147,9 +5149,13 @@ A declared resource must be one the enclosing function already holds; a loop
 cannot own what its function does not. The loop then has the shape of a callee:
 its body executes owning exactly what the loop declared, with everything else
 the function owns viewed rather than owned, so a body store outside the loop's
-owned memory is rejected at the store. The loop's write footprint is the memory
-it owns, so the function's other owned memory keeps its pre-loop value with no
-invariant naming it. A loop that declares only `views` owns nothing and so
+owned memory is rejected at the store. As at a call, a `views` clause must be
+supplied by something the loop does not itself own: `views *p; owns *q;` is
+refused when one owned cell would have to supply both
+(`mdtests/a_loop_may_not_view_a_cell_it_owns_under_another_name.md`). The loop's
+write footprint is the memory it owns, so the function's other owned memory
+keeps its pre-loop value with no invariant naming it. A loop that declares only
+`views` owns nothing and so
 writes nothing. With no declaration, a loop inherits everything the function
 owns, which is the default footprint an omitted clause already means.
 

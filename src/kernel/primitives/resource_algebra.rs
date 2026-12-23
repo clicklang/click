@@ -8686,6 +8686,29 @@ impl ResourceContext {
         self.without_fact_incrementally_impl(fact, assumptions, None)
     }
 
+    /// Consume every clause in `facts`, the owners first. An owner supplies a
+    /// view without leaving the context, so a view checked before its owner
+    /// is taken would let one cell stand for both clauses. The error is the
+    /// clause that is missing and what was left when it was asked for.
+    pub fn without_facts_owners_first(
+        mut self,
+        facts: &[ResourceFact],
+        assumptions: &PureFactContext,
+    ) -> Result<Self, (usize, Self)> {
+        for owned in [true, false] {
+            for (index, fact) in facts.iter().enumerate() {
+                if fact.is_own() != owned {
+                    continue;
+                }
+                match self.clone().without_fact_incrementally(fact, assumptions) {
+                    Some(remaining) => self = remaining,
+                    None => return Err((index, self)),
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Commit split origins together with a successful persistent successor.
     pub(crate) fn without_fact_incrementally_with_origins(
         self,
@@ -11417,7 +11440,10 @@ fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
 /// A stored quantity is zero. A constant quantity is decided from its stored
 /// constant; any other quantity is compared with `0` through its retained
 /// root, so no old-format word is exported for it.
-fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn stored_quantity_is_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
     let zero = KernelTerm::int32_literal(0);
     quantity.as_const() == Some(0)
         || assumptions.proves_exact(&Proposition::condition_is(

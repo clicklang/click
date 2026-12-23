@@ -4305,15 +4305,16 @@ fn fold_composite_resources_on_outcome_with_facts(
             .resources()
             .prepare_structural_witness_fold(&witness_fold_children, &assumptions);
         let pre_fold_resources = post_state.resources().clone();
-        let mut resources = post_state.resources().clone();
-        for (lowered, written) in lowered_contained.iter().zip(&written_contained) {
-            let next = {
-                // The kernel checks the selected exchange, with its frame intact.
-                resources
-                    .clone()
-                    .without_fact_incrementally(lowered, &assumptions)
-            };
-            let Some(next) = next else {
+        // The kernel checks the selected exchange, with its frame intact.
+        let resources = match post_state
+            .resources()
+            .clone()
+            .without_facts_owners_first(&lowered_contained, &assumptions)
+        {
+            Ok(resources) => resources,
+            Err((missing, resources)) => {
+                let lowered = &lowered_contained[missing];
+                let written = &written_contained[missing];
                 let diagnostic_facts = resources.facts().to_vec();
                 let available_pure_facts = pure_facts.materialize();
                 let (action, refusal) = closing_action();
@@ -4329,9 +4330,8 @@ fn fold_composite_resources_on_outcome_with_facts(
                     )
                 ))
                 .with_proof_refusal(refusal));
-            };
-            resources = next;
-        }
+            }
+        };
         post_state = Box::new(post_state.with_resource_context(resources));
 
         if closure == ResourceBodyClosure::Initialize && !folded_representation_already_present {

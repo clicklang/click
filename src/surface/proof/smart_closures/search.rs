@@ -15897,16 +15897,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Some(mut requirement) = error.unresolved_requirement().cloned() else {
                     return Err(error);
                 };
-                let Some(identity) = proposition_identity_key(&requirement.proposition) else {
-                    return Err(if requirement.statement_safety {
-                        error.with_safety_preparation_error(
-                            "Click could not identify the generated statement safety obligation",
-                        )
-                    } else {
-                        error
-                    });
+                // A float predicate has no key. Its one attempt ends below: a
+                // second requirement without a key is not retried.
+                let fresh = match proposition_identity_key(&requirement.proposition) {
+                    Some(identity) => retried_requirements.insert(identity),
+                    None => requirement.statement_safety,
                 };
-                if !retried_requirements.insert(identity) {
+                if !fresh {
                     return Err(error);
                 }
                 let mut proof = search_input.clone();
