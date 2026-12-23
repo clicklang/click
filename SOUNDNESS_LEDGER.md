@@ -41,7 +41,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22 fixing |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22 fixing first |
-| 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | size not settled | lane 20 measuring |
+| 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
 | 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, after #2 |
 | 41 | 18 | facts about mutex-protected (or published) memory survive the first lock/acquire; wrong result seen in a compiled run (`mutexes/assumed_protocol.rs`, `publication.rs`) | size not settled | lane 18 trying a fix |
@@ -163,6 +163,24 @@ stay within 2^64 of each other (changes a documented law and some mdtests), or
 let a word equality give a pointer equality only when both offsets are known
 in range (may break the rbtree tagged-pointer proofs). Neither is tested. Other
 rules that treat scaled offsets as injective need the same audit.
+
+### 38. `memcpy`, `memset`, `memcmp` with null and size 0
+
+With `requires p == 0; requires n == 0u64;`, `memcpy(p, q, n); if (p == 0)
+return 1; return 2;` verifies as 1. GCC 13.3 -O2 returns 2: it infers `p != 0`
+from the call. Undefined in C11 7.24.1p2; permitted in C2y.
+
+Trial fix: `requires bytes == 0u64 implies destination != 0;` for each pointer
+parameter. Of the 50 mdtests that mention these functions and verified before,
+7 stop verifying: memcpy_const_source_terminator,
+memcpy_then_terminator_keeps_copied_bytes,
+memset_converts_fill_value_to_unsigned_char, memcpy_write_separation (looks
+deliberate), step_by_and_requires_in_a_branch_arm,
+step_by_proves_its_one_open_obligation, memcpy_record_pointer_parameter.
+`examples/`, C++ and Rust were not run.
+
+Options: add the guard and update the fixtures and C++ interfaces, or keep
+accepting it and document the assumption.
 
 ## Other notes
 
