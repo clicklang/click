@@ -5326,8 +5326,16 @@ fn synthesize_surface_atomic_proposition(
         })?,
     );
     if observed.get() {
-        for expression in [&mut surface_left, &mut surface_right] {
-            if !is_integer_observation(expression) {
+        // A literal in an Integer comparison denotes its value at the
+        // comparison's signedness. Keeping the machine suffix instead
+        // would change how the comparison lowers.
+        for (term, expression) in [(left, &mut surface_left), (right, &mut surface_right)] {
+            if let Some(value) = term
+                .written_literal()
+                .and_then(|literal| literal.constant_at(format))
+            {
+                *expression = integer_literal_term(&value.to_integer());
+            } else if !is_integer_observation(expression) {
                 *expression = SyntaxTerm::Call {
                     name: "to_integer".into(),
                     arguments: vec![expression.clone()].into(),
@@ -5643,6 +5651,14 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
             }
         }
         _ => {}
+    }
+}
+
+fn integer_literal_term(value: &num_bigint::BigInt) -> SyntaxTerm {
+    if value.sign() == num_bigint::Sign::Minus {
+        SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral((-value).to_string())))
+    } else {
+        SyntaxTerm::IntegerLiteral(value.to_string())
     }
 }
 
@@ -7955,10 +7971,7 @@ fn raise_kernel_term_dispatch(
                 bound_variables,
             )?
         }
-        Node::IntegerLiteral(value) if value.sign() == num_bigint::Sign::Minus => {
-            SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral((-value).to_string())))
-        }
-        Node::IntegerLiteral(value) => SyntaxTerm::IntegerLiteral(value.to_string()),
+        Node::IntegerLiteral(value) => integer_literal_term(value),
         Node::Variable(variable) if term.ty() == &KernelType::Integer => {
             match folds::binder_name(true, *variable)
                 .or_else(|| bound_variables.get(variable).cloned())
