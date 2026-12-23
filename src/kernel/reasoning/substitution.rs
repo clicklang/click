@@ -3171,7 +3171,17 @@ pub fn substitute_algebraic_variable_in_proposition(
     }
 
     match proposition {
-        Proposition::VolatileAccess(_) | Proposition::SequenceMembership { .. } => {
+        // An index such as `p[length(xs)]` puts the variable inside a memory
+        // or resource leaf, so these are rewritten like every other leaf: a
+        // leaf kept as written would keep the opened quantifier's binder.
+        Proposition::VolatileAccess(_)
+        | Proposition::SequenceMembership { .. }
+        | Proposition::MemoryLoadable { .. }
+        | Proposition::MemoryCanStore { .. }
+        | Proposition::MemoryReadDefined { .. }
+        | Proposition::ResourceSeparate { .. }
+        | Proposition::ResourceViewable { .. }
+        | Proposition::ResourceContains { .. } => {
             let source = AlgebraicTerm {
                 algebraic_type: to.algebraic_type.clone(),
                 node: AlgebraicTermNode::Variable(from),
