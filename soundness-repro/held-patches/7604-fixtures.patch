@@ -1,0 +1,28 @@
+diff --git a/mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md b/mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md
+index 8852f518..9a59b92d 100644
+--- a/mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md
++++ b/mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md
+@@ -60,8 +60,8 @@ resource slice_suffix(cells: int32*, index: int32, length: int32) {
+ theorem increment_at_is_slice_step() executes increment_at(int32* cells, int32 index, int32 length) {
+     ensures SliceStep(&increment_at) by {
+         have index + 1 <= length by { deduce(index < length); }
+-        apply(click::separation::separate_adjacent_ranges(cells, 0, index, index + 1));
+-        apply(click::separation::separate_adjacent_ranges(cells, index, index + 1, length));
++        apply(click::separation::separate_adjacent_ranges(cells, 0, index, (index + 1 : int32)));
++        apply(click::separation::separate_adjacent_ranges(cells, index, (index + 1 : int32), length));
+         fold(slice_prefix(cells, index));
+         fold(slice_suffix(cells, index, length));
+         unfold(slice_prefix(cells, index));
+diff --git a/mdtests/forall_viewable_range.md b/mdtests/forall_viewable_range.md
+index 523406c3..2bd50557 100644
+--- a/mdtests/forall_viewable_range.md
++++ b/mdtests/forall_viewable_range.md
+@@ -40,7 +40,7 @@ int32 range_probe(uint8 bytes[], int32 len) {
+                     apply(click::integer::le_trans(to_integer(k + 1), to_integer(len), to_integer(len + 1)));
+                     apply(click::integer::int32_le_of_to_integer_le(k + 1, len + 1));
+                 }
+-                apply(click::separation::contains_subrange(bytes, 0, len + 1, k, k + 1));
++                apply(click::separation::contains_subrange(bytes, 0, (len + 1 : int32), k, (k + 1 : int32)));
+                 apply(click::separation::viewable_restrict(memory(bytes[0..len + 1]), memory(bytes[k..k + 1])));
+                 close();
+             }

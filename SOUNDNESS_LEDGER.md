@@ -816,6 +816,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- A float local changed in a loop loses its invariant at the loop exit, so true
+  claims are refused; the same at 8f808ba0, not from the hunt (lane 19).
+- `soundness-repro/held-patches/`: finished patches that wait for the user.
 - Reviewer, 10:36 UTC: no bypass in #7649, #7655 (threads and mutex programs not
   reached) or #7657 (19 ways to keep an old value, all refused; loops and
   function pointers not reached). A refinement may still drop `from`, but a call
@@ -829,7 +832,7 @@ generated in resource bodies. Speed not measured.
 - Nightly-only mdtests (lane 19): 1,208 pass at 8f808ba0; 4 fail at defd9708:
   the two above, the #7590 one (lane 14), and
   `a_store_below_an_owned_global_range_is_refused.md` (#7601 changed the
-  message; still refused; lane 19 updates the text). No false claim accepted.
+  message; still refused; PR #7671 updates the text). No false claim accepted.
 - Lost controls (lane 12): `15/b_true_control` was accepted only through 15;
   it verifies with no written proof, or with `otherwise { finish(); ... }`.
   The refusal asks for `0 <= <unnamed A>` instead of saying that the loop
