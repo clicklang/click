@@ -677,6 +677,18 @@ Clang does assume, from `-O1` and in C11 and later, that a C loop ends when its
 controlling expression is not a constant. What Click proves about a `diverges`
 function holds for a Clang build only with `-fno-finite-loops`.
 
+Click rounds each floating-point operation separately, and a compiler may
+instead compute `a * b + c` in one step, rounding once. Build C that uses
+`float` or `double` with `-ffp-contract=off`. Clang contracts by default: from
+`-O1` it does so when it folds constants, and it does so in any build for a
+processor with fused multiply-add. GCC contracts for such a processor
+(`-mfma`, `-march=haswell`) unless it is given an ISO standard such as
+`-std=c11`. Without the flag a verified result can differ from the program's:
+`a * a + c == 0.0` with `a = 1.0000000000000002` and
+`c = -1.0000000000000004` is true to Click and false from Clang at `-O2`.
+A capture runs GCC with `-std=c11` or `-std=gnu11` and refuses the options that
+select such a processor or relax floating point, such as `-ffast-math`.
+
 ## Dependency-closure projection
 
 By default Click imports the complete preprocessed C translation unit.

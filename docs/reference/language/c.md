@@ -740,7 +740,9 @@ operations use round-to-nearest, ties-to-even at the declared result type.
 Constant arithmetic is folded in integer space; symbolic arithmetic remains a
 typed, checked operation term until its operands are known. Alternate
 rounding modes, `fenv` access, traps, excess precision, decimal floating point,
-and compiler-specific extended precision are unsupported.
+and compiler-specific extended precision are unsupported. Build such C with
+`-ffp-contract=off`, so that the compiler rounds each operation too
+([optimizer promises](../cli/capture.md#optimizer-promises)).
 
 The model distinguishes finite values, signed zero, infinities, and NaNs;
 copies will preserve the value representation, while generated NaNs will use a
