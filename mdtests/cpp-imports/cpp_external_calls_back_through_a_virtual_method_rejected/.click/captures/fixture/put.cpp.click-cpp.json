@@ -609,7 +609,10 @@
         "file": "put.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int put(Base &other, int x) noexcept = 0 // d298b864c0fb98d12d2da4fe1539c869a8666cce820d44cefdafe08869ea9c30"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -646,7 +649,10 @@
         "file": "put.cpp",
         "start_column": 1,
         "start_line": 7
-      }
+      },
+      "virtual_methods": [
+        "int put(Base &other, int x) noexcept override {\n    return apply(other, x);\n}\n // 0110b71a843d5ca44d339eb1f1fd5dbf34650d66293bfbe8373f9ae2412bd033"
+      ]
     }
   ],
   "schema": 62

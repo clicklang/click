@@ -839,7 +839,10 @@
         "file": "put.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual int put(Log &log, int x) noexcept = 0 // f5d919141262060d90208097ae38aff528fae7f4738c5467f92d430b17e6e126"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -876,7 +879,10 @@
         "file": "put.cpp",
         "start_column": 1,
         "start_line": 12
-      }
+      },
+      "virtual_methods": [
+        "int put(Log &log, int x) noexcept override {\n    return note(log, x);\n}\n // 15651bf1e1cc8f1c142be76ac6a00525673c79da442307f840b537afdc73794d"
+      ]
     },
     {
       "alignment_bytes": 4,
