@@ -4596,6 +4596,36 @@ impl PureFactContext {
         self.equality_graph.exact_pointer_aliases(pointer)
     }
 
+    /// The addresses in other blocks of the pointers a fact states to be the
+    /// very pointer at `pointer`: the same address into the same object. A C
+    /// comparison states only equal addresses and is left out.
+    pub(in crate::kernel) fn stated_same_pointers<'a>(
+        &'a self,
+        pointer: &'a Address,
+    ) -> impl Iterator<Item = &'a Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.exact_pointer_aliases(pointer).filter(move |alias| {
+            let key = if pointer < *alias {
+                StoredConditionTerm::address_equal(pointer, alias)
+            } else {
+                StoredConditionTerm::address_equal(alias, pointer)
+            };
+            self.equality_graph
+                .admitted
+                .pointer_address_sources
+                .get(&key)
+                .is_some_and(|sources| {
+                    sources.iter().any(|source| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        matches!(
+                            source.pointer_equality(),
+                            Some(crate::kernel::PointerEquality::Pointer(_))
+                        )
+                    })
+                })
+        })
+    }
+
     /// The pointers a chain of recorded cross-block equalities joins to
     /// `pointer`. Address-only equalities are edges too, so this proposes
     /// candidates and grants nothing; consumers recheck full equality.
@@ -6423,7 +6453,7 @@ impl PureFactContext {
     /// block-pair index. A composition's same-block separations are not
     /// here: they are asked of the composition when a query needs one
     /// ([`Self::composition_separated_members`]).
-    pub(super) fn memory_separation_candidates(
+    pub(in crate::kernel) fn memory_separation_candidates(
         &self,
         left: &AddressBase,
         right: &AddressBase,

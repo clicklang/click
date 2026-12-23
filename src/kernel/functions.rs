@@ -4488,7 +4488,16 @@ fn execute_verified_function_applications_with_suspension(
                 .pointer()
                 .map(|pointer| &pointer.address().base)
                 .filter(|block| block.is_object_created_as(result_identity));
-            post_state.complete_staged_memory_as_call_effect(created);
+            // The callee can hand back an address it was given.
+            let received = interface
+                .parameters()
+                .iter()
+                .zip(argument_values.native_values().unwrap_or_default())
+                .filter(|(parameter, _)| parameter.aggregate_layout().is_none())
+                .filter_map(|(_, value)| Some(&value.pointer()?.address().base))
+                .filter(|block| matches!(block, AddressBase::Temporary(_)))
+                .collect::<Vec<_>>();
+            post_state.complete_staged_memory_as_call_effect(created, &received);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
