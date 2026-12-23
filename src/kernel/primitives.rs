@@ -6938,6 +6938,9 @@ pub struct CompositeResourceDefinition {
     /// contains or names such a family. Computed when definitions are
     /// installed; any other family has no population effect.
     pub(super) reaches_population: bool,
+    /// Whether an instance can own a heap allocation, itself or through a
+    /// contained family. Computed when definitions are installed.
+    pub(super) may_own_allocation: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -8270,6 +8273,11 @@ pub enum RuntimeError {
     },
     InvalidFree(InvalidFree),
     UnresolvedAllocationOutcome,
+    /// A resource still folded at the exit, which the contract does not return
+    /// and whose body can own an allocation.
+    UnopenedAllocationHolder {
+        resource: Box<ResourceFact>,
+    },
     LiveAllocationLeak {
         allocation: Box<ResourceFact>,
         /// The declared resource obligation whose body keeps `allocation`
@@ -9031,6 +9039,11 @@ pub struct ForgottenKnowledge {
     /// these belong in a read's projection. Maintained wherever
     /// `ended_local_blocks` changes, so naming never scans the whole set.
     pub(super) ended_addressable_local_blocks: HashedOrdSet<AddressBase>,
+    /// Heap blocks a call was handed and may have freed, whose claims the
+    /// state dropped without a definite deallocation. A pointer read in a
+    /// later state may still point into one, so the block counts as handed
+    /// out ([`SymbolicMemory::heap_identity_allocated`]).
+    pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9251,6 +9264,10 @@ impl SymbolicMemory {
                     && self.forgotten.ended_local_blocks.eq_relative_to(
                         &other.forgotten.ended_local_blocks,
                         &base.forgotten.ended_local_blocks,
+                    )
+                    && self.forgotten.retired_heap_blocks.eq_relative_to(
+                        &other.forgotten.retired_heap_blocks,
+                        &base.forgotten.retired_heap_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9343,6 +9360,9 @@ impl SymbolicMemory {
         if self.forgotten.ended_local_blocks != other.forgotten.ended_local_blocks {
             parts.push("ended local lifetimes");
         }
+        if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
+            parts.push("heap blocks a call may have freed");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9387,6 +9407,11 @@ impl std::hash::Hash for SymbolicMemory {
         self.heap.hash(state);
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
+        // An unused record must not reshuffle ordinary state names.
+        if self.forgotten.retired_heap_blocks.len() != 0 {
+            "retired_heap_blocks".hash(state);
+            self.forgotten.retired_heap_blocks.hash(state);
+        }
     }
 }
 
@@ -9457,6 +9482,11 @@ impl SymbolicMemory {
                     .cmp(&other.forgotten.forgotten_from)
             })
             .then_with(|| self.forgotten.join_inputs.cmp(&other.forgotten.join_inputs))
+            .then_with(|| {
+                self.forgotten
+                    .retired_heap_blocks
+                    .cmp(&other.forgotten.retired_heap_blocks)
+            })
     }
 }
 
@@ -12887,6 +12917,10 @@ pub(super) struct ResourceContextIndex {
     /// denotation depends on: the element base and the guard cells. A store,
     /// havoc, or free visits only the facts filed under its own block.
     pub(super) iterated_by_block: PersistentMap<AddressBase, ResourceEntryIds>,
+    /// The iterated facts whose element or guard block stands for an address
+    /// the caller chose. An equality may place such a block inside any other,
+    /// so an event in any block visits these beside its own bucket.
+    pub(super) iterated_with_aliasing_block: ResourceEntryIds,
     /// Owned iterated facts keyed by their instantiated clause without holes.
     /// Membership changes at individual indices do not change this key.
     pub(super) owned_iterated_by_clause: PersistentMap<IteratedMemory, ResourceEntryIds>,

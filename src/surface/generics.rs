@@ -732,12 +732,13 @@ pub(super) fn click_type_from_stored_value(
 pub(super) fn syntactic_expression_type(
     expression: &SyntaxTerm,
     variable: &dyn Fn(&str) -> Option<ClickType>,
+    program: Option<&ProgramValueBindings>,
     definitions: Option<SpecDefinitions<'_>>,
 ) -> Option<ClickType> {
     integer_inference::infer::<std::convert::Infallible>(
         expression,
         integer_inference::Context::Value,
-        &|leaf| Ok(syntactic_leaf_type(leaf, variable, definitions)),
+        &|leaf| Ok(syntactic_leaf_type(leaf, variable, program, definitions)),
     )
     .unwrap()
 }
@@ -745,12 +746,21 @@ pub(super) fn syntactic_expression_type(
 fn syntactic_leaf_type(
     expression: &SyntaxTerm,
     variable: &dyn Fn(&str) -> Option<ClickType>,
+    program: Option<&ProgramValueBindings>,
     definitions: Option<SpecDefinitions<'_>>,
 ) -> Option<ClickType> {
     if let Some(cast_type) = explicit_cast_click_type(expression) {
         return Some(cast_type);
     }
+    // A qualified name always reads the source binding. A lexical
+    // lookup may instead select a proof binder or the return value.
+    let program_type = |name: &str| {
+        program?
+            .get_retained(name)
+            .map(click_type_from_stored_value)
+    };
     match expression {
+        SyntaxTerm::ProgramBinding(name) => program_type(name),
         SyntaxTerm::Call { name, arguments } => {
             let function = definitions?.functions.get(name)?;
             if function.type_parameters().is_empty() {
@@ -762,7 +772,7 @@ fn syntactic_leaf_type(
                 function.type_parameters(),
                 function.parameters(),
                 arguments,
-                &|argument| syntactic_expression_type(argument, variable, definitions),
+                &|argument| syntactic_expression_type(argument, variable, program, definitions),
             )
             .ok()?;
             instantiate_click_type(function.return_type(), &substitution).ok()
@@ -774,7 +784,7 @@ fn syntactic_leaf_type(
             parameters, result, ..
         } => Some(lambdas::signature(parameters, result)),
         SyntaxTerm::Apply { function, .. } => {
-            match syntactic_expression_type(function, variable, definitions)? {
+            match syntactic_expression_type(function, variable, program, definitions)? {
                 ClickType::Function { result, .. } => Some(*result),
                 _ => None,
             }
@@ -799,16 +809,23 @@ fn syntactic_leaf_type(
         | SyntaxTerm::Exact(inner)
         | SyntaxTerm::At {
             expression: inner, ..
-        } => syntactic_expression_type(inner, variable, definitions),
+        } => syntactic_expression_type(inner, variable, program, definitions),
         // Use the static query's lexical index for nested bindings and
         // instantiated match fields. Looking at a body in the outer scope
         // alone can select a different generic instance for a reveal.
         SyntaxTerm::Let { .. } | SyntaxTerm::AlgebraicMatch { .. } if definitions.is_some() => {
-            validation::validate_query(expression, definitions?, |name| variable(name.written()?))
-                .ok()
-                .flatten()
+            validation::validate_query(
+                expression,
+                definitions?,
+                |name| variable(name.written()?),
+                program_type,
+            )
+            .ok()
+            .flatten()
         }
-        SyntaxTerm::Let { body, .. } => syntactic_expression_type(body, variable, definitions),
+        SyntaxTerm::Let { body, .. } => {
+            syntactic_expression_type(body, variable, program, definitions)
+        }
         _ => None,
     }
 }
@@ -820,7 +837,19 @@ pub(super) fn concrete_variable_type(
     values: &ProgramValueBindings,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integers: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Option<ClickType> {
+    // In a return claim the C parameter spelling `result` remains in
+    // `values` for `program::result`. A bare reference selects the return.
+    if name == "result"
+        && let Some(result) = result
+    {
+        let ty = match result {
+            FixedStateResult::Native(value) => value.program_type(),
+            FixedStateResult::Retained(value) => value.program_type(),
+        };
+        return Some(ClickType::Program(InterfaceType::from(ty)));
+    }
     if integers.get(name).is_some() {
         return Some(ClickType::Integer);
     }
@@ -867,7 +896,7 @@ pub(super) fn instantiate_predicate_for_surface_call(
         definition.type_parameters(),
         definition.parameters(),
         arguments,
-        &|argument| syntactic_expression_type(argument, &|_| None, None),
+        &|argument| syntactic_expression_type(argument, &|_| None, None, None),
     )?;
     instantiate_predicate(definition, &substitution)
 }

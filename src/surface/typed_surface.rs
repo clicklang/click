@@ -710,6 +710,16 @@ pub(crate) enum RangeElementWidth {
     OfBase,
 }
 
+#[cfg(debug_assertions)]
+impl RangeElementWidth {
+    /// Whether this width refines the lowering context's: the declarations
+    /// may type a base the context cannot, such as a global object before
+    /// the function's entry binds it.
+    fn refines(self, lowering_context: Self) -> bool {
+        self == lowering_context || lowering_context == Self::OfBase
+    }
+}
+
 /// The values a range fold's index ranges over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RangeFoldIndex {
@@ -1447,6 +1457,16 @@ fn resource_refines<'a>(
                 pending.push((left, c_left));
                 pending.push((right, c_right));
             }
+            (
+                SurfaceResource::Memory {
+                    segment,
+                    element_width,
+                },
+                SurfaceResource::Memory {
+                    segment: context_segment,
+                    element_width: context_element_width,
+                },
+            ) if segment == context_segment && element_width.refines(*context_element_width) => {}
             (
                 SurfaceResource::SavedMemory {
                     base,

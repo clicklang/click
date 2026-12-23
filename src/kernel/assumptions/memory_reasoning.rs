@@ -5937,18 +5937,16 @@ impl PureFactContext {
             };
             if let Some(range_start) = forward_offset.and_then(|offset| {
                 crate::kernel::memory_history::forward_range_start(range, &offset, self)
-            }) {
-                if self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessThan,
-                        MachineOperandView::Shared(&int32_literal_root(0)),
-                        range_start.operand_view(),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-                {
-                    return true;
-                }
+            }) && self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::LessThan,
+                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    range_start.operand_view(),
+                )
+                .producer_view(),
+            ) == Some(true)
+            {
+                return true;
             }
         }
         false

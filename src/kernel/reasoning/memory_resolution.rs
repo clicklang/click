@@ -4301,6 +4301,8 @@ fn canonical_memory_for_pointer_load_uncached(
     ended.retain(|block| block.observable_by_load(&pointer.base));
     forgotten.ended_local_blocks = ended.clone();
     forgotten.ended_addressable_local_blocks = ended;
+    // Which blocks a call may have freed is no part of this read's bytes.
+    forgotten.retired_heap_blocks = Default::default();
     canonical.record_diagnostic_transform(
         "project memory for pointer read",
         vec![memory.clone()],

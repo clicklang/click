@@ -4304,7 +4304,8 @@ fn self_call_loop_indices(
 
 /// Declarations without a body of their own, each with the names whose bodies
 /// a call to it may execute: a trait method's interface function with its
-/// implementations, a generic function's instance with the generic function.
+/// implementations, a C++ virtual method with its overrides, a generic
+/// function's instance with the generic function.
 /// Contracts are read off the declaration, so the call graph names no body;
 /// these are the edges that lead back into the verified ones.
 pub type TerminationDispatch = BTreeMap<String, BTreeSet<String>>;
@@ -4313,36 +4314,49 @@ pub type TerminationDispatch = BTreeMap<String, BTreeSet<String>>;
 /// returns. No descent is owed at such a call: its interface states no
 /// measure, so nothing ranks a cycle through it.
 ///
-/// Linear in the call graph and the dispatch edges.
-fn recursive_dispatch(
+/// A call through a pointer may run any function of `addressed`, those whose
+/// address the program takes. One node stands for them all, so pointer calls
+/// and callbacks add up rather than multiply.
+///
+/// Linear in the call graph, the dispatch edges and `addressed`.
+fn recursive_dispatch<'a>(
     calls: &BTreeMap<String, BTreeSet<CallDependency>>,
     dispatch: &TerminationDispatch,
+    addressed: impl Iterator<Item = &'a String>,
 ) -> BTreeSet<String> {
+    const CALLBACKS: &str = "#callbacks";
     if dispatch.is_empty() {
         return BTreeSet::new();
     }
     let node_of = calls
         .keys()
         .chain(dispatch.keys())
+        .map(String::as_str)
+        .chain([CALLBACKS])
         .collect::<BTreeSet<_>>()
         .into_iter()
         .enumerate()
-        .map(|(node, name)| (name.as_str(), node))
+        .map(|(node, name)| (name, node))
         .collect::<BTreeMap<_, _>>();
     let mut edges = vec![Vec::new(); node_of.len()];
     for (name, node) in &node_of {
         let called = calls.get(*name).into_iter().flatten();
-        let called = called.filter_map(|callee| match callee {
-            CallDependency::Named(callee) => Some(callee),
-            CallDependency::CppVirtual(_) => None,
+        let called = called.map(|callee| match callee {
+            CallDependency::Named(callee) if callee.ends_with("#indirect") => CALLBACKS,
+            CallDependency::Named(callee) | CallDependency::CppVirtual(callee) => callee.as_str(),
         });
         let bodies = dispatch.get(*name).into_iter().flatten();
+        let bodies = bodies.map(String::as_str);
         edges[*node] = called
             .chain(bodies)
             .inspect(|_| charge_termination_work(1))
-            .filter_map(|callee| node_of.get(callee.as_str()).copied())
+            .filter_map(|callee| node_of.get(callee).copied())
             .collect();
     }
+    edges[node_of[CALLBACKS]] = addressed
+        .inspect(|_| charge_termination_work(1))
+        .filter_map(|callback| node_of.get(callback.as_str()).copied())
+        .collect();
     let height = component_heights(&edges);
     dispatch
         .iter()
@@ -4482,8 +4496,8 @@ pub enum TerminationRefusal {
     UnmeasuredRecursion { callee: String },
     /// `callee` has no termination evidence of its own.
     Callee { callee: String },
-    /// A call to `callee`, a trait method's interface or a generic function's
-    /// instance, may reach the same call again.
+    /// A call to `callee`, a trait method's interface, a virtual method or a
+    /// generic function's instance, may reach the same call again.
     RecursiveDispatch { callee: String },
     /// A call through the object `object` is authorized by the named contract
     /// `contract`, which is declared `diverges`. A contract is the whole of
@@ -4512,7 +4526,7 @@ impl std::fmt::Display for TerminationRefusal {
             }
             Self::RecursiveDispatch { callee } => write!(
                 formatter,
-                "the call to `{callee}` can execute a body that makes the same call again, and no measure ranks recursion through a trait method's interface or a generic function's instance"
+                "the call to `{callee}` can execute a body that makes the same call again, and no measure ranks recursion through a trait method's interface, a virtual method or a generic function's instance"
             ),
             Self::DivergingContract { object, contract } => write!(
                 formatter,
