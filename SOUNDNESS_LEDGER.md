@@ -756,7 +756,8 @@ written and timed.
   open and the caller folds it back (`soundness-repro/40/c_true_control`).
 - `soundness-repro/48` and `/100` need captured `libcxx` and `sysroot` folders that are not
   committed here.
-- Reviewer: no bypass in #7612, #7614, #7615, #7616 or #7617. #7616 says
+- Reviewer: no bypass in #7612 to #7617. #7613 also asks a nested class that
+  only redeclares a method pure for a contract (lane 22 to exempt it). #7616 says
   nothing about a default method's contract that no root reaches (being
   compared with ordinary functions).
 - Internal error "could not express the requirement" when `&k` of a parameter
