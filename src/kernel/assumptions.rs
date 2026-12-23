@@ -3966,7 +3966,9 @@ impl PureFactContext {
     /// `same_allocation(p, q)`: the two pointers were derived from one
     /// allocation, so their provenances are one class, and neither is null.
     fn adjust_same_allocation_fact(&mut self, proposition: &Proposition) {
-        let Some((left, right)) = same_allocation_pointers(proposition) else {
+        let Some((left, right)) = same_allocation_pointers(proposition)
+            .or_else(|| pointer_distance_pointers(proposition))
+        else {
             return;
         };
         self.equality_graph.admitted.provenance_graph.insert(
@@ -7406,6 +7408,9 @@ impl PureFactContext {
                 self.equality_graph.knows_pointer_predicate(proposition)
                     || same_allocation_pointers(proposition)
                         .is_some_and(|(left, right)| self.knows_same_allocation(left, right))
+                    || pointer_distance_pointers(proposition).is_some_and(|(left, right)| {
+                        crate::kernel::eval::pointer_distance_follows(self, left, right)
+                    })
             }
             Proposition::ConditionIs(condition, value)
                 if condition.producer_view().constant().is_some() =>
@@ -16199,10 +16204,24 @@ fn affine_bitvector_difference_atom_views(
 pub(in crate::kernel) fn same_allocation_pointers(
     proposition: &Proposition,
 ) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::SAME_ALLOCATION_PREDICATE_NAME, proposition)
+}
+
+/// The two pointers of a retained pointer-distance fact.
+pub(in crate::kernel) fn pointer_distance_pointers(
+    proposition: &Proposition,
+) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::POINTER_DISTANCE_PREDICATE_NAME, proposition)
+}
+
+fn pointer_pair_of<'a>(
+    predicate: &str,
+    proposition: &'a Proposition,
+) -> Option<(&'a Pointer, &'a Pointer)> {
     let Proposition::Predicate { name, arguments } = proposition else {
         return None;
     };
-    if name != crate::kernel::SAME_ALLOCATION_PREDICATE_NAME {
+    if name != predicate {
         return None;
     }
     let [_, left, right] = arguments.as_slice() else {

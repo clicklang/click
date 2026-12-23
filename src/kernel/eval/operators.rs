@@ -2297,6 +2297,65 @@ fn pointer_difference_refusal(
     }
 }
 
+/// The bounds that keep the byte distance of two displaced pointers in
+/// `ptrdiff_t`, given that their origins' distance fits. Empty when neither
+/// is displaced; `None` when a displacement has no exact signed index.
+fn displaced_distance_guards(
+    left: &Address,
+    right: &Address,
+    width: u32,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::machine_integer::Operation;
+    let origins = [left, right].map(Address::object_base);
+    let displacements = [
+        left.offset_from_base(&origins[0])?,
+        right.offset_from_base(&origins[1])?,
+    ];
+    let mut guards = Vec::new();
+    let mut distance: Option<SharedMachineIntegerTerm> = None;
+    for (displacement, sign) in displacements.iter().zip([1, -1]) {
+        if displacement.as_const() == Some(0) {
+            continue;
+        }
+        let index = exact_pointer_index_i64_with_guards(displacement, Some(width), &mut guards)?;
+        let index = if sign == 1 {
+            index
+        } else {
+            exact_offset_operation(
+                Operation::Multiply,
+                index.operand_view(),
+                MachineOperandView::Shared(&int64_literal(-1)),
+                &mut guards,
+            )
+        };
+        let from = match distance {
+            Some(distance) => distance,
+            None => MachineOperandView::Shared(&symbolic_pointer_difference(
+                &origins[0],
+                &origins[1],
+                width,
+            ))
+            .retain(MachineIntegerType::Int64),
+        };
+        distance = Some(exact_offset_operation(
+            Operation::Add,
+            from.operand_view(),
+            index.operand_view(),
+            &mut guards,
+        ));
+    }
+    // The fact bounds the byte distance.
+    if let (Some(distance), true) = (&distance, width > 1) {
+        exact_offset_operation(
+            Operation::Multiply,
+            distance.operand_view(),
+            MachineOperandView::Shared(&int64_literal(i64::from(width))),
+            &mut guards,
+        );
+    }
+    Some(guards)
+}
+
 fn apply_pointer_difference(
     left: &Address,
     right: &Address,
@@ -2355,7 +2414,11 @@ fn apply_pointer_difference(
         }
         Some(sum.unwrap_or_else(|| signed_coordinate(0)))
     };
-    let indices = pointer_difference_offsets(left, right)
+    // Coordinates measure offsets from one origin. Two parameters' leading
+    // coordinates are 32-bit names, not a bound on how far apart they are.
+    let indices = (left.object_base() == right.object_base())
+        .then(|| pointer_difference_offsets(left, right))
+        .flatten()
         .and_then(|(left, right)| Some((index(left)?, index(right)?)));
     let Some((left, right)) = indices else {
         // The operands are built on different terms, such as two reads of
@@ -2873,14 +2936,133 @@ pub(in crate::kernel) fn pointer_object_is_null_condition(
     pointer_is_null_condition(pointer.object_base())
 }
 
+/// Whether `defined(left - right)` follows without being stated: the pair
+/// shares an allocation, and an exact spelling of the two pointers either has
+/// one origin and explicit offsets in range, or displaces a pair whose
+/// distance is stated. Reads the two pointers' alias classes and proposes no
+/// other pointer.
+pub(in crate::kernel) fn pointer_distance_follows(
+    assumptions: &PureFactContext,
+    left: &Pointer,
+    right: &Pointer,
+) -> bool {
+    let stated = |a: &Pointer, b: &Pointer| {
+        assumptions
+            .equality_graph
+            .knows_pointer_predicate(&pointer_distance_proposition(a, b))
+    };
+    if stated(right, left) {
+        return true;
+    }
+    if !assumptions.knows_same_allocation(left, right) {
+        return false;
+    }
+    let holds = |guards: Vec<PointerFormationGuard>| {
+        guards
+            .iter()
+            .all(|guard| assumptions.decide(&guard.condition) == Some(guard.value))
+    };
+    let width = pointer_value_step_width(left, left.program_type().pointee_width())
+        .filter(|width| *width > 0);
+    let lefts = assumptions.pointer_equality_component(left.address());
+    let rights = assumptions.pointer_equality_component(right.address());
+    lefts.iter().any(|(a, _)| {
+        rights.iter().any(|(b, _)| {
+            crate::instrumentation::record_deterministic_work(1);
+            let (from, to) = (a.object_base(), b.object_base());
+            if from == to {
+                let Some((a, b)) = pointer_difference_offsets(a, b) else {
+                    return false;
+                };
+                let mut guards = Vec::new();
+                return a.into_iter().chain(b).all(|offset| {
+                    exact_pointer_index_i64_with_guards(offset, Some(1), &mut guards).is_some()
+                }) && holds(guards);
+            }
+            if (&from, &to) == (a, b) && (a, b) == (left.address(), right.address()) {
+                return false;
+            }
+            let origins = (
+                left.clone().with_address(from),
+                right.clone().with_address(to),
+            );
+            (stated(&origins.0, &origins.1) || stated(&origins.1, &origins.0))
+                && width
+                    .is_some_and(|width| displaced_distance_guards(a, b, width).is_some_and(holds))
+        })
+    })
+}
+
+/// Whether C's subtraction precondition for this pair is the retained fact
+/// `defined(left - right)`. Two pointers of one origin state it through their
+/// explicit offsets instead.
+fn has_opaque_distance(left: &Pointer, right: &Pointer) -> bool {
+    left.address().object_base() != right.address().object_base()
+        && left.address().object_identity() != right.address().object_identity()
+        && !left.is_null()
+        && !right.is_null()
+}
+
+/// Owes `defined(left - right)` as one fact, which also gives the common
+/// allocation and that neither pointer is null.
+fn apply_pointer_distance_guard(
+    left: &Pointer,
+    right: &Pointer,
+    mut facts: ExecutionFacts,
+    mut obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
+) -> Vec<ExpressionPath> {
+    let fact = pointer_distance_proposition(left, right);
+    let written = retains_written_statement_domains(assumptions);
+    // Consequences of the fact, not further conditions of the subtraction.
+    let keep_nonnull = |facts: &mut ExecutionFacts| {
+        for pointer in [left, right] {
+            facts.push(ExecutionPureFact::certified(Proposition::condition_is(
+                pointer_object_is_null_condition(pointer.address()),
+                false,
+            )));
+        }
+    };
+    if !written && (assumptions.contains_known(&fact) || facts.contains_proposition(&fact)) {
+        keep_nonnull(&mut facts);
+        return apply(facts, obligations);
+    }
+    obligations.push(
+        ProofObligation::verification_condition(fact.clone())
+            .with_context(
+                "pointer subtraction requires both pointers in one object, at a distance that fits ptrdiff_t (C11 6.5.6p9)",
+            )
+            .with_statement_entry_required(written),
+    );
+    if add_path_fact(&mut facts, assumptions, fact).is_none() {
+        return Vec::new();
+    }
+    keep_nonnull(&mut facts);
+    apply(facts, obligations)
+}
+
+/// The retained fact `defined(left - right)` of two pointers whose origins
+/// differ: one allocation, and a byte distance that fits `ptrdiff_t`.
+pub(in crate::kernel) fn pointer_distance_proposition(
+    left: &Pointer,
+    right: &Pointer,
+) -> Proposition {
+    pointer_pair_proposition(crate::kernel::POINTER_DISTANCE_PREDICATE_NAME, left, right)
+}
+
 /// The kernel fact `same_allocation(left, right)`: one predicate, which
 /// raises to itself (`design/pointer-model.md`).
 pub(in crate::kernel) fn same_allocation_proposition(
     left: &Pointer,
     right: &Pointer,
 ) -> Proposition {
+    pointer_pair_proposition(crate::kernel::SAME_ALLOCATION_PREDICATE_NAME, left, right)
+}
+
+fn pointer_pair_proposition(name: &str, left: &Pointer, right: &Pointer) -> Proposition {
     Proposition::Predicate {
-        name: crate::kernel::SAME_ALLOCATION_PREDICATE_NAME.to_string(),
+        name: name.to_string(),
         arguments: vec![
             Term::ExecutionState(Box::new(ExecutionState::new())),
             Term::ProgramValue(ProgramValue::Pointer(left.clone()).into()),
@@ -3270,6 +3452,36 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
                 SameArray::When(conditions) => Some(conditions),
             };
+            if has_opaque_distance(&left, &right)
+                && !left.address().blocks_proven_distinct(right.address())
+            {
+                let (from, to) = (left.address().clone(), right.address().clone());
+                return apply_pointer_distance_guard(
+                    &left,
+                    &right,
+                    facts,
+                    obligations,
+                    assumptions,
+                    move |facts, obligations| {
+                        apply_pointer_provenance_guards(
+                            same_array.unwrap_or_default(),
+                            facts,
+                            obligations,
+                            assumptions,
+                            |facts, obligations| {
+                                apply_pointer_difference(
+                                    &from,
+                                    &to,
+                                    byte_width,
+                                    facts,
+                                    obligations,
+                                    assumptions,
+                                )
+                            },
+                        )
+                    },
+                );
+            }
             apply_same_allocation_pointer_operation(
                 state,
                 left,

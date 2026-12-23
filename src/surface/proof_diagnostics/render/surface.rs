@@ -606,6 +606,13 @@ impl Printer<'_> {
                         origin.text, start.text, end.text,
                     )));
                 }
+                if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME
+                    && let [_, left, right] = arguments.as_slice()
+                {
+                    let left = self.term(left, depth)?;
+                    let right = self.term(right, depth)?;
+                    return Some(atom(format!("defined({} - {})", left.text, right.text)));
+                }
                 // Bookkeeping predicates have no Click spelling; their kernel
                 // name is the most honest rendering.
                 let surface = crate::kernel::predicate_source_name(name).unwrap_or(name);

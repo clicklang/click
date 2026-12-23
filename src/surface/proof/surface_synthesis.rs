@@ -4522,6 +4522,12 @@ fn synthesize_surface_atomic_proposition(
                 }
             }
         }
+        if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME {
+            let [left, right]: [_; 2] = call_arguments.try_into().ok()?;
+            return Some(SyntaxProposition::Defined {
+                expression: SyntaxTerm::Subtract(Box::new(left), Box::new(right)),
+            });
+        }
         let source = crate::kernel::predicate_source_name(name)
             .or_declined(|| format!("predicate {name}: no source name"))?;
         let (name, arguments) = generics::raise_call(source, call_arguments)

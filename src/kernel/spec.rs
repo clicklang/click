@@ -1839,9 +1839,23 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
                 .filter_map(|fact| {
                     drop_verified_load_definition_conjuncts(fact.proposition().clone())
                 })
-                .chain(path.obligations.into_iter().filter_map(|obligation| {
-                    drop_verified_load_definition_conjuncts(obligation.proposition().clone())
-                }))
+                .chain(
+                    path.obligations
+                        .into_iter()
+                        // An opaque pointer distance is owed and then kept as a
+                        // path fact; the claim states it once.
+                        .filter(|obligation| {
+                            crate::kernel::assumptions::pointer_distance_pointers(
+                                obligation.proposition(),
+                            )
+                            .is_none()
+                        })
+                        .filter_map(|obligation| {
+                            drop_verified_load_definition_conjuncts(
+                                obligation.proposition().clone(),
+                            )
+                        }),
+                )
                 .collect(),
         )
     });

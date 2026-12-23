@@ -341,8 +341,10 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
         }
         // A null pointer has no provenance, so it shares no allocation.
         Proposition::Predicate { .. }
-            if let Some((left, right)) =
-                crate::kernel::assumptions::same_allocation_pointers(proposition) =>
+            if let Some((left, right)) = crate::kernel::assumptions::same_allocation_pointers(
+                proposition,
+            )
+            .or_else(|| crate::kernel::assumptions::pointer_distance_pointers(proposition)) =>
         {
             left.is_null() || right.is_null()
         }
