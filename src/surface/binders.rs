@@ -389,6 +389,9 @@ pub(super) struct BinderSet {
     generated: BTreeSet<GeneratedBinderId>,
 }
 impl BinderSet {
+    pub fn is_empty(&self) -> bool {
+        self.written.is_empty() && self.generated.is_empty()
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -450,10 +453,6 @@ impl<V> ScopedBinders<V> {
             names,
             shadowed: Vec::new(),
         }
-    }
-    pub fn reset<N: Into<SurfaceBinder>>(&mut self, values: impl IntoIterator<Item = (N, V)>) {
-        self.names = values.into_iter().collect();
-        self.shadowed.clear();
     }
     pub fn scope(&self) -> crate::surface::scoped_names::Scope {
         crate::surface::scoped_names::Scope(self.shadowed.len())

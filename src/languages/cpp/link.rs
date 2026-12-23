@@ -107,12 +107,14 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
     let mut layouts = BTreeMap::new();
     let mut layout_sources = BTreeMap::<&str, &str>::new();
     let mut record_spellings = BTreeMap::new();
+    let mut record_paths = BTreeMap::<String, String>::new();
     let mut spelling_sources = BTreeMap::<&str, &str>::new();
     let mut contract_blocks = BTreeSet::new();
     let mut library_contracts = String::new();
     let mut library_models = BTreeSet::new();
     let mut overload_paths = BTreeMap::new();
     let mut cpp_binding_conversions = BTreeSet::new();
+    let mut virtual_methods = BTreeMap::<&str, (&str, &Option<Vec<String>>)>::new();
     for (source, execution) in parts {
         for function in &execution.functions {
             crate::instrumentation::record_deterministic_work(1);
@@ -140,6 +142,11 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                 (true, true) => {
                     return Err(format!(
                         "the C++ sources `{first_source}` and `{source}` define `{display}` differently"
+                    ));
+                }
+                _ if !kept.declares_same_cpp_function(function) => {
+                    return Err(format!(
+                        "the C++ sources `{first_source}` and `{source}` declare different functions named `{display}`: their linkage or parameter types differ"
                     ));
                 }
                 _ if !kept.declares_same_interface(function) => {
@@ -173,9 +180,19 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
         }
         for (name, layout) in execution.layouts.iter() {
             crate::instrumentation::record_deterministic_work(1);
+            // A name two sources give to different records prints as it is.
+            let path = execution.cpp_record_paths.get(name).unwrap_or(name);
+            record_paths
+                .entry(name.clone())
+                .and_modify(|kept| {
+                    if kept != path {
+                        kept.clone_from(name);
+                    }
+                })
+                .or_insert_with(|| path.clone());
             if let Some(kept) = layouts.get(name) {
                 if kept != layout {
-                    let display = crate::languages::display_source_names(name).into_owned();
+                    let display = &record_paths[name];
                     return Err(format!(
                         "the C++ sources `{}` and `{source}` lay out record `{display}` differently",
                         layout_sources[name.as_str()]
@@ -185,6 +202,33 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
             }
             layouts.insert(name.clone(), layout.clone());
             layout_sources.insert(name, source);
+        }
+        // A call one source makes on an object another makes runs the method
+        // the object's class has there, so both must declare the same ones.
+        for (name, methods) in &execution.cpp_virtual_methods {
+            crate::instrumentation::record_deterministic_work(
+                1 + methods.as_ref().map_or(0, Vec::len),
+            );
+            let Some((first_source, kept)) = virtual_methods.get(name.as_str()) else {
+                virtual_methods.insert(name, (source, methods));
+                continue;
+            };
+            let display = || crate::languages::display_source_names(name).into_owned();
+            if kept.is_none() || methods.is_none() {
+                let old = if kept.is_none() { first_source } else { source };
+                return Err(format!(
+                    "the capture of the C++ source `{old}` does not list the virtual methods of \
+                     `{}`, which linked sources must agree on; run `click capture` again",
+                    display()
+                ));
+            }
+            if *kept != methods {
+                return Err(format!(
+                    "the C++ sources `{first_source}` and `{source}` declare the virtual methods \
+                     of `{}` differently",
+                    display()
+                ));
+            }
         }
         for (spelling, name) in &execution.record_spellings {
             crate::instrumentation::record_deterministic_work(1);
@@ -218,15 +262,19 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                 .map(|(name, path)| (name.clone(), path.clone())),
         );
     }
+    record_paths.retain(|name, path| name != path);
     Ok(PreparedExecution {
         functions,
         layouts: std::sync::Arc::new(layouts),
         library_contracts,
         library_models,
         record_spellings,
+        cpp_record_paths: Arc::new(record_paths),
         overload_paths,
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
+        // Compared above, and read only from each source.
+        cpp_virtual_methods: Default::default(),
     })
 }
 
@@ -249,6 +297,97 @@ fn contract_blocks_of(text: &str) -> Vec<&str> {
         .map(|(start, end)| &text[*start..*end])
         .filter(|block| !block.trim().is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A definition stands for another source's declaration only when Clang
+    /// identifies both as one function. A `static` function, `extern "C"` and
+    /// `long` for `long long` each give another identity under the same name.
+    #[test]
+    fn a_definition_joins_only_a_declaration_of_its_own_identity() {
+        use crate::languages::PreparedProgram;
+        use crate::project::{Project, UnitSelection};
+
+        let root = crate::workspace_root().join("examples/multifile-cpp");
+        let project = Project::load(&root.join(crate::project::FILE_NAME)).unwrap();
+        let load = |name: &str| {
+            let source = (name.to_string(), Some(root.join(name)));
+            let Some(UnitSelection::Program(PreparedProgram::Cpp(import))) =
+                project.prepared_sources(&[source]).unwrap()
+            else {
+                panic!("expected the translation unit `{name}`");
+            };
+            import.prepared_execution().unwrap().as_ref().clone()
+        };
+        let client = load("client.cpp");
+        let mut counter = load("counter.cpp");
+        link(&[("client.cpp", &client), ("counter.cpp", &counter)]).unwrap();
+        let joined = counter
+            .functions
+            .iter_mut()
+            .find(|function| {
+                function.prelowered_kernel_function().is_some()
+                    && client.functions.iter().any(|declared| {
+                        declared.name() == function.name()
+                            && declared.prelowered_kernel_function().is_none()
+                    })
+            })
+            .expect("`counter.cpp` defines a function `client.cpp` declares");
+        joined.cpp_declaration = Some("c:counter.cpp@F@another".into());
+        let error = link(&[("client.cpp", &client), ("counter.cpp", &counter)])
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("declare different functions named"),
+            "{error}"
+        );
+    }
+
+    /// A capture made before virtual methods were recorded still links,
+    /// unless another source has the same polymorphic class.
+    #[test]
+    fn a_capture_without_virtual_methods_links_only_a_class_of_its_own() {
+        let execution = |class: &str, methods: Option<&[&str]>| PreparedExecution {
+            functions: Vec::new(),
+            layouts: Default::default(),
+            library_contracts: String::new(),
+            library_models: Default::default(),
+            record_spellings: Default::default(),
+            cpp_record_paths: Default::default(),
+            overload_paths: Default::default(),
+            rust_binding_conversions: Default::default(),
+            cpp_binding_conversions: Default::default(),
+            cpp_virtual_methods: BTreeMap::from([(
+                class.to_string(),
+                methods.map(|methods| methods.iter().map(|text| text.to_string()).collect()),
+            )]),
+        };
+        let listed = execution("A", Some(&["virtual int m() const"]));
+        let other = execution("A", Some(&["virtual int n() const"]));
+        let old = execution("A", None);
+        let old_apart = execution("B", None);
+        let refusal = |second: &PreparedExecution, first: &PreparedExecution| {
+            link(&[("first.cpp", first), ("second.cpp", second)]).err()
+        };
+        assert_eq!(refusal(&listed, &listed), None);
+        assert_eq!(refusal(&old_apart, &listed), None);
+        for (first, second, old) in [
+            (&old, &listed, "first.cpp"),
+            (&listed, &old, "second.cpp"),
+            (&old, &old, "first.cpp"),
+        ] {
+            let refusal = refusal(second, first).unwrap();
+            assert!(
+                refusal.contains(&format!("the capture of the C++ source `{old}`"))
+                    && refusal.contains("run `click capture` again"),
+                "{refusal}"
+            );
+        }
+        assert!(refusal(&other, &listed).unwrap().contains("differently"));
+    }
 }
 
 #[cfg(test)]

@@ -534,6 +534,11 @@ pub(in crate::kernel) fn next_read_definition_generation() -> u64 {
     NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::kernel) static ADDRESS_CLASS_REGISTRATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 thread_local! {
     // Session-local term definitions, like the kernel's load-variable
     // interner. Context reconstruction may not forget how a logical term was
@@ -703,7 +708,9 @@ struct EqualityGraphState {
     /// Compound query dependencies already registered at this metadata
     /// generation. Later producer definitions invalidate a miss lazily.
     logical_query_dependencies: crate::persistent::PersistentMap<Address, u64>,
-    typed_reads: crate::persistent::PersistentSet<AddressBase>,
+    /// Typed reads and pointer-valued calls whose argument dependencies
+    /// have been filed. Their uses follow this graph's subsequent merges.
+    registered_applications: crate::persistent::PersistentSet<AddressBase>,
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
@@ -742,6 +749,14 @@ pub(in crate::kernel) struct PointerClassMerge {
     pub(in crate::kernel) moved_from_kept: AffineOffset,
 }
 
+/// Class handles for one range in one graph. Registration of other
+/// entries can change their roots before the payloads are filed.
+pub(in crate::kernel) struct RangeClasses {
+    pub(in crate::kernel) base: Option<u64>,
+    pub(in crate::kernel) start: Option<u64>,
+    pub(in crate::kernel) footprint: Option<u64>,
+}
+
 #[derive(Clone)]
 struct PendingIntegerComparison {
     op: Op,
@@ -755,6 +770,29 @@ struct PointerMergeHistory {
     depth: usize,
     merge: PointerClassMerge,
     parent: Option<std::sync::Arc<PointerMergeHistory>>,
+}
+
+/// Frees the nodes of a parent list that only it holds, one at a time. A
+/// derived drop would recurse once per node, past the stack on a long list.
+fn release_parents<T>(
+    mut parent: Option<std::sync::Arc<T>>,
+    take_parent: impl Fn(&mut T) -> Option<std::sync::Arc<T>>,
+) {
+    while let Some(mut node) = parent.and_then(std::sync::Arc::into_inner) {
+        parent = take_parent(&mut node);
+    }
+}
+
+impl Drop for PendingIntegerComparison {
+    fn drop(&mut self) {
+        release_parents(self.parent.take(), |node| node.parent.take());
+    }
+}
+
+impl Drop for PointerMergeHistory {
+    fn drop(&mut self) {
+        release_parents(self.parent.take(), |node| node.parent.take());
+    }
 }
 
 impl EqualityGraph {
@@ -816,6 +854,15 @@ impl EqualityGraph {
     pub(in crate::kernel) fn shares_read_configuration_with(&self, other: &Self) -> bool {
         self.resolve_stored_values == other.resolve_stored_values
             && std::sync::Arc::ptr_eq(&self.logical_reads, &other.logical_reads)
+    }
+
+    /// Whether an operation on this graph is under way, so that starting
+    /// another from inside it would wait on itself.
+    pub(in crate::kernel) fn is_in_use(&self) -> bool {
+        matches!(
+            self.state.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
     }
 
     pub(in crate::kernel) fn logical_read_generation(&self) -> u64 {
@@ -1156,6 +1203,8 @@ impl EqualityGraph {
     /// trusted index registration, not an additional premise or a new pointer
     /// representation. Only registered addresses are propagated by merges.
     pub(in crate::kernel) fn address_class(&self, pointer: &Address) -> Option<u64> {
+        #[cfg(test)]
+        ADDRESS_CLASS_REGISTRATIONS.with(|count| count.set(count.get() + 1));
         let mut state = self.state.lock().expect("equality graph");
         // Class lookup and equality must see the same producer definitions.
         // Register only this term's retained dependencies; never recover them
@@ -1245,6 +1294,35 @@ impl EqualityGraph {
         range: &crate::kernel::MemoryRange,
     ) -> Option<u64> {
         let start = self.address_class(&range.start_pointer())?;
+        self.footprint_from_start(range, start)
+    }
+
+    /// Register each range endpoint once in this graph. A written zero
+    /// starts at the base. A symbolic footprint uses the same start as
+    /// the point index, even if registering its end merges classes.
+    pub(in crate::kernel) fn range_classes(
+        &self,
+        range: &crate::kernel::MemoryRange,
+    ) -> RangeClasses {
+        let base = self.address_class(range.base());
+        let start = if range.starts_at_base() {
+            base
+        } else {
+            self.address_class(&range.start_pointer())
+        };
+        let footprint = if range.has_symbolic_bounds() {
+            start.and_then(|id| self.footprint_from_start(range, id))
+        } else {
+            None
+        };
+        RangeClasses {
+            base,
+            start,
+            footprint,
+        }
+    }
+
+    fn footprint_from_start(&self, range: &crate::kernel::MemoryRange, start: u64) -> Option<u64> {
         let end = self.address_class(&range.end_pointer())?;
         Some(
             self.state
@@ -3217,16 +3295,16 @@ impl EqualityGraphState {
         };
         let mut pending: Vec<_> = roots.into_iter().filter(is_application).collect();
         let mut equalities = Vec::new();
-        let mut calls_seen = std::collections::BTreeSet::new();
         while let Some(block) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            if self.loads.contains_key(&block) || self.typed_reads.contains(&block) {
+            if self.loads.contains_key(&block) || self.registered_applications.contains(&block) {
                 continue;
             }
             if let AddressBase::PureFunctionApplication(application) = &block {
-                if !calls_seen.insert(application.clone()) {
-                    continue;
-                }
+                // As for a typed read below, only the first registration
+                // visits the operands. Keep the mark within this graph.
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 for pointer in EqualityGraph::expression_pointer_operands(
                     [],
                     [],
@@ -3269,7 +3347,8 @@ impl EqualityGraphState {
                 block,
                 AddressBase::Load(_) | AddressBase::FunctionSymbolic(_)
             ) {
-                self.typed_reads = self.typed_reads.with_value(block.clone());
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 let address_term = self.register_pointer_address(&address);
                 let value_term = self.register_pointer_address(&Address::new(
                     block.clone(),
@@ -5394,6 +5473,54 @@ mod tests {
         let equal = graph.are_int32_equal(&target, &expected);
         assert!(equal, "source={source:?}; target={target:?}");
         assert!(!sibling.are_int32_equal(&target, &expected));
+    }
+
+    /// Each list a graph keeps by parent links is freed in a loop: a graph
+    /// with many merges or deferred comparisons drops on a small stack, and a
+    /// fork that shares the list still reads all of it.
+    #[test]
+    fn long_histories_are_freed_without_recursion() {
+        use crate::kernel::test_terms::int32_var;
+        const LENGTH: u64 = 6_000;
+        std::thread::Builder::new()
+            .stack_size(512 << 10)
+            .spawn(|| {
+                let _session = crate::kernel::VerificationSession::enter();
+                let mut words = EqualityGraph::default();
+                let word = |index| int32_var(Variable(986_000 + index));
+                for index in 0..LENGTH {
+                    words.add_int32_equality(&word(index), &word(index + 1));
+                }
+                let fork = words.clone();
+                drop(words);
+                assert!(fork.are_int32_equal(&word(0), &word(LENGTH)));
+                drop(fork);
+
+                let mut addresses = EqualityGraph::default();
+                let address = |index| at(symbolic(996_000 + index), 0);
+                for index in 0..LENGTH {
+                    addresses.add_equality(&address(index), &address(index + 1));
+                }
+                let fork = addresses.clone();
+                drop(addresses);
+                assert_eq!(fork.pointer_merges().len() as u64, LENGTH);
+                drop(fork);
+
+                let mut comparison = None;
+                for _ in 0..LENGTH {
+                    let zero = crate::kernel::IntegerTerm::constant_i64(0);
+                    comparison = Some(std::sync::Arc::new(PendingIntegerComparison {
+                        op: Op::LessThan,
+                        operands: [zero.clone().into(), zero.into()],
+                        value: true,
+                        parent: comparison,
+                    }));
+                }
+                drop(comparison);
+            })
+            .expect("a small-stack thread")
+            .join()
+            .expect("a long history is freed in a loop");
     }
 
     #[cfg(test)]

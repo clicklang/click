@@ -3,16 +3,235 @@
 //! or expected result of a call participate in the choice.
 
 use super::*;
+use SyntaxTerm as T;
+
+/// The item type of a `.all`/`.any` range: a `uint64` when either endpoint
+/// is one, as for a range fold, and otherwise an `int32`.
+pub(super) fn range_item_type(
+    start: Option<InterfaceType>,
+    end: Option<InterfaceType>,
+) -> InterfaceType {
+    if matches!(start, Some(InterfaceType::UInt64(_)))
+        || matches!(end, Some(InterfaceType::UInt64(_)))
+    {
+        InterfaceType::UInt64(LongRank::Long)
+    } else {
+        InterfaceType::Int32
+    }
+}
+
+/// The types in the body of a valid fold. Mathematical bounds make
+/// both names exact. A wide index also requires an exact accumulator,
+/// whereas int32 bounds allow either kind. Validation checks the
+/// endpoints, the initial value and the body independently.
+pub(super) fn fold_binders(
+    start: Option<ClickType>,
+    end: Option<ClickType>,
+    integer_accumulator: bool,
+) -> (ClickType, ClickType) {
+    if start == Some(ClickType::Integer) || end == Some(ClickType::Integer) {
+        return (ClickType::Integer, ClickType::Integer);
+    }
+    let item = range_item_type(
+        start.and_then(|ty| ty.interface_type()),
+        end.and_then(|ty| ty.interface_type()),
+    );
+    let accumulator = if integer_accumulator || item != InterfaceType::Int32 {
+        ClickType::Integer
+    } else {
+        ClickType::Program(InterfaceType::Int32)
+    };
+    (accumulator, ClickType::Program(item))
+}
+
+/// Independent operands in source order, followed by each operation that
+/// combines them. A scoped result has its own annotation inside the scope.
+pub(super) enum Part<'a> {
+    Operand(&'a T),
+    Binary(&'a T),
+}
+
+pub(super) fn calculation(expression: &T, narrow: bool) -> impl Iterator<Item = Part<'_>> {
+    let mut pending = vec![Part::Operand(expression)];
+    std::iter::from_fn(move || {
+        loop {
+            let part = pending.pop()?;
+            let Part::Operand(term) = part else {
+                return Some(part);
+            };
+            instrumentation::record_deterministic_work(1);
+            let (a, b) = match term {
+                T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => (a, b),
+                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if narrow => (a, b),
+                T::BitwiseNot(a) if narrow => {
+                    pending.push(Part::Operand(a));
+                    continue;
+                }
+                leaf => return Some(Part::Operand(leaf)),
+            };
+            pending.extend([Part::Binary(term), Part::Operand(b), Part::Operand(a)]);
+        }
+    })
+}
+
+/// Evidence from a result position, before a generic parameter or the
+/// consumer of a standalone expression has supplied a calculation type.
+/// A machine operand fixes its own type, never the type of a sum using it.
+#[derive(Clone, Debug)]
+pub(super) enum Evidence {
+    Known(ClickType),
+    /// An address or tagged address word has only a native operation.
+    Native(Option<InterfaceType>),
+    Literals,
+    Choice(Option<InterfaceType>),
+    Unknown,
+}
+
+impl Evidence {
+    pub(super) fn independent(&self) -> Option<ClickType> {
+        match self {
+            Self::Known(ty) => Some(ty.clone()),
+            Self::Native(ty) => ty.map(ClickType::Program),
+            _ => None,
+        }
+    }
+
+    fn program_type(&self) -> Option<InterfaceType> {
+        match self {
+            Self::Known(ClickType::Program(ty)) | Self::Choice(Some(ty)) => Some(*ty),
+            Self::Literals => Some(InterfaceType::Int32),
+            Self::Native(ty) => *ty,
+            _ => None,
+        }
+    }
+
+    /// Only integer operators need a choice. A pointer offset or distance
+    /// is a native operation even if its index contains a calculation.
+    pub(super) fn operation(self, expression: &T, other: Self) -> Self {
+        use Evidence::*;
+        if matches!((&self, &other), (Literals, Literals)) {
+            return Literals;
+        }
+        let a = self.program_type();
+        let b = other.program_type();
+        let native = validation::binary_result_type(expression, a, b);
+        if matches!(self, Native(_)) || matches!(other, Native(_)) {
+            return Native(native);
+        }
+        if [a, b].into_iter().flatten().any(|ty| {
+            ty.is_thin_pointer() || matches!(ty, InterfaceType::Float32 | InterfaceType::Float64)
+        }) {
+            return native.map_or(Unknown, |ty| Known(ClickType::Program(ty)));
+        }
+        if matches!(self, Known(ClickType::Integer)) || matches!(other, Known(ClickType::Integer)) {
+            return Known(ClickType::Integer);
+        }
+        // The promoted format is useful in a migration diagnostic only.
+        // Never feed it back into the substitution.
+        Choice(native.or(a).or(b))
+    }
+
+    pub(super) fn branch(self, other: Self) -> Self {
+        use Evidence::*;
+        match (self, other) {
+            (Known(ClickType::Integer), _) | (_, Known(ClickType::Integer)) => {
+                Known(ClickType::Integer)
+            }
+            (c @ Choice(_), _) | (_, c @ Choice(_)) => c,
+            (Literals, other) | (other, Literals) => other,
+            (Known(a), Known(b)) if a == b => Known(a),
+            (Native(a), Native(b)) if a == b => Native(a),
+            _ => Unknown,
+        }
+    }
+
+    pub(super) fn ambiguity(&self, expression: &T, position: &str) -> ClickError {
+        let machine = self
+            .program_type()
+            .map(|ty| diagnostics::describe_let_type(&ClickType::Program(ty)))
+            .unwrap_or_else(|| "machine type".to_owned());
+        let written = diagnostics::describe_contract_expression(expression);
+        let value = written
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(&written);
+        ClickError::new(format!(
+            "ambiguous arithmetic in {position}: write `({value} : Integer)` for exact arithmetic or `({value} : {machine})` for machine arithmetic, converting operands explicitly when their types differ"
+        ))
+    }
+}
+
+/// Only the result can receive an expected type. Stop at an inner context,
+/// a cast, a call, or a native operator such as division or a shift.
+pub(super) fn contextual(expression: &T) -> bool {
+    match expression {
+        T::Add(..) | T::Subtract(..) | T::Multiply(..) | T::Negate(_) | T::IntegerLiteral(_) => {
+            true
+        }
+        T::Old(body)
+        | T::At {
+            expression: body, ..
+        }
+        | T::Let { body, .. } => contextual(body),
+        T::If {
+            then_branch,
+            else_branch,
+            ..
+        } => contextual(then_branch) || contextual(else_branch),
+        T::AlgebraicMatch { arms, .. } => arms.iter().any(|arm| contextual(&arm.body)),
+        _ => false,
+    }
+}
+
+/// Types retained in syntax before or after declaration expansion.
+/// The caller handles names, indexed operands and signatures in its scope.
+pub(super) fn native_leaf_type(operand: &T) -> Option<InterfaceType> {
+    match operand {
+        SyntaxTerm::CUnary {
+            op:
+                CUnaryOp::Cast(CastShape {
+                    target_type: value_type,
+                    ..
+                })
+                | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }),
+            ..
+        } => Some(InterfaceType::from(*value_type)),
+        SyntaxTerm::CUnary { .. } => None,
+        SyntaxTerm::ProgramExpression(lowered) => {
+            match lowered {
+                ProgramExpression::Variable(name) if name.named().is_none() => {
+                    name.program_type().map(InterfaceType::from)
+                }
+                ProgramExpression::Value(value) => Some(InterfaceType::from(value.program_type())),
+                // A Rust slice's length is a `usize`.
+                ProgramExpression::SliceLength(_) => Some(InterfaceType::UInt64(
+                    crate::languages::c::syntax::LongRank::Long,
+                )),
+                ProgramExpression::TypedLoad { value_type, .. }
+                | ProgramExpression::Cast {
+                    target_type: value_type,
+                    ..
+                } => Some(InterfaceType::from(*value_type)),
+                _ => None,
+            }
+        }
+        SyntaxTerm::Field {
+            lowered: ProgramExpression::TypedLoad { value_type, .. },
+            ..
+        }
+        | SyntaxTerm::MemoryLoad { value_type, .. } => Some(InterfaceType::from(*value_type)),
+        _ => None,
+    }
+}
 
 pub(super) enum Context<'a> {
     /// An initializer without a declared type. Machine arithmetic needs a choice.
     Binding,
     /// A parameter may leave a numeral for another occurrence of the same T.
     Argument(&'a ClickType),
-    /// Synthesize a type for a standalone value, including type_of and pack.
+    /// Read an already elaborated value or an operand of a native operation.
+    /// Standalone observations select their domain during declaration expansion.
     Value,
-    /// Leave literal-only constructor fields available for contextual typing.
-    Constructor,
 }
 
 pub(super) fn is_bare_numeral(term: &SyntaxTerm) -> bool {
@@ -29,14 +248,16 @@ pub(super) fn deferred_numeral<'a>(expected: &'a ClickType, term: &SyntaxTerm) -
     }
 }
 
-pub(super) fn numeral_default(expression: &SyntaxTerm) -> Option<ClickType> {
+/// A native operation such as division still needs the machine type
+/// of an unsuffixed operand. Its width never chooses a generic instance.
+pub(super) fn native_numeral_type(expression: &SyntaxTerm) -> Option<ClickType> {
     // A negative numeral has the default width of its magnitude after
     // the int32 minimum. Keep the same default as native lowering.
     if let SyntaxTerm::Negate(inner) = expression
         && let SyntaxTerm::IntegerLiteral(text) = inner.as_ref()
         && text.parse::<u64>().is_ok_and(|n| n > i32::MAX as u64 + 1)
     {
-        return numeral_default(inner);
+        return native_numeral_type(inner);
     }
     let ProgramExpression::Value(value) = contract_expression_as_program_expression(expression)?
     else {
@@ -86,7 +307,7 @@ pub(super) fn infer<E>(
         return if deferred_numeral(expected, expression).is_some() {
             Ok(None)
         } else if is_bare_numeral(expression) {
-            Ok(numeral_default(expression))
+            Ok(native_numeral_type(expression))
         } else {
             resolve(expression)
         };
@@ -96,19 +317,16 @@ pub(super) fn infer<E>(
         SyntaxTerm::IntegerContext(_) => return Ok(Some(ClickType::Integer)),
         _ => {}
     }
-    match context {
-        Context::Binding => {
-            // Keep the existing distinction between a literal and a calculation.
-            if !is_bare_numeral(expression) && is_literal_expression(expression) {
-                return Ok(Some(ClickType::Integer));
-            }
-            return resolve(expression);
+    if matches!(context, Context::Binding) {
+        // The initializer has no expected domain. Later uses cannot
+        // specialize it, even when it is a single numeral.
+        if literal_across_states(expression) {
+            return Ok(Some(ClickType::Integer));
         }
-        Context::Constructor if is_literal_expression(expression) => return Ok(None),
-        _ => {}
+        return resolve(expression);
     }
     let (left, right) = match expression {
-        SyntaxTerm::IntegerLiteral(_) => return Ok(numeral_default(expression)),
+        SyntaxTerm::IntegerLiteral(_) => return Ok(native_numeral_type(expression)),
         SyntaxTerm::Call { name, .. }
             if name == "to_integer" || integer_truncation::is_integer_truncation(name) =>
         {
@@ -122,7 +340,7 @@ pub(super) fn infer<E>(
         SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
             // Keep the signed minimum together with its sign.
             if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_))
-                && let Some(ty) = numeral_default(expression)
+                && let Some(ty) = native_numeral_type(expression)
             {
                 return Ok(Some(ty));
             }

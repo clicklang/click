@@ -577,6 +577,26 @@ fn value_result(step: u32) -> ProgramExpression {
     }
 }
 
+/// The bytes of a vtable pointer, which every polymorphic object starts with.
+const VTABLE_POINTER_BYTES: u32 = 8;
+
+/// Checks that the polymorphic object at `address` is live: a reference a call
+/// returns may name one whose lifetime ended, and what is called through it
+/// takes the vtable pointer there as given.
+fn live_object_check(address: ProgramExpression, record: ProgramType) -> ProgramStatement {
+    ProgramStatement::StepValue {
+        aggregate_layout: None,
+        steps: Vec::new(),
+        expression: crate::kernel::program_expression::checked_record_address(
+            address,
+            record,
+            VTABLE_POINTER_BYTES,
+        ),
+        value_type: None,
+        pointee_constant: false,
+    }
+}
+
 impl LoweringContext<'_> {
     fn result_step(&self) -> u32 {
         let step = self.next_result_step.get();
@@ -742,6 +762,26 @@ impl LoweringContext<'_> {
             },
             address,
         ));
+    }
+
+    /// The polymorphic class a reference type names. A call through the
+    /// reference reads the object's vtable pointer, which no contract states.
+    fn dispatched_object(&self, value_type: &CppType) -> Option<ProgramType> {
+        let CppType::LvalueReference { pointee } = value_type else {
+            return None;
+        };
+        let CppType::Record {
+            declaration_id,
+            name,
+            ..
+        } = pointee.as_ref()
+        else {
+            return None;
+        };
+        self.records
+            .get(declaration_id)
+            .is_some_and(|record| record.polymorphic)
+            .then(|| ProgramType::struct_type(name))
     }
 
     /// Whether `place`, before any base edges it ends in, is a complete
@@ -1009,7 +1049,13 @@ impl LoweringContext<'_> {
                     let constant =
                         Scalar::of(&local.value_type).is_some_and(|scalar| scalar.is_const);
                     if conversions.is_empty() && !constant {
-                        return Ok(evaluation.prefix);
+                        return Ok(match self.dispatched_object(&local.value_type) {
+                            Some(record) => program_seq(
+                                evaluation.prefix,
+                                live_object_check(evaluation.value, record),
+                            ),
+                            None => evaluation.prefix,
+                        });
                     }
                     Ok(evaluate_then(
                         evaluation.prefix,

@@ -126,3 +126,44 @@ fn charon_assert_eq_macro_checks_operands_and_preserves_caller_origin() {
         .unwrap();
     assert_eq!(caller.span.line, 1);
 }
+
+// The first operand of `assert_eq!` is read through the reference it held
+// when it was evaluated, not the one the second operand left in its place.
+#[test]
+fn charon_assert_eq_operand_is_not_reread_through_a_reassigned_reference() {
+    let sidecar = |requires: &str| {
+        format!(
+            "verifying \"borrow.rs\";\nfn t(x: i32) -> i32 {{ requires {requires}; ensures result == 2; }}"
+        )
+    };
+    let source = |body: &str| {
+        format!(
+            "pub fn t(x: i32) -> i32 {{\n    let y = 2;\n    let mut p = &x;\n{body}    *p\n}}\n"
+        )
+    };
+    // Called with 1, this panics: 1 is not 2.
+    let p = Project::new(&source("    assert_eq!(*p, { p = &y; 2 });\n"));
+    let error = p
+        .refresh()
+        .and_then(|()| p.prepared().map(|_| ()))
+        .unwrap_err();
+    assert!(error.contains("requires storage"), "{error}");
+    // Reassigned before the assertion, it is the new reference that is read.
+    let p = Project::new(&source("    p = &y;\n    assert_eq!(*p, 2);\n"));
+    p.refresh().unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar("x == 1"), p.prepared().unwrap())
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    // The same comparison written out needs the old value to be 2.
+    let p = Project::new(&source(
+        "    let a = *p;\n    p = &y;\n    assert_eq!(a, 2);\n",
+    ));
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar("x == 2"), &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let error = ProgramVerificationSession::new_program_prepared(&sidecar("x == 1"), &prepared)
+        .map(|_| ())
+        .unwrap_err()
+        .report();
+    assert!(error.contains("assertion left == right failed"), "{error}");
+}

@@ -397,6 +397,9 @@ fn release_store(
             },
         )));
     };
+    if !state.keeps_open_members(state.resources(), &resources, assumptions) {
+        return Ok(Err(refusal(super::population_access::OPEN_MEMBER_REFUSAL)));
+    }
     let Some(ranges) = ranges else {
         return Ok(Err(refusal(
             "the published resource has no checked memory footprint",
@@ -410,7 +413,7 @@ fn release_store(
             .any(MemoryRange::is_unnamed_footprint)
             .then(|| {
                 super::functions::call_kept_ownership(
-                    &next.resources,
+                    &state.owners_kept_outside_open_members(&next.resources, assumptions),
                     &environment.modeled_mutex_definition_list,
                     assumptions,
                 )
@@ -430,6 +433,8 @@ fn release_store(
             Some((&state.resources, assumptions)),
         );
         next.set_memory_directly(memory);
+        let kept = next.resources().clone();
+        super::functions::refresh_locals_after_forgetting(&mut next, &ranges, &kept, assumptions);
     }
     Ok(Ok(next))
 }

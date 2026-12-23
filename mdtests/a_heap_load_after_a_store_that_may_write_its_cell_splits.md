@@ -65,7 +65,7 @@ int32 read_back(int32 u) {
             have contains(memory(buf[1..4]), memory(buf[u..u + 1])) by {
                 apply(separation::contains_subrange(buf, 1, 4, u, u + 1));
             }
-            have contains(memory(buf[0..1]), memory(buf[0])) by { apply(click::separation::contains_element(buf, 0, 1, 0)); }
+            have contains(memory(buf[0..1]), memory(buf[0])) by { apply(click::separation::contains_element(buf, (0 : int32), 1, 0)); }
             have separate(memory(buf[u..u + 1]), memory(buf[0])) by {
                 apply(separation::separate_restrict(memory(buf[1..4]), memory(buf[0..1]),
                     memory(buf[u..u + 1]), memory(buf[0])));
@@ -113,7 +113,7 @@ int32 read_back_stepped(int32 u) {
             have contains(memory(buf[1..4]), memory(buf[u..u + 1])) by {
                 apply(separation::contains_subrange(buf, 1, 4, u, u + 1));
             }
-            have contains(memory(buf[0..1]), memory(buf[0])) by { apply(click::separation::contains_element(buf, 0, 1, 0)); }
+            have contains(memory(buf[0..1]), memory(buf[0])) by { apply(click::separation::contains_element(buf, (0 : int32), 1, 0)); }
             have separate(memory(buf[u..u + 1]), memory(buf[0])) by {
                 apply(separation::separate_restrict(memory(buf[1..4]), memory(buf[0..1]),
                     memory(buf[u..u + 1]), memory(buf[0])));

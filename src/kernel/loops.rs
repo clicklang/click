@@ -542,6 +542,31 @@ fn execute_program_indirect_call_paths(
                             ));
                             continue;
                         }
+                        // The contract the proof selected authorizes the call;
+                        // without a selection every established one does.
+                        let selected = &execution_context.environment.selected_call_contract;
+                        let refusal = contracts
+                            .iter()
+                            .filter(|contract| {
+                                selected
+                                    .as_deref()
+                                    .is_none_or(|name| name == contract.name())
+                            })
+                            .find_map(|contract| {
+                                execution_context
+                                    .environment
+                                    .diverging_contract_refusal(function_name, contract)
+                            });
+                        if let Some(refusal) = refusal {
+                            paths.push(FunctionPath::new(
+                                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
+                                    refusal,
+                                )),
+                                facts,
+                                obligations,
+                            ));
+                            continue;
+                        }
                         for mut call_path in execute_program_function_contracts_paths(
                             state,
                             &contracts,
@@ -1027,6 +1052,48 @@ fn loop_state_components_match_at_back_edge_inner(
     assumptions: &PureFactContext,
     checked_mutexes: &[Address],
 ) -> Result<(), String> {
+    // Keep this exhaustive: whoever adds a state component decides here how
+    // a back edge returns it.
+    let ExecutionState {
+        // Compared below.
+        resources: _,
+        borrow_ledger: _,
+        borrow_participant: _,
+        thread_ledger: _,
+        mutex_ledger: _,
+        preserves_mutex_protocols: _,
+        mutex_input_reservations: _,
+        opaque_mutex_acquisitions: _,
+        named_mutex_authorities: _,
+        pending_thread_create: _,
+        population_access: _,
+        observed_population_families: _,
+        // Allocation lifetimes and what the head knows of its locals are
+        // compared below. The head havocs the locals and memory the body
+        // writes; `unabstracted_loop_write` refuses a write it missed.
+        locals: _,
+        at: _,
+        // Not compared: the counted storage a pass created.
+        population_effects: _,
+        // Fixed for the whole frame, so a pass cannot change them.
+        aggregate_destination: _,
+        resource_bindings: _,
+        enclosing_frame_holds_locals: _,
+        // Which views opened resources held: provenance, and every pass
+        // starts from the head's.
+        opened_resource_views: _,
+        // Set only while a resource body or one statement is evaluated.
+        instance_field_scope: _,
+        body_field_view: _,
+        step_results: _,
+        aggregate_step_objects: _,
+        // Fresh names, where they came from, and the constant objects a pass
+        // was the first to name.
+        next_local_frame: _,
+        next_local_lifetime: _,
+        literal_values: _,
+        mint_log: _,
+    } = next_state;
     let mut changed = Vec::new();
     if !top_state
         .memory()
@@ -1057,7 +1124,9 @@ fn loop_state_components_match_at_back_edge_inner(
     ) {
         changed.push("resource ownership");
     }
-    if !crate::kernel::api::population_observations_equal(top_state, next_state) {
+    if !crate::kernel::api::population_observations_equal(top_state, next_state)
+        || !next_state.returns_populations_of(top_state)
+    {
         changed.push("counted resource populations");
     }
     if top_state.borrow_ledger != next_state.borrow_ledger {
@@ -1105,6 +1174,17 @@ fn loop_state_components_match_at_back_edge_inner(
     }
     if top_state.borrow_bindings() != next_state.borrow_bindings() {
         changed.push("stable-view occurrence bindings");
+    }
+    // Joining a thread consumes its completion right, so a pass that joins
+    // one the head still holds would let the next pass join it again.
+    if !super::threads::ThreadLedger::same_live_rights(
+        top_state.thread_ledger.as_ref(),
+        next_state.thread_ledger.as_ref(),
+    ) {
+        changed.push("live thread completion rights");
+    }
+    if top_state.pending_thread_create != next_state.pending_thread_create {
+        changed.push("unresolved thread creation");
     }
     if top_state.preserves_mutex_protocols != next_state.preserves_mutex_protocols {
         changed.push("mutex protocol frame");
@@ -3519,6 +3599,8 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
+        // Provenance, like the mint log below.
+        opened_resource_views: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -5458,7 +5540,7 @@ pub(super) fn prepare_loop_top_state(
     // The locals whose address a body that writes memory may write through,
     // found once for the write set below and the head's havoc.
     let escaped = if include_mutable_summaries {
-        address_escaped_locals(entry_state, body)
+        address_escaped_locals(entry_state, body, assumptions)
     } else {
         Default::default()
     };
@@ -5518,8 +5600,17 @@ pub(super) fn prepare_loop_top_state(
         .ok()
         .map(|(_, withheld)| withheld)
     };
+    // An enclosing loop reads this loop's writes from the head's step.
+    let mut havoc_entry = entry_state.clone();
+    if let Some(ranges) = &loop_havoc_ranges {
+        super::functions::record_writes_through_local_aliases(
+            &mut havoc_entry,
+            ranges,
+            assumptions,
+        );
+    }
     let mut top_state = havoc_loop_modified_locals(
-        entry_state,
+        &havoc_entry,
         body,
         &escaped,
         variables,
@@ -6134,19 +6225,21 @@ fn loop_declared_and_withheld_resources(
             ))));
         }
     };
-    let mut withheld = entry_state.resources().clone();
-    for fact in declared.facts() {
-        let Some(remaining) = withheld
-            .clone()
-            .without_fact_incrementally(fact, assumptions)
-        else {
+    // A view must be supplied by something the loop does not own, or the body
+    // would write the memory it also holds a stable view of.
+    let withheld = match entry_state
+        .resources()
+        .clone()
+        .without_facts_owners_first(declared.facts(), assumptions)
+    {
+        Ok(withheld) => withheld,
+        Err((index, _)) => {
             return Ok(Err(LoopResourceFailure::Unheld {
-                fact: fact.clone(),
+                fact: declared.facts()[index].clone(),
                 state: entry_state.clone(),
             }));
-        };
-        withheld = remaining;
-    }
+        }
+    };
     Ok(Ok((declared, withheld)))
 }
 
@@ -7795,22 +7888,20 @@ pub(super) fn loop_effect_segment_contains_range(
     if range.element_width() != segment.element_width {
         return false;
     }
-    let Some(base_index) = range
-        .base()
-        .shared_element_index_from_base_with_width(&segment.base, segment.element_width)
-    else {
+    let Some(base_index) = assumptions.exact_element_index_from_base(
+        range.base(),
+        &segment.base,
+        segment.element_width,
+    ) else {
         return false;
     };
-    let range_start = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
+    let Some([range_start, range_end]) = crate::kernel::primitives::exact_shifted_range(
         base_index.operand_view(),
-        range.retained_bounds().0.operand_view(),
-    );
-    let range_end = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        base_index.operand_view(),
-        range.retained_bounds().1.operand_view(),
-    );
+        [range.start_operand(), range.end_operand()],
+        assumptions,
+    ) else {
+        return false;
+    };
     condition_is_decided_true(
         assumptions,
         &crate::kernel::assumptions::index_comparison(
@@ -8637,11 +8728,14 @@ fn run_slots_clear_of_loop_summaries(
     Some(run.with_holes(holes))
 }
 
-/// Locals whose storage may be reached by a pointer held at loop entry.
+/// Locals whose storage may be reached by a pointer held at loop entry, or
+/// by an address `body` can use: one an integer local holds, or one that
+/// `assumptions` equate with a pointer local.
 /// Interior pointers name their containing aggregate or array as well.
 pub(super) fn address_escaped_locals(
     state: &ExecutionState,
     body: &ProgramStatement,
+    assumptions: &PureFactContext,
 ) -> BTreeSet<BindingName> {
     let mut escaped = BTreeSet::new();
     collect_address_taken_locals(body, &mut escaped);
@@ -8691,7 +8785,62 @@ pub(super) fn address_escaped_locals(
     for value in state.memory().union_cells.values() {
         record_pointer(value.native(), &mut escaped);
     }
+    // An integer local can hold an address too, and a fact can equate a
+    // pointer with a local's address. The body writes through either only by
+    // naming the local that holds it, so visit those names, not the frame.
+    let mut named = BTreeSet::new();
+    collect_locals_written_through(body, &mut named);
+    for name in &named {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(value) = state.locals.get(name) else {
+            continue;
+        };
+        let integer = value.is_pointer_integer().then(|| value.native());
+        let address = match integer.as_deref() {
+            Some(ProgramValue::PointerInteger(word)) => word.pointer.address(),
+            _ => match value.pointer() {
+                Some(pointer) => pointer.address(),
+                None => continue,
+            },
+        };
+        record_address(address, &mut escaped);
+        for block in assumptions.equality_graph.local_slot_alias_blocks(address) {
+            let slot = Address::new(block, AddressOffset::constant(0));
+            record_address(&slot, &mut escaped);
+        }
+    }
     escaped
+}
+
+/// Locals whose value `statement` may use as an address to write: the ones it
+/// stores through, passes to a call, or copies to another local. A name it
+/// only reads through is left out. A write this misses is refused where the
+/// pass returns to the loop head.
+fn collect_locals_written_through(statement: &ProgramStatement, names: &mut BTreeSet<BindingName>) {
+    match statement {
+        ProgramStatement::Store { pointer, .. } | ProgramStatement::TypedStore { pointer, .. } => {
+            collect_variable_names(pointer, names)
+        }
+        ProgramStatement::CopyAggregate { target, .. }
+        | ProgramStatement::InitializeScalarArray { target, .. }
+        | ProgramStatement::Update { target, .. } => collect_variable_names(target, names),
+        ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. }
+        | ProgramStatement::CallConstruct { arguments, .. } => {
+            for argument in arguments {
+                collect_variable_names(argument, names);
+            }
+        }
+        ProgramStatement::Assign {
+            expression: ProgramExpression::Variable(name),
+            ..
+        } => {
+            names.insert(name.clone());
+        }
+        _ => for_each_statement_child(statement, |child| {
+            collect_locals_written_through(child, names)
+        }),
+    }
 }
 
 /// The automatic objects, records and arrays, a loop body may write through
@@ -8712,13 +8861,13 @@ fn loop_written_automatic_objects(
         .iter()
         .filter_map(|name| {
             crate::instrumentation::record_deterministic_work(1);
-            let (slot, bytes) = match state.locals.binding(name)? {
+            let (slot, size) = match state.locals.binding(name)? {
                 LocalBinding::AggregateObject {
                     layout,
                     slot,
                     constant: false,
                     ..
-                } => (slot, layout.size_bytes()),
+                } => (slot, layout.size()),
                 // Use the actual allocation extent. A nominal element has
                 // no layout-independent byte width.
                 LocalBinding::ArrayObject {
@@ -8730,14 +8879,12 @@ fn loop_written_automatic_objects(
                     state
                         .memory()
                         .block_allocation_size(&slot.base)?
-                        .constant_bytes()?,
+                        .constant_bytes()?
+                        .into(),
                 ),
                 _ => return None,
             };
-            Some(MemoryRange::object(
-                slot.clone(),
-                crate::kernel::LayoutSize::Bytes(bytes),
-            ))
+            Some(MemoryRange::object(slot.clone(), size))
         })
         .collect()
 }

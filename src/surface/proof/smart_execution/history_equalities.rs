@@ -190,11 +190,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             )?;
             let separated = match separated {
                 Some(separated) => Some(separated),
+                // A struct copy stores several members itself. A call's several
+                // members are its whole write range, and proving each separate
+                // would cost a search per member at every recent call.
                 None if (outcome || derive_separation || Some(selector) == named.as_ref())
-                    && footprint.members.len() == 1 =>
+                    && (footprint.members.len() == 1 || footprint.writes_only_own_stores) =>
                 {
-                    let written = footprint.members.front().expect("one footprint member");
+                    // Only the indexed attempt is about one written element.
                     if !loop_exit
+                        && footprint.members.len() == 1
+                        && let Some(written) = footprint.members.front()
                         && let Some(separated) = Self::try_distinct_indexed_store_separation(
                             &proof,
                             written,
@@ -654,7 +659,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::separation::separate_elements".into(),
-                    arguments: vec![base.clone(), write_index.clone(), read_index.clone()].into(),
+                    arguments: separation_index_arguments(vec![
+                        base.clone(),
+                        write_index.clone(),
+                        read_index.clone(),
+                    ])
+                    .into(),
                 },
                 premises: vec![distinct.clone()],
             },
@@ -961,7 +971,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Some(ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::separation::contains_element".into(),
-                arguments: vec![base.clone(), lo.clone(), hi.clone(), index.clone()].into(),
+                arguments: separation_index_arguments(vec![
+                    base.clone(),
+                    lo.clone(),
+                    hi.clone(),
+                    index.clone(),
+                ])
+                .into(),
             },
             premises: vec![
                 SyntaxProposition::Comparison {

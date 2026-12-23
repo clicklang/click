@@ -159,6 +159,15 @@ authorities are held, `free` selects the one whose evaluated base pointer
 matches the argument; unrelated authorities remain available for later
 deallocation.
 
+A function that keeps an allocation at its exit leaks it, and Click refuses the
+exit. That includes a resource left folded when its body, or a resource it
+contains, may own an allocation. Return the resource, `unfold` it and free the
+block, or split on its guard so that Click sees the case in which it owns
+nothing
+(`mdtests/freeing_only_the_head_of_a_list_leaks_the_rest.md`,
+`mdtests/freeing_every_node_of_a_list_leaves_nothing_folded.md`,
+`mdtests/a_guarded_block_is_freed_or_shown_absent.md`).
+
 ## Owned memory
 
 An owned memory resource permits both loads and stores. An owner reads its own
@@ -442,6 +451,12 @@ Choose the operation by what happens to membership.
 | `destroy(R(p))` | Consume the member, release its body and decrease the count. |
 | `unfold(R(p))` and `fold(R(p))` | Expose and restore an existing member's body without changing the count. |
 | `with(R(p)) { ... }` | Open the member for the block and restore it on exit. |
+
+A caller reads a contract that names no member as leaving the population
+unchanged. A function or tactic whose body leaves the membership of a population
+it held at entry changed must therefore say so with `produces R(p)` or
+`consumes R(p)`; stating the new `count(...)` in an `ensures` is not enough.
+Creating and destroying the same members needs no clause.
 
 Creating or destroying a member requires the matching exposed authority.
 Opening the member needs only the member itself. Establish the authority
@@ -1206,8 +1221,11 @@ An ordinary exclusive resource needs no mutex-specific declaration to be
 protected by a mutex. Initialization associates it: the proof supplies a
 folded instance as the initialization's `state`, the mutex escrows it, locking
 transfers it to the current execution path, and unlocking requires it folded
-again. A helper names the association with a typed use, which identifies both
-the mutex and the protected resource:
+again. The protected resource must own everything it describes: initialization
+refuses one that owns a resource with a `views`, because a borrow stored in it
+would outlast the call that lent the memory
+(`mdtests/a_mutex_may_not_protect_a_borrow.md`). A helper names the association
+with a typed use, which identifies both the mutex and the protected resource:
 
 <!-- verified-example: mdtests/mutex_use_resource_type_without_annotation.md -->
 ```click

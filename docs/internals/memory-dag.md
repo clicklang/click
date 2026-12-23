@@ -201,8 +201,6 @@ unchanged, and only there:
   the store writes is stale rather than forgotten — the store about to run
   replaces exactly what was dropped — so those alone leave no mark, and a
   sequence of writes to one cell mints no chain;
-- the aggregate copy's `without_field_cells` sets it: nothing restores a field
-  the copy could not carry;
 - havoc keeps its own marker blocks, and an ended automatic lifetime its own
   tombstone. Both are already visible in the content, and neither needs a
   second mark.

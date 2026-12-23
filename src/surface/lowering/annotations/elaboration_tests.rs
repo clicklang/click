@@ -334,7 +334,7 @@ fn a_step_of_a_pointer_parameter_is_a_pointer_step_by_its_declared_element_width
             }),
             elements: Box::new(program_literal("1", ProgramType::Int32)),
             element_width: 4,
-            backward: false,
+            backward: None,
         }
     );
 }
@@ -610,7 +610,7 @@ fn an_element_of_a_stepped_array_steps_by_its_declared_element() {
             array: crate::surface::SurfaceArray::Step {
                 array: Box::new(crate::surface::SurfaceArray::Name("p".into())),
                 elements: Box::new(program_literal("1", ProgramType::Int32)),
-                backward: false,
+                backward: None,
             },
             index: Box::new(program_literal("0", ProgramType::Int32)),
             element: ProgramType::Int32,
@@ -1180,9 +1180,7 @@ fn an_element_of_a_predicate_array_parameter_is_read_from_the_bound_array() {
         c_parameters: vec![],
     }
     .run(|elaborator, _| {
-        let scope = super::predicate_scope::PredicateScope {
-            parameters: &parameters,
-        };
+        let scope = super::predicate_scope::PredicateScope::new(&parameters);
         elaborator.elaborate_comparison(
             &element,
             ComparisonOperator::Equal,

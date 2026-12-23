@@ -104,7 +104,15 @@ impl TerminationObligations {
     ) -> Result<Self, TerminationError> {
         let partial_rules = &inputs.rules;
         let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
-        let recursive_dispatch = recursive_dispatch(&calls, dispatch);
+        let mut taken_addresses = BTreeMap::new();
+        for (name, function) in &functions {
+            charge_termination_work(1);
+            let mut taken = BTreeSet::new();
+            function_address_taken(function, &mut taken);
+            taken_addresses.insert(name.clone(), taken);
+        }
+        let recursive_dispatch =
+            recursive_dispatch(&calls, dispatch, taken_addresses.values().flatten());
         charge_termination_work(plan_entries.len());
         let mut plans = plan_entries
             .iter()
@@ -161,6 +169,12 @@ impl TerminationObligations {
             for callee in &calls[name] {
                 charge_termination_work(1);
                 let callee = match callee {
+                    CallDependency::CppVirtual(method) if recursive_dispatch.contains(method) => {
+                        requirements.push(TerminationCallObligation::RecursiveDispatch {
+                            callee: method.clone(),
+                        });
+                        continue;
+                    }
                     CallDependency::CppVirtual(method) => {
                         requirements.push(TerminationCallObligation::External {
                             callee: method.clone(),
@@ -186,6 +200,14 @@ impl TerminationObligations {
                         diverging_contract: diverging_objects
                             .get(&object.into())
                             .or_else(|| diverging_objects.values().next())
+                            // The call's step refused such a contract unless
+                            // this function is marked; the requirement that
+                            // names it may be one its clauses do not spell.
+                            .or_else(|| {
+                                diverging_contracts
+                                    .first()
+                                    .filter(|_| declared_diverging.contains(name))
+                            })
                             .cloned(),
                     });
                 } else if functions.contains_key(callee) {
@@ -297,9 +319,7 @@ impl TerminationObligations {
                     calls: requirements,
                 },
             );
-            let mut taken = BTreeSet::new();
-            function_address_taken(function, &mut taken);
-            for callback in taken {
+            for callback in taken_addresses.remove(name).unwrap_or_default() {
                 charge_termination_work(1);
                 callbacks.push(CallbackTerminationObligation {
                     taker: name.clone(),

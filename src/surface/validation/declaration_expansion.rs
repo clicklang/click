@@ -1,8 +1,15 @@
-use super::constructor_inference::{CallKind, ConstructorTypes};
+use super::constructor_inference::{CallKind, ConstructorTypes, SavedTypes, Site};
 use super::*;
+use crate::persistent::PersistentMap;
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/validation/declaration_expansion.rs");
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DeclaredResourceInfo {
@@ -51,38 +58,93 @@ struct DeclaredResourceScope {
     /// Whether the family rules apply: only `authorized` families are
     /// counted. The standard library's own expansion applies none.
     family_rules: bool,
-    definitions: BTreeMap<String, DeclaredResourceInfo>,
+    definitions: Arc<BTreeMap<String, DeclaredResourceInfo>>,
     /// What the current proof path has fixed about each instance identity,
     /// in source order. A proof name keeps one identity in its declaration,
     /// so two alternative arms can bind it to different resources; each arm
     /// starts from the state before the alternatives ([`Self::alternatives`]).
-    families: std::cell::RefCell<BTreeMap<InstanceId, InstanceFamily>>,
+    families: std::cell::RefCell<PersistentMap<InstanceId, InstanceFamily>>,
     /// The previous value of each `families` entry changed since the
     /// declaration began, so an arm's changes can be undone.
     family_log: std::cell::RefCell<Vec<(InstanceId, Option<InstanceFamily>)>>,
-    /// The arms enclosing proof `match`es select, innermost last: the
-    /// instance, its field and the variant.
-    selected_arms: std::cell::RefCell<Vec<(InstanceId, String, String)>>,
-    unowned_resource_parameters: std::cell::RefCell<BTreeMap<InstanceId, SurfaceBinder>>,
+    /// The innermost proof match selecting each instance and field.
+    selected_arms: std::cell::RefCell<PersistentMap<(InstanceId, String), String>>,
+    unowned_resource_parameters: std::cell::RefCell<Arc<BTreeMap<InstanceId, SurfaceBinder>>>,
     /// The enclosing C function's parameters of signed character pointer
     /// type. A resource argument naming one, passed to `uint8` bytes, is
     /// read through its explicit byte view, as a predicate argument is.
-    character_parameters: std::cell::RefCell<BTreeSet<String>>,
+    character_parameters: std::cell::RefCell<Arc<BTreeSet<String>>>,
     /// Fills in the type arguments of constructors that leave them out.
     constructors: ConstructorTypes,
 }
 
+/// Save the lexical environment of an implicit step proof until the
+/// prover supplies its goal. All tables share immutable roots. Expanding
+/// a proof starts a new family log and cannot change its enclosing path.
+pub(in crate::surface) struct StepScope {
+    family_rules: bool,
+    definitions: Arc<BTreeMap<String, DeclaredResourceInfo>>,
+    families: PersistentMap<InstanceId, InstanceFamily>,
+    selected_arms: PersistentMap<(InstanceId, String), String>,
+    unowned_resource_parameters: Arc<BTreeMap<InstanceId, SurfaceBinder>>,
+    character_parameters: Arc<BTreeSet<String>>,
+    constructors: SavedTypes,
+}
+
+impl StepScope {
+    fn open(&self) -> DeclaredResourceScope {
+        DeclaredResourceScope {
+            family_rules: self.family_rules,
+            definitions: self.definitions.clone(),
+            families: self.families.clone().into(),
+            family_log: Default::default(),
+            selected_arms: self.selected_arms.clone().into(),
+            unowned_resource_parameters: self.unowned_resource_parameters.clone().into(),
+            character_parameters: self.character_parameters.clone().into(),
+            constructors: self.constructors.open(),
+        }
+    }
+}
+
+impl StepBody {
+    pub(in crate::surface) fn expand_for_goal(
+        &self,
+        goal: &SyntaxProposition,
+    ) -> Result<SourceProof, ClickError> {
+        let proof = SourceProof::Script(self.tactics.clone());
+        match &self.scope {
+            // This is the same type-checking pass as file expansion,
+            // even though the obligation has become available later.
+            Some(scope) => expand_declared_resource_proof_of(proof, Some(goal), &scope.open())
+                .map_err(|error| error.with_kind(ClickErrorKind::Type)),
+            None => Ok(proof),
+        }
+    }
+}
+
 impl DeclaredResourceScope {
+    fn snapshot(&self) -> StepScope {
+        StepScope {
+            family_rules: self.family_rules,
+            definitions: self.definitions.clone(),
+            families: self.families.borrow().clone(),
+            selected_arms: self.selected_arms.borrow().clone(),
+            unowned_resource_parameters: self.unowned_resource_parameters.borrow().clone(),
+            character_parameters: self.character_parameters.borrow().clone(),
+            constructors: self.constructors.snapshot(),
+        }
+    }
+
     /// Binder IDs are allocated by each module's parser. Only the enclosing
     /// declaration gives them meaning; another declaration (especially in an
     /// importer) may reuse an ID for a different resource family. Clear only
     /// the preceding declaration's learned instances, retaining the shared
     /// immutable resource definitions without a per-declaration clone.
     fn begin_declaration(&self) {
-        self.families.borrow_mut().clear();
+        self.families.take();
         self.family_log.borrow_mut().clear();
-        self.unowned_resource_parameters.borrow_mut().clear();
-        self.character_parameters.borrow_mut().clear();
+        self.unowned_resource_parameters.take();
+        self.character_parameters.take();
     }
 
     /// `arguments` of a resource whose parameters have `parameter_types`,
@@ -137,11 +199,12 @@ impl DeclaredResourceScope {
     }
 
     fn set_family(&self, identity: InstanceId, family: Option<InstanceFamily>) {
-        let previous = match &family {
-            Some(family) => self.families.borrow_mut().insert(identity, family.clone()),
-            None => self.families.borrow_mut().remove(&identity),
-        };
+        let previous = self.family(identity);
         if previous != family {
+            match family {
+                Some(family) => self.families.borrow_mut().insert(identity, family),
+                None => self.families.borrow_mut().remove(&identity),
+            }
             self.family_log.borrow_mut().push((identity, previous));
         }
     }
@@ -191,12 +254,7 @@ impl DeclaredResourceScope {
         let info = self.get(parent)?;
         let (field, arms) = info.arm_child_slots.as_ref().as_ref()?;
         let selected = self.selected_arms.borrow();
-        let (_, _, variant) = selected
-            .iter()
-            .rev()
-            .find(|(selected, selected_field, _)| {
-                *selected == identity && selected_field == field
-            })?;
+        let variant = selected.get(&(identity, field.clone()))?;
         arms.get(variant)?.get(slot).cloned()
     }
 
@@ -581,7 +639,7 @@ pub(in crate::surface) fn reject_unimported_library_citations(
     // Library theorems are cited by their qualified identity, so a file
     // theorem may share a library theorem's bare name.
     let owners = library_theorem_owners()?;
-    let mut cited = BTreeSet::new();
+    let mut cited = crate::surface::AppliedProofs::default();
     for theorem in local.theorem_definitions() {
         for clause in theorem.ensures() {
             crate::surface::collect_applied_theorems_from_proof(&clause.proof, &mut cited);
@@ -595,6 +653,7 @@ pub(in crate::surface) fn reject_unimported_library_citations(
             crate::surface::collect_applied_theorems_from_proof(&clause.proof, &mut cited);
         }
     }
+    let cited = cited.theorems;
     if cited.is_empty() {
         return Ok(());
     }
@@ -791,26 +850,31 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
         ));
     }
     let mut loaded: Vec<LibraryModule> = Vec::new();
-    let mut context = empty_library_file()?;
+    // Keep the two schema inputs contiguous. Borrow earlier signatures
+    // from their modules. The parser never needs a second copy of the
+    // library's theorems, proofs, predicates or function bodies.
+    let mut algebraic_types = crate::surface::tuples::definitions();
+    let tuple_count = algebraic_types.len();
+    let mut prior_resources = Vec::new();
     let mut next_resource_field_variable = crate::surface::lowering::FIRST_RESOURCE_FIELD_VARIABLE;
     for (position, (identity, source)) in modules.iter().enumerate() {
-        let callees = context
-            .function_blocks()
+        let callees = loaded
             .iter()
+            .flat_map(|module| module.file.function_blocks())
             .map(parser::ImportedCallee::Function)
             .chain(
-                context
-                    .contract_definitions()
+                loaded
                     .iter()
+                    .flat_map(|module| module.file.contract_definitions())
                     .map(parser::ImportedCallee::Contract),
             )
             .collect::<Vec<_>>();
-        let resources = context.resource_definitions().iter().collect::<Vec<_>>();
+        let resources = prior_resources.iter().collect::<Vec<_>>();
         let (module, _) = parser::parse_file_items_for_module(
             source,
             identity,
             0,
-            context.algebraic_type_definitions(),
+            &algebraic_types[tuple_count..],
             &callees,
             &resources,
             &[],
@@ -861,18 +925,16 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
                 predicate.name = format!("{path}::{}", predicate.name);
             }
         }
-        let mut algebraic_types = crate::surface::tuples::definitions();
-        algebraic_types.extend(context.algebraic_type_definitions.iter().cloned());
-        algebraic_types.extend(module.algebraic_type_definitions.iter().cloned());
+        algebraic_types.extend_from_slice(module.algebraic_type_definitions());
         // Assign field variables in module order so a contract is identical
         // in every cached selection that includes it.
         next_resource_field_variable = crate::surface::lowering::annotate_resource_field_schemas(
             &mut module,
-            context.resource_definitions(),
+            &prior_resources,
             &algebraic_types,
             next_resource_field_variable,
         )?;
-        append_library_module(&mut context, module.clone());
+        prior_resources.extend_from_slice(module.resource_definitions());
         loaded.push(LibraryModule {
             file: module,
             closure,
@@ -954,16 +1016,17 @@ pub(in crate::surface) fn standard_library_function_block(
 /// the library itself, so it applies neither; every verification unit's
 /// expansion below applies both.
 fn expand_declared_resource_clauses(file: ClickFile) -> Result<ClickFile, ClickError> {
-    expand_declarations(file, None, None)
+    expand_declarations(file, None, None, &BTreeMap::new())
 }
 
 /// Expand a single file against its selected library. Project modules
 /// additionally inherit declarations from their checked imports.
 pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
     file: ClickFile,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(&file)?;
-    expand_declarations(file, Some(&library.file), None)
+    expand_declarations(file, Some(&library.file), None, locals)
 }
 
 /// An imported declaration has already been expanded where it was defined.
@@ -972,9 +1035,10 @@ pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
 pub(in crate::surface) fn expand_module_declarations(
     local: ClickFile,
     imports: &ClickFile,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(imports)?;
-    expand_declarations(local, Some(&library.file), Some(imports))
+    expand_declarations(local, Some(&library.file), Some(imports), locals)
 }
 
 /// Resolve ghost parameters after imports and forward declarations are
@@ -1036,6 +1100,7 @@ fn expand_declarations(
     mut file: ClickFile,
     library: Option<&ClickFile>,
     imports: Option<&ClickFile>,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     crate::surface::clear_ambient_proof_source();
     // The library itself has neither a parent library nor family rules.
@@ -1136,7 +1201,7 @@ fn expand_declarations(
     );
     let resource_definitions = DeclaredResourceScope {
         family_rules,
-        definitions: resource_definitions,
+        definitions: resource_definitions.into(),
         families: Default::default(),
         family_log: Default::default(),
         selected_arms: Default::default(),
@@ -1177,11 +1242,15 @@ fn expand_declarations(
         if let Some(mut body) = function.body.clone() {
             resource_definitions
                 .constructors
-                .push_expected(&mut body, &function.return_type);
-            let mut body = expand_declared_resource_expression(body, &resource_definitions)?;
+                .push_expected(&mut body, &function.return_type)?;
+            let mut body = expand_declared_resource_value(
+                body,
+                &resource_definitions,
+                function.return_type == ClickType::Integer,
+            )?;
             resource_definitions
                 .constructors
-                .push_expected(&mut body, &function.return_type);
+                .push_expected(&mut body, &function.return_type)?;
             function.body = Some(body);
         }
         function.decreases = function
@@ -1208,6 +1277,7 @@ fn expand_declarations(
         expand_declared_resources_in_function_block(
             &mut contract.function_block,
             &resource_definitions,
+            locals,
         )?;
     }
 
@@ -1218,13 +1288,14 @@ fn expand_declarations(
         .chain(file.binding_contracts.written.values_mut())
     {
         resource_definitions.begin_declaration();
-        expand_declared_resources_in_function_block(function, &resource_definitions)?;
+        expand_declared_resources_in_function_block(function, &resource_definitions, locals)?;
     }
     for tactic in &mut file.tactic_definitions {
         resource_definitions.begin_declaration();
         expand_declared_resources_in_function_block(
             tactic.function_block_mut(),
             &resource_definitions,
+            locals,
         )?;
     }
 
@@ -1241,6 +1312,13 @@ fn expand_declarations(
                 expand_declared_resource_requirement(requirement, &resource_definitions)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // The execution proof uses the names written in the call. They
+        // can differ from the source function's own parameter names.
+        if let Some(execution) = &theorem.executes {
+            resource_definitions
+                .constructors
+                .enter_program_parameters(&execution.parameters, None);
+        }
         theorem.ensures = theorem
             .ensures
             .drain(..)
@@ -1265,16 +1343,11 @@ fn declaration_parameter_types(
 fn expand_declared_resources_in_function_block(
     function: &mut FunctionBlock,
     resource_definitions: &DeclaredResourceScope,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<(), ClickError> {
-    resource_definitions.constructors.enter_declaration(
-        declaration_parameter_types(function.signature().parameters()).chain(
-            (function.signature().return_type() != InterfaceType::Void).then(|| {
-                (
-                    "result".to_string(),
-                    ClickType::Program(function.signature().return_type()),
-                )
-            }),
-        ),
+    resource_definitions.constructors.enter_program(
+        function.signature(),
+        locals.get(function.signature().name()),
     );
     crate::surface::enter_ambient_declaration(function.signature().name());
     *resource_definitions.character_parameters.borrow_mut() = function
@@ -1288,7 +1361,8 @@ fn expand_declared_resources_in_function_block(
             )
         })
         .map(|parameter| parameter.name().to_string())
-        .collect();
+        .collect::<BTreeSet<_>>()
+        .into();
     let declared_binders = function
         .requires
         .iter()
@@ -1400,7 +1474,7 @@ fn expand_declared_resource_definition(
             .collect();
         let previous = resource_definitions
             .unowned_resource_parameters
-            .replace(unavailable);
+            .replace(Arc::new(unavailable));
         definition.composite_body = Some(expand_declared_composite_resource_body(
             composite_body,
             resource_definitions,
@@ -1610,21 +1684,23 @@ fn expand_declared_resource_proof(
 /// in the tactics after it, as a match arm's binder has in its arm.
 fn expand_declared_resource_proof_of(
     proof: SourceProof,
-    goal: Option<&SyntaxProposition>,
+    mut goal: Option<&SyntaxProposition>,
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<SourceProof, ClickError> {
     let SourceProof::Script(tactics) = proof else {
         return Ok(proof);
     };
     let constructors = &resource_definitions.constructors;
-    let mut goal = goal.cloned();
-    let mut bound = Vec::new();
+    // Keep the original scope once. Each intro borrows the remaining
+    // goal, so a nested proof never copies a tail of the proposition.
+    let mut outer = None;
     let mut expanded = Vec::with_capacity(tactics.len());
     let mut result = Ok(());
     for tactic in tactics {
         if let ProofTactic::LetSatisfy(obtain) = &tactic {
             for (name, click_type) in &obtain.bindings {
-                bound.push(constructors.bind(name, click_type.clone()));
+                let previous = constructors.bind(name, click_type.clone());
+                outer.get_or_insert(previous);
             }
         }
         let introduced = match &tactic {
@@ -1643,19 +1719,44 @@ fn expand_declared_resource_proof_of(
                     SyntaxProposition::ForAll {
                         click_type,
                         name,
+                        written_name,
                         body,
-                        ..
                     },
                 )) => (
-                    Some(*body),
-                    Some(constructors.bind(rename.unwrap_or(name), Some(click_type))),
+                    Some(body.as_ref()),
+                    Some(constructors.introduce(
+                        rename,
+                        name,
+                        written_name.as_deref(),
+                        click_type.clone(),
+                    )),
                 ),
-                Some((_, SyntaxProposition::Implies(_, consequent))) => (Some(*consequent), None),
+                Some((
+                    rename,
+                    SyntaxProposition::RangeAll {
+                        start,
+                        end,
+                        item,
+                        written_item,
+                        body,
+                    },
+                )) => (
+                    Some(body.as_ref()),
+                    Some(constructors.introduce(
+                        rename,
+                        item,
+                        written_item.as_deref(),
+                        constructors.range_item(start, end),
+                    )),
+                ),
+                Some((_, SyntaxProposition::Implies(_, consequent))) => {
+                    (Some(consequent.as_ref()), None)
+                }
                 _ => (None, None),
             };
         let tactic = match tactic {
             ProofTactic::IntroBlock { binder, body } => {
-                expand_declared_intro_block(binder, body, inner_goal.as_ref(), resource_definitions)
+                expand_declared_intro_block(binder, body, inner_goal, resource_definitions)
             }
             tactic => expand_declared_resource_tactic(tactic, resource_definitions),
         };
@@ -1663,7 +1764,7 @@ fn expand_declared_resource_proof_of(
             if scoped {
                 constructors.restore(binding);
             } else {
-                bound.push(binding);
+                outer.get_or_insert(binding);
             }
         }
         match tactic {
@@ -1679,8 +1780,8 @@ fn expand_declared_resource_proof_of(
             }
         }
     }
-    if let Some(first) = bound.first() {
-        constructors.restore(*first);
+    if let Some(scope) = outer {
+        constructors.restore(scope);
     }
     result.map(|()| SourceProof::Script(expanded))
 }
@@ -1765,11 +1866,22 @@ fn expand_declared_resource_tactic(
                 resource_definitions,
             )?);
             let proof = match proof {
-                StepProof::By(body) => StepProof::By(
-                    body.into_iter()
-                        .map(|tactic| expand_declared_resource_tactic(tactic, resource_definitions))
-                        .collect::<Result<_, _>>()?,
-                ),
+                StepProof::By(mut body) => {
+                    // An intro needs the type (and sometimes the name) of
+                    // the actual obligation's binder. It can shadow any
+                    // name in the current context, including a parameter.
+                    if body
+                        .tactics
+                        .iter()
+                        .any(|t| matches!(t, ProofTactic::IntroBlock { .. }))
+                    {
+                        body.scope = Some(Arc::new(resource_definitions.snapshot()));
+                    } else {
+                        body.tactics =
+                            expand_declared_resource_script(body.tactics, resource_definitions)?;
+                    }
+                    StepProof::By(body)
+                }
                 StepProof::Requires(entries) => StepProof::Requires(
                     entries
                         .into_iter()
@@ -2226,21 +2338,19 @@ fn expand_declared_resource_tactic_with_nested_proofs(
                 .into_iter()
                 .map(|arm| {
                     let types = constructors.proof_arm_binding_types(scrutinee_type.as_ref(), &arm);
-                    if let Some((identity, field)) = &selected_field {
-                        resource_definitions.selected_arms.borrow_mut().push((
-                            *identity,
-                            field.clone(),
-                            arm.variant.clone(),
-                        ));
+                    let outer = resource_definitions.selected_arms.borrow().clone();
+                    if let Some(key) = &selected_field {
+                        resource_definitions
+                            .selected_arms
+                            .borrow_mut()
+                            .insert(key.clone(), arm.variant.clone());
                     }
                     let tactics = constructors.with_bindings(&arm.bindings, types, || {
                         resource_definitions.arm(&alternatives, || {
                             expand_declared_resource_script(arm.tactics, resource_definitions)
                         })
                     });
-                    if selected_field.is_some() {
-                        resource_definitions.selected_arms.borrow_mut().pop();
-                    }
+                    resource_definitions.selected_arms.replace(outer);
                     let tactics = tactics?;
                     Ok(ProofInductionArm {
                         type_name: arm.type_name,
@@ -2883,27 +2993,27 @@ fn expand_declared_resource_proposition(
             click_type: ClickType,
             name: SurfaceBinder,
             written_name: Option<String>,
-            shadowed: crate::surface::scoped_names::Scope,
+            shadowed: super::constructor_inference::Scope,
         },
         BuildExists {
             click_type: ClickType,
             name: SurfaceBinder,
             written_name: Option<String>,
-            shadowed: crate::surface::scoped_names::Scope,
+            shadowed: super::constructor_inference::Scope,
         },
         BuildRangeAll {
             start: SyntaxTerm,
             end: SyntaxTerm,
             item: SurfaceBinder,
             written_item: Option<String>,
-            shadowed: crate::surface::scoped_names::Scope,
+            shadowed: super::constructor_inference::Scope,
         },
         BuildRangeAny {
             start: SyntaxTerm,
             end: SyntaxTerm,
             item: SurfaceBinder,
             written_item: Option<String>,
-            shadowed: crate::surface::scoped_names::Scope,
+            shadowed: super::constructor_inference::Scope,
         },
     }
     let constructors = &resource_definitions.constructors;
@@ -2981,7 +3091,8 @@ fn expand_declared_resource_proposition(
                 } => {
                     let start = expand_declared_resource_expression(start, resource_definitions)?;
                     let end = expand_declared_resource_expression(end, resource_definitions)?;
-                    let shadowed = constructors.bind(&item, None);
+                    let ty = constructors.range_item(&start, &end);
+                    let shadowed = constructors.bind(&item, Some(ty));
                     frames.push(Frame::BuildRangeAll {
                         start,
                         end,
@@ -3000,7 +3111,8 @@ fn expand_declared_resource_proposition(
                 } => {
                     let start = expand_declared_resource_expression(start, resource_definitions)?;
                     let end = expand_declared_resource_expression(end, resource_definitions)?;
-                    let shadowed = constructors.bind(&item, None);
+                    let ty = constructors.range_item(&start, &end);
+                    let shadowed = constructors.bind(&item, Some(ty));
                     frames.push(Frame::BuildRangeAny {
                         start,
                         end,
@@ -3130,7 +3242,7 @@ fn expand_declared_resource_proposition_one(
             let mut right = expand_declared_resource_expression(right, resource_definitions)?;
             resource_definitions
                 .constructors
-                .resolve_comparison(&mut left, &mut right);
+                .resolve_comparison(&mut left, &mut right)?;
             if operator != ComparisonOperator::In {
                 resource_definitions
                     .constructors
@@ -3284,6 +3396,19 @@ fn expand_declared_resource_expression(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<SyntaxTerm, ClickError> {
+    expand_declared_resource_value(expression, resource_definitions, false)
+}
+
+/// A declared Integer result can determine a fold's accumulator. Carry
+/// that context only through result positions, never into the arguments
+/// of a call. In particular, keep the fold's initial literal as written.
+fn expand_declared_resource_value(
+    expression: SyntaxTerm,
+    resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
+) -> Result<SyntaxTerm, ClickError> {
+    let result =
+        |value| expand_declared_resource_value(value, resource_definitions, expected_integer);
     let mut add_depth = 0;
     let mut add_cursor = &expression;
     while let SyntaxTerm::Add(left, _) = add_cursor {
@@ -3297,15 +3422,9 @@ fn expand_declared_resource_expression(
             operands.push(*right);
             current = *left;
         }
-        let mut expanded = expand_declared_resource_expression(current, resource_definitions)?;
+        let mut expanded = result(current)?;
         for operand in operands.into_iter().rev() {
-            expanded = SyntaxTerm::Add(
-                Box::new(expanded),
-                Box::new(expand_declared_resource_expression(
-                    operand,
-                    resource_definitions,
-                )?),
-            );
+            expanded = SyntaxTerm::Add(Box::new(expanded), Box::new(result(operand)?));
         }
         return Ok(expanded);
     }
@@ -3322,7 +3441,7 @@ fn expand_declared_resource_expression(
     {
         conditionals.push((
             expand_declared_resource_proposition(*condition, resource_definitions)?,
-            expand_declared_resource_expression(*else_branch, resource_definitions)?,
+            result(*else_branch)?,
         ));
         expression = *then_branch;
     }
@@ -3331,13 +3450,8 @@ fn expand_declared_resource_expression(
     // deeper than the surrounding expression tree. Peel consecutive lets
     // iteratively so expanding their bodies does not retain one large match
     // frame per binding.
-    type ExpandedLet = (
-        SurfaceBinder,
-        Option<ClickType>,
-        SyntaxTerm,
-        crate::surface::scoped_names::Scope,
-    );
-    let mut lets: Vec<ExpandedLet> = Vec::new();
+    let mut lets = Vec::new();
+    let mut outer = None;
     while let SyntaxTerm::Let {
         name,
         click_type,
@@ -3349,21 +3463,26 @@ fn expand_declared_resource_expression(
         let (value, previous) = match expanded {
             Ok(expanded) => expanded,
             Err(error) => {
-                if let Some((_, _, _, first)) = lets.first() {
-                    resource_definitions.constructors.restore(*first);
+                if let Some(scope) = outer {
+                    resource_definitions.constructors.restore(scope);
                 }
                 return Err(error);
             }
         };
-        lets.push((name, click_type, value, previous));
+        outer.get_or_insert(previous);
+        lets.push((name, click_type, value));
         expression = *body;
     }
-    let expanded = expand_declared_resource_expression_node(expression, resource_definitions);
-    if let Some((_, _, _, first)) = lets.first() {
-        resource_definitions.constructors.restore(*first);
+    let expanded = expand_declared_resource_expression_node(
+        expression,
+        resource_definitions,
+        expected_integer,
+    );
+    if let Some(scope) = outer {
+        resource_definitions.constructors.restore(scope);
     }
     let mut expanded = expanded?;
-    while let Some((name, click_type, value, _)) = lets.pop() {
+    while let Some((name, click_type, value)) = lets.pop() {
         expanded = SyntaxTerm::Let {
             name,
             click_type,
@@ -3389,16 +3508,22 @@ fn expand_let_value(
     click_type: Option<&ClickType>,
     value: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
-) -> Result<(SyntaxTerm, crate::surface::scoped_names::Scope), ClickError> {
+) -> Result<(SyntaxTerm, super::constructor_inference::Scope), ClickError> {
     let name = name.into();
     let constructors = &resource_definitions.constructors;
     let mut value = value;
     if let Some(click_type) = click_type {
-        constructors.push_expected(&mut value, click_type);
+        constructors.push_expected(&mut value, click_type)?;
     }
-    let mut value = expand_declared_resource_expression(value, resource_definitions)?;
+    let mut value = expand_declared_resource_value(
+        value,
+        resource_definitions,
+        click_type == Some(&ClickType::Integer),
+    )?;
     if let Some(click_type) = click_type {
-        constructors.push_expected(&mut value, click_type);
+        constructors.push_expected(&mut value, click_type)?;
+    } else {
+        value = constructors.standalone(value, Site::Let(&name))?;
     }
     let bound = click_type
         .cloned()
@@ -3409,8 +3534,24 @@ fn expand_let_value(
 fn expand_declared_resource_expression_node(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     match expression {
+        // For `intro()` the parser does not yet know the goal's binder.
+        // A bare name it read as a datatype parameter can now denote the
+        // introduced variable. Resolve it lexically before typing calls,
+        // just as the parser does for an explicitly named introduction.
+        SyntaxTerm::AlgebraicVariable {
+            name: SurfaceBinder::Written(name),
+            ..
+        } if resource_definitions.constructors.intro_shadows(&name) => {
+            Ok(SyntaxTerm::Binding(name))
+        }
+        SyntaxTerm::Binding(name) if resource_definitions.constructors.reads_reference(&name) => {
+            Ok(SyntaxTerm::reference_read(
+                crate::kernel::BindingName::reference_carrier(name),
+            ))
+        }
         SyntaxTerm::Resource(subject) => Ok(SyntaxTerm::Resource(Box::new(
             expand_declared_resource_subject(*subject, resource_definitions)?,
         ))),
@@ -3582,12 +3723,16 @@ fn expand_declared_resource_expression_node(
         | SyntaxTerm::BitwiseAnd(..)
         | SyntaxTerm::BitwiseOr(..)
         | SyntaxTerm::BitwiseXor(..)
-        | SyntaxTerm::Index(..)) => {
-            expand_declared_resource_binary_expression(expression, resource_definitions)
-        }
-        expression => {
-            expand_declared_resource_expression_children(expression, resource_definitions)
-        }
+        | SyntaxTerm::Index(..)) => expand_declared_resource_binary_expression(
+            expression,
+            resource_definitions,
+            expected_integer,
+        ),
+        expression => expand_declared_resource_expression_children(
+            expression,
+            resource_definitions,
+            expected_integer,
+        ),
     }
 }
 
@@ -3597,20 +3742,23 @@ fn expand_declared_resource_expression_node(
 fn expand_declared_resource_binary_expression(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     let recurse =
         |expression| expand_declared_resource_expression(expression, resource_definitions);
+    let result =
+        |value| expand_declared_resource_value(value, resource_definitions, expected_integer);
     Ok(match expression {
         SyntaxTerm::SequenceConcat(left, right) => {
             SyntaxTerm::SequenceConcat(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
         }
         SyntaxTerm::Add(left, right) => {
-            SyntaxTerm::Add(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            SyntaxTerm::Add(Box::new(result(*left)?), Box::new(result(*right)?))
         }
         SyntaxTerm::Subtract(left, right) => {
-            SyntaxTerm::Subtract(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            SyntaxTerm::Subtract(Box::new(result(*left)?), Box::new(result(*right)?))
         }
-        SyntaxTerm::Multiply(left, right) => match (recurse(*left)?, recurse(*right)?) {
+        SyntaxTerm::Multiply(left, right) => match (result(*left)?, result(*right)?) {
             (SyntaxTerm::Resource(left), SyntaxTerm::Resource(right)) => {
                 SyntaxTerm::Resource(Box::new(ResourceSubject::Star(left, right)))
             }
@@ -3656,11 +3804,14 @@ fn expand_declared_resource_binary_expression(
 fn expand_declared_resource_expression_children(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     let recurse =
         |expression| expand_declared_resource_expression(expression, resource_definitions);
+    let result =
+        |value| expand_declared_resource_value(value, resource_definitions, expected_integer);
     Ok(match expression {
-        SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(Box::new(recurse(*inner)?)),
+        SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(Box::new(result(*inner)?)),
         SyntaxTerm::Proposition(proposition) => SyntaxTerm::Proposition(Box::new(
             expand_declared_resource_proposition(*proposition, resource_definitions)?,
         )),
@@ -3671,14 +3822,12 @@ fn expand_declared_resource_expression_children(
             body,
         } => {
             let constructors = &resource_definitions.constructors;
-            let scopes = parameters
-                .iter()
-                .map(|(name, ty)| constructors.bind(name, Some(ty.clone())))
-                .collect::<Vec<_>>();
-            let body = recurse(*body);
-            if let Some(scope) = scopes.first() {
-                constructors.restore(*scope);
-            }
+            let body = constructors.with_scope(|| {
+                for (name, ty) in &parameters {
+                    constructors.bind(name, Some(ty.clone()));
+                }
+                recurse(*body)
+            });
             SyntaxTerm::Lambda {
                 parameters,
                 result,
@@ -3696,12 +3845,36 @@ fn expand_declared_resource_expression_children(
                 .collect::<Result<_, _>>()?,
         },
 
-        SyntaxTerm::Package { form, operand } => form.apply(recurse(*operand)?),
-        SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(recurse(*value)?)),
+        SyntaxTerm::Package { form, operand } => {
+            let operand = recurse(*operand)?;
+            let operand = if matches!(form, PackageForm::Pack) {
+                resource_definitions
+                    .constructors
+                    .standalone(operand, Site::Pack)?
+            } else {
+                operand
+            };
+            form.apply(operand)
+        }
+        SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(
+            resource_definitions
+                .constructors
+                .standalone(recurse(*value)?, Site::TypeOf)?,
+        )),
         SyntaxTerm::MachineContext(ty, value) => {
             SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
         }
-        SyntaxTerm::IntegerContext(value) => SyntaxTerm::IntegerContext(Box::new(recurse(*value)?)),
+        SyntaxTerm::IntegerContext(value) => {
+            // Explicit and inferred domains observe the same result positions
+            // after resolving imported calls and instantiated match fields.
+            // A complete fold is one such operand. Its own step and
+            // initial value determine what the outer context observes.
+            let mut value = recurse(*value)?;
+            resource_definitions
+                .constructors
+                .check_calculation(&mut value, &ClickType::Integer)?;
+            value
+        }
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -3717,20 +3890,21 @@ fn expand_declared_resource_expression_children(
             };
             resource_definitions
                 .constructors
-                .resolve_constructor(&mut constructor);
+                .resolve_constructor(&mut constructor)?;
             constructor
         }
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             let scrutinee = recurse(*scrutinee)?;
             let constructors = &resource_definitions.constructors;
+            let scrutinee_type = constructors.scrutinee_type(&scrutinee);
             SyntaxTerm::AlgebraicMatch {
                 arms: arms
                     .into_iter()
                     .map(|mut arm| {
-                        let types = constructors.arm_binding_types(&scrutinee, &arm);
+                        let types = constructors.arm_binding_types(scrutinee_type.as_ref(), &arm);
                         let body = std::mem::replace(&mut arm.body, SyntaxTerm::ResourceWildcard);
                         arm.body =
-                            constructors.with_bindings(&arm.bindings, types, || recurse(body))?;
+                            constructors.with_bindings(&arm.bindings, types, || result(body))?;
                         Ok(arm)
                     })
                     .collect::<Result<_, ClickError>>()?,
@@ -3771,11 +3945,11 @@ fn expand_declared_resource_expression_children(
             lowered,
             offset_bytes,
         },
-        SyntaxTerm::Old(body) => SyntaxTerm::Old(Box::new(recurse(*body)?)),
+        SyntaxTerm::Old(body) => SyntaxTerm::Old(Box::new(result(*body)?)),
         SyntaxTerm::At {
             selector,
             expression,
-        } => match recurse(*expression)? {
+        } => match result(*expression)? {
             SyntaxTerm::Resource(resource) => {
                 SyntaxTerm::Resource(Box::new(ResourceSubject::At { selector, resource }))
             }
@@ -3794,8 +3968,8 @@ fn expand_declared_resource_expression_children(
                 *condition,
                 resource_definitions,
             )?),
-            then_branch: Box::new(recurse(*then_branch)?),
-            else_branch: Box::new(recurse(*else_branch)?),
+            then_branch: Box::new(result(*then_branch)?),
+            else_branch: Box::new(result(*else_branch)?),
         },
         SyntaxTerm::RangeFold {
             start,
@@ -3809,11 +3983,16 @@ fn expand_declared_resource_expression_children(
             let end = recurse(*end)?;
             let initial = recurse(*initial)?;
             let constructors = &resource_definitions.constructors;
-            let accumulator_previous = constructors.bind(&accumulator, None);
-            let item_previous = constructors.bind(&item, None);
-            let body = recurse(*body);
-            constructors.restore(item_previous);
-            constructors.restore(accumulator_previous);
+            let exact =
+                expected_integer || constructors.integer_fold_body(&body, &accumulator, &item);
+            let (accumulator_type, item_type) =
+                constructors.fold_binders(&start, &end, &initial, exact);
+            let body = constructors.with_scope(|| {
+                let integer = accumulator_type == ClickType::Integer;
+                constructors.bind(&accumulator, Some(accumulator_type));
+                constructors.bind(&item, Some(item_type));
+                expand_declared_resource_value(*body, resource_definitions, integer)
+            });
             SyntaxTerm::RangeFold {
                 start: Box::new(start),
                 end: Box::new(end),
@@ -3831,7 +4010,7 @@ fn expand_declared_resource_expression_children(
         } => {
             let (value, previous) =
                 expand_let_value(&name, click_type.as_ref(), *value, resource_definitions)?;
-            let body = recurse(*body);
+            let body = result(*body);
             resource_definitions.constructors.restore(previous);
             SyntaxTerm::Let {
                 name,
@@ -3859,9 +4038,12 @@ fn expand_declared_resource_expression_children(
                 .into_iter()
                 .map(recurse)
                 .collect::<Result<Vec<_>, _>>()?;
-            resource_definitions
-                .constructors
-                .resolve_method(receiver, &method, arguments)?
+            let constructors = &resource_definitions.constructors;
+            let mut resolved = constructors.resolve_method(receiver, &method, arguments)?;
+            if let SyntaxTerm::Call { name, arguments } = &mut resolved {
+                constructors.resolve_call(CallKind::Function, name, arguments)?;
+            }
+            resolved
         }
         expression => expression,
     })

@@ -651,8 +651,9 @@ impl<'a> Proof<'a> {
             &Default::default(),
             self.local_algebraic_values(),
         );
-        let pre_state =
-            context.old_reference_state(&execution.core.frontier, &execution.core.state);
+        let state = context.entered_state(execution);
+        let state = state.as_ref();
+        let pre_state = context.old_reference_state(&execution.core.frontier, state);
         let returned = super::proof_object::frontier_returned_value(&execution.core.frontier);
         let elaborated = self.elaborate_clause_at_frontier(
             context,
@@ -662,7 +663,7 @@ impl<'a> Proof<'a> {
             &local_values,
             returned.is_some(),
             &execution.presentation.recorded_states,
-            &execution.core.state,
+            state,
             context.spec_definitions,
         );
         lower_fixed_state_proposition_with_proof_locals_recording_introductions(
@@ -672,7 +673,7 @@ impl<'a> Proof<'a> {
             {
                 let frame = FixedStateFrame::new(
                     pre_state,
-                    &execution.core.state,
+                    state,
                     None,
                     &execution.presentation.recorded_states,
                 );

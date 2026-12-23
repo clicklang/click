@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 76;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 80;
 
 pub mod assumptions;
 mod difference_graph;
@@ -65,6 +65,7 @@ pub use functions::memory_range_is_initialized;
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
 pub use functions::unfold_resource_instance_naming_cells;
+pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_resource_contained_value_domains, instance_body_memory_children,
@@ -73,7 +74,7 @@ pub use functions::{
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
 pub use resource_description::{ResourceDescription, ResourceReference};
-pub use thread_confinement::propagate_population_reach;
+pub use thread_confinement::propagate_body_reach;
 mod iterated;
 pub(crate) use iterated::apply_iterated_step;
 pub(in crate::kernel) use iterated::plan_iterated_guard_store;
@@ -282,10 +283,11 @@ pub use reasoning::{
     collect_spec_integer_bound_variables, collect_spec_integer_variables,
 };
 pub use termination::{
-    IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
-    ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,
-    ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind, TerminationCause,
-    TerminationCheck, TerminationCheckReport, TerminationDispatch, termination_predicate_spelling,
+    CALLBACKS_DISPATCH, IndependentTerminationInputs, OrdinaryTerminationScope,
+    ProgramContractBodies, ProgramContractFailure, ProgramContractGoal, ProgramContractProof,
+    ProgramTerminationInputs, ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind,
+    TerminationCause, TerminationCheck, TerminationCheckReport, TerminationDispatch,
+    termination_predicate_spelling,
 };
 pub use termination::{
     TerminationRefusal, TerminationVerdicts, UnsuitableCallback, program_function_callees,
