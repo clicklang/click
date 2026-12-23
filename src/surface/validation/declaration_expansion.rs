@@ -1671,21 +1671,23 @@ fn expand_declared_resource_proof(
 /// in the tactics after it, as a match arm's binder has in its arm.
 fn expand_declared_resource_proof_of(
     proof: SourceProof,
-    goal: Option<&SyntaxProposition>,
+    mut goal: Option<&SyntaxProposition>,
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<SourceProof, ClickError> {
     let SourceProof::Script(tactics) = proof else {
         return Ok(proof);
     };
     let constructors = &resource_definitions.constructors;
-    let mut goal = goal.cloned();
-    let mut bound = Vec::new();
+    // Keep the original scope once. Each intro borrows the remaining
+    // goal, so a nested proof never copies a tail of the proposition.
+    let mut outer = None;
     let mut expanded = Vec::with_capacity(tactics.len());
     let mut result = Ok(());
     for tactic in tactics {
         if let ProofTactic::LetSatisfy(obtain) = &tactic {
             for (name, click_type) in &obtain.bindings {
-                bound.push(constructors.bind(name, click_type.clone()));
+                let previous = constructors.bind(name, click_type.clone());
+                outer.get_or_insert(previous);
             }
         }
         let introduced = match &tactic {
@@ -1704,19 +1706,44 @@ fn expand_declared_resource_proof_of(
                     SyntaxProposition::ForAll {
                         click_type,
                         name,
+                        written_name,
                         body,
-                        ..
                     },
                 )) => (
-                    Some(*body),
-                    Some(constructors.bind(rename.unwrap_or(name), Some(click_type))),
+                    Some(body.as_ref()),
+                    Some(constructors.introduce(
+                        rename,
+                        name,
+                        written_name.as_deref(),
+                        click_type.clone(),
+                    )),
                 ),
-                Some((_, SyntaxProposition::Implies(_, consequent))) => (Some(*consequent), None),
+                Some((
+                    rename,
+                    SyntaxProposition::RangeAll {
+                        start,
+                        end,
+                        item,
+                        written_item,
+                        body,
+                    },
+                )) => (
+                    Some(body.as_ref()),
+                    Some(constructors.introduce(
+                        rename,
+                        item,
+                        written_item.as_deref(),
+                        constructors.range_item(start, end),
+                    )),
+                ),
+                Some((_, SyntaxProposition::Implies(_, consequent))) => {
+                    (Some(consequent.as_ref()), None)
+                }
                 _ => (None, None),
             };
         let tactic = match tactic {
             ProofTactic::IntroBlock { binder, body } => {
-                expand_declared_intro_block(binder, body, inner_goal.as_ref(), resource_definitions)
+                expand_declared_intro_block(binder, body, inner_goal, resource_definitions)
             }
             tactic => expand_declared_resource_tactic(tactic, resource_definitions),
         };
@@ -1724,7 +1751,7 @@ fn expand_declared_resource_proof_of(
             if scoped {
                 constructors.restore(binding);
             } else {
-                bound.push(binding);
+                outer.get_or_insert(binding);
             }
         }
         match tactic {
@@ -1740,8 +1767,8 @@ fn expand_declared_resource_proof_of(
             }
         }
     }
-    if let Some(first) = bound.first() {
-        constructors.restore(first.clone());
+    if let Some(scope) = outer {
+        constructors.restore(scope);
     }
     result.map(|()| SourceProof::Script(expanded))
 }
@@ -3051,7 +3078,8 @@ fn expand_declared_resource_proposition(
                 } => {
                     let start = expand_declared_resource_expression(start, resource_definitions)?;
                     let end = expand_declared_resource_expression(end, resource_definitions)?;
-                    let shadowed = constructors.bind(&item, None);
+                    let ty = constructors.range_item(&start, &end);
+                    let shadowed = constructors.bind(&item, Some(ty));
                     frames.push(Frame::BuildRangeAll {
                         start,
                         end,
@@ -3070,7 +3098,8 @@ fn expand_declared_resource_proposition(
                 } => {
                     let start = expand_declared_resource_expression(start, resource_definitions)?;
                     let end = expand_declared_resource_expression(end, resource_definitions)?;
-                    let shadowed = constructors.bind(&item, None);
+                    let ty = constructors.range_item(&start, &end);
+                    let shadowed = constructors.bind(&item, Some(ty));
                     frames.push(Frame::BuildRangeAny {
                         start,
                         end,
@@ -3401,13 +3430,8 @@ fn expand_declared_resource_expression(
     // deeper than the surrounding expression tree. Peel consecutive lets
     // iteratively so expanding their bodies does not retain one large match
     // frame per binding.
-    type ExpandedLet = (
-        SurfaceBinder,
-        Option<ClickType>,
-        SyntaxTerm,
-        super::constructor_inference::Scope,
-    );
-    let mut lets: Vec<ExpandedLet> = Vec::new();
+    let mut lets = Vec::new();
+    let mut outer = None;
     while let SyntaxTerm::Let {
         name,
         click_type,
@@ -3419,21 +3443,22 @@ fn expand_declared_resource_expression(
         let (value, previous) = match expanded {
             Ok(expanded) => expanded,
             Err(error) => {
-                if let Some((_, _, _, first)) = lets.first() {
-                    resource_definitions.constructors.restore(first.clone());
+                if let Some(scope) = outer {
+                    resource_definitions.constructors.restore(scope);
                 }
                 return Err(error);
             }
         };
-        lets.push((name, click_type, value, previous));
+        outer.get_or_insert(previous);
+        lets.push((name, click_type, value));
         expression = *body;
     }
     let expanded = expand_declared_resource_expression_node(expression, resource_definitions);
-    if let Some((_, _, _, first)) = lets.first() {
-        resource_definitions.constructors.restore(first.clone());
+    if let Some(scope) = outer {
+        resource_definitions.constructors.restore(scope);
     }
     let mut expanded = expanded?;
-    while let Some((name, click_type, value, _)) = lets.pop() {
+    while let Some((name, click_type, value)) = lets.pop() {
         expanded = SyntaxTerm::Let {
             name,
             click_type,
@@ -3743,14 +3768,12 @@ fn expand_declared_resource_expression_children(
             body,
         } => {
             let constructors = &resource_definitions.constructors;
-            let scopes = parameters
-                .iter()
-                .map(|(name, ty)| constructors.bind(name, Some(ty.clone())))
-                .collect::<Vec<_>>();
-            let body = recurse(*body);
-            if let Some(scope) = scopes.first() {
-                constructors.restore(scope.clone());
-            }
+            let body = constructors.with_scope(|| {
+                for (name, ty) in &parameters {
+                    constructors.bind(name, Some(ty.clone()));
+                }
+                recurse(*body)
+            });
             SyntaxTerm::Lambda {
                 parameters,
                 result,

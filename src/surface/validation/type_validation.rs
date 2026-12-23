@@ -2261,7 +2261,10 @@ fn scoped_scalar_type(value_type: &SpecValueType) -> Option<InterfaceType> {
 
 /// The item type of a `.all`/`.any` range: a `uint64` when either endpoint
 /// is one, as for a range fold, and otherwise an `int32`.
-fn range_item_type(start: Option<InterfaceType>, end: Option<InterfaceType>) -> InterfaceType {
+pub(super) fn range_item_type(
+    start: Option<InterfaceType>,
+    end: Option<InterfaceType>,
+) -> InterfaceType {
     if matches!(start, Some(InterfaceType::UInt64(_)))
         || matches!(end, Some(InterfaceType::UInt64(_)))
     {

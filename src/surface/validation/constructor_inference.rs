@@ -24,7 +24,34 @@ use crate::surface::generics::{TypeSubstitution, unify_click_type};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-pub(super) type Scope = PersistentBinderMap<Option<ClickType>>;
+#[derive(Default, Clone)]
+pub(super) struct Scope {
+    names: PersistentBinderMap<Option<ClickType>>,
+    // Only an intro creates an outer alias. Keep one history per shadowed
+    // spelling, so another intro never has to rename older aliases.
+    outer: crate::persistent::PersistentMap<
+        String,
+        crate::kernel::proof::PersistentSequence<Option<ClickType>>,
+    >,
+}
+
+impl Scope {
+    fn named(&self, name: &str) -> Option<Option<ClickType>> {
+        let Some(mut base) = name.strip_prefix("outer.") else {
+            return self.names.get(name).cloned();
+        };
+        let mut depth = 1;
+        while let Some(rest) = base.strip_prefix("outer.") {
+            base = rest;
+            depth += 1;
+        }
+        let aliases = self.outer.get(base)?;
+        if depth > aliases.len() {
+            return None;
+        }
+        aliases.recent(depth).pop().cloned()
+    }
+}
 
 /// A Rust tuple in a program signature carries the same component types
 /// as a specification tuple. Use them both when building a tuple and when
@@ -222,12 +249,13 @@ impl ConstructorTypes {
         parameters: impl IntoIterator<Item = (String, ClickType)>,
     ) {
         self.program.take();
-        self.variables.replace(
-            parameters
+        self.variables.replace(Scope {
+            names: parameters
                 .into_iter()
                 .map(|(name, click_type)| (name, Some(click_type)))
                 .collect(),
-        );
+            outer: Default::default(),
+        });
     }
 
     pub(super) fn enter_program(
@@ -266,8 +294,44 @@ impl ConstructorTypes {
     ) -> Scope {
         let mut variables = self.variables.borrow_mut();
         let scope = variables.clone();
-        variables.insert(name, click_type);
+        variables.names.insert(name, click_type);
         scope
+    }
+
+    /// Preserve the previous value under the same alias used by the
+    /// proof driver. A qualified program name still reads the source index.
+    pub(super) fn introduce(
+        &self,
+        rename: Option<SurfaceBinder>,
+        binder: &SurfaceBinder,
+        written: Option<&str>,
+        ty: ClickType,
+    ) -> Scope {
+        // Capture-avoiding substitution can give the quantifier a fresh
+        // identity. The intro still uses its written name.
+        let name = rename
+            .or_else(|| written.map(SurfaceBinder::from))
+            .unwrap_or_else(|| binder.clone());
+        let previous = self.bind(&name, Some(ty));
+        if let SurfaceBinder::Written(name) = name
+            && let Some(shadowed) = previous
+                .names
+                .get(&name)
+                .cloned()
+                .or_else(|| self.program.borrow().get(&name).map(Some))
+        {
+            let mut aliases = previous.outer.get(&name).cloned().unwrap_or_default();
+            aliases.push(shadowed);
+            self.variables.borrow_mut().outer.insert(name, aliases);
+        }
+        previous
+    }
+
+    /// Read both endpoints before introducing the item, which can shadow
+    /// either endpoint.
+    pub(super) fn range_item(&self, start: &SyntaxTerm, end: &SyntaxTerm) -> ClickType {
+        let bound = |term| self.operand_type(term).and_then(|ty| ty.interface_type());
+        ClickType::Program(super::type_validation::range_item_type(bound(start), bound(end)))
     }
 
     /// End the bindings made since `scope`.
@@ -330,7 +394,7 @@ impl ConstructorTypes {
     /// inference can read it off directly.
     fn known_type(&self, expression: &SyntaxTerm) -> Option<ClickType> {
         if let Some(id) = expression.generated_binder() {
-            return self.variables.borrow().get(&id).cloned().flatten();
+            return self.variables.borrow().names.get(&id).cloned().flatten();
         }
         match expression {
             SyntaxTerm::Add(..)
@@ -358,8 +422,7 @@ impl ConstructorTypes {
             )) => self
                 .variables
                 .borrow()
-                .get(name)
-                .cloned()
+                .named(name)
                 .unwrap_or_else(|| self.program.borrow().get(name)),
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)

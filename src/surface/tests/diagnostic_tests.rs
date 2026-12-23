@@ -4943,6 +4943,12 @@ fn generic_arithmetic_in_a_step_proof_reports_a_type_error() {
         let sources = crate::source::source_refs(&fixture.c_sources);
         let error = verify_c_sources(click, &sources).expect_err(case);
         assert_eq!(error.kind(), ClickErrorKind::Type, "{}", error.report());
+        assert_eq!(
+            error.proof_declaration(),
+            Some("check"),
+            "{}",
+            error.report()
+        );
     }
 }
 

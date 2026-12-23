@@ -571,3 +571,7 @@ fn a_later_sibling_of_a_library_proof_is_not_an_import_hint() {
         "{outside}"
     );
 }
+
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/validation/declaration_expansion/tests.rs");
+}

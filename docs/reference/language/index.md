@@ -1254,10 +1254,13 @@ An enclosing comparison, result type or proof fact cannot select that domain.
 A proof variable supplies its declared type like any other variable. In an
 `executes` proof, use the parameter names in the written call. Inside
 `step() by { intro() { ... } }`, a quantified variable gets its type from
-the obligation being introduced. It can shadow a parameter, which remains
-accessible through `program::`. See `mdtests/generic_arithmetic_execution.md`,
-`mdtests/generic_arithmetic_step.md` and
-`mdtests/generic_arithmetic_step_names.md`.
+the obligation being introduced. A range supplies its item type from the
+endpoints. When `intro(n)` shadows a parameter, `outer.n` retains the
+previous type. `program::n` always selects the source variable.
+See `mdtests/generic_arithmetic_execution.md`,
+`mdtests/generic_arithmetic_step.md`,
+`mdtests/generic_arithmetic_step_names.md` and
+`mdtests/generic_arithmetic_binders.md`.
 
 The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
 

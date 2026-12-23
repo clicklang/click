@@ -151,16 +151,48 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         // its scope must share all the original indices, at every size.
         let previous = types.bind("local", Some(ClickType::Integer));
         let saved = types.snapshot();
-        assert!(saved.variables.shares_root_with(&types.variables.borrow()));
+        assert!(
+            saved
+                .variables
+                .names
+                .shares_root_with(&types.variables.borrow().names)
+        );
         types.restore(previous);
         let opened = saved.open();
-        assert!(saved.variables.shares_root_with(&opened.variables.borrow()));
+        assert!(
+            saved
+                .variables
+                .names
+                .shares_root_with(&opened.variables.borrow().names)
+        );
         assert!(Arc::ptr_eq(&types.declarations, &opened.declarations));
         assert!(Arc::ptr_eq(
             &types.program.borrow().parameters,
             &opened.program.borrow().parameters,
         ));
         let name = |n: &str| T::Binding(n.into());
+        let x = SurfaceBinder::from("x");
+        let scope = opened.introduce(None, &x, None, ClickType::Integer);
+        for _ in 1..size {
+            let _ = opened.introduce(None, &x, None, ClickType::Integer);
+        }
+        assert_eq!(
+            opened.binding_type(&name("outer.x")),
+            Some(ClickType::Integer)
+        );
+        assert_eq!(
+            opened.binding_type(&name(&format!("{}x", "outer.".repeat(size)))),
+            Some(ClickType::Program(InterfaceType::UInt8)),
+        );
+        let captured = opened.snapshot();
+        assert!(
+            captured
+                .variables
+                .outer
+                .shares_root_with(&opened.variables.borrow().outer)
+        );
+        opened.restore(scope);
+        assert_eq!(opened.binding_type(&name("outer.x")), None);
         assert_eq!(types.binding_type(&name("local")), None);
         assert_eq!(
             opened.binding_type(&name("local")),
