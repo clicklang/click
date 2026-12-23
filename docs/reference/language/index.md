@@ -5093,6 +5093,12 @@ cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
 
+A pure function's body cannot read a resource count either
+(`mdtests/function_rejects_implicit_population_count.md`). Its value depends
+only on its arguments, and the size of a population changes at each `create`
+and `destroy`. Give the function an `int32` parameter and write
+`population(count(ticket(p)))` at the call.
+
 A resource `fact` may count a population only if the same body has an
 `owns authority(...)` clause for it, with the same family and the same first
 argument. The count then cannot change while the resource is folded. The

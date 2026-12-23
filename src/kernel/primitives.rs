@@ -6711,6 +6711,9 @@ pub struct FunctionContractInterface {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ProgramFunction {
     pub(super) program_entry: bool,
+    /// The program may start threads, so reading its non-constant static
+    /// storage needs an owner or a view.
+    pub(super) shared_static_storage: bool,
     pub(super) name: String,
     /// Header-provided `static inline` or `static __always_inline` functions
     /// have a checked body but no
@@ -10080,6 +10083,9 @@ impl HeapMemory {
 pub struct MemoryBlock {
     pub(super) size: AllocationSize,
     pub(super) read_only: bool,
+    /// Another thread may write this static object, so a program read must
+    /// find an owner or a view of the bytes it reads.
+    pub(super) shared: bool,
     /// A complete automatic scalar's declared type, independent of whether
     /// its representation has been initialized. Untyped blocks and arrays
     /// carry no scalar declaration.
