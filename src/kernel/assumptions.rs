@@ -16141,7 +16141,7 @@ pub(in crate::kernel) fn exact_affine_index_difference_views(
     .then_some(residue)
 }
 
-fn held_index_add_nonoverflow(
+pub(in crate::kernel) fn held_index_add_nonoverflow(
     a: &PureFactContext,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,

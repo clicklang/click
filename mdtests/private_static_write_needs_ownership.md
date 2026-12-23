@@ -1,8 +1,7 @@
 # Writing a private static needs ownership of it
 
-A function that writes its file's private static without owning it fails
-its implicit no-effect obligation, even when its postcondition names the
-new value.
+A function that writes its file's private static without owning it is refused
+at the store, even when its postcondition names the new value.
 
 ```c filename=library.c
 struct counter { unsigned long value; };
@@ -19,5 +18,5 @@ void reset() {
 ```
 
 ```expect
-fail: outside the mutable footprint
+fail: missing resource fact `owns state`
 ```

@@ -1663,6 +1663,9 @@ struct ResourceFactRead {
     enclosing_range: Option<(ProgramExpression, ProgramExpression)>,
     /// The bytes a typed read reaches from its base, when it is one.
     extent: Option<crate::kernel::AccessExtent>,
+    /// For one subscript of an array object read whole, the length of the
+    /// dimension it selects from. `index` only has to stay inside it.
+    dimension: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2117,6 +2120,22 @@ impl<'a> ResourceReadCollector<'a> {
         }
     }
 
+    /// `part` of the read `access` as a C expression, the form in which reads
+    /// are compared with the body's memory.
+    fn matchable(
+        &self,
+        part: &SyntaxTerm,
+        access: &SyntaxTerm,
+    ) -> Result<ProgramExpression, ClickError> {
+        contract_expression_as_program_expression(part).ok_or_else(|| {
+            ClickError::new(format!(
+                "resource `{}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
+                self.resource_name,
+                describe_contract_expression(access)
+            ))
+        })
+    }
+
     fn subject(
         &mut self,
         resource: &ResourceSubject,
@@ -2162,9 +2181,18 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::TypeOf(_) | SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => {
                 Ok(())
             }
-            SyntaxTerm::CUnary { operand: inner, .. }
-            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-            | SyntaxTerm::Negate(inner) => self.expression(inner, reads),
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Load | CUnaryOp::TypedLoad(_),
+                ..
+            }
+            | SyntaxTerm::MemoryLoad { .. } => {
+                let load = self.matchable(expression, expression)?;
+                collect_resource_fact_reads_from_program_expression(&load, reads);
+                Ok(())
+            }
+            SyntaxTerm::CUnary { operand: inner, .. } | SyntaxTerm::Negate(inner) => {
+                self.expression(inner, reads)
+            }
             SyntaxTerm::ResourceField(_)
             | SyntaxTerm::AlgebraicVariable { .. }
             | SyntaxTerm::Binding(_) => Ok(()),
@@ -2248,24 +2276,15 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::Index(base, index) => {
                 self.expression(base, reads)?;
                 self.expression(index, reads)?;
-                let Some(base) = contract_expression_as_program_expression(base) else {
-                    return Err(ClickError::new(format!(
-                        "resource `{resource_name}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
-                        describe_contract_expression(expression)
-                    )));
-                };
-                let Some(index) = contract_expression_as_program_expression(index) else {
-                    return Err(ClickError::new(format!(
-                        "resource `{resource_name}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
-                        describe_contract_expression(expression)
-                    )));
-                };
+                let base = self.matchable(base, expression)?;
+                let index = self.matchable(index, expression)?;
                 reads.push(ResourceFactRead {
                     expression: describe_contract_expression(expression),
                     base,
                     index,
                     enclosing_range: None,
                     extent: None,
+                    dimension: None,
                 });
                 Ok(())
             }
@@ -2294,8 +2313,43 @@ impl<'a> ResourceReadCollector<'a> {
                 self.expression(value, reads)?;
                 self.expression(body, reads)
             }
-            SyntaxTerm::ArrayIndex { base, .. } => {
+            SyntaxTerm::ArrayIndex {
+                base,
+                indexes,
+                array_type,
+                lowered,
+            } => {
+                // An array member is read as the whole array object, so its
+                // cover holds every element. Each subscript must then stay in
+                // its own dimension, or the access leaves that object. Any
+                // other base does not read the array, so the flattened access
+                // itself needs a cover.
+                let whole_array = matches!(
+                    contract_expression_as_program_expression(base),
+                    Some(ProgramExpression::TypedLoad { value_type, .. })
+                        if value_type == *array_type && value_type.array_parts().is_some()
+                );
+                if !whole_array {
+                    collect_resource_fact_reads_from_program_expression(lowered, reads);
+                    return Ok(());
+                }
                 self.expression(base, reads)?;
+                let mut remaining = Some(*array_type);
+                for subscript in indexes {
+                    self.expression(subscript, reads)?;
+                    let index = self.matchable(subscript, expression)?;
+                    let parts = remaining.and_then(ProgramType::array_parts);
+                    remaining = parts.map(|(element, _)| element);
+                    reads.push(ResourceFactRead {
+                        base: index.clone(),
+                        index,
+                        expression: describe_contract_expression(expression),
+                        enclosing_range: None,
+                        extent: None,
+                        // A subscript past the array's rank selects nothing.
+                        dimension: Some(parts.map_or(0, |(_, length)| length)),
+                    });
+                }
                 Ok(())
             }
             SyntaxTerm::MethodCall {
@@ -2478,12 +2532,15 @@ fn collect_resource_fact_reads_from_program_expression(
     expression: &ProgramExpression,
     reads: &mut Vec<ResourceFactRead>,
 ) {
-    // Taking an address reads no values. For actual reads, record the
-    // operands before the enclosing access.
-    if matches!(
-        expression,
-        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _)
-    ) {
+    // Taking an address does not read the addressed place, but forming the
+    // address reads whatever its operands do: `&(*pp)[1]` loads `*pp`. For
+    // actual reads, record the operands before the enclosing access.
+    if let ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) =
+        expression
+    {
+        crate::kernel::program_expression::for_each_child(place, |operand| {
+            collect_resource_fact_reads_from_program_expression(operand, reads)
+        });
         return;
     }
     crate::kernel::program_expression::for_each_child(expression, |child| {
@@ -2511,6 +2568,7 @@ fn collect_resource_fact_reads_from_program_expression(
         expression: describe_program_expression(expression),
         enclosing_range: None,
         extent,
+        dimension: None,
     });
 }
 
@@ -2578,6 +2636,34 @@ fn analyze_resource_fact_read_authority(
     spec_definitions: SpecDefinitions<'_>,
 ) -> ResourceFactReadAuthorityAnalysis {
     let mut notes = Vec::new();
+    if let Some(length) = read.dimension {
+        let [start, end] = [0, length].map(crate::kernel::program_expression::int32_literal);
+        let within = |first: &ProgramExpression, last: Option<&ProgramExpression>| {
+            symbolic_segment_covers(
+                &start,
+                &end,
+                first,
+                last,
+                assumptions,
+                contract_environment,
+                at,
+                spec_definitions,
+            )
+        };
+        let covered = constant_segment_covers_index(&start, &end, &read.index)
+            || within(&read.index, None)
+            || read
+                .enclosing_range
+                .as_ref()
+                .is_some_and(|(start, end)| within(start, Some(end)));
+        if !covered {
+            notes.push(format!(
+                "the available scalar facts do not prove that subscript `{}` is inside its dimension `0..{length}`",
+                describe_program_expression(&read.index)
+            ));
+        }
+        return ResourceFactReadAuthorityAnalysis { covered, notes };
+    }
     for resource in contained {
         let (segment, access) = match resource {
             ResourceClause::OwnMemory(segment) => (segment, "owned"),
@@ -3039,6 +3125,7 @@ mod read_authority_tests {
             expression: "cell[index]".to_string(),
             enclosing_range: None,
             extent: None,
+            dimension: None,
         }
     }
 

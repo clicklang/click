@@ -1223,12 +1223,12 @@ struct Context<'a> {
     /// The binding of each local whose source name is bound more than
     /// once, by its MIR key; every other local is bound by its name.
     bindings: BTreeMap<MirLocalId, BindingName>,
-    /// Expression values retained until their last read.
+    /// Expression values retained until their last read, if any reads them.
     scalar_operands: BTreeMap<
         MirLocalId,
         (
             u32,
-            crate::languages::rust::borrow_frontiers::MirPoint,
+            Option<crate::languages::rust::borrow_frontiers::MirPoint>,
             ProgramType,
         ),
     >,
@@ -2350,7 +2350,7 @@ impl<'ctx> Context<'ctx> {
                 Ok(ProgramExpression::StepResult {
                     step,
                     origin: crate::kernel::StepOrigin::Value("Rust operand"),
-                    ends: self.mir_point == Some(last_use),
+                    ends: last_use.is_some() && self.mir_point == last_use,
                 })
             }
             E::Local { name } if self.memory_values.contains_key(name) => {
