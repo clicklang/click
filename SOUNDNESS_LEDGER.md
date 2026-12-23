@@ -298,6 +298,7 @@ local libc++ copy, which is not included.
 | 192 | 16 | SEVERE: a mutex's protected resource can own one that holds a borrow, so a function can store a borrow behind the lock without saying so; the lender frees the memory and a later lock reads it (use after free under AddressSanitizer), no threads needed (`mutexes/invariant_interface.rs`, `check_definition`) | about 8 lines on 182's rule; the first count was wrong (the check never fired), rerunning | lane 16, in the PR for 182 if no proof breaks |
 | 193 | 6 | a string literal is taken to be distinct from every declared object, but clang -O1 and up can merge it with a `const` array that has external linkage; `U == b` is proved 0 and returns 1 (`primitives.rs` ~2915, `literal_versus_declared`); gcc 13 and `static const` arrays give 0 | unknown; not counted yet | needs user decision: leave the comparison undecided for such arrays, or document it as an assumption about the compiler |
 | 194 | 23 | SEVERE: assigning a struct that contains a union leaves the destination's old union value readable; proves 2 where 1 is returned, and `0 == 1` with a true clause added; no written proof | unknown, being traced | lane 23, next |
+| 195 | 25 | when a loop is run pass by pass, `at(loop(i).entry, x)` reads the state at the last visit to the loop head, so `at(loop(0).entry, *p) == 3` verifies where `*p` is 0 before the loop, and the true claim is refused; also `statement(n).entry` (`surface/proof/cursor_execution.rs:868`, `RecordedStates::insert`) | expected small | lane 25, after #7649 |
 
 ## Large findings
 
