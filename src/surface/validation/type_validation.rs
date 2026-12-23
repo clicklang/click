@@ -45,9 +45,13 @@ fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
 // A qualified reference keeps its full written name in the scalar type
 // environment. A lexical binder cannot shadow a qualified name. Retain
 // this distinction when projecting the free names of a nested scope.
+fn qualified_program_name(name: &str) -> SurfaceBinder {
+    SurfaceBinder::Written(format!("program::{name}"))
+}
+
 impl ReferencedBinding for SurfaceBinder {
-    fn qualified(name: &str) -> Self {
-        Self::Written(format!("program::{name}"))
+    fn qualified(name: &str) -> Option<Self> {
+        Some(qualified_program_name(name))
     }
 
     fn program(name: &crate::kernel::BindingName) -> Option<Self> {
@@ -92,7 +96,7 @@ pub(super) fn function_signature_type_environment(
             let ty = parameter.interface_type();
             [
                 (SurfaceBinder::from(name), ty),
-                (SurfaceBinder::qualified(name), ty),
+                (qualified_program_name(name), ty),
             ]
         })
         .collect::<BinderMap<_>>();
@@ -3970,7 +3974,7 @@ pub(super) fn infer_contract_expression_type(
         // binder or the contract return value of the same spelling. Other
         // C locals are resolved at the selected state during lowering.
         SyntaxTerm::ProgramBinding(name) => {
-            Ok(variables.get(&SurfaceBinder::qualified(name)).copied())
+            Ok(variables.get(&qualified_program_name(name)).copied())
         }
         SyntaxTerm::ResourceCount(_) => Ok(Some(InterfaceType::Int32)),
         SyntaxTerm::ResourceWildcard => Err(ClickError::new(
