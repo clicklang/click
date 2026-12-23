@@ -435,7 +435,7 @@ fn evaluate_retained_memory_load_cases(
     let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -574,7 +574,7 @@ pub(in crate::kernel) fn evaluate_spec_memory_load_paths(
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -1579,17 +1579,6 @@ enum LoadPurpose {
     Validity,
 }
 
-pub(super) fn has_pending_reallocation_for_pointer(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-) -> bool {
-    memory
-        .heap
-        .pending_reallocations
-        .values()
-        .any(|pending| pending.old_pointer.base == pointer.base)
-}
-
 /// The shared load evaluator behind both entry points above.
 ///
 /// `branches_on_unresolved_aliases` decides what an alias this load cannot
@@ -2143,6 +2132,25 @@ fn evaluate_retained_memory_load_case(
         && (keeps_written_type
             || (reads_written_state
                 && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)));
+    // General equality can resolve an indexed address that the narrower
+    // memory resolver leaves open. A proven alias supplies this cell's
+    // value; merely skipping its alias branch would lose an initialized
+    // cell and eventually report an uninitialized read.
+    let known_equal = |alias_cache: &mut MemoryLoadAliasCache, stored_pointer: &Address| {
+        !split.should_defer_non_exact_condition_reasoning()
+            && alias_cache.equal(&pointer, stored_pointer, split)
+    };
+    // A case compares offsets, which says which cell is read only within one
+    // block. Whether an unknown pointer's cell is this one is a question
+    // about two blocks, so such a cell forms no case unless it is proven to
+    // be this one. A later case adds only conditions on this block's
+    // offsets, so the first case answers that for all of them.
+    let own_block = AliasCandidates::only_block(&pointer.base);
+    let candidate_blocks = AliasCandidates::for_load(&pointer.base);
+    let forms_case = |alias_cache: &mut MemoryLoadAliasCache, stored_pointer: &Address| {
+        stored_pointer.base == pointer.base
+            || !continues_split && known_equal(alias_cache, stored_pointer)
+    };
     let mut alias_selected: Option<ExecutionValue> = None;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
@@ -2280,10 +2288,8 @@ fn evaluate_retained_memory_load_case(
             // and a read with many undecided cells costs one visit per case.
             let runs_only = continues_split && {
                 let mut visited = 0;
-                let newly_equal = memory
-                    .cells
-                    .concrete()
-                    .iter()
+                let newly_equal = own_block
+                    .entries(memory.cells.concrete())
                     .find_map(|(stored_pointer, _)| {
                         visited += 1;
                         (!alias_cache.resolution_distinct(&pointer, stored_pointer, split))
@@ -2494,10 +2500,15 @@ fn evaluate_retained_memory_load_case(
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
-                .candidate_logical_entries(&AliasCandidates::for_load(&pointer.base))
+                .candidate_logical_entries(if continues_split {
+                    &own_block
+                } else {
+                    &candidate_blocks
+                })
                 .any(|(stored_pointer, _)| {
                     crate::instrumentation::record_deterministic_work(1);
                     stored_pointer != pointer
+                        && forms_case(alias_cache, &stored_pointer)
                         && !alias_cache.resolution_distinct(&pointer, &stored_pointer, split)
                 }))
     {
@@ -2689,6 +2700,7 @@ fn evaluate_retained_memory_load_case(
                     obligations,
                     context,
                     has_external_read_resource,
+                    false,
                     purpose,
                     origin,
                     &read_point,
@@ -2751,6 +2763,7 @@ fn evaluate_retained_memory_load_case(
                     let mut is_unresolved =
                         |stored_pointer: &Address, stored_value: &ExecutionValue| {
                             stored_pointer != &pointer
+                                && forms_case(alias_cache, stored_pointer)
                                 && !entry_observation_of_other_storage(
                                     &pointer,
                                     stored_pointer,
@@ -2767,15 +2780,39 @@ fn evaluate_retained_memory_load_case(
                                     split,
                                 )
                         };
-                    let mut best: Option<(Address, ExecutionValue)> =
-                        memory.cells.concrete().iter().find_map(|(stored_pointer, stored_value)| {
+                    // A cell of another block proven to be this one decides
+                    // the read, so it comes before this block's cases.
+                    let other_blocks = (!continues_split)
+                        .then(|| {
+                            memory
+                                .cells
+                                .concrete()
+                                .iter()
+                                .filter(|(stored_pointer, _)| stored_pointer.base != pointer.base)
+                        })
+                        .into_iter()
+                        .flatten();
+                    let mut best: Option<(Address, ExecutionValue)> = other_blocks
+                        .chain(own_block.entries(memory.cells.concrete()))
+                        .find_map(|(stored_pointer, stored_value)| {
                             visited += 1;
                             let value = stored_value.value();
                             is_unresolved(stored_pointer, value)
                                 .then(|| (stored_pointer.clone(), value.clone()))
                         });
-                    for run in memory.cells.runs() {
+                    let run_blocks = if continues_split {
+                        &own_block
+                    } else {
+                        &candidate_blocks
+                    };
+                    for run in memory.cells.candidate_runs(run_blocks) {
                         visited += 1;
+                        if best
+                            .as_ref()
+                            .is_some_and(|(best_pointer, _)| best_pointer.base != pointer.base)
+                        {
+                            break;
+                        }
                         if matches!(
                             crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
                             crate::kernel::reasoning::memory_resolution::RunAccess::Scaled { .. }
@@ -2806,12 +2843,7 @@ fn evaluate_retained_memory_load_case(
         .flatten();
     if let Some((stored_pointer, stored_value)) = unresolved {
         let mut paths = Vec::new();
-        // General equality can resolve an indexed address that the narrower
-        // memory resolver leaves open. A proven alias supplies this cell's
-        // value; merely skipping its alias branch would lose an initialized
-        // cell and eventually report an uninitialized read.
-        let known_equal = !split.should_defer_non_exact_condition_reasoning()
-            && alias_cache.equal(&pointer, &stored_pointer, split);
+        let known_equal = known_equal(alias_cache, &stored_pointer);
 
         let equal_facts = if known_equal {
             Some(facts.clone())
@@ -2900,6 +2932,34 @@ fn evaluate_retained_memory_load_case(
         return paths;
     }
 
+    // A cell that may be the one read but forms no case may have covered
+    // zeroed bytes. Where the facts keep every such cell apart from them, the
+    // zero enters as a side equation, as any value only the facts select does.
+    let undecided = || {
+        memory
+            .cells
+            .candidate_logical_entries(&candidate_blocks)
+            .filter(|(stored_pointer, _)| stored_pointer.base != pointer.base)
+    };
+    let zeros_undecided = branches_on_unresolved_aliases
+        && memory.is_zeroed_heap_address(&pointer, load_bytes, assumptions)
+        && undecided().next().is_some();
+    if zeros_undecided
+        && run_selected.is_none()
+        && undecided().all(|(stored_pointer, stored_value)| {
+            crate::instrumentation::record_deterministic_work(1);
+            access_byte_overlap(
+                &stored_pointer,
+                crate::kernel::assumptions::access_extent_of_value(&stored_value),
+                &pointer,
+                crate::kernel::AccessExtent::of_type(value_type),
+                assumptions,
+            ) == AccessByteOverlap::Separate
+        })
+    {
+        run_selected = zero_value(value_type).map(ExecutionValue::from);
+    }
+
     let paths = finish_unresolved_load(
         &memory,
         written,
@@ -2909,6 +2969,7 @@ fn evaluate_retained_memory_load_case(
         obligations,
         assumptions,
         has_external_read_resource,
+        zeros_undecided,
         purpose,
         origin,
         &read_point,
@@ -2934,6 +2995,32 @@ fn evaluate_retained_memory_load_case(
         .collect()
 }
 
+/// The value of `value_type` whose bytes are all zero.
+fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
+    Some(match value_type {
+        ProgramType::Int8 => int8(0),
+        ProgramType::Int16 => int16(0),
+        ProgramType::Int32 => ProgramValue::int32_literal(0),
+        ProgramType::UInt8 => uint8(0),
+        ProgramType::UInt16 => uint16(0),
+        ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
+        ProgramType::Int64 => ProgramValue::int64_literal(0),
+        ProgramType::UInt64 => ProgramValue::uint64_literal(0),
+        ProgramType::Int128 | ProgramType::UInt128 => {
+            let format = MachineIntegerType::from_program_type(value_type).expect("wide integer");
+            format
+                .constant_value(MachineIntegerConstant::from_term_bits(format, 0))
+                .expect("zero at its wide integer format")
+        }
+        ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
+        ProgramType::Float64 => crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0)),
+        _ if value_type.is_thin_pointer() => {
+            ProgramValue::typed_pointer(Address::null(), value_type)
+        }
+        _ => return None,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_unresolved_load(
     memory: &SymbolicMemory,
@@ -2944,6 +3031,7 @@ fn finish_unresolved_load(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     has_external_read_resource: bool,
+    zeros_undecided: bool,
     purpose: LoadPurpose,
     origin: Option<&ProgramPoint>,
     read_point: &crate::kernel::program_point::PathLink,
@@ -2954,41 +3042,20 @@ fn finish_unresolved_load(
         &PureFactContext,
     ) -> ExecutionValuePath,
 ) -> Vec<ExecutionValuePath> {
-    if memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions) {
-        let value = match value_type {
-            ProgramType::Int8 => int8(0),
-            ProgramType::Int16 => int16(0),
-            ProgramType::Int32 => ProgramValue::int32_literal(0),
-            ProgramType::UInt8 => uint8(0),
-            ProgramType::UInt16 => uint16(0),
-            ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
-            ProgramType::Int64 => ProgramValue::int64_literal(0),
-            ProgramType::UInt64 => ProgramValue::uint64_literal(0),
-            ProgramType::Int128 | ProgramType::UInt128 => {
-                let format =
-                    MachineIntegerType::from_program_type(value_type).expect("wide integer");
-                format
-                    .constant_value(MachineIntegerConstant::from_term_bits(format, 0))
-                    .expect("zero at its wide integer format")
-            }
-            ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
-            ProgramType::Float64 => {
-                crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
-            }
-            _ if value_type.is_thin_pointer() => {
-                ProgramValue::typed_pointer(Address::null(), value_type)
-            }
-            _ => {
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                        pointer: pointer.clone(),
-                        value_type,
-                        stored: None,
-                    }),
-                    facts,
-                    obligations,
-                }];
-            }
+    // A write whose block is undecided may have covered the zeros.
+    if !zeros_undecided
+        && memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions)
+    {
+        let Some(value) = zero_value(value_type) else {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                    pointer: pointer.clone(),
+                    value_type,
+                    stored: None,
+                }),
+                facts,
+                obligations,
+            }];
         };
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(value.into()),

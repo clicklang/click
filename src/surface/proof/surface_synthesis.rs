@@ -4495,6 +4495,7 @@ fn synthesize_surface_atomic_proposition(
                         )?;
                         if let Some(root) = value.producer_root() {
                             raise_kernel_term(&root, parameter_binding, state, bound_variables)
+                                .map(|argument| typed_call_argument(argument, value.program_type()))
                                 .or_declined(|| {
                                     format!(
                                         "predicate {name}: argument {index}'s value is unspelled"
@@ -5860,8 +5861,25 @@ fn raise_call_argument(
 ) -> Option<SyntaxTerm> {
     // A literal argument is the unsuffixed number the parameter's type
     // reads, as source writes it.
-    raise_call_argument_value(term, inputs)
-        .map(|raised| unsuffixed_int32_literal(&raised).unwrap_or(raised))
+    let argument = raise_call_argument_value(term, inputs)?;
+    let argument = unsuffixed_int32_literal(&argument).unwrap_or(argument);
+    Some(match term.ty() {
+        crate::kernel::KernelType::Program(ty) => typed_call_argument(argument, *ty),
+        _ => argument,
+    })
+}
+
+/// A raised call goes straight to lowering. Preserve a byte or short
+/// operation here, just as a written type argument would during parsing.
+fn typed_call_argument(argument: SyntaxTerm, ty: ProgramType) -> SyntaxTerm {
+    if let Some(format) = MachineIntegerType::from_program_type(ty)
+        && format.bits() < 32
+        && crate::surface::parser::has_narrow_arithmetic_spine(&argument)
+    {
+        typed_narrow_operation(argument, format)
+    } else {
+        argument
+    }
 }
 
 fn raise_call_argument_value(

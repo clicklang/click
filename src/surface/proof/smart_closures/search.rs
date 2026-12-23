@@ -10951,6 +10951,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut proof = search_input.clone();
         for (values, instance) in instances {
             check_verification_deadline()?;
+            let Some(instance) = instance else {
+                return Ok(None);
+            };
             if values.len() != binder_names.len() {
                 return Ok(None);
             }

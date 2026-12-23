@@ -1007,7 +1007,7 @@ impl ProofStep {
             Self::StepProved { step, proof } => ProofTactic::StepProved {
                 step: Box::new(step.to_proof_tactic()),
                 proof: match proof {
-                    StepProofCertificate::By(body) => StepProof::By(body.to_proof_tactics()),
+                    StepProofCertificate::By(body) => StepProof::By(body.to_proof_tactics().into()),
                     StepProofCertificate::Requires(entries) => StepProof::Requires(
                         entries
                             .iter()

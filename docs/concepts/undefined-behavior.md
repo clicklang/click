@@ -121,6 +121,19 @@ Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way. A symbolic pointer the verifier cannot tie to a
 freed block keeps its ordinary meaning.
 
+The same operations are refused on a pointer to a local whose lifetime has
+ended, by the end of its block or the return of its function
+(`use of a pointer to a local whose lifetime has ended`). Moving the pointer
+is not a use, and a load or store through it is an invalid memory access.
+
+<!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
+
+After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
+are refused until `q` is compared with null
+(`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
+On the path where `q` is null, the block is still alive and `p` keeps its
+ordinary meaning.
+
 Only operations on the value are uses. Reading the pointer out of a variable
 or a structure field, storing it, passing it to a pointer parameter,
 returning it from a pointer-returning function, and a pointer-to-pointer cast

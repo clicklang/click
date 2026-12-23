@@ -424,19 +424,22 @@ pub(super) fn reduce_head(expression: &SyntaxTerm) -> Result<Option<SyntaxTerm>,
     }
 }
 
+pub(super) fn check_arity(parameters: usize, arguments: usize) -> Result<(), String> {
+    if parameters != arguments {
+        return Err(format!(
+            "lambda expects {parameters} arguments, got {arguments}"
+        ));
+    }
+    Ok(())
+}
+
 fn apply_lambda(
     parameters: impl ExactSizeIterator<Item = (crate::kernel::BindingName, ClickType)>,
     result: &ClickType,
     body: &SyntaxTerm,
     arguments: &[SyntaxTerm],
 ) -> Result<SyntaxTerm, String> {
-    if parameters.len() != arguments.len() {
-        return Err(format!(
-            "lambda expects {} arguments, got {}",
-            parameters.len(),
-            arguments.len()
-        ));
-    }
+    check_arity(parameters.len(), arguments.len())?;
     // These are lexical slots, not generative authority. Re-elaborating
     // the same application must preserve its contract identity. Exclude
     // all referenced slots, including nested binders, to avoid capture.

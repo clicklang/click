@@ -895,6 +895,13 @@ or a contract without one. Such a call is itself what justifies the caller's
 marker, so the unjustified-marker refusal does not then ask for it back; see
 `mdtests/diverges_named_contract_requires_marked_caller.md`.
 
+A contract that returns refines a `diverges` one, and never the reverse: a
+function, trait method or override marked `diverges` cannot stand behind an
+interface without the marker, whether the refinement is automatic or an
+`executes` theorem. See
+`mdtests/a_returning_named_contract_refines_a_diverging_one.md` and
+`mdtests/diverges_named_contract_does_not_refine_a_returning_one.md`.
+
 <!-- verified-example: mdtests/diverges_named_contract_in_marked_caller.md -->
 ```click
 contract int32 Spinner(int32 x) diverges {
@@ -1255,7 +1262,30 @@ Without a written type list, Click first collects types from independent
 arguments. A variable, suffixed literal, cast, resolved call or annotated
 expression supplies a type. A bare numeral or a calculation waiting for a
 domain can use the type fixed by another argument, in either order.
-An enclosing comparison, result type or proof cannot select that domain.
+An enclosing comparison, result type or proof fact cannot select that domain.
+
+A proof variable supplies its declared type like any other variable. In an
+`executes` proof, use the parameter names in the written call. Inside
+`step() by { intro() { ... } }`, a quantified variable gets its type from
+the obligation being introduced. A range supplies its item type from the
+endpoints. When either `intro(n)` or an implicit `intro()` binds a name
+`n` that shadows a parameter, `outer.n` retains the previous type.
+`program::n` always selects the source variable. For example, given
+a C++ parameter `int32& v`, bare `v` reads an `int32`. Inside an
+introduction of `v: uint8`, `first(v + 1, v)` uses byte arithmetic.
+See `mdtests/generic_arithmetic_execution.md`,
+`mdtests/generic_arithmetic_step.md`,
+`mdtests/generic_arithmetic_step_names.md`,
+`mdtests/generic_arithmetic_binders.md` and
+`mdtests/cpp_a_binder_shadows_a_reference_parameter.md`.
+
+A fold can have an `int32` index `k` and an `Integer` accumulator `a`.
+In its body, `first(k + 1, k)` uses `int32` arithmetic and
+`first(k + 1, a)` computes the sum in `Integer`. The second argument
+fixes the type in both calls. Even a declared `Integer` fold result
+leaves `first(k + 1, k + 2)` ambiguous. See
+`mdtests/generic_arithmetic_folds.md` and
+`mdtests/generic_arithmetic_fold_ambiguous.md`.
 
 The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
 
@@ -2408,6 +2438,14 @@ A contract's net transfer of members is checked against the same facts:
 a one-member release, so these clauses cannot mint or drop a member without
 the corresponding counter update.
 
+A loop reads the counts and members of its head on every pass, so a back edge
+must return each population to the head's count with the same members held.
+A body may create a member and destroy it again
+(`mdtests/a_loop_body_may_create_and_destroy_a_member.md`), but may not keep
+one (`mdtests/a_loop_body_cannot_keep_a_member_it_created.md`) or spend the
+one the head holds
+(`mdtests/a_loop_cannot_spend_one_member_on_every_pass.md`).
+
 `create(authority(object_ref(obj)))` establishes an empty population and
 `destroy(authority(object_ref(obj)))` retires one whose count is zero
 (`mdtests/authority_count_after_cleanup.md`; the lifecycle of a heap
@@ -3438,7 +3476,9 @@ effect, drops the fact instead
 (`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards.md`).
 A call keeps the fact when the caller owns the guard cells apart from
 everything the call writes
-(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`).
+(`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`), or when
+the call writes one guard cell whose slot is open
+(`mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md`).
 The rules follow the cells, not their spelling. A write to a global or another
 object that a guard pointer may point into counts as a write to the guards
 (`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards_as_a_global.md`,
