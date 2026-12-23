@@ -1754,11 +1754,36 @@ impl Printer<'_> {
         if name.starts_with('$') && self.source_mode() {
             self.labels.count_placeholder();
         }
-        let mut spelled_arguments = Vec::new();
-        for argument in arguments {
-            spelled_arguments.push(self.kernel_argument(argument, depth + 1)?.text);
+        let read_at = arguments.iter().find_map(|argument| {
+            let crate::kernel::KernelTermNode::ArrayReference {
+                point: Some(point), ..
+            } = argument.node()
+            else {
+                return None;
+            };
+            let view = argument.ty().array_reference_element()?.ptr();
+            view.is_slice_pointer().then(|| point.seen_memory())
+        });
+        self.call_read_at(read_at, |printer| {
+            let mut spelled_arguments = Vec::new();
+            for argument in arguments {
+                spelled_arguments.push(printer.kernel_argument(argument, depth + 1)?.text);
+            }
+            printer.spelled_call(name, &spelled_arguments)
+        })
+    }
+
+    /// A call reads its slices at the state it is itself written at, so that
+    /// state, `read_at`, is spelled around the call, as the raiser spells it.
+    fn call_read_at(
+        &mut self,
+        read_at: Option<crate::kernel::SharedMemory>,
+        call: impl FnOnce(&mut Self) -> Option<Spelled>,
+    ) -> Option<Spelled> {
+        match read_at.filter(|_| self.source_mode()) {
+            Some(memory) => self.place_read_in(memory.memory(), call),
+            None => call(self),
         }
-        self.spelled_call(name, &spelled_arguments)
     }
 
     /// A call argument, spelled as a value of its type.
@@ -3640,6 +3665,9 @@ impl Printer<'_> {
                         format!("at({point}, {name})")
                     }));
                 }
+                if pointer.is_wide() {
+                    return self.slice(pointer, depth + 1);
+                }
                 if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() {
                     return self.integer_pointer_cast(pointer, depth + 1);
                 }
@@ -3672,22 +3700,33 @@ impl Printer<'_> {
         if name.starts_with('$') && self.source_mode() {
             self.labels.count_placeholder();
         }
-        let mut spelled_arguments = Vec::new();
-        for argument in arguments {
-            let value = match argument {
-                ApplicationArgumentView::Descriptor(argument) => {
-                    self.pure_argument(argument, depth + 1)?
-                }
-                ApplicationArgumentView::Scalar(producer) => {
-                    if let Err(elided) = self.enter(depth + 1) {
-                        return elided;
+        let arguments = arguments.collect::<Vec<_>>();
+        let read_at = arguments.iter().find_map(|argument| match argument {
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::ArrayRef {
+                point: Some(point),
+                pointer: crate::kernel::ProgramValue::Pointer(slice),
+                ..
+            }) if slice.is_wide() => Some(point.seen_memory()),
+            _ => None,
+        });
+        self.call_read_at(read_at, |printer| {
+            let mut spelled_arguments = Vec::new();
+            for argument in arguments {
+                let value = match argument {
+                    ApplicationArgumentView::Descriptor(argument) => {
+                        printer.pure_argument(argument, depth + 1)?
                     }
-                    self.stored_cvalue(producer, depth + 2)?
-                }
-            };
-            spelled_arguments.push(value.text);
-        }
-        self.spelled_call(name, &spelled_arguments)
+                    ApplicationArgumentView::Scalar(producer) => {
+                        if let Err(elided) = printer.enter(depth + 1) {
+                            return elided;
+                        }
+                        printer.stored_cvalue(producer, depth + 2)?
+                    }
+                };
+                spelled_arguments.push(value.text);
+            }
+            printer.spelled_call(name, &spelled_arguments)
+        })
     }
 
     fn spelled_call(&mut self, name: &str, spelled_arguments: &[String]) -> Option<Spelled> {

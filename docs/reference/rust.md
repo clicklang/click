@@ -618,7 +618,12 @@ function's, that parameter at another point, `old(bytes)` or
 `slice::from_raw_parts(p, n)` (with `import click::rust::slice;`), as a
 theorem over `p: *const u8` and `n: usize` writes it. Passing the pointer and
 the length as two arguments is refused. Printed proofs write a call the same
-way, `size(old(bytes))`. The library's `Slice<T>`
+way, `size(old(bytes))`. A call whose body reads the bytes is a value of the
+state it is written at, as for a pointer argument: after a store to the slice,
+`head(s)` and `old(head(s))` are different values, and goals spell the state.
+A store elsewhere leaves the call unchanged
+(`mdtests/a_function_of_a_slice_keeps_its_value_across_other_stores.md`).
+The library's `Slice<T>`
 (`library/rust/slice.click`) is the slice as one value, with `slice::len` and
 `slice::as_ptr`; a `fn`'s slice parameter is that one value.
 
