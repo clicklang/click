@@ -46,6 +46,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, after #2 |
 | 41 | 18 | facts about mutex-protected (or published) memory survive the first lock/acquire; wrong result seen in a compiled run (`mutexes/assumed_protocol.rs`, `publication.rs`) | size not settled | lane 18 trying a fix |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | lane 18 trying a fix |
+| 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old destination bytes it cannot carry (`functions/globals_and_aggregates.rs`, `copy_aggregate_fields_from`) | small | lane 5 fixing |
 
 ## Large findings
 
