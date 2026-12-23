@@ -15681,26 +15681,32 @@ fn synthesize_pointer_equality_address(
             ProgramValue::Pointer(literal.clone().with_type(program_type)),
         )));
     }
-    // An array decays at its declared element type, and a parameter
-    // retains its declared pointer type. A comparison through a different
-    // view needs the conversion even when the address is unchanged.
-    if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression {
-        let declared = state
+    // A local or a saved call result can name the right address through
+    // a different pointer type. Inspect the name at the selected point,
+    // then put the conversion inside the original point selectors.
+    let mut inner = &expression;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+        inner = expression;
+    }
+    let declared = match inner {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => state
             .locals()
             .array_object_element_type(name)
             .map(ProgramType::ptr)
+            .or_else(|| name.program_type())
             .or_else(|| {
                 let (parameter, _) = parameter_binding.naming?.pointer_source(pointer)?;
                 (crate::surface::surface_parameter_binding(parameter.binding_name()) == *name)
                     .then(|| parameter.interface_type().to_kernel_type())
-            });
-        if declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type) {
-            return synthesize_observation_operand(expression, program_type);
-        }
-    }
-    let mut inner = &expression;
-    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
-        inner = expression;
+            }),
+        SyntaxTerm::RegionResult(region) => SYNTHESIS_RECORDED_POINTS.with(|points| {
+            let value = points.borrow().as_ref()?.region_result_value(region).ok()?;
+            Some(value.value().program_type())
+        }),
+        _ => None,
+    };
+    if declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type) {
+        return synthesize_observation_operand(expression, program_type);
     }
     if matches!(
         inner,

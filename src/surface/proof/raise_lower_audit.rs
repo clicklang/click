@@ -6099,17 +6099,57 @@ int32 drain(uint32 x) {
 
     #[test]
     fn an_implicit_copy_read_uses_its_retained_point() {
+        // `*p = *q` reads `q->count` between the two calls. `result > 0`
+        // rests on that value, which only the point before the second call
+        // still names.
+        let lines = round_trips(
+            "copy_between_calls.md",
+            r#"```c filename=main.c
+struct holder { int count; };
+void change(struct holder *h) { h->count = 1; }
+int f(struct holder *p, struct holder *q) {
+    change(q);
+    *p = *q;
+    change(q);
+    return p->count;
+}
+```
+
+```click
+verifying "main.c";
+void change(struct holder* h) { owns *h; ensures h->count > 0; }
+int32 f(struct holder* p, struct holder* q) { owns *p; owns *q; ensures result > 0; }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        let fact = "at(statement(0).effect, q->count) > 0";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+        // The values copied between locals raise as the fields they came from.
         let lines = round_trips(
             "const_pointer_fields.md",
             include_str!("../../../mdtests/const_pointer_fields.md"),
         );
-        for source in ["h", "original"] {
-            let fact = format!("defined(at(statement(1).region(0).exit, {source}))");
+        for fact in ["p == h.value", "p == original.inner.value"] {
             assert!(
-                lines.contains(&("same".to_string(), fact)),
-                "{source}: {lines:#?}"
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
             );
         }
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]
