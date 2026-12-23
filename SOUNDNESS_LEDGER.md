@@ -817,6 +817,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- PR #7675 (lane 27): four panics (A, B, D, E of lane 26's list) and the two
+  Clippy errors in `tests/rust_import`; F stays open; Rust import tests not run.
 - Reviewer on #7659 (ed26ff65): no bypass; 53 false claims, master accepts 20,
   the PR none; 37 true kept. C++ reference parameters not tried.
 - For the user, "clearer let" (not a hole): `ensures let v = 1; 7 == v` reads as
