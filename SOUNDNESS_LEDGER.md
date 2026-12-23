@@ -50,7 +50,8 @@ finding has a row in the table, don't trace it again.
 | the deadlock in Other notes, then 82 | 25 |
 | 157 | 16; first |
 | 163 | 27; after #7602 |
-| 158 | 13; before 93 |
+| 158 | 13; after 20, before 93 |
+| 164 | 23; measuring, no PR |
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
 | 156 | 10; after 141 and 143, no PR |
@@ -193,7 +194,7 @@ local libc++ copy, which is not included.
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | PR #7597 |
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | PR #7617 |
-| 93 | 13, 17 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
+| 93 | 13, 17 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | 66 lines; costs more per read only when there are unwritten objects at symbolic indices | lane 13, PR after 20 and 158 if no example slows down |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
@@ -264,6 +265,7 @@ local libc++ copy, which is not included.
 | 161 | 11 | Rust: a function that passes itself to a generic function that calls it isn't seen as recursion; proves `0 == 1`, still open with #7595 (`kernel/termination/obligations.rs`) | expected small | lane 11, one PR with 162 and the recursion half of 68 |
 | 162 | 11 | C++: a class template method that calls another instance of itself isn't seen as recursion; proves `0 == 1`, still open with #7595 | expected small | lane 11, with 161 |
 | 163 | 27 | SEVERE: `viewable(memory(p[a..b]))` holds for any pointer when the range's byte count wraps to 0, so every pointer is provably non-null and `p == 0` proves `0 == 1` (`kernel/separation_laws.rs:384`, `resource_viewable`) | expected small | lane 27, after #7602 |
+| 164 | 14 | in a contract, a struct member that is itself a struct (`s->t`) means its address, so `ensures s->t == old(s->t)` holds however it changes; true comparisons are refused (`surface/parser.rs` ~16781); not documented | being measured | lane 23, no PR |
 
 ## Large findings
 
