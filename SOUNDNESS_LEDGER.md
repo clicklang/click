@@ -1496,3 +1496,8 @@ generated in resource bodies. Speed not measured.
   `execution_value.rs:619`, is the narrow-condition bug lane 3 is fixing.
 - Lane 19 (floating point) is finished. Not reached: symbolic loops with float
   invariants, float fields in resources, quantified float facts.
+
+- 20:42: Clippy (nightly only) fails on master in two places: a useless conversion at src/kernel/eval/statements.rs:1709 (ours, commit
+  70a8efd15, 17:56) and `tests/rust_import.rs:2538` (unit value passed to `drop`, reported by lane 17). Small repair to prepare.
+- 20:34: "check callbacks" (142, 211) correction: `diverges` does NOT let a refused nested function-pointer callback through; no way
+  out known. The user was asked again at 20:35; no auto-merge until they answer.
