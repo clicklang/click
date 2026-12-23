@@ -97,7 +97,7 @@ local libc++ copy, which is not included.
 | 5 | 3 | unary `+` does not promote | small | FIXED, PR #7587 merged |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small, about 70 lines | lane 3, own PR after the truthiness fix |
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
-| 8 | 17, 6, 8, 5, 1, 7 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
+| 8 | 17, 6, 8, 5, 1, 7 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | FIXED, PR #7579 merged |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | FIXED, PR #7581 merged |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | FIXED, PR #7581 merged |
@@ -123,7 +123,7 @@ local libc++ copy, which is not included.
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | PR #7593 |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | PR #7593 |
 | 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | PR #7601 |
-| 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
+| 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | LARGE | needs user decision with 8 |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
@@ -163,7 +163,7 @@ local libc++ copy, which is not included.
 | 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
 | 72 | 25 | SEVERE: `separate`/`contains` facts about a named resource outlive a change in what it covers; proves `0 == 1` | LARGE | needs user decision; lane 25 sending code locations |
 | 73 | 17 | the leak check at function exit skips allocations inside a resource left folded; a list destructor that frees only the head verifies (`functions.rs`, `project_exit_allocations`) | about 100 lines; nothing that verified stops | lane 17, after 47, 94 and 106 |
-| 74 | 4 | pointers to locals whose lifetime has ended compare as distinct; the gcc program disagrees | size not settled; related to 8 and 57 | lane 16 to assess with 57 |
+| 74 | 4 | pointers to locals whose lifetime has ended compare as distinct; the gcc program disagrees | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined; so do `q[n++]` with `q == &n`, `p = p++` and `x = (p->a = 3) + 1` with `p` at `x` | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 76 | 5, 22 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | about 80 lines; 1 of 5,989 mdtests fails, being restated | lane 5, after 112 and 119 if no true claim is lost |
 | 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | about 80 lines; 1 of 5,989 mdtests fails, being restated | lane 5, after 112 and 119 if no true claim is lost |
@@ -175,7 +175,7 @@ local libc++ copy, which is not included.
 | 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | being measured | needs user decision if closed for bodies without facts, since that changes a documented rule; lanes 14 and 16; also a use-after-free |
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9 fixing |
-| 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | LARGE, one design with 8 and 34 | needs user decision; lane 8 measuring options |
+| 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | about 125 lines | lane 15, fix written, PR after 116 |
 | 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | being sized | lane 6, after the first 44 PR |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
@@ -695,6 +695,27 @@ example project and 6 of 12 cJSON sidecars. The likely rule keeps
 `defined(q - p)` as a fact a contract states where it now states
 `same_allocation`. It doesn't settle 35. `index.md` ~2072 still says pointer
 coordinates are signed 32-bit, which is out of date.
+
+### 8, 34, 74, 86. When two addresses may be equal (lane 8)
+
+Lane 8 compared five rules, all built, on `claude/soundness-08-assumption-reasoning`
+(`prototypes/address-equality/`, chosen by `CLICK_ADDR`). It recommends D, and
+so do I: decide that two pointers or integer addresses differ only when both
+objects are live at that point (visible storage, or memory held by `owns` or
+`views`), and, for integers, when neither is one past the end.
+
+| | Today | A: integers undecided | B: visible storage only | C: A plus refusing freed pointers | D: both live |
+| --- | --- | --- | --- | --- | --- |
+| False claims accepted, of 61 | 41 | 30 | 1 | 28 | 1 |
+| True claims accepted, of 19 | 19 | 17 | 7 | 15 | 16 |
+| mdtests broken, of 5,979 | 0 | 0 | 1 | 1 | 1 |
+
+The one false claim left under B and D is 57, fixed separately. The three true
+claims D loses hold only because of what the callers pass. The mdtest that
+breaks needs `views held[0..1]` in its contract. Examples and the rbtree
+modules that load alone all pass. The prototype reads facts while lowering
+`==`, which isn't allowed, so the version that would ship is still to be
+written and timed.
 
 ## Other notes
 
