@@ -1746,9 +1746,14 @@ impl CellStore {
                 .entries(&self.caught_up_pointer_reachable())
                 .map(|(key, _)| key.clone())
                 .collect()
+        } else if cells_kept.is_empty() {
+            ordinary
+                .entries(&self.unowned_object_cells(resources))
+                .map(|(key, _)| key.clone())
+                .collect()
         } else {
-            let unowned = self.unowned_object_cells(resources);
-            Self::candidate_keys(&unowned, &ordinary, cells_kept)
+            // The gaps already seek past the cells this write cannot reach.
+            self.concrete_candidate_keys(&ordinary, cells_kept)
         };
         cells.extend(
             candidates
@@ -1773,21 +1778,13 @@ impl CellStore {
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
     ) -> Vec<Address> {
-        Self::candidate_keys(&self.concrete, candidates, cells_kept)
-    }
-
-    fn candidate_keys<V>(
-        cells: &HashedOrdMap<Address, V>,
-        candidates: &AliasCandidates,
-        cells_kept: &[(Address, Address)],
-    ) -> Vec<Address> {
         if cells_kept.is_empty() {
             return candidates
-                .entries(cells)
+                .entries(&self.concrete)
                 .map(|(key, _)| key.clone())
                 .collect();
         }
-        let (entries, visited) = candidates.entries_outside(cells, cells_kept);
+        let (entries, visited) = candidates.entries_outside(&self.concrete, cells_kept);
         crate::instrumentation::record_deterministic_work(visited);
         entries.into_iter().map(|(key, _)| key.clone()).collect()
     }
