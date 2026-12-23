@@ -469,6 +469,10 @@ pub struct CppRecord {
     /// which no field names and nothing but dispatch reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub polymorphic: bool,
+    /// The virtual methods a polymorphic class declares, in order, each as
+    /// its source writes it. Linked sources must agree on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub virtual_methods: Vec<String>,
     pub destructor: Option<CppFunctionReference>,
     pub span: CppSpan,
 }
@@ -1727,6 +1731,20 @@ impl CppExport {
             })
         {
             return Err("empty C++ record tags require the typed exception profile".into());
+        }
+        // A polymorphic class with no base declares a virtual method. An
+        // export that lists none was made before they were compared.
+        if let Some(record) = self.records.iter().find(|record| {
+            if record.polymorphic {
+                record.base.is_none() && record.virtual_methods.is_empty()
+            } else {
+                !record.virtual_methods.is_empty()
+            }
+        }) {
+            return Err(format!(
+                "C++ record `{}` does not list its virtual methods; run `click capture` again",
+                record.name
+            ));
         }
         let records =
             validate_record_inventory(&self.records, logical_source, &declaration_sources)?;
@@ -8734,6 +8752,7 @@ mod tests {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: Vec::new(),
             path: Vec::new(),
             fields: vec![CppField {
                 declaration_id: "field".into(),
@@ -9203,6 +9222,7 @@ mod tests {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: Vec::new(),
             path: Vec::new(),
             fields: vec![CppField {
                 declaration_id: "field".into(),

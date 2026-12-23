@@ -63,6 +63,13 @@ pub(super) fn prepare(
         overload_paths,
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
+        cpp_virtual_methods: import
+            .export()
+            .records
+            .iter()
+            .filter(|record| record.polymorphic)
+            .map(|record| (record.name.clone(), record.virtual_methods.clone()))
+            .collect(),
     })
 }
 

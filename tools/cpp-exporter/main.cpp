@@ -6213,6 +6213,24 @@ private:
     return true;
   }
 
+  // Each virtual method `record` declares, in order, as written after
+  // preprocessing. Linked sources that declare the class must agree on them:
+  // a call one makes runs the override another's object carries.
+  llvm::json::Array virtual_methods(const clang::CXXRecordDecl *record) {
+    llvm::json::Array methods;
+    for (const clang::CXXMethodDecl *method : record->methods()) {
+      if (!method->isVirtual() || method->isImplicit()) continue;
+      clang::PrintingPolicy policy = context_.getPrintingPolicy();
+      // An instance's body is made where it is used, so not in every source.
+      policy.TerseOutput = method->getTemplateInstantiationPattern() != nullptr;
+      std::string text;
+      llvm::raw_string_ostream stream(text);
+      method->getCanonicalDecl()->print(stream, policy);
+      methods.push_back(without_archetypes(stream.str()));
+    }
+    return methods;
+  }
+
   // Whether `statement` reads `this`, directly or through an implicit
   // member access.
   static bool reads_this(const clang::Stmt *statement) {
@@ -6485,8 +6503,10 @@ private:
     result["alignment_bytes"] = static_cast<std::int64_t>(alignment);
     result["fields"] = std::move(fields);
     // Its leading bytes hold the vtable pointer, which no field names.
-    if (record->isPolymorphic())
+    if (record->isPolymorphic()) {
       result["polymorphic"] = true;
+      result["virtual_methods"] = virtual_methods(record);
+    }
     // Keep the new nominal type argument even when no field mentions it.
     // The offline importer authenticates its actual locked declaration.
     llvm::json::Array byte_arguments;

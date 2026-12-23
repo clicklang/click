@@ -230,6 +230,8 @@ pub struct PreparedExecution {
     pub overload_paths: std::collections::BTreeMap<String, String>,
     pub rust_binding_conversions: std::collections::BTreeSet<crate::kernel::RustObjectConversion>,
     pub cpp_binding_conversions: std::collections::BTreeSet<crate::kernel::CppObjectConversion>,
+    /// The virtual methods each polymorphic C++ class declares, by its name.
+    pub cpp_virtual_methods: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// `text` with every whole importer name it contains spelled as its source

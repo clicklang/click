@@ -113,6 +113,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
     let mut library_models = BTreeSet::new();
     let mut overload_paths = BTreeMap::new();
     let mut cpp_binding_conversions = BTreeSet::new();
+    let mut cpp_virtual_methods = BTreeMap::<String, Vec<String>>::new();
     for (source, execution) in parts {
         for function in &execution.functions {
             crate::instrumentation::record_deterministic_work(1);
@@ -186,6 +187,25 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
             layouts.insert(name.clone(), layout.clone());
             layout_sources.insert(name, source);
         }
+        // A call one source makes on an object another makes runs the method
+        // the object's class has there, so both must declare the same ones.
+        for (name, methods) in &execution.cpp_virtual_methods {
+            crate::instrumentation::record_deterministic_work(1 + methods.len());
+            match cpp_virtual_methods.get(name) {
+                Some(kept) if kept != methods => {
+                    let display = crate::languages::display_source_names(name).into_owned();
+                    return Err(format!(
+                        "the C++ sources `{}` and `{source}` declare the virtual methods of \
+                         `{display}` differently",
+                        layout_sources[name.as_str()]
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    cpp_virtual_methods.insert(name.clone(), methods.clone());
+                }
+            }
+        }
         for (spelling, name) in &execution.record_spellings {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(kept) = record_spellings.get(spelling) {
@@ -227,6 +247,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
         overload_paths,
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
+        cpp_virtual_methods,
     })
 }
 
