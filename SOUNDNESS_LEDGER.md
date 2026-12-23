@@ -128,7 +128,7 @@ local libc++ copy, which is not included.
 | 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | PR #7601 |
 | 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | LARGE | needs user decision with 8 |
-| 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
+| 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | PR #7613 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
 | 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision; accepting null with size 0 also contradicts what `capture.md` says about -O2 |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
@@ -725,6 +725,9 @@ written and timed.
 
 ## Other notes
 
+- Possible slowdown from a merge tonight (lane 22; lane 19 checking): two nightly
+  `fee_rounding_pattern_*` C++ tests time out at 30 s on 66ea07bb, about 13 s on
+  a branch from ee2ff59a.
 - Also reviewed, no bypass found: #7602, #7603, #7605, #7606, #7607, #7608.
   #7603 now refuses the valid `typedef int *P; P *a, b;`, which verified before.
 - Crash, not a hole (lane 18): with `static int g;`, the clause
