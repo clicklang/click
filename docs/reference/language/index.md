@@ -825,8 +825,14 @@ call-graph heights, which are never written in source. A call through a
 function pointer returns when every function whose address the project takes
 returns without calling through a function pointer itself, directly or in
 anything it calls. A comparator, visitor, or augment callback can meet that
-rule. Click reports `unsupported` at the address-taking declaration when a
-callback can reach an indirect call.
+rule. An external function whose requirements state a named contract, directly
+or through a predicate or resource, may call any function whose address the
+project takes, so a callback may not reach a call to it that could reach that
+callback again
+(`mdtests/termination_external_calls_back_into_callback_rejected.md`). The same
+holds for a function whose proof belongs to an imported sidecar. Click
+reports `unsupported` at the address-taking declaration when a callback can
+reach an indirect call.
 
 To support nested callbacks, a named callback contract would carry a
 termination measure. An indirect call that can close a cycle would owe a
