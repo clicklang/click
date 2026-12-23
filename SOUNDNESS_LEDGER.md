@@ -90,6 +90,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9 fixing |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | LARGE, one design with 8 and 34 | needs user decision; lane 8 measuring options |
+| 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | small if loop proofs keep verifying | lane 15 |
 
 ## Large findings
 
