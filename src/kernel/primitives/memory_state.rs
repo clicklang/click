@@ -2504,8 +2504,18 @@ impl LocalEnvironment {
         })
     }
 
+    /// The name bound to the storage at `pointer`. A global a local of the same
+    /// name hides has none: looking its name up here finds the local.
     pub fn name_for_slot(&self, pointer: &Address) -> Option<&BindingName> {
-        self.slots.get(pointer)
+        self.slots
+            .get(pointer)
+            .filter(|name| !self.hides_static_object(pointer, name))
+    }
+
+    /// Whether the static object at `slot`, bound as `name`, is hidden by a
+    /// local whose source name is the same.
+    fn hides_static_object(&self, slot: &Address, name: &BindingName) -> bool {
+        slot.base.is_static_storage_block() && self.resolve_binding(name) != *name
     }
 
     /// Whether `name` is an array of scalars: its recorded element type is
@@ -2543,14 +2553,16 @@ impl LocalEnvironment {
     pub(in crate::kernel) fn names_with_slot_in(&self, block: &AddressBase) -> Vec<&BindingName> {
         let mut names = Vec::new();
         let mut at = Address::new(block.clone(), AddressOffset::constant(i64::MIN));
-        if let Some(name) = self.slots.get(&at) {
+        if let Some(name) = self.name_for_slot(&at) {
             names.push(name);
         }
         while let Some((pointer, name)) = self.slots.get_greater_than(&at) {
             if &pointer.base != block {
                 break;
             }
-            names.push(name);
+            if !self.hides_static_object(pointer, name) {
+                names.push(name);
+            }
             at = pointer.clone();
         }
         names
