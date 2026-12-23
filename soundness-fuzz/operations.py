@@ -81,6 +81,7 @@ def gen():
         c=[i for i in p.ints if i[0][0]=='x' or '->' in i[0]]
         if not c: raise Skip
         n,_=R.choice(c); q=[t for t in p.ptrs if t[0]=='&'+n]; k=p.c(); p.body.append(f'{n} = {k};')
+        if not q: raise Skip
         ev=q[0][1]
         def s(E,m): a=ev(E); m.need(a); m.v[a]=k
         p.sim.append(s)
@@ -103,6 +104,75 @@ def gen():
             m.v[x]=o
         p.sim.append(s)
     p.taken=[]; p.loop=None; p.tail=[]
+    AR=float(os.environ.get('AR','.6')); p.arr=[]; p.ix=[]
+    def newix(N):
+        n=p.nm('i'); p.par.append((f'int {n}',f'int {n}')); p.req.append(f'requires 0 <= {n} and {n} < {N};')
+        def s(E,m): E[n]=m.r.randrange(N)
+        p.init.append(s); p.ix.append((n,N)); p.ints.append((n,lambda E,m:E[n]))
+    def idx(N):
+        c=[(n,M) for n,M in p.ix if M<=N]
+        if c and R.random()<.6:
+            n,M=R.choice(c); r=R.random()
+            if r<.6: return n,lambda E:E[n]
+            return f'{M-1} - {n}',lambda E:M-1-E[n]
+        k=R.randrange(N); return str(k),lambda E:k
+    def elem(a=None):
+        n,N=a or R.choice(p.arr); t,f=idx(N); ev=lambda E:E[n][f(E)]
+        r=R.random(); txt=f'&{n}[{t}]' if r<.75 else (f'({n} + {t})' if ' ' not in t else f'({n} + ({t}))')
+        p.ptrs.append((txt,ev,p.kind[n])); p.ints.append((f'{n}[{t}]',lambda E,m:(m.see(ev(E)),m.v[ev(E)])[1]))
+    p.kind={}
+    def larr():
+        n=p.nm('x'); N=R.choice([2,3,4]); ks=[p.c() for _ in range(N)]; p.body.append(f'int {n}[{N}] = {{{", ".join(map(str,ks))}}};')
+        def s(E,m): E[n]=[m.new(k) for k in ks]
+        p.sim.append(s); p.arr.append((n,N)); p.kind[n]='local'
+    def parr():
+        n=p.nm('o'); N=R.choice([2,3,4]); p.par.append((f'int *{n}',f'int *{n}')); p.cl.append(f'owns {n}[0..{N}];'); rs={i:p.c() for i in range(N) if R.random()<.4}
+        for i,k in rs.items(): p.req.append(f'requires {n}[{i}] == {k};')
+        def s(E,m):
+            E[n]=[m.new(rs.get(i)) for i in range(N)]
+            for i in range(N): E[f'old {n}[{i}]']=m.v[E[n][i]]
+        p.init.append(s); p.arr.append((n,N)); p.kind[n]='param'; p.olds+=[f'{n}[{i}]' for i in range(N)]
+    def o_el():
+        if not p.arr: raise Skip
+        elem()
+    def o_fill():
+        if not p.arr: raise Skip
+        n,N=R.choice(p.arr); L=R.randint(1,N); at=R.randint(0,N-L); k=p.c() if R.random()<.7 else None; f='fill'+(str(k) if k is not None else '')
+        p.e(f,f'void {f}(int *a, int n);',f'extern void {f}(int *a, int n) {{ requires n >= 0; owns a[0..n];{f" ensures forall (j: int32) {{ 0 <= j and j < n implies a[j] == {k} }};" if k is not None else ""} }}')
+        p.body.append(f'{f}({n if not at else f"{n} + {at}"}, {L});')
+        def s(E,m):
+            for c in E[n][at:at+L]: m.need(c); m.v[c]=anyv(m.r) if k is None else k
+        p.sim.append(s)
+    def expr():
+        if not p.ints: raise Skip
+        a,fa=R.choice(p.ints)
+        def ck(v):
+            if not -2**31<=v<2**31: raise Undef
+            return v
+        def b():
+            if R.random()<.5 or len(p.ints)<2: k=R.choice([1,2,3,7,8,31,100,255,256]); return str(k),lambda E,m:k
+            return R.choice(p.ints)
+        o=R.choice(['+','-','*','&','|','^','uc','sc','us','<','==','?','neg','~','/','%','>>','u>>','u<','min','l'])
+        t,fb=b(); k=R.choice([2,3,5,7,16]); sg=lambda v,w:(v+(1<<w-1))%(1<<w)-(1<<w-1); td=lambda x,y:(abs(x)//y)*(1 if x>=0 else -1)
+        return {'+':(f'{a} + {t}',lambda E,m:ck(fa(E,m)+fb(E,m))),'-':(f'{a} - {t}',lambda E,m:ck(fa(E,m)-fb(E,m))),'*':(f'{a} * {k}',lambda E,m:ck(fa(E,m)*k)),
+         '&':(f'{a} & {t}',lambda E,m:fa(E,m)&fb(E,m)),'|':(f'{a} | {t}',lambda E,m:fa(E,m)|fb(E,m)),'^':(f'{a} ^ {t}',lambda E,m:fa(E,m)^fb(E,m)),
+         'uc':(f'(unsigned char)({a} + {t})',lambda E,m:ck(fa(E,m)+fb(E,m))&255),'sc':(f'(signed char)({a} + {t})',lambda E,m:sg(ck(fa(E,m)+fb(E,m)),8)),'us':(f'(unsigned short)({a} - {t})',lambda E,m:ck(fa(E,m)-fb(E,m))&65535),
+         '<':(f'{a} < {t}',lambda E,m:int(fa(E,m)<fb(E,m))),'==':(f'{a} == {t}',lambda E,m:int(fa(E,m)==fb(E,m))),'?':(f'{a} > {t} ? {a} : {k}',lambda E,m:fa(E,m) if fa(E,m)>fb(E,m) else k),
+         'neg':(f'-{a}',lambda E,m:ck(-fa(E,m))),'~':(f'~{a}',lambda E,m:~fa(E,m)),'/':(f'{a} / {k}',lambda E,m:td(fa(E,m),k)),'%':(f'{a} % {k}',lambda E,m:fa(E,m)-k*td(fa(E,m),k)),
+         '>>':(f'{a} >> 1',lambda E,m:fa(E,m)>>1),'u>>':(f'(int)((unsigned){a} >> 28)',lambda E,m:(fa(E,m)&0xffffffff)>>28),'u<':(f'(unsigned){a} < {k}u',lambda E,m:int((fa(E,m)&0xffffffff)<k)),
+         'min':(f'{a} < {k} ? {a} : {k}',lambda E,m:min(fa(E,m),k)),'l':(f'(int)((long){a} * {k} - {k})',lambda E,m:ck(fa(E,m)*k-k))}[o]
+    def o_arith():
+        t,f=expr(); v=p.nm('y'); p.body.append(f'int {v} = {t};')
+        def s(E,m): E[v]=f(E,m)
+        p.sim.append(s); p.ints+=[(v,lambda E,m:E[v])]*2
+    def o_if():
+        if not p.ints: raise Skip
+        n,f=R.choice(p.ints); k=R.choice([0,1,2,3,5]); c=R.choice(['==','<','>=','!=']); t,ev,_=ptr(); k2=p.c(); d=t if t[0]!='&' else f'({t})'
+        g={'==':lambda a:a==k,'<':lambda a:a<k,'>=':lambda a:a>=k,'!=':lambda a:a!=k}[c]
+        p.body.append(f'if ({n} {c} {k}) {{ *{d} = {k2}; }}')
+        def s(E,m):
+            if g(f(E,m)): x=ev(E); m.need(x); m.v[x]=k2
+        p.sim.append(s)
     def o_take():
         t,ev,kd=ptr()
         k=p.c() if R.random()<.6 else None; n='take'+(str(k) if k is not None else '')
@@ -203,20 +273,25 @@ def gen():
         def s(E,m):
             c=ev(E); m.need(c); m.v[c]=iv(E,m)
         p.sim.append(s)
-    ops=[(o_mk,3),(o_store,4),(o_setx,1),(o_touch,3),(o_cp,2),(o_take,2),(o_give,4),(o_re,1.5),(o_cb,1.5),(o_loop,1),(o_h,2),(o_id,2),(o_box,2),(o_ucopy,3 if 0 else 0),(o_read,2),(o_storeint,1)]
-    NO=os.environ.get('NO','').split(',')
-    W=dict(x.split(':') for x in os.environ.get('W','').split(',') if x); ops=[(a,float(W.get(a.__name__[2:],w))) for a,w in ops]
-    ops=[(a,0 if a.__name__[2:] in NO else w) for a,w in ops]
     p.units=[]
     def unit(f,name=None):
         b,q=len(p.body),len(p.sim); f(); p.units.append(((name or f.__name__).replace('o_',''),p.body[b:],p.sim[q:]))
     def op():
         o=[(a,(float(W.get('ucopy',6)) if a is o_ucopy and p.us and 'ucopy' not in NO else w)) for a,w in ops]; f=R.choices([a for a,_ in o],[w for _,w in o])[0]; unit(f)
+    if R.random()<AR:
+        if R.random()<.6: parr()
+        if R.random()<.5 or not p.arr: unit(larr)
+        N0=min(N for _,N in p.arr); [newix(N0) for _ in range(R.choice([0,1,1,2]))]
+        for _ in range(R.choice([1,2,3])): elem()
     if R.random()<.7: unit(local)
     if R.random()<.35: param()
     if R.random()<float(os.environ.get("UP",".12")): uparams()
     if R.random()<.15: vparam()
     if R.random()<.25: unit(local)
+    ops=[(o_mk,3),(o_store,4),(o_setx,1),(o_touch,3),(o_cp,2),(o_take,2),(o_give,4),(o_re,1.5),(o_cb,1.5),(o_loop,1),(o_el,3 if p.arr else 0),(o_fill,1.5 if p.arr else 0),(o_arith,3),(o_if,1.5),(o_h,2),(o_id,2),(o_box,2),(o_ucopy,3 if 0 else 0),(o_read,2),(o_storeint,1)]
+    NO=os.environ.get('NO','').split(',')
+    W=dict(x.split(':') for x in os.environ.get('W','').split(',') if x); ops=[(a,float(W.get(a.__name__[2:],w))) for a,w in ops]
+    ops=[(a,0 if a.__name__[2:] in NO else w) for a,w in ops]
     for _ in range(R.choice([2,3,3,4,5,6]+([6,7,8] if os.environ.get('LONG') else []))):
         try: op()
         except Skip: pass
@@ -246,8 +321,9 @@ def ends(p):
 def claimbad(p,c,n=80):
     res,ud=runs(p,n)
     if ud or not res: return None
+    q=re.match(r'result (<=|>=|==) (-?\d+)$',c)
+    if q: k=int(q[2]); g={'<=':lambda r:r<=k,'>=':lambda r:r>=k,'==':lambda r:r==k}[q[1]]; return [r for r,d in res if not g(r)]
     if c.startswith('result == old('): o=c[14:-1]; return [r for r,d in res if r!=d[o]]
-    return [r for r,d in res if r!=int(c[10:])]
 def shrink(p,c):
     ch=True
     while ch:
@@ -283,7 +359,9 @@ if __name__=='__main__':
         continue
     st['base ok']+=1
     cl=[(f'result == {k}',[r for r,_ in res if r!=k]) for k in sorted(p.k|{0})]+[(f'result == old({o})',[r for r,d in res if r!=d[o]]) for o in p.olds]
-    hit=0
+    rs=sorted(r for r,_ in res); cl=[x for x in cl if x[0].startswith('result == old') or not x[1]]+[(f'result == {k}',[r for r in rs if r!=k]) for k in sorted({rs[0],rs[-1],R.choice(rs),R.choice(sorted(p.k|{0}))})]
+    if rs[0]<rs[-1]: cl+=[(f'result <= {rs[-1]-1}',[rs[-1]]),(f'result >= {rs[0]+1}',[rs[0]])]
+    R.shuffle(cl); cl=cl[:7]; hit=0
     for c,bad in cl:
         if not bad: 
             rc,o=verify(*render(p,c)); st['T accept' if rc==0 else 'T refused']+=1

@@ -10,9 +10,10 @@ of the program refutes. They never compile or run the generated C.
   against any behaviour the callee's contract allows.
 - `operations.py`: a caller made of random operations on memory: allocate,
   produce, consume, give back, copy, reallocate, return a pointer or a struct,
-  box a pointer, call through a function pointer, loop. Each hit is shrunk, and
+  box a pointer, call through a function pointer, loop, index arrays, fill a
+  range, branch, compute with integers. Each hit is shrunk, and
   its remaining operations are its signature. `NO=take,box` turns operations
-  off, `W=mk:6,touch:4` sets weights, `UP=1` adds struct parameters with a union.
+  off, `AR=1` always adds arrays, `LONG=1` makes longer programs, `W=mk:6,touch:4` sets weights, `UP=1` adds struct parameters with a union.
 - `contracts.py`: one function over nested structs, arrays and unions, with
   partial `owns` and `views` clauses.
 
