@@ -514,6 +514,8 @@ private:
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
     if (is_axiom(declaration))
       return lower_axiom(declaration);
+    if (!refuse_other_symbol(declaration))
+      return std::nullopt;
     if (is_external(declaration))
       return lower_axiom(declaration, /*external=*/true);
     if (!refuse_optimizer_promises(declaration))
@@ -6968,6 +6970,23 @@ private:
           if (refuse(attribute))
             return false;
     }
+    return true;
+  }
+
+  // Sources are joined by what they declare, so a project function whose
+  // symbol an attribute takes from elsewhere is refused: a call would run
+  // another function. `#pragma redefine_extname` adds the same asm label.
+  bool refuse_other_symbol(const clang::FunctionDecl *declaration) {
+    for (const clang::FunctionDecl *redeclaration : declaration->redecls())
+      for (const clang::Attr *attribute : redeclaration->attrs())
+        if (llvm::isa<clang::AsmLabelAttr, clang::AliasAttr, clang::IFuncAttr,
+                      clang::WeakRefAttr>(attribute)) {
+          fail(attribute->getLocation().isValid() ? attribute->getLocation()
+                                                  : redeclaration->getLocation(),
+               "a C++ function of the project may not take its symbol from an asm "
+               "label, `alias`, `ifunc` or `weakref`");
+          return false;
+        }
     return true;
   }
 
