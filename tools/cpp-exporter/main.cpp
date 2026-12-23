@@ -970,7 +970,7 @@ private:
       llvm::json::Object reference;
       reference["declaration_id"] = declaration_id(target);
       reference["name"] = method_name(llvm::cast<clang::CXXMethodDecl>(target));
-      reference["span"] = span(overridden->getNameInfo().getSourceRange());
+      reference["span"] = span(in_one_file(method, overridden)->getNameInfo().getSourceRange());
       overrides.push_back(std::move(reference));
     }
     llvm::json::Array overridden_by;
@@ -1016,7 +1016,7 @@ private:
       llvm::json::Object reference;
       reference["declaration_id"] = declaration_id(target);
       reference["name"] = method_name(llvm::cast<clang::CXXMethodDecl>(target));
-      reference["span"] = span(candidate->getNameInfo().getSourceRange());
+      reference["span"] = span(in_one_file(method, candidate)->getNameInfo().getSourceRange());
       overridden_by.push_back(std::move(reference));
     }
     llvm::json::Object result;
@@ -1024,6 +1024,17 @@ private:
     result["overrides"] = std::move(overrides);
     result["overridden_by"] = std::move(overridden_by);
     return Json(std::move(result));
+  }
+
+  // Where `method`'s reference to `other` points: at `other`, or at `method`
+  // itself when `other` is in another file, which its spans may not name.
+  const clang::CXXMethodDecl *in_one_file(const clang::CXXMethodDecl *method,
+                                          const clang::CXXMethodDecl *other) {
+    return source_manager_.isWrittenInSameFile(
+               source_manager_.getExpansionLoc(method->getLocation()),
+               source_manager_.getExpansionLoc(other->getLocation()))
+               ? other
+               : method;
   }
 
   // The declaration a virtual method is exported from: its definition, or,
