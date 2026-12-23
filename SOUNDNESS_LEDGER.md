@@ -47,6 +47,7 @@ finding has a row in the table, don't trace it again.
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | 25 |
+| 148 | 17; after 73 |
 | 145 | 14; after 64 and 97 |
 | 141, 143 | 10; one rule at the definition |
 | 118 | 10 |
@@ -237,6 +238,7 @@ local libc++ copy, which is not included.
 | 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | lane 14, after 64 and 97 |
 | 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | lane 20, follow-up to #7600 |
 | 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | unknown; sequential proofs could stay as they are | needs user decision; lane 18 measuring |
+| 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits) | probably a few lines | lane 17, after 73 |
 
 ## Large findings
 
