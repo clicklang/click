@@ -151,7 +151,9 @@ fn check_range_initialization(
     };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || memory.may_read_uninitialized_object(&start, tracked_width)
-        || memory.is_uninitialized_heap_address(&start, tracked_width, assumptions);
+        // A block can keep zeros at its start and end in bytes nothing wrote,
+        // so its first byte does not answer for the range.
+        || memory.is_uninitialized_heap_address(&start, bytes.unwrap_or(u32::MAX), assumptions);
     if !tracked {
         return true;
     }
@@ -205,8 +207,9 @@ fn bytes_are_initialized(
         || elements_are_initialized(memory, point, start, bytes, width, assumptions)
 }
 
-/// The initialization record covers the bytes, or a cell cached at exactly
-/// this address does: a cell is evidence its bytes were written.
+/// The initialization record covers the bytes, a cell cached at exactly this
+/// address does, or they are zeros a reallocated `calloc` block kept: a cell is
+/// evidence its bytes were written.
 fn written(
     memory: &SymbolicMemory,
     start: &Address,
@@ -217,6 +220,7 @@ fn written(
         || memory
             .known_value(start)
             .is_some_and(|value| value.byte_width() >= bytes)
+        || memory.is_zeroed_heap_address(start, bytes, assumptions)
 }
 
 /// Each element written, or `defined` by a fact such as a callee's
