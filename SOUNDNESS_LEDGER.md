@@ -16,6 +16,7 @@ finding has a row in the table, don't trace it again.
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
+| 139 | 20; before 132 |
 | 132 (`nonnull`, `const`, `restrict`) | 20; measuring, no PR |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
 | 54, 55, 63, 111, 113 (termination) | 11; PR #7595 covers 54 and 63 |
@@ -47,6 +48,7 @@ finding has a row in the table, don't trace it again.
 | 118 | 10 |
 | 128 | 10; no PR |
 | 84, 120 | 7 |
+| 138 | 7; after #7594 and the user's #7604 |
 | 127 | 7; no PR |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 126, 110, 85 | 9; in that order |
@@ -221,6 +223,8 @@ local libc++ copy, which is not included.
 | 135 | 15 | SEVERE: while a member of an authorized resource is open, its folded form can still be folded into a parent or lent under an equal spelling, so its memory is owned twice; 9 at run time where 7 is proved (`population_access.rs`, `functions.rs` ~7167) | expected small | lane 15, after 116 and 87 |
 | 136 | 20 | comparing a one-past-the-end pointer with another object is refused directly but accepted through a function's parameters; gcc -O2 gives 0 where 1 is proved, because it answers the pointer and integer comparisons differently | LARGE | needs user decision with 8; may be called a gcc deviation from C11 6.5.9p6 |
 | 137 | 28 | SEVERE: a predicate over two pointers reads the second one's fields in the first one's state, so `kept(old(p), p)` with `a->x == b->x` holds after `p->x` changes (`checking/predicates.rs` ~90) | expected small | lane 28, after 99 and 105 |
+| 138 | 29 | arithmetic inside a `let` in a comparison is read with C's wrapping, so `(let s = n; s + 1) <= cap` verifies where `n + 1 <= cap` is refused (`spec_arithmetic.rs`, `has_result_operation`) | small | lane 7, after checking the user's #7604 |
+| 139 | 20 | SEVERE: `memcpy` or `memset` over a struct can put any byte in a `_Bool` field, which Click still reads as 0 or 1; 255 with gcc, and an array index proved in bounds reads outside | unknown | lane 20 sizing, next PR if small |
 
 ## Large findings
 
@@ -672,6 +676,12 @@ call instead is estimated at well over 150 lines, is not constant time, and
 leaves some terms with no form a user could write.
 
 ## Other notes
+
+- Independent review, no bypass found: #7581, #7593, #7596, #7597, #7600, #7601.
+  #7599 was only read. #7596 refuses 3 true claims that verified before: after
+  `*p = c ? v : w` with `p = a + i` and `i == 0`, `a[1]` is no longer known
+  unchanged for structs with more than one field, as ordinary field stores
+  already behave.
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
   pointer (`eval/statements.rs:3726`); `free(p)` under
