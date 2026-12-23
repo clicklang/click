@@ -797,24 +797,35 @@ impl FunctionContractInterface {
         self.fresh_result_allocation
     }
 
-    /// The condition under which the result is a new allocation, when the
-    /// contract states `allocates` under one, `if sizeof(T) != 0 {
-    /// allocates(result, sizeof(T)); }`: the guard of its produced
-    /// `allocation`. `None` for an unconditional `allocates`.
-    pub(crate) fn fresh_result_allocation_guard(&self) -> Option<&SpecProposition> {
-        if !self.fresh_result_allocation {
-            return None;
-        }
+    /// The produced `allocation` clauses that name the result. Another block's
+    /// clause says nothing about the block `allocates(result, n)` creates.
+    fn result_allocations(&self) -> impl Iterator<Item = (&ResourceSpec, &[SpecExpression])> {
         self.resource_ensures()
             .iter()
-            .find_map(|resource| match resource.term() {
-                ResourceTerm::Token { name, .. }
-                    if name == "allocation" && resource.role() == ResourceTransferRole::Produce =>
+            .filter_map(|resource| match resource.term() {
+                ResourceTerm::Token {
+                    name, arguments, ..
+                } if name == "allocation"
+                    && resource.role() == ResourceTransferRole::Produce
+                    && arguments
+                        .first()
+                        .is_some_and(crate::kernel::object_types::direct_result) =>
                 {
-                    resource.guard()
+                    Some((resource, arguments.as_slice()))
                 }
                 _ => None,
             })
+    }
+
+    /// The conditions under which the result is a new allocation, when the
+    /// contract states `allocates` under one, `if sizeof(T) != 0 {
+    /// allocates(result, sizeof(T)); }`. Empty for an unconditional
+    /// `allocates`. The result is new where all of them hold, and the
+    /// function claims nothing where one is false.
+    pub(crate) fn fresh_result_allocation_guards(&self) -> impl Iterator<Item = &SpecProposition> {
+        self.result_allocations()
+            .filter(|_| self.fresh_result_allocation)
+            .filter_map(|(resource, _)| resource.guard())
     }
 
     /// Whether the allocation an `allocates(result, n)` contract returns may
@@ -828,22 +839,12 @@ impl FunctionContractInterface {
         if !self.fresh_result_allocation {
             return false;
         }
-        let Some(bytes) =
-            self.resource_ensures()
-                .iter()
-                .find_map(|resource| match resource.term() {
-                    ResourceTerm::Token {
-                        name, arguments, ..
-                    } if name == "allocation"
-                        && resource.role() == ResourceTransferRole::Produce =>
-                    {
-                        arguments.get(1)
-                    }
-                    _ => None,
-                })
-        else {
-            return false;
-        };
+        self.result_allocations()
+            .filter_map(|(_, arguments)| arguments.get(1))
+            .any(Self::allocation_size_may_be_zero)
+    }
+
+    fn allocation_size_may_be_zero(bytes: &SpecExpression) -> bool {
         let crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value)) =
             bytes
         else {

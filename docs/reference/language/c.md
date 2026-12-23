@@ -1380,7 +1380,9 @@ Supported C surface includes:
   reads of one field across a store, subtract to the signed difference of
   their addresses in elements, whatever the facts say; a proof relates it to
   their offsets
-  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
+  distance must be a whole number of elements, which such a subtraction owes
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -2991,6 +2993,14 @@ separate; after the nested block ends, a use of the outer name resolves to
 the enclosing object again. Declarations in sibling blocks may reuse a name as
 well. This lexical resolution is an import detail: Click contracts continue to
 refer to the source name at the current proof state.
+
+A nested block, and the body of a GNU statement expression, ends the lifetimes
+of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
+pointer into one is an invalid access after the block.
+
+<!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
+<!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
+<!-- verified-example: mdtests/a_statement_expression_ends_its_local.md -->
 
 ## Local arrays
 
