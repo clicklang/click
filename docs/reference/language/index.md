@@ -1568,6 +1568,19 @@ struct-by-value logical parameter `x: T`. Instantiation supplies the declared
 stride, not original-object provenance or permission to access memory.
 See [`separation::contains_subrange`](../library/index.md#separationcontains_subrange).
 
+A generic theorem is proved once, with each `T*` stepping by 8 bytes, so it
+applies to a pointer whose elements are 8 bytes
+([`a_generic_theorem_is_proved_for_eight_byte_elements.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_is_proved_for_eight_byte_elements.md)).
+At any other size, `apply` accepts it only when its statement does not depend
+on that size: it compares `T*` values with `==` or `!=`, or relates by
+`contains` and `separate` the ranges of one pointer, whose bounds are `int32`
+parameters or literals
+([`a_generic_theorem_about_any_element_size.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_about_any_element_size.md)).
+State any other theorem for the concrete element type. The laws of
+`click::separation` apply at every size. In a C++ template or a generic Rust function
+a `T*` has no step, in its contract or in C++ code
+([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
+
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
 ensures separate(A, B); }` accepts `memory(...)`, a declared resource

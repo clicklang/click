@@ -9860,6 +9860,29 @@ fn generic_class_templates_refuse_bodies_that_differ_by_type() {
     }
 }
 
+/// `p + 1` over a template's `T*` moves by `sizeof(T)`, which the template's one
+/// check does not know. Its contract could otherwise expose the width assumed
+/// there, as `ensures aligned(result, 8)`. A step over `int*` still exports.
+#[test]
+fn a_class_template_cannot_step_over_its_type_argument() {
+    for (pointee, refused) in [("T", true), ("int", false)] {
+        let source = format!(
+            "template<class T> struct Cell {{ T value; {pointee}* p; {pointee}* next() const noexcept {{ return p + 1; }} }};\n\
+             int* store(const Cell<int>& c) noexcept {{ return c.next(); }}\n"
+        );
+        let project = Project::with_fixture("cell.cpp", "store", &source);
+        project.write_config_with_templates("store", &["Cell<T>"]);
+        let result = refresh_import(&project.config());
+        if refused {
+            let error = result.err().expect("a step over `T` must be refused");
+            assert!(error.contains("has no known step"), "{error}");
+            assert!(!project.artifact().exists());
+        } else {
+            result.unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
+    }
+}
+
 // Each body here means something else at `int` than at the abstract type: it
 // was verified once there and returned 1, and `Cell<int>` returned 2. The
 // first source is their true control, which exports.

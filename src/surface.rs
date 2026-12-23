@@ -7712,7 +7712,12 @@ impl ContractSegment {
                 fields.first().map(|(_, ty)| ty.byte_width())
             }
             ContractSegmentSurface::RecordRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            // A type parameter's size is not the range's to give: the
+            // definitions in scope say whether its pointers step.
+            ContractSegmentSurface::Range { .. } => self
+                .element_type
+                .filter(|ty| !matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size()))
+                .map(ProgramType::byte_width),
             ContractSegmentSurface::Object(layout)
             | ContractSegmentSurface::ObjectPlace { layout, .. } => {
                 // The parser represents a zero-sized object as 0..0 in bytes.
@@ -10230,6 +10235,12 @@ struct SpecDefinitions<'a> {
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     packable_parameters: &'a BTreeSet<String>,
+    /// The type parameters whose pointers step by the stand-in width: those a
+    /// generic theorem being checked has a `T*` parameter for. The theorem's
+    /// uses at another width of these are restricted
+    /// ([`proof::element_size_use`]), so a pointer to any other type
+    /// parameter, such as one a datatype holds, has no stride.
+    stand_in_elements: &'a BTreeSet<String>,
     resources: Option<&'a ResourceEnvironment>,
     record_sizes: &'a BTreeMap<ProgramType, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
@@ -10242,6 +10253,7 @@ struct SpecDefinitions<'a> {
 /// The struct sizes of a context that declares no C structs.
 static NO_RECORD_SIZES: BTreeMap<ProgramType, u32> = BTreeMap::new();
 static NO_PACKABLE_PARAMETERS: BTreeSet<String> = BTreeSet::new();
+static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
     /// Check the domain before instantiating an explicit or inferred call.
@@ -10270,6 +10282,7 @@ impl<'a> SpecDefinitions<'a> {
     ) -> Self {
         Self {
             packable_parameters: &NO_PACKABLE_PARAMETERS,
+            stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
             record_sizes,
@@ -10293,6 +10306,7 @@ impl<'a> SpecDefinitions<'a> {
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             packable_parameters: &NO_PACKABLE_PARAMETERS,
+            stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
             record_sizes: &NO_RECORD_SIZES,
@@ -10365,6 +10379,15 @@ impl<'a> SpecDefinitions<'a> {
                         tag.name()
                     )
                 })?
+            }
+            ProgramType::Parameter(parameter)
+                if parameter.has_abstract_size()
+                    && !self.stand_in_elements.contains(parameter.name()) =>
+            {
+                return Err(format!(
+                    "a pointer to the type parameter `{}` has no known step: the size of `{0}` differs between its instances",
+                    parameter.name()
+                ));
             }
             _ => ty.byte_width(),
         };
