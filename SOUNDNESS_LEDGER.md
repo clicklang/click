@@ -646,7 +646,9 @@ Lane 25 estimates that proving each contract once per source file saves about
 - Debug-build panic, lane 3: an 8- or 16-bit scalar used as a condition
   ("integer width mismatch at an assumed condition",
   `program_truthiness_paths`). Release builds skip the assertion and keep the
-  mismatched fact; nobody has tried to exploit that yet.
+  mismatched fact. Lane 3 tested about 250 programs without the assertions and
+  found nothing false from it, only crashes and refused true programs. Not a
+  hole; its PR follows #7587.
 - Lost true claims, PR #7584: an annotated loop that can leave both by `goto`
   and at a false guard is now always refused at `loop` (before, only when the
   guard was undecided at entry). Supporting two exits would be a feature and
