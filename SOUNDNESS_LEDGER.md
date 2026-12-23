@@ -880,6 +880,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Check-in 17:11 UTC: master unchanged since db0936f8, whose rerun was clean; #7735's queue build lost its GitHub machine and was rerun; 22 open hunt PRs, 5 in the queue
+- In a single-file Rust project (no `crate` entry), `Box::new` of a struct is refused with "expects Bx, got struct Bx" (lane 26); works with a crate
 - "Reused addresses" (8, 34, 86, 166, rest of 175): claude/soundness-06-reused-addresses 2faeede1; mdtests, examples, library tests and 109 C++ import tests pass; one mdtest and one nightly unit test (`an_ownership_boundary_refusal_spells_a_goal_that_pastes_back`, `symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have`) expect a refusal of a true claim and need a changed expectation; replacement tests written; Rust run by lane 24 pending
 - True claim refused with "could not raise the generated statement safety obligation": `return 1 + (int)*p * 1000;` with `requires p[0] == ((a * 3) as int64)` (lane 21 tracing)
 - PR #7733 (equality graph freed without recursion) in the merge queue; the hang fix (64 lines) follows it
