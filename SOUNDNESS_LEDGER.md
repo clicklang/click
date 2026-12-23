@@ -125,7 +125,7 @@ local libc++ copy, which is not included.
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision; accepting null with size 0 also contradicts what `capture.md` says about -O2 |
-| 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | PR #7590 |
+| 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | PR #7589 |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's updated draft a3dd4fdd passes 303 of 304 pthread mdtests; one scaling test fails for memory not reached through parameters |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | small, under 50 lines expected, not built | needs user decision (changes a trusted rule); proposal below |
@@ -136,7 +136,7 @@ local libc++ copy, which is not included.
 | 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, one PR with 31 and 32 |
 | 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | one line in `span.interface.click`; one test needs a bound on `n` | needs user decision, ready; 38 of 39 span tests pass (lane 20) |
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | small | PR #7591 |
-| 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | PR #7586 |
+| 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | FIXED, PR #7586 merged |
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | library axiom: PR #7599; the rest needs user decision with 8 |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small, about 90 lines | lane 3, one PR with 81 |
@@ -683,6 +683,9 @@ leaves some terms with no form a user could write.
 
 ## Other notes
 
+- #7591 needs new contracts for generic Rust functions that overwrite a value:
+  `consumes T(*r); consumes T(x); produces T(*r);`. No bypass found.
+- #7595: no bypass found. It also changes a tracked `.pyc` file by accident.
 - Crash, not a hole (lane 20): "proof search planned a step that Click's own
   check refused" for a `rewrite` involving a `_Bool` byte. Smallest input to come.
 
