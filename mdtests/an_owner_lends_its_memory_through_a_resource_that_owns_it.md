@@ -16,7 +16,7 @@ int f(int* t) {
 }
 ```
 
-```click filename=main.click
+```click
 resource tb(t: int32*) {
     owns *t;
 }

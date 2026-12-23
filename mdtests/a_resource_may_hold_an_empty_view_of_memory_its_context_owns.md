@@ -15,7 +15,7 @@ int none(int* p, int* q) {
 }
 ```
 
-```click filename=main.click
+```click
 resource buf(p: int32*, a: uint64) {
     views p[a..a];
 }

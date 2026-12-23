@@ -11,7 +11,7 @@ void grow(int* len, int* q) {
 }
 ```
 
-```click filename=main.click
+```click
 resource prefix(len: int32*, q: int32*) {
     owns *len;
     views q[0..*len];

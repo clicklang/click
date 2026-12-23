@@ -11,7 +11,7 @@ void put(int** z) {
 }
 ```
 
-```click filename=main.click
+```click
 resource slot(z: int32**) {
     owns *z;
     views **z;
