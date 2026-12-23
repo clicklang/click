@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 77;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 78;
 
 pub mod assumptions;
 mod difference_graph;
@@ -74,7 +74,7 @@ pub use functions::{
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
 pub use resource_description::{ResourceDescription, ResourceReference};
-pub use thread_confinement::propagate_population_reach;
+pub use thread_confinement::propagate_body_reach;
 mod iterated;
 pub(crate) use iterated::apply_iterated_step;
 pub(in crate::kernel) use iterated::plan_iterated_guard_store;

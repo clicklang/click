@@ -59,7 +59,9 @@ consult the ```expect block, so an expected-failure mdtest exits nonzero.
 
 Given a directory, recursively verifies sidecars grouped by project. Skips
 hidden directories and `target`, ignores symbolic links, and excludes declaration
-modules as entries. Run this command after applying a `click expand` rewrite.
+modules as entries. A file with claims that a selected sidecar imports from a
+skipped place under the directory is verified too. Run this command after
+applying a `click expand` rewrite.
 
 Verdicts are deterministic: every tactic has a per-class work budget, and each
 selected sidecar, mdtest, or proof unit has a whole-run budget of

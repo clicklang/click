@@ -46,6 +46,7 @@ impl Parser {
             self.expect(Token::FatArrow)?;
             let scope = self.names.scope();
             let values = self.loop_proof_value_names.clone();
+            self.names.shadow_outer_value(&binding);
             self.names
                 .set_scoped(NameKind::ContractBinding, &binding, true);
             if proof {

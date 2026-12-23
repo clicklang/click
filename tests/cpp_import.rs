@@ -7691,6 +7691,22 @@ fn cpp_attributes_that_change_what_a_call_runs_are_refused() {
                 "int two(int* p) noexcept { return 2; }\nextern \"C\" void* pick() noexcept { return (void*)&two; }\n__attribute__((ifunc(\"pick\"))) int g(int* p) noexcept;",
                 unmodeled,
             ),
+            // Clang emits nothing after the call, wherever the promise is written.
+            (
+                "int g(int* p) noexcept;",
+                "int g(int* p) noexcept __attribute__((noreturn));",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept;",
+                "typedef int type(int* p) noexcept __attribute__((noreturn));\ntype g;",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept;\nint g(int* p) noexcept;",
+                "int g(int* p) noexcept;\nint g(int* p) noexcept __attribute__((noreturn));",
+                promise,
+            ),
             // `-O2` merges two calls although `*p` changes between them.
             (
                 "int g(int* p) noexcept;",
@@ -7753,6 +7769,34 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "a C++ type alias that changes its type's alignment is not modeled",
             "typedef int plain_int;\nint f() noexcept { plain_int x = 1; return x; }",
             "int32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // The call runs `k`, whatever another source defines `g` to do.
+            "#pragma redefine_extname g k\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "an `asm` label or `#pragma redefine_extname` is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // So does this one,
+            "extern \"C\" int g() noexcept asm(\"k\");\nint f() noexcept { return g(); }",
+            "an `asm` label or `#pragma redefine_extname` is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // and this one.
+            "asm(\".set g, k\");\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "file-scope assembly is not modeled",
+            "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // `g` reads its arguments from other registers than `f` puts them in.
+            "int g(int a, int b) noexcept __attribute__((ms_abi));\nint f() noexcept { return g(5, 6); }",
+            "a C++ function type with a calling convention other than the default",
+            "int g(int a, int b) noexcept __attribute__((sysv_abi));\nint f() noexcept { return g(5, 6); }",
+            "extern int32 g(int32 a, int32 b) { ensures result == a; }\nint32 f() { ensures result == 5; }".to_string(),
         ),
         (
             // The call evaluates `pick()` at run time, where it is 2.
@@ -24382,4 +24426,76 @@ int32 probe() { ensures result == 0; }
         verify_program_prepared_project(&read_click_project(&path, source).unwrap(), &import)
             .is_err()
     );
+}
+
+/// A project states a pure virtual method's contract in an interface file.
+/// Its class may be in the source or in a header, with or without the
+/// override, and the override's contract is still checked against it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn a_virtual_method_and_its_override_may_be_in_different_files() {
+    let shape = "struct Shape { virtual int area(int scale) const noexcept = 0; };\n";
+    let square = "struct Square : Shape {\n    int side;\n    \
+                  explicit Square(int s) noexcept : side(s) {}\n    \
+                  int area(int scale) const noexcept override { return scale + 1; }\n};\n";
+    let caller = "int measure(const Shape& shape) noexcept { return shape.area(1); }\n\
+                  int caller() noexcept { Square square(3); return measure(square); }\n";
+    let contracts = |area: &str| {
+        format!(
+            "verifying \"main.cpp\";\n\
+             import \"shape.interface.click\";\n\
+             Square::Square(int s) {{ owns *this; ensures this->side == s; }}\n\
+             int Square::area(int scale) const {{ requires scale == 1; ensures {area}; }}\n\
+             int measure(const Shape& shape) {{ ensures result == 2; }}\n\
+             int caller() {{ ensures result == 2; }}\n"
+        )
+    };
+    let include = "#include \"shape.h\"\n";
+    for (header, source) in [
+        (String::new(), format!("{shape}{square}{caller}")),
+        (shape.to_string(), format!("{include}{square}{caller}")),
+        (format!("{shape}{square}"), format!("{include}{caller}")),
+    ] {
+        let dependencies: &[&str] = if header.is_empty() { &[] } else { &["shape.h"] };
+        for (area, verifies) in [("result == 2", true), ("result == 3", false)] {
+            let project = scratch_copy("split-hierarchy");
+            for (file, text) in [
+                ("shape.h", header.clone()),
+                ("main.cpp", source.clone()),
+                ("shapes.click", contracts(area)),
+                (
+                    "shape.interface.click",
+                    "int Shape::area(int scale) const {\n    \
+                     requires scale == 1;\n    ensures result == 2;\n}\n"
+                        .to_string(),
+                ),
+                (
+                    click::project::FILE_NAME,
+                    serde_json::json!({"units": {"shapes": {
+                        "language": "c++",
+                        "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                        "sources": {"main.cpp": {
+                            "functions": ["caller"],
+                            "dependencies": dependencies,
+                        }},
+                    }}})
+                    .to_string(),
+                ),
+            ] {
+                fs::write(project.join(file), text).unwrap();
+            }
+            let output = Command::new(env!("CARGO_BIN_EXE_click"))
+                .args(["verify", "shapes.click"])
+                .current_dir(&project)
+                .output()
+                .unwrap();
+            let _ = fs::remove_dir_all(project);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.success(), verifies, "{source}\n{stderr}");
+            assert!(
+                verifies || stderr.contains("Square::area"),
+                "{source}\n{stderr}"
+            );
+        }
+    }
 }
