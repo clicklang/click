@@ -23814,6 +23814,8 @@ pub(super) fn contract_exit_outcome(
 /// `produces` or `consumes`. The exchange rules check the declared quantity of
 /// unnamed members; named ones are counted here against their recorded births
 /// and deaths.
+/// A guarded member clause counts as a declaration whatever its guard says:
+/// `authority_member_quantity_admitted` refuses every call of such a contract.
 ///
 /// One kind of contract has no caller to mislead: it takes the control and
 /// returns only memory. A direct call or tactic application refuses it, by the
