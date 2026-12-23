@@ -11544,7 +11544,25 @@ impl Parser {
                     })
                 }
                 Some(other) => {
-                    if other == allocator::FREE && self.peek_next() == Some(&Token::LParen) {
+                    let is_call = self.peek_next() == Some(&Token::LParen);
+                    if is_call && let Some(signature) = self.pointer_hiding_allocator(&other) {
+                        let function = CExpression::Variable(self.resolve_name(&other));
+                        let position = self.positions.get(self.position).cloned();
+                        self.position += 1;
+                        let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                        self.expect(Token::Semicolon)?;
+                        Ok(CStatement::IndirectCall {
+                            function,
+                            signature,
+                            arguments,
+                            position,
+                            site: CSite::NONE,
+                        })
+                    } else if is_call
+                        && other == allocator::FREE
+                        && !self.names_object(&other)
+                        && self.call_target(&other) == allocator::FREE
+                    {
                         self.position += 1;
                         let arguments = self.parse_call_arguments(Some(allocator::FREE))?;
                         self.expect(Token::Semicolon)?;
@@ -11558,9 +11576,9 @@ impl Parser {
                             pointer: pointer.clone(),
                             site: CSite::NONE,
                         })
-                    } else if self.peek_next() == Some(&Token::LParen) {
+                    } else if is_call {
                         let source_name = self.expect_ident("function name")?;
-                        if allocator::named(&source_name).is_some() {
+                        if allocator::named(&self.call_target(&source_name)).is_some() {
                             return Err(
                                 self.error_here("the allocation result may not be discarded")
                             );
@@ -11791,13 +11809,7 @@ impl Parser {
                         let initializer =
                             self.parse_struct_value_initializer(&name, &struct_name)?;
                         CStatement::Seq(Box::new(declaration), Box::new(initializer))
-                    } else if matches!(self.peek(), Some(Token::Ident(_)))
-                        && !matches!(
-                            self.peek_ident(),
-                            Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                        )
-                        && self.peek_next() == Some(&Token::LParen)
-                    {
+                    } else if self.starts_direct_call() {
                         let source_name = self.expect_ident("function name")?;
                         let arguments = self.parse_call_arguments(Some(&source_name))?;
                         let call = self.call_assignment_statement(
@@ -12006,14 +12018,7 @@ impl Parser {
                     } else {
                         CStatement::Seq(Box::new(declaration), Box::new(initializer))
                     }
-                } else if !object_constant
-                    && matches!(self.peek(), Some(Token::Ident(_)))
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                    )
-                    && self.peek_next() == Some(&Token::LParen)
-                {
+                } else if !object_constant && self.starts_direct_call() {
                     let call_start = self.position;
                     let source_name = self.expect_ident("function name")?;
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
@@ -12687,13 +12692,7 @@ impl Parser {
                     "struct value `{name}` only supports whole-value assignment"
                 )));
             }
-            if matches!(self.peek(), Some(Token::Ident(_)))
-                && !matches!(
-                    self.peek_ident(),
-                    Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                )
-                && self.peek_next() == Some(&Token::LParen)
-            {
+            if self.starts_direct_call() {
                 let source_name = self.expect_ident("function name")?;
                 let arguments = self.parse_call_arguments(Some(&source_name))?;
                 return self.call_assignment_statement(
@@ -12707,13 +12706,7 @@ impl Parser {
         }
         let expression = match operator {
             Token::Equal => {
-                if matches!(self.peek(), Some(Token::Ident(_)))
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                    )
-                    && self.peek_next() == Some(&Token::LParen)
-                {
+                if self.starts_direct_call() {
                     let call_start = self.position;
                     let source_name = self.expect_ident("function name")?;
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
@@ -16115,6 +16108,33 @@ impl Parser {
                 })
     }
 
+    /// Whether an object or parameter in scope hides any function of this name.
+    fn names_object(&self, source_name: &str) -> bool {
+        self.variable_types
+            .contains_key(&self.resolve_name(source_name))
+    }
+
+    /// The function pointer a call to `source_name` calls, when an object
+    /// hides the allocator function of that name. Later stages recognize an
+    /// allocator call by its name, so such a call keeps its pointer.
+    fn pointer_hiding_allocator(&self, source_name: &str) -> Option<CallbackInterface> {
+        allocator::named(source_name)?;
+        self.variable_types
+            .callback(&self.resolve_name(source_name))
+            .cloned()
+    }
+
+    /// Whether the next tokens call a function by its name.
+    fn starts_direct_call(&self) -> bool {
+        self.peek_next() == Some(&Token::LParen)
+            && self.peek_ident().is_some_and(|name| {
+                !matches!(
+                    name,
+                    "sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof"
+                ) && self.pointer_hiding_allocator(name).is_none()
+            })
+    }
+
     /// The function a direct call to `source_name` names.
     fn call_target(&self, source_name: &str) -> String {
         self.resolve_function_name(source_name)
@@ -17102,6 +17122,16 @@ impl Parser {
                             ));
                         }
                     };
+                    if let Some(signature) = self.pointer_hiding_allocator(&source_name) {
+                        let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                        expression = CExpression::IndirectCall {
+                            function: Box::new(expression),
+                            signature,
+                            arguments,
+                            position: call_position,
+                        };
+                        continue;
+                    }
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
                     if let Some(result) = self.parse_kernel_primitive_expression(
                         &source_name,
@@ -17111,7 +17141,11 @@ impl Parser {
                         expression = result;
                         continue;
                     }
-                    if let Some(result) = parse_float_classification_call(&source_name, &arguments)
+                    // A declaration of the name in this file is not the macro.
+                    if !self.names_object(&source_name)
+                        && !self.function_declarations.contains_key(&source_name)
+                        && let Some(result) =
+                            parse_float_classification_call(&source_name, &arguments)
                     {
                         expression = result.map_err(|reason| {
                             self.error_at_position(call_position.clone(), reason)
