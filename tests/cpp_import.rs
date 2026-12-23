@@ -22192,6 +22192,8 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
 /// `f` in one source calls the `g` it declares; another source defines a `g`.
 /// The definition stands for the declaration only when both name one function.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports ten C++ sources"]
 fn linked_cpp_sources_join_only_one_function_of_a_name() {
     const DIFFERENT: &str = "declare different functions named `g`";
     let exporter = PathBuf::from(
@@ -24571,6 +24573,7 @@ int32 probe() { ensures result == 0; }
 /// different virtual methods are refused, whichever of them a call reaches.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports sixteen C++ sources"]
 fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")

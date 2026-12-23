@@ -303,6 +303,49 @@ fn contract_blocks_of(text: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
+    /// A definition stands for another source's declaration only when Clang
+    /// identifies both as one function. A `static` function, `extern "C"` and
+    /// `long` for `long long` each give another identity under the same name.
+    #[test]
+    fn a_definition_joins_only_a_declaration_of_its_own_identity() {
+        use crate::languages::PreparedProgram;
+        use crate::project::{Project, UnitSelection};
+
+        let root = crate::workspace_root().join("examples/multifile-cpp");
+        let project = Project::load(&root.join(crate::project::FILE_NAME)).unwrap();
+        let load = |name: &str| {
+            let source = (name.to_string(), Some(root.join(name)));
+            let Some(UnitSelection::Program(PreparedProgram::Cpp(import))) =
+                project.prepared_sources(&[source]).unwrap()
+            else {
+                panic!("expected the translation unit `{name}`");
+            };
+            import.prepared_execution().unwrap().as_ref().clone()
+        };
+        let client = load("client.cpp");
+        let mut counter = load("counter.cpp");
+        link(&[("client.cpp", &client), ("counter.cpp", &counter)]).unwrap();
+        let joined = counter
+            .functions
+            .iter_mut()
+            .find(|function| {
+                function.prelowered_kernel_function().is_some()
+                    && client.functions.iter().any(|declared| {
+                        declared.name() == function.name()
+                            && declared.prelowered_kernel_function().is_none()
+                    })
+            })
+            .expect("`counter.cpp` defines a function `client.cpp` declares");
+        joined.cpp_declaration = Some("c:counter.cpp@F@another".into());
+        let error = link(&[("client.cpp", &client), ("counter.cpp", &counter)])
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("declare different functions named"),
+            "{error}"
+        );
+    }
+
     /// A capture made before virtual methods were recorded still links,
     /// unless another source has the same polymorphic class.
     #[test]
