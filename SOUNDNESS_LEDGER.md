@@ -47,6 +47,8 @@ finding has a row in the table, don't trace it again.
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | 25 |
+| 150 | 26; after #7597 |
+| 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
 | 148 | 17; after 73, no PR |
 | 145 | 14; after 64 and 97 |
@@ -129,7 +131,7 @@ local libc++ copy, which is not included.
 | 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | LARGE | needs user decision with 8 |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
-| 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision; accepting null with size 0 also contradicts what `capture.md` says about -O2 |
+| 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision; accepting null with size 0 also contradicts what `capture.md` says about -O2 |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | PR #7589 |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's updated draft a3dd4fdd passes 303 of 304 pthread mdtests; one scaling test fails for memory not reached through parameters |
@@ -241,6 +243,7 @@ local libc++ copy, which is not included.
 | 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | unknown; sequential proofs could stay as they are | needs user decision; lane 18 measuring |
 | 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits) | probably a few lines | lane 17 trying a fix, no PR; a `throws` contract has no way to hand a block back, so it may need a user decision |
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5 measuring with lane 1 |
+| 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | lane 26, after #7597 |
 
 ## Large findings
 
