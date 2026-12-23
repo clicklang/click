@@ -1095,10 +1095,11 @@ pub(super) fn copy_aggregate_fields(
     )
 }
 
-/// Whether some byte of `layout` belongs to no field and no union.
-fn has_padding(layout: &AggregateLayout) -> bool {
+/// The bytes of `layout` that belong to no field and no union, as offsets and
+/// lengths in order.
+pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32)> {
     let Some(size) = layout.size().bytes() else {
-        return false;
+        return Vec::new();
     };
     let unions = layout
         .unions()
@@ -1111,12 +1112,16 @@ fn has_padding(layout: &AggregateLayout) -> bool {
         .chain(unions)
         .collect::<Vec<_>>();
     spans.sort_unstable();
+    spans.push((size, 0));
     let mut end = 0;
-    spans.into_iter().any(|(start, width)| {
-        let gap = start > end;
+    let mut gaps = Vec::new();
+    for (start, width) in spans {
+        if start > end {
+            gaps.push((end, start - end));
+        }
         end = end.max(start + width);
-        gap
-    }) || end < size
+    }
+    gaps
 }
 
 /// Read uncached source fields at `naming` when the caller supplies its
@@ -1142,7 +1147,9 @@ pub(super) fn copy_aggregate_fields_from(
     let source_point = naming.unwrap_or(site);
     // The copy may leave any value in the padding. One write of the whole
     // object says so, and the fields are stored over it.
-    if let Some(size) = layout.size().bytes().filter(|_| has_padding(layout)) {
+    if let Some(size) = layout.size().bytes()
+        && !padding_gaps(layout).is_empty()
+    {
         memory = memory.forget_object_values(destination, size, assumptions);
     }
     for field in layout.fields() {

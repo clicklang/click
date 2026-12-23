@@ -3181,6 +3181,9 @@ copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
 embedded aggregate assignments such as `dst->inner = src->inner` run as one
 step that copies every typed leaf and leaves the destination's padding
 unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+It may write the padding, so the writer must own it with the fields:
+`owns *p` does, and an array field's clause leaves out the padding after it
+(`mdtests/a_struct_assignment_needs_its_targets_padding.md`).
 The two objects must be the same or separate, as C11 6.5.16.1p3 requires; the
 step owes that when their addresses do not settle it
 (`mdtests/a_struct_assignment_between_overlapping_objects_is_refused.md`). The same address-backed form supports aggregate arguments

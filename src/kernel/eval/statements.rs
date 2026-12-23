@@ -2062,7 +2062,9 @@ fn missing_aggregate_copy_write_resource(
                 .unions()
                 .iter()
                 .map(|union| (union.offset_bytes(), union.size_bytes())),
-        );
+        )
+        // The copy may change the padding, so its writer must own it too.
+        .chain(crate::kernel::functions::padding_gaps(layout));
     for (offset, bytes) in ranges {
         let pointer = target.offset_by_bytes(offset);
         if state
