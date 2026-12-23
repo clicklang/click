@@ -378,6 +378,7 @@ local libc++ copy, which is not included.
 | 272 | 27 | SEVERE: in contracts `p - i` with an unsigned `i` means `p + (0 - i)` wrapped in the width of `i`, so `p - 1u32` is `p + 4294967295`; 0 proved where the program returns 1, sanitizer-clean, no `extern` (`272`); it also refuses the true `result == p - i`; second form in C code itself: `*(p - INT_MIN)` as a constant steps the wrong way (needs an object over 8 GiB; `kernel/eval/operators.rs` `apply_program_subtract`) | under 150 lines | lane 27, fix in progress |
 | 273 | 25 | SEVERE: a loop may view a cell and own the same cell under another, equal pointer (`views *p; owns *q;` with `p == q`), so a write through `q` doesn't end the fact about `*p`; 0 proved, 1 returned, plain C, no `extern`, resource or call (`273`, reproduced on db0936f8); the other clause order is refused | not sized | lane 25 locating it, fix if small |
 | 274 | 18 | NOT COUNTED YET: C++ caught `throw` past a local with a destructor, lane 18's build proves the wrong value; on master db0936f8 the false claim is refused and the true one verifies (`274`) | - | lane 18 rechecking on current master |
+| 275 | 6 | low: `p - q` on struct pointers is read as pointer minus integer, so an undefined program (`p - 0`) verifies with a value that gcc and clang don't return (`275`, reproduced on db0936f8); no defined program known wrong | 9 lines | lane 6, small PR coming |
 
 ## Large findings
 
