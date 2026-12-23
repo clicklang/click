@@ -19933,7 +19933,7 @@ int32& probe(struct View& view, uint64 n) {
  have separate(memory((&view as (uint8 *))[0..8]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1])));
  have separate(memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1])));
  apply(separation::separate_star(memory((&view as (uint8 *))[0..8]), memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])));
- apply(separation::contains_joined_ranges((&view as (uint8 *)), 0, 8, 16));
+ apply(separation::contains_joined_ranges((&view as (uint8 *)), (0 : int32), 8, 16));
  apply(separation::contains_refl(memory(old(view.data)[0..1])));
  apply(separation::separate_restrict(memory((&view as (uint8 *))[0..8]) * memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1]), memory((&view as (uint8 *))[0..16]), memory(old(view.data)[0..1])));
  step_until(function.exit);

@@ -3434,9 +3434,9 @@ verifying "out.c";
 const char *run() {
     ensures result == run.string_literal(0);
 } by {
-    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack(17))) by close();
+    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack((17 : int32)))) by close();
     have stdio::buffer_fields(run.string_literal(0), 0u64, 7,
-        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack(17)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack((17 : int32))), List<VarArg>::Nil),
         List<uint64>::Nil, 0, false, 0u64, 0u64)
         == List<PrintField>::Cons(PrintField::Invalid, List<PrintField>::Nil) by close();
     step_until(function.exit);
@@ -4058,10 +4058,10 @@ fn sequence_equality_children_retain_state_spellings() {
                 proof.push_str(&format!(
                     r#"
                     have contains(memory(dst[0..{length}]), memory(dst[{i}])) by {{
-                        apply(click::separation::contains_element(dst, 0, {length}, {i}));
+                        apply(click::separation::contains_element(dst, (0 : int32), {length}, {i}));
                     }}
                     have contains(memory(src[0..{length}]), memory(src[{j}])) by {{
-                        apply(click::separation::contains_element(src, 0, {length}, {j}));
+                        apply(click::separation::contains_element(src, (0 : int32), {length}, {j}));
                     }}
                     have separate(memory(dst[{i}]), memory(src[{j}])) by {{
                         apply(click::separation::separate_restrict(

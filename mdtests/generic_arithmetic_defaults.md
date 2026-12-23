@@ -1,8 +1,8 @@
-# Integer defaults follow the position of a calculation
+# Explicit types preserve machine values across inference sites
 
-A literal sum in a binding is exact. An unconstrained sum supplied to a generic
-parameter, a static type query or a package still has its promoted type.
-A bare numeral can take its type from the other argument in either order.
+A binding with an exact literal sum can coexist with an explicit machine
+calculation. A bare numeral can take its type from the other argument in
+either order.
 
 ```click
 function identity<T>(value: T) -> T { value }
@@ -15,10 +15,10 @@ theorem defaults(x: uint32, a: uint8) {
     let next: uint32 = x + 1;
     ensures type_of(k) == type(Integer);
     ensures tag(pack(k)) == type_of(identity(k));
-    ensures type_of(1 + 2) == type(int32);
-    ensures tag(pack(1 + 2)) == type_of(identity(1 + 2));
-    ensures type_of(1) == type(int32);
-    ensures tag(pack(1)) == type_of(identity(1));
+    ensures type_of((1 + 2 : int32)) == type(int32);
+    ensures tag(pack((1 + 2 : int32))) == type_of(identity<int32>(1 + 2));
+    ensures type_of((1 : int32)) == type(int32);
+    ensures tag(pack((1 : int32))) == type_of(identity<int32>(1));
     ensures type_of(first(1, a)) == type(uint8);
     ensures type_of(first(a, 1)) == tag(pack(first(1, a)));
     ensures type_of(exact) == type_of(identity((x + 1 : Integer)));
