@@ -8,6 +8,7 @@ int32 one(uint32 result) { return 1; }
 ```click
 verifying "names.c";
 
+function identity<T>(value: T) -> T { value }
 function first<T>(x: T, y: T) -> T { x }
 
 uint32 inc(uint32 x) {
@@ -24,11 +25,22 @@ uint32 inc(uint32 x) {
 }
 
 int32 one(uint32 result) {
+    requires program::result == 42u32;
     ensures type_of(program::result) == type(uint32);
     ensures type_of(result) == type(int32);
     ensures type_of(first(program::result + 1, program::result)) == type(uint32);
     ensures type_of(first(result + 1, result)) == type(int32);
     ensures tag(pack(first(program::result + 1, program::result))) == type(uint32);
+    ensures first(program::result + 1, identity(program::result)) == 43u32 by {
+        step();
+        reveal(first(program::result + 1, identity(program::result)));
+        close();
+    }
+    ensures first(program::result + 1, let input = program::result; input) == 43u32 by {
+        step();
+        reveal(first(program::result + 1, let input = program::result; input));
+        close();
+    }
     ensures first(result + 1, result) == 2 by {
         step();
         reveal(first(result + 1, result));

@@ -2384,6 +2384,9 @@ pub(in crate::surface) fn collect_click_proposition_referenced_names(
 /// Select lexical dependencies or exact program bindings with the same walk.
 /// Lexical binders remove only named dependencies, never physical declarations.
 pub(in crate::surface) trait ReferencedBinding: Ord + From<String> {
+    fn qualified(name: &str) -> Self {
+        name.to_owned().into()
+    }
     fn program(binding: &crate::kernel::BindingName) -> Option<Self>;
     fn captured_value(_value: &crate::kernel::StoredProgramValue, _names: &mut BTreeSet<Self>)
     where
@@ -2547,8 +2550,11 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
                 collect_contract_expression_referenced_bindings(index, names);
             }
         }
-        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+        SyntaxTerm::Binding(name) => {
             names.insert(name.clone().into());
+        }
+        SyntaxTerm::ProgramBinding(name) => {
+            names.insert(N::qualified(name));
         }
         SyntaxTerm::RangeFold {
             start,

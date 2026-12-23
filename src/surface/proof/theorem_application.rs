@@ -1034,6 +1034,7 @@ fn theorem_application_argument_type(
                 context.result,
             )
         },
+        Some(context.values),
         Some(spec_definitions),
     ) && (ty == ClickType::Integer || matches!(ty, ClickType::Program(ty) if ty.is_c_integer()))
     {

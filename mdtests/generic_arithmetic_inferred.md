@@ -5,6 +5,8 @@ import "explicit_generic_arithmetic_module.click";
 
 function identity<T>(v: T) -> T { v }
 
+function pick<A, B>(left: A, right: B, other: B, witness: Option<A>) -> A { left }
+
 predicate same<T>(a: T, b: T) { a == b }
 
 theorem projection<T>(a: T, b: T) {
@@ -44,6 +46,9 @@ theorem widths(a: uint8, x: uint32, n: Integer) {
     ensures type_of(first(n, x + 1)) == type(Integer);
     ensures type_of(first(x + 1, n + 1)) == type(Integer);
     ensures type_of(n + x) == type(Integer);
+    ensures type_of(pick(a + 1, x + 1, x, Option<uint8>::None)) == type(uint8);
+    ensures pick(x + 1, x + 1, x, Option::Some(n))
+        == pick<Integer, uint32>(x + 1, x + 1, x, Option::Some(n));
     ensures tag(pack(first(a * a - 1, identity(a)))) == type(uint8);
     ensures type_of(first(-a, (0 : uint8))) == type(uint8);
 }

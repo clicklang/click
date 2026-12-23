@@ -1856,6 +1856,7 @@ impl<'a> Proof<'a> {
                         fixed_state.result,
                     )
                 },
+                Some(&values),
                 Some(spec_definitions),
             )
         };

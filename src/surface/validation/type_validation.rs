@@ -42,6 +42,44 @@ fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
     result
 }
 
+// A qualified reference keeps its full written name in the scalar type
+// environment. A lexical binder cannot shadow a qualified name. Retain
+// this distinction when projecting the free names of a nested scope.
+impl ReferencedBinding for SurfaceBinder {
+    fn qualified(name: &str) -> Self {
+        Self::Written(format!("program::{name}"))
+    }
+
+    fn program(name: &crate::kernel::BindingName) -> Option<Self> {
+        match name {
+            crate::kernel::BindingName::Named(name) => Some(name.into()),
+            crate::kernel::BindingName::Generated(id) => Some(id.into()),
+            _ => None,
+        }
+    }
+}
+
+fn selected_scalar_scope(
+    variables: &BinderMap<InterfaceType>,
+    integers: &BinderSet,
+    collect: impl FnOnce(&mut BTreeSet<SurfaceBinder>),
+) -> (BinderMap<InterfaceType>, BinderSet) {
+    let mut names = BTreeSet::new();
+    collect(&mut names);
+    let mut selected_variables = BinderMap::new();
+    let mut selected_integers = BinderSet::new();
+    for name in names {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(ty) = variables.get(&name) {
+            selected_variables.insert(name.clone(), *ty);
+        }
+        if integers.contains(&name) {
+            selected_integers.insert(name);
+        }
+    }
+    (selected_variables, selected_integers)
+}
+
 pub(super) fn function_signature_type_environment(
     signature: &FunctionSignature,
     include_result: bool,
@@ -49,7 +87,14 @@ pub(super) fn function_signature_type_environment(
     let mut variables = signature
         .parameters()
         .iter()
-        .map(|parameter| (parameter.name().to_string(), parameter.interface_type()))
+        .flat_map(|parameter| {
+            let name = parameter.name();
+            let ty = parameter.interface_type();
+            [
+                (SurfaceBinder::from(name), ty),
+                (SurfaceBinder::qualified(name), ty),
+            ]
+        })
         .collect::<BinderMap<_>>();
     if include_result && signature.return_type() != InterfaceType::Void {
         variables.insert("result".to_string(), signature.return_type());
@@ -370,21 +415,10 @@ pub(super) fn validate_scoped_proposition_expression_types(
     context: &str,
     check_operands: bool,
 ) -> Result<(), ClickError> {
-    let mut names = BinderSet::new();
-    collect_click_proposition_referenced_binders(proposition, &mut names);
-    let mut selected_variables = BinderMap::new();
-    let mut selected_integers = BinderSet::new();
-    for name in names {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(ty) = variables.get(&name) {
-            selected_variables.insert(name.clone(), *ty);
-        }
-        if integer_bindings.contains(&name) {
-            selected_integers.insert(name);
-        }
-    }
-    let mut variables = selected_variables;
-    let mut integer_bindings = selected_integers;
+    let (mut variables, mut integer_bindings) =
+        selected_scalar_scope(variables, integer_bindings, |names| {
+            collect_click_proposition_referenced_bindings(proposition, names);
+        });
     validate_scoped_integer_proposition(
         proposition,
         &mut variables,
@@ -818,10 +852,7 @@ fn integer_expression_kind(
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
-        ))
-        | SyntaxTerm::ProgramBinding(name) => {
-            (locals.contains(name) || integer_bindings.contains(name)).then_some(true)
-        }
+        )) => (locals.contains(name) || integer_bindings.contains(name)).then_some(true),
         SyntaxTerm::Negate(inner)
         | SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)
@@ -1043,10 +1074,7 @@ fn contains_integer_expression_signal(
         SyntaxTerm::Binding(name) => locals.contains(name) || integer_bindings.contains(name),
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
-        ))
-        | SyntaxTerm::ProgramBinding(name) => {
-            locals.contains(name) || integer_bindings.contains(name)
-        }
+        )) => locals.contains(name) || integer_bindings.contains(name),
         SyntaxTerm::Negate(inner)
         | SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)
@@ -1383,20 +1411,9 @@ struct ScopedSpecTypes<'a> {
 
 impl ScopedSpecTypes<'_> {
     fn body_bindings(&self, body: &SyntaxTerm) -> (BinderMap<InterfaceType>, BinderSet) {
-        let mut referenced = BinderSet::new();
-        collect_contract_expression_referenced_binders(body, &mut referenced);
-        let mut body_variables = BinderMap::new();
-        let mut body_integer_bindings = BinderSet::new();
-        for name in referenced {
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(ty) = self.variables.get(&name) {
-                body_variables.insert(name.clone(), *ty);
-            }
-            if self.integer_bindings.contains(&name) {
-                body_integer_bindings.insert(name);
-            }
-        }
-        (body_variables, body_integer_bindings)
+        selected_scalar_scope(self.variables, self.integer_bindings, |names| {
+            collect_contract_expression_referenced_bindings(body, names);
+        })
     }
 
     fn infer(
@@ -3949,11 +3966,12 @@ pub(super) fn infer_contract_expression_type(
             Ok(infer_program_expression_type(lowered, variables))
         }
         SyntaxTerm::Binding(name) => Ok(variables.get(name).copied()),
-        // C locals are resolved against the concrete program state during
-        // lowering, not against the contract namespace used here. In
-        // particular, `program::result` must not inherit the type of built-in
-        // contract `result`.
-        SyntaxTerm::ProgramBinding(_) => Ok(None),
+        // A source parameter supplies its own type, even under a lexical
+        // binder or the contract return value of the same spelling. Other
+        // C locals are resolved at the selected state during lowering.
+        SyntaxTerm::ProgramBinding(name) => {
+            Ok(variables.get(&SurfaceBinder::qualified(name)).copied())
+        }
         SyntaxTerm::ResourceCount(_) => Ok(Some(InterfaceType::Int32)),
         SyntaxTerm::ResourceWildcard => Err(ClickError::new(
             "`_` is only valid inside a `count(...)` resource pattern",
@@ -5363,19 +5381,10 @@ fn validate_lambda_value(
         ));
     }
     lambdas::validate_body_state(body)?;
-    let mut names = BinderSet::new();
-    collect_contract_expression_referenced_binders(body, &mut names);
-    let mut local_variables = BinderMap::new();
-    let mut local_integers = BinderSet::new();
-    for name in names {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(ty) = variables.get(&name) {
-            local_variables.insert(name.clone(), *ty);
-        }
-        if integer_bindings.contains(&name) {
-            local_integers.insert(name);
-        }
-    }
+    let (mut local_variables, mut local_integers) =
+        selected_scalar_scope(variables, integer_bindings, |names| {
+            collect_contract_expression_referenced_bindings(body, names);
+        });
     for (name, ty) in parameters {
         local_variables.remove(name);
         local_integers.remove(name);
