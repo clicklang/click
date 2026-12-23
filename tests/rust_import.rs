@@ -2498,6 +2498,52 @@ fn assert_native_boundary_proof(source: &str, sidecar: &str) {
 }
 
 #[test]
+fn rust_items_linked_under_library_symbols_are_refused() {
+    let function = |attribute: &str, name: &str| {
+        format!("#[unsafe({attribute})]\npub fn {name}(x: i32) -> i32 {{ x }}")
+    };
+    // LLVM knows both. rustc itself refuses some others, such as `write` here.
+    for (attribute, name, symbol) in [
+        ("no_mangle", "remove", "remove"),
+        ("export_name = \"abs\"", "own", "abs"),
+    ] {
+        let p = Project::new(&function(attribute, name));
+        let error = p.refresh().unwrap_err();
+        let expected = format!("an item linked as `{symbol}` is not supported");
+        assert!(error.contains(&expected), "{attribute}: {error}");
+    }
+    let p = Project::new(&function("no_mangle", "checked_step"));
+    p.refresh().unwrap();
+    // A crate import extracts only what its roots reach.
+    for (unreached, expected) in [
+        (
+            "#[no_mangle] pub fn abs(x: i32) -> i32 { x }",
+            Some("an item linked as `abs`"),
+        ),
+        (
+            "#[no_mangle] pub fn checked_step(x: i32) -> i32 { x }",
+            None,
+        ),
+    ] {
+        let p = Project::isolated(&format!("pub fn root(x: i32) -> i32 {{ x }}\n{unreached}"));
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::root"], "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        match (p.refresh(), expected) {
+            (Err(error), Some(expected)) => assert!(error.contains(expected), "{error}"),
+            (result, None) => {
+                result.unwrap();
+            }
+            (Ok(_), Some(_)) => panic!("accepted: {unreached}"),
+        }
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live compiler/extraction checks measured at 10–20 s"]
 fn rust_compiler_and_subset_rejections_are_distinct() {
@@ -5712,6 +5758,103 @@ fn charon_resource_fact_reads_a_usize_field_of_a_generic_instance() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+/// A generic function is verified once, and `p + 1` moves by `size_of::<T>()`,
+/// which its contract does not know. Taking `T` as 8 bytes would prove 8 for
+/// the `u32` of `caller`, whose own step is 4.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs the Rust exporter"]
+fn charon_a_generic_contract_cannot_step_over_its_type_parameter() {
+    let p = Project::isolated(
+        "pub fn unit<T>(p: &T) -> i32 { 1 }
+pub fn caller(p: &u32) -> i32 { unit(p) }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::caller"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+fn borrow::unit<T>(p: &T) -> i32 { views *p; ensures result == 1; }
+fn borrow::caller(p: &u32) -> i32 { views *p; ensures address(p + 1) == address(p) + 4u64; }
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let stepping = sidecar
+        .replace("result == 1", "address(p + 1) == address(p) + 8u64")
+        .replace("4u64", "8u64");
+    let error = ProgramVerificationSession::new_program_prepared(&stepping, &prepared)
+        .err()
+        .expect("a step over `T` must be refused");
+    assert!(error.message().contains("no known step"), "{error:?}");
+}
+
+/// A generic struct's size is a term, not a number of bytes. A call may
+/// return one straight into its caller's result, and a loop may write one
+/// that is a local. The false claim beside each true one is refused.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs the Rust exporter"]
+fn charon_generic_structs_pass_through_calls_and_loops() {
+    let p = Project::isolated(
+        "pub struct W<T> { pub v: T, pub n: u32 }
+pub fn id<T>(w: W<T>) -> W<T> { w }
+pub fn dis<T>(w: W<T>) { let _ = w; }
+pub fn written<T>(a: W<T>) -> W<T> { let mut c = a; c.n = 7; id(c) }
+pub fn second<T, U>(a: W<T>, b: W<U>) -> W<U> { dis(a); id(b) }
+pub fn looped<T: Copy>(a: W<T>, k: u32) -> u32 { let mut c = a; let mut i = 0; while i < k { c.n = 7; i += 1; } c.n = 8; c.n }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                "roots": ["borrow::id", "borrow::dis", "borrow::written", "borrow::second", "borrow::looped"],
+                "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+fn borrow::id<T>(w: borrow::W<T>) -> borrow::W<T> { ensures result.n == w.n; ensures result.v == w.v; }
+fn borrow::dis<T>(w: borrow::W<T>) { }
+fn borrow::written<T>(a: borrow::W<T>) -> borrow::W<T> { ensures result.n == 7u32; }
+fn borrow::second<T, U>(a: borrow::W<T>, b: borrow::W<U>) -> borrow::W<U> { ensures result.n == b.n; }
+fn borrow::looped<T>(a: borrow::W<T>, k: u32) -> u32 { ensures result == 8u32; } by {
+    step_until(loop(0).entry);
+    loop { decreases k - i; invariant i <= k; }
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (truth, lie, function) in [
+        (
+            "result.n == 7u32",
+            "result.n == 9u32",
+            "fn borrow::written<",
+        ),
+        ("result.n == b.n", "result.n == 9u32", "fn borrow::second<"),
+        ("result == 8u32", "result == 7u32", "fn borrow::looped<"),
+    ] {
+        assert_eq!(sidecar.matches(truth).count(), 1, "{truth}");
+        let error = verify_rust_proof_after(&sidecar.replace(truth, lie), &prepared, function)
+            .err()
+            .unwrap_or_else(|| panic!("`{lie}` must fail in {function}"));
+        assert!(
+            error.message().contains("unclosed goal"),
+            "{function}: {}",
+            error.message()
+        );
+    }
 }
 
 /// Dropping a struct local holding a box runs its drop glue, which takes the
@@ -9993,4 +10136,89 @@ fn rust_slice_value_refusals(
             "no internal binder is printed: {error}"
         );
     }
+}
+
+/// A reference to a struct with a slice or string field is a parameter like
+/// any other: its contract covers the fields beside the slice. Storing the
+/// slice itself is refused when the program is captured.
+#[test]
+fn a_struct_with_a_slice_field_verifies_beside_the_slice() {
+    let source = "pub struct Head<'a> { pub rest: &'a [u32], pub name: &'a str, pub count: u32 }
+pub fn count(head: &Head) -> u32 { head.count }
+pub fn reset(head: &mut Head) { head.count = 4; }
+";
+    let p = Project::new(source);
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let sidecar = |count: &str, reset: &str| {
+        format!(
+            "verifying \"borrow.rs\";
+fn count(head: &Head) -> u32 {{ ensures {count}; }}
+fn reset(head: &mut Head) {{ ensures {reset}; }}
+"
+        )
+    };
+    let verify =
+        |sidecar: String| ProgramVerificationSession::new_program_prepared(&sidecar, &prepared);
+    verify(sidecar("result == head.count", "head.count == 4")).unwrap();
+    assert!(verify(sidecar("result == 4", "head.count == 4")).is_err());
+    assert!(
+        verify(sidecar(
+            "result == head.count",
+            "head.count == old(head.count)"
+        ))
+        .is_err()
+    );
+
+    let p = Project::new(
+        "pub struct Head<'a> { pub rest: &'a [u32] }
+pub fn put<'a>(head: &mut Head<'a>, rest: &'a [u32]) { head.rest = rest; }
+",
+    );
+    let error = p.refresh().unwrap_err();
+    assert!(
+        error.contains("storing a slice or string reference in memory is unsupported"),
+        "{error}"
+    );
+}
+
+/// A borrow stored in a boxed struct still reaches the local it was taken
+/// from: each write through `d.p` changes `x`, not only the first, and `y`,
+/// which is not borrowed there, keeps its value.
+#[test]
+fn writes_through_a_borrow_in_a_box_update_the_borrowed_local() {
+    let p = Project::isolated(
+        "pub struct Bx<'a> { p: &'a mut i32, v: i32 }
+pub fn s7(a: &mut i32) { *a = 7; }
+pub fn s5(a: &mut i32) { *a = 5; }
+pub fn borrowed() -> i32 { let mut x = 2; { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } x }
+pub fn beside() -> i32 { let mut x = 2; let mut y = 1; s7(&mut y); { let mut d = Box::new(Bx { p: &mut x, v: 0 }); s7(d.p); s5(d.p); } y }
+",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"m": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "m", "edition": "2021", "features": [],
+                "roots": ["m::s7", "m::s5", "m::borrowed", "m::beside"],
+                "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let verify = |borrowed: &str, beside: &str| {
+        ProgramVerificationSession::new_program_prepared(
+            &format!(
+                "verifying \"borrow.rs\";
+fn m::s7(a: &mut i32) {{ owns *a; ensures *a == 7; }}
+fn m::s5(a: &mut i32) {{ owns *a; ensures *a == 5; }}
+fn m::borrowed() -> i32 {{ ensures {borrowed}; }}
+fn m::beside() -> i32 {{ ensures {beside}; }}
+"
+            ),
+            &prepared,
+        )
+    };
+    verify("result == 5", "result == 7").unwrap();
+    assert!(verify("result == 7", "result == 7").is_err());
+    assert!(verify("result == 5", "result == 5").is_err());
 }

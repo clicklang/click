@@ -672,7 +672,26 @@ mod tests {
     use crate::kernel::OffsetTree;
 
     fn sample_blocks() -> Vec<AddressBase> {
+        let load = |cell: &str| {
+            crate::kernel::Load::at(
+                crate::kernel::ProgramPoint::unplaced(&crate::kernel::intern_memory(
+                    crate::kernel::SymbolicMemory::new(),
+                )),
+                &Address::new(
+                    AddressBase::Concrete(cell.to_string()),
+                    AddressOffset::constant(0),
+                ),
+            )
+        };
         vec![
+            load("global:g").base(),
+            load("global:h").base(),
+            load("global:g").slice_data_base(),
+            load("global:h").slice_data_base(),
+            AddressBase::ReferenceCarrier {
+                referent: std::sync::Arc::new(crate::kernel::BindingName::Named("r".into())),
+                instance: crate::kernel::LocalStorageInstance::Implicit,
+            },
             AddressBase::Concrete("global:g".to_string()),
             AddressBase::Concrete("global:h".to_string()),
             AddressBase::Concrete("local:x".to_string()),
@@ -777,6 +796,39 @@ mod tests {
             }
             assert!(candidates.contains_block(access));
         }
+    }
+
+    /// A block that only names a pointer value can be any storage the program
+    /// reaches, so no rule about kinds of block may separate it from one.
+    #[test]
+    fn a_pointer_value_is_not_distinct_from_storage_by_its_kind() {
+        let blocks = sample_blocks();
+        let mut separated = Vec::new();
+        for left in &blocks {
+            for right in &blocks {
+                assert_eq!(
+                    left.proven_distinct(right),
+                    right.proven_distinct(left),
+                    "{left:?} and {right:?}"
+                );
+                if matches!(
+                    left,
+                    AddressBase::Symbolic(_)
+                        | AddressBase::Load(_)
+                        | AddressBase::SliceData(_)
+                        | AddressBase::PureFunctionApplication(_)
+                ) {
+                    // A read made before the object existed is separate from
+                    // it by its state, not by its kind.
+                    let predates = matches!(left, AddressBase::Load(load) | AddressBase::SliceData(load)
+                        if crate::kernel::eval::loaded_pointer_read_predates_block(load, right));
+                    if left.proven_distinct(right) && !predates {
+                        separated.push((left, right));
+                    }
+                }
+            }
+        }
+        assert!(separated.is_empty(), "{separated:#?}");
     }
 
     #[test]

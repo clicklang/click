@@ -267,17 +267,24 @@ struct ConditionalFrame {
 /// supported object-like and bounded function-like macro definitions are
 /// accepted.
 pub fn local_include_paths(source_path: &str, source: &str) -> Result<Vec<String>, CSourceError> {
-    local_include_paths_for_target(source_path, source, super::target::CTarget::SUPPORTED)
+    local_include_paths_for_target(
+        source_path,
+        source,
+        super::target::CTarget::SUPPORTED,
+        &|_| false,
+    )
 }
 
+/// `is_symlink` says whether a normalized path is a symbolic link.
 pub fn local_include_paths_for_target(
     source_path: &str,
     source: &str,
     target: super::target::CTarget,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    collect_local_include_paths(source_path, &analysis, target)
+    collect_local_include_paths(source_path, &analysis, target, is_symlink)
 }
 
 /// Expands all project-local quoted includes reachable from `root_path`.
@@ -303,7 +310,8 @@ pub fn expand_includes_for_target<'a>(
     })?;
     let mut dependencies = BTreeSet::new();
     let mut stack = Vec::new();
-    let mut expanded_once = BTreeSet::new();
+    // The path of each `#pragma once` file expanded so far, by its text.
+    let mut expanded_once = BTreeMap::new();
     let mut macros = target_macros(target);
     let mut expanded = String::new();
     let mut line_map = ExpandedLineMap::empty();
@@ -458,7 +466,7 @@ fn expand_source<'a>(
     target: super::target::CTarget,
     stack: &mut Vec<String>,
     dependencies: &mut BTreeSet<String>,
-    expanded_once: &mut BTreeSet<String>,
+    expanded_once: &mut BTreeMap<String, String>,
     macros: &mut BTreeMap<String, MacroDefinition>,
     include_site: Option<(&str, usize)>,
     builtin_pthread: bool,
@@ -468,8 +476,20 @@ fn expand_source<'a>(
 ) -> Result<(), CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    if expanded_once.contains(source_path) {
-        return Ok(());
+    // Compilers skip a second name of the same file, and GCC a copy of it.
+    match expanded_once.get(&source) {
+        Some(first) if first == source_path => return Ok(()),
+        Some(first) => {
+            let (error_path, error_line) = include_site.unwrap_or((source_path, 1));
+            return Err(CSourceError::new(
+                error_path,
+                error_line,
+                format!(
+                    "`{source_path}` has the same text as `{first}`, whose `#pragma once` may make a compiler skip it; include the header by one name"
+                ),
+            ));
+        }
+        None => {}
     }
     if let Some(cycle_start) = stack.iter().position(|path| path == source_path) {
         let mut cycle = stack[cycle_start..].to_vec();
@@ -483,15 +503,20 @@ fn expand_source<'a>(
     }
     stack.push(source_path.to_string());
     let mut macro_block_comment = false;
+    let mut trailing_name = None;
     let mut conditional_stack = Vec::new();
     let mut active = ConditionalTruth::True;
     for (index, line) in source.lines().enumerate() {
         let line_number = index + 1;
         let Some(directive) = analysis.directives.get(&line_number) else {
             if active != ConditionalTruth::False {
-                let expanded_line =
-                    expand_macros_in_line(line, macros, &mut macro_block_comment)
-                        .map_err(|message| CSourceError::new(source_path, line_number, message))?;
+                let expanded_line = expand_macros_in_line(
+                    line,
+                    macros,
+                    &mut macro_block_comment,
+                    &mut trailing_name,
+                )
+                .map_err(|message| CSourceError::new(source_path, line_number, message))?;
                 debug_assert!(
                     !expanded_line.contains('\n'),
                     "macro expansion must not introduce new lines"
@@ -514,6 +539,15 @@ fn expand_source<'a>(
             expanded.push('\n');
             continue;
         };
+        if active != ConditionalTruth::False
+            && matches!(
+                directive,
+                SourceDirective::Include(_) | SourceDirective::SystemInclude(_)
+            )
+            && let Some(invoked) = &trailing_name
+        {
+            return Err(split_invocation(source_path, line_number, invoked));
+        }
         match directive {
             SourceDirective::ConditionalStart(_)
             | SourceDirective::ConditionalElif(_)
@@ -530,7 +564,8 @@ fn expand_source<'a>(
             }
             _ if active == ConditionalTruth::False => {}
             SourceDirective::Include(include) => {
-                let included_path = resolve_include_path(source_path, line_number, include)?;
+                let included_path =
+                    resolve_include_path(source_path, line_number, include, &|_| false)?;
                 let included_source = lookup_source(sources, &included_path).ok_or_else(|| {
                     CSourceError::new(
                         source_path,
@@ -643,7 +678,7 @@ fn expand_source<'a>(
                 }
             }
             SourceDirective::PragmaOnce => {
-                expanded_once.insert(source_path.to_string());
+                expanded_once.insert(source.to_string(), source_path.to_string());
             }
             SourceDirective::Unsupported(message) => {
                 return Err(CSourceError::unsupported(source_path, line_number, message));
@@ -653,14 +688,31 @@ fn expand_source<'a>(
         push_blank_line(expanded, line_map);
     }
     debug_assert!(conditional_stack.is_empty());
+    if include_site.is_some()
+        && let Some(invoked) = &trailing_name
+    {
+        let end = source.lines().count();
+        return Err(split_invocation(source_path, end, invoked));
+    }
     stack.pop();
     Ok(())
+}
+
+/// The name of a function-like macro ends a file's text, so an invocation
+/// could continue in another file.
+fn split_invocation(source_path: &str, line: usize, invoked: &str) -> CSourceError {
+    CSourceError::unsupported(
+        source_path,
+        line,
+        format!("an invocation of function-like macro `{invoked}` across files is not supported"),
+    )
 }
 
 fn collect_local_include_paths(
     source_path: &str,
     analysis: &SourceAnalysis,
     target: super::target::CTarget,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, CSourceError> {
     let mut includes = Vec::new();
     let mut macros = target_macros(target);
@@ -692,7 +744,12 @@ fn collect_local_include_paths(
                 if active == ConditionalTruth::True {
                     may_have_external_macros = true;
                 }
-                includes.push(resolve_include_path(source_path, line_number, include)?);
+                includes.push(resolve_include_path(
+                    source_path,
+                    line_number,
+                    include,
+                    is_symlink,
+                )?);
             }
             SourceDirective::Include(_) => {}
             SourceDirective::SystemInclude(header) if active != ConditionalTruth::False => {
@@ -728,7 +785,7 @@ fn collect_local_include_paths(
                                 target,
                                 &mut Vec::new(),
                                 &mut BTreeSet::new(),
-                                &mut BTreeSet::new(),
+                                &mut BTreeMap::new(),
                                 &mut macros,
                                 Some((source_path, line_number)),
                                 false,
@@ -1098,10 +1155,26 @@ fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSo
     let (mut first, mut second, mut last) = (None, None, None);
     let mut in_comment = false;
     for (index, line) in source.lines().enumerate() {
+        // `-std=c11` replaces these before anything else, and GNU modes do not.
+        if let Some(trigraph) = line
+            .as_bytes()
+            .windows(3)
+            .find(|bytes| bytes.starts_with(b"??") && b"=/'()!<>-".contains(&bytes[2]))
+        {
+            return Err(CSourceError::unsupported(
+                source_path,
+                index + 1,
+                format!(
+                    "the trigraph `??{}` is not supported",
+                    char::from(trigraph[2])
+                ),
+            ));
+        }
         let Some(content) = leading_content(line, &mut in_comment) else {
             continue;
         };
         let number = index + 1;
+        in_comment = opens_block_comment(content);
         if let Some(text) = content.strip_prefix('#') {
             let directive = parse_directive(source_path, number, text.trim_start())?;
             let pragma = matches!(directive, SourceDirective::PragmaOnce);
@@ -1555,8 +1628,9 @@ fn splice_source_lines(source: &str) -> String {
         let content = line.strip_suffix('\n');
         if let Some(content) = content
             && let Some(prefix) = content
-                .strip_suffix('\r')
-                .unwrap_or(content)
+                // GCC and Clang also splice when white space separates the
+                // backslash from the end of the line.
+                .trim_end_matches([' ', '\t', '\r', '\x0b', '\x0c'])
                 .strip_suffix('\\')
         {
             result.push_str(prefix);
@@ -1653,6 +1727,39 @@ const WRITE_ONCE_HELPER_CALL: &str = "__WRITE_ONCE(x, value)";
 const LIKELY_BODY: &str = "__builtin_expect(!!(x), 1)";
 const UNLIKELY_BODY: &str = "__builtin_expect(!!(x), 0)";
 const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })";
+
+/// The local variable the recognized `READ_ONCE`, `WRITE_ONCE` and
+/// `rcu_assign_pointer` bodies declare.
+const KERNEL_PRIMITIVE_LOCAL: &str = "__value";
+
+/// Whether `text` has `name` as an ordinary identifier. The name of a member
+/// after `.` or `->` is not one.
+fn mentions_identifier(text: &str, name: &str) -> bool {
+    let chars = text.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    let mut member = false;
+    while index < chars.len() {
+        let (mut end, identifier) = macro_token(&chars, index);
+        if !member && identifier.as_deref() == Some(name) {
+            return true;
+        }
+        // The longest operator is one token: `n-->m` compares `n--` with `m`.
+        if let Some(operator) = ["...", "--", "->"].into_iter().find(|operator| {
+            chars[index..]
+                .iter()
+                .copied()
+                .take(operator.len())
+                .eq(operator.chars())
+        }) {
+            end = index + operator.len();
+        }
+        if !chars[index].is_whitespace() {
+            member = matches!(chars[index..end], ['.'] | ['-', '>']);
+        }
+        index = end;
+    }
+    false
+}
 
 /// Whether `replacement` is `form` up to whitespace between tokens.
 fn macro_body_is(replacement: &str, form: &str) -> bool {
@@ -1870,19 +1977,41 @@ fn macro_character_literal_end(input: &str) -> Option<usize> {
     (quote == '\'').then_some(end + quote.len_utf8())
 }
 
+/// Expands one line. `trailing_name` is the function-like macro whose name
+/// ends the text before the line, and then the text after it.
 fn expand_macros_in_line(
     line: &str,
     macros: &BTreeMap<String, MacroDefinition>,
     in_block_comment: &mut bool,
+    trailing_name: &mut Option<String>,
 ) -> Result<String, String> {
+    if let Some(content) = leading_content(line, &mut in_block_comment.clone())
+        && let Some(invoked) = trailing_name.take()
+        && content.starts_with('(')
+    {
+        return Err(format!(
+            "the invocation of function-like macro `{invoked}` starts on another line than its name; this is not supported"
+        ));
+    }
     let mut state = MacroExpansionState::default();
-    expand_macro_text(line, macros, in_block_comment, &mut state)
+    let expanded = expand_macro_text(line, macros, in_block_comment, &mut state)?;
+    if state.trailing_name.is_some() {
+        *trailing_name = state.trailing_name;
+    }
+    Ok(expanded)
 }
 
 #[derive(Default)]
 struct MacroExpansionState {
     active: Vec<String>,
     scanned_bytes: usize,
+    /// The function-like macro whose name, not yet invoked, is the last token
+    /// of the text just expanded. A `(` that follows the text invokes it.
+    trailing_name: Option<String>,
+    /// Whether the text just expanded kept a name because its own macro was
+    /// being replaced. C never replaces such a name again (C11 6.10.3.4p2),
+    /// but the expanded text does not record which names those are.
+    kept_name: bool,
 }
 
 const MAX_MACRO_EXPANSION_DEPTH: usize = 64;
@@ -1904,6 +2033,7 @@ fn expand_macro_text(
     }
     let chars = text.chars().collect::<Vec<_>>();
     let mut expanded = String::with_capacity(text.len());
+    let mut trailing_name = None;
     let mut index = 0;
     while index < chars.len() {
         if expanded.len() > MAX_MACRO_EXPANSION_BYTES {
@@ -1913,7 +2043,7 @@ fn expand_macro_text(
             let start = index;
             let Some(end) = block_comment_end(&chars, index) else {
                 expanded.extend(chars[start..].iter().copied());
-                return Ok(expanded);
+                break;
             };
             index = end;
             expanded.extend(chars[start..index].iter().copied());
@@ -1935,11 +2065,18 @@ fn expand_macro_text(
         let (end, identifier) = macro_token(&chars, start);
         index = end;
         let Some(name) = identifier else {
+            if !chars[start].is_whitespace() {
+                trailing_name = None;
+            }
             expanded.extend(&chars[start..index]);
             continue;
         };
+        trailing_name = None;
         match macros.get(&name) {
-            None | Some(MacroDefinition::HeaderGuard) => {
+            Some(MacroDefinition::HeaderGuard) => {
+                append_macro_tokens(&mut expanded, " ", chars.get(index).copied());
+            }
+            None => {
                 if KERNEL_PRIMITIVE_NAMES.contains(&name.as_str())
                     && macro_invocation_open(&chars, index).is_some()
                 {
@@ -1951,12 +2088,16 @@ fn expand_macro_text(
                 }
                 expanded.push_str(&name);
             }
-            Some(MacroDefinition::ObjectLike(_)) if state.active.last() == Some(&name) => {
+            Some(MacroDefinition::ObjectLike(value)) if state.active.last() == Some(&name) => {
                 // Suppress direct self-reference in object-like replacements (C11 6.10.3.4).
+                // Replacing `#define A A` again would change nothing.
+                state.kept_name |= value.trim() != name;
                 expanded.push_str(&name);
             }
             Some(MacroDefinition::ObjectLike(value)) => {
                 let replacement = expand_macro_replacement(&name, value, macros, state)?;
+                trailing_name = state.trailing_name.take();
+                reject_invocation_past_replacement(&name, &trailing_name, &chars, index)?;
                 append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
             }
             Some(MacroDefinition::FunctionLike {
@@ -1966,12 +2107,17 @@ fn expand_macro_text(
             }) => {
                 let Some(open) = macro_invocation_open(&chars, index) else {
                     expanded.push_str(&name);
+                    if state.active.contains(&name) {
+                        state.kept_name = true;
+                    } else {
+                        trailing_name = Some(name);
+                    }
                     continue;
                 };
                 let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
-                let modeled =
+                let grounded =
                     primitive.is_some_and(|kind| kernel_primitive_is_grounded(kind, macros));
-                if !modeled
+                if !grounded
                     && (arguments.len() != parameters.len()
                         || arguments.iter().any(|a| a.trim().is_empty()))
                 {
@@ -1985,16 +2131,35 @@ fn expand_macro_text(
                         parameters.len()
                     ));
                 }
+                let kept_name = std::mem::take(&mut state.kept_name);
                 let arguments = arguments
                     .iter()
                     .map(|a| expand_macro_text(a.trim(), macros, &mut false, state))
                     .collect::<Result<Vec<_>, _>>()?;
+                // An argument that names the local a primitive's body declares
+                // means that local in C, so the body is expanded as written.
+                let modeled = grounded
+                    && (arguments.len() != parameters.len()
+                        || !arguments
+                            .iter()
+                            .any(|a| mentions_identifier(a, KERNEL_PRIMITIVE_LOCAL)));
+                // The replacement is scanned again with the expanded
+                // arguments in it, which would replace a kept name.
+                if state.kept_name && !modeled {
+                    return Err(format!(
+                        "a self-referential macro in an argument of macro `{name}` is not supported"
+                    ));
+                }
+                state.kept_name |= kept_name;
                 let replacement = if modeled {
                     format!("{name}({})", arguments.join(", "))
                 } else {
                     let substituted =
                         substitute_macro_parameters(replacement, parameters, &arguments);
-                    expand_macro_replacement(&name, &substituted, macros, state)?
+                    let replacement = expand_macro_replacement(&name, &substituted, macros, state)?;
+                    trailing_name = state.trailing_name.take();
+                    reject_invocation_past_replacement(&name, &trailing_name, &chars, end)?;
+                    replacement
                 };
                 append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
                 index = end;
@@ -2004,7 +2169,24 @@ fn expand_macro_text(
     if expanded.len() > MAX_MACRO_EXPANSION_BYTES {
         return Err("macro expansion exceeds the one-megabyte output limit".to_string());
     }
+    state.trailing_name = trailing_name;
     Ok(expanded)
+}
+
+/// C continues the search for an invocation's `(` past the end of a
+/// replacement. Such an invocation is refused, not left as a function call.
+fn reject_invocation_past_replacement(
+    name: &str,
+    trailing_name: &Option<String>,
+    chars: &[char],
+    index: usize,
+) -> Result<(), String> {
+    match trailing_name {
+        Some(invoked) if macro_invocation_open(chars, index).is_some() => Err(format!(
+            "macro `{name}` expands to the name of function-like macro `{invoked}`, which the following `(` invokes; this is not supported"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Substitution retains preprocessing-token boundaries: `PLUS+` with a
@@ -2270,10 +2452,37 @@ fn leading_content<'a>(mut line: &'a str, in_block_comment: &mut bool) -> Option
     }
 }
 
+/// Whether a block comment that starts on `content` is still open at its end.
+fn opens_block_comment(content: &str) -> bool {
+    // Most lines have no comment and need no scan of their literals.
+    if !content.contains("/*") {
+        return false;
+    }
+    let chars = content.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    while let Some(&ch) = chars.get(index) {
+        match (ch, chars.get(index + 1)) {
+            ('/', Some('/')) => return false,
+            ('/', Some('*')) => match block_comment_end(&chars, index + 2) {
+                Some(end) => index = end,
+                None => return true,
+            },
+            ('"' | '\'', _) => match quoted_literal_end(&chars, index, ch) {
+                Some(end) => index = end,
+                // An unmatched quote takes the rest of its line.
+                None => return false,
+            },
+            _ => index += 1,
+        }
+    }
+    false
+}
+
 fn resolve_include_path(
     source_path: &str,
     line_number: usize,
     include: &str,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<String, CSourceError> {
     if Path::new(include).is_absolute() {
         return Err(CSourceError::new(
@@ -2291,6 +2500,17 @@ fn resolve_include_path(
             Component::CurDir => {}
             Component::ParentDir => {
                 if components.last().is_some_and(|part| part != "..") {
+                    // A compiler opens `link/..` as the parent of the link's target.
+                    if is_symlink(&components.join("/")) {
+                        return Err(CSourceError::new(
+                            source_path,
+                            line_number,
+                            format!(
+                                "`#include \"{include}\"` steps back over the symbolic link `{}`, so it may name another file than its text does; include the header by a path without the link",
+                                components.join("/")
+                            ),
+                        ));
+                    }
                     components.pop();
                 } else {
                     components.push("..".to_string());
@@ -2426,6 +2646,29 @@ mod tests {
         }
     }
 
+    /// Compilers apply `#pragma once` to the file, whatever name reaches it.
+    #[test]
+    fn a_pragma_once_header_is_included_by_one_name() {
+        let root = "#include \"x.h\"\n#undef V\n#define V 5\n#include \"y.h\"\nint f(void) { return V; }\n";
+        let once = "#pragma once\n#undef V\n#define V 7\n";
+        let expand = |x, y| {
+            expand_includes(
+                "main.c",
+                &BTreeMap::from([("main.c", root), ("x.h", x), ("y.h", y)]),
+            )
+        };
+        let error = expand(once, once).unwrap_err().to_string();
+        assert!(
+            error.contains("`y.h` has the same text as `x.h`"),
+            "{error}"
+        );
+        let other = "#pragma once\n#undef V\n#define V 9\n";
+        assert!(expand(once, other).unwrap().source().contains("return 9;"));
+        let unguarded = "#undef V\n#define V 7\n";
+        let expanded = expand(unguarded, unguarded).unwrap();
+        assert!(expanded.source().contains("return 7;"));
+    }
+
     #[test]
     fn pragma_once_requires_separate_words_and_no_extra_tokens() {
         for directive in [
@@ -2548,8 +2791,8 @@ mod tests {
         // Exercise the work boundary deterministically without spending the
         // whole production budget on empty-output expansion in every gate.
         let mut state = MacroExpansionState {
-            active: Vec::new(),
             scanned_bytes: MAX_MACRO_EXPANSION_WORK - 1024,
+            ..MacroExpansionState::default()
         };
         let error = expand_macro_text("M30", &macros, &mut false, &mut state).unwrap_err();
         assert!(error.to_string().contains("scan-work limit"));
@@ -2605,6 +2848,46 @@ int32 run(int32 value) {
                 .collect::<Vec<_>>(),
             ["READ_ONCE(a)", "fallback(b)"]
         );
+    }
+
+    #[test]
+    fn a_kernel_macro_argument_naming_the_body_local_expands_as_written() {
+        let source = format!(
+            "#define V __value\n#define READ_ONCE(x) {READ_ONCE_BODY}\nREAD_ONCE(my__value)\nREAD_ONCE(q->__value)\nREAD_ONCE(p[V])\n"
+        );
+        let expanded =
+            expand_includes("main.c", &BTreeMap::from([("main.c", source.as_str())])).unwrap();
+        assert_eq!(
+            expanded
+                .source()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>(),
+            [
+                "READ_ONCE(my__value)",
+                "READ_ONCE(q->__value)",
+                "({ typeof(p[__value]) __value; __value = p[__value]; __value; })"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_member_name_is_recognized_after_whole_operators() {
+        for (text, mentioned) in [
+            ("q->v", false),
+            ("q -> v", false),
+            ("q.v", false),
+            ("n-- ->v", false),
+            ("n-->v", true),
+            ("n-- >v", true),
+            ("n- >v", true),
+            ("n--->v", false),
+            ("n>-v", true),
+            ("n...v", true),
+            ("1. ?0:v", true),
+        ] {
+            assert_eq!(mentions_identifier(text, "v"), mentioned, "{text}");
+        }
     }
 
     #[test]
@@ -3486,6 +3769,24 @@ int selected_if;
         assert!(error.to_string().contains("include cycle"));
     }
 
+    /// `??/` continues the comment over the assignment in standard C only.
+    #[test]
+    fn trigraphs_are_refused() {
+        for (line, source) in [
+            (1, "int n = 7; // why??/\nint m = 5;\n"),
+            (2, "int n;\nchar *s = \"???!\";\n"),
+        ] {
+            let error = local_include_paths("main.c", source).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("main.c:{line}: the trigraph `??"))
+            );
+        }
+        let accepted = "char *s = \"why?? é??é\"; // ok??\nint m = s ? 1 : 2;\n";
+        assert!(local_include_paths("main.c", accepted).unwrap().is_empty());
+    }
+
     #[test]
     fn unsupported_preprocessor_directives_are_rejected() {
         let cases = [(
@@ -3502,5 +3803,112 @@ int selected_if;
     fn comments_do_not_turn_text_into_preprocessor_directives() {
         let source = "/*\n#include \"missing.h\"\n*/\n// #include \"missing.h\"\n";
         assert!(local_include_paths("main.c", source).unwrap().is_empty());
+    }
+
+    /// A comment may open after other text on its line, and hides the lines up
+    /// to its end.
+    #[test]
+    fn a_comment_opened_after_text_hides_directives() {
+        for (opening, hides) in [
+            ("int x; /* text", true),
+            ("#define A 1 /* text", true),
+            ("int x; /* closed */ /* text", true),
+            ("int x; /* closed */", false),
+            ("int x; // /* text", false),
+            ("char *s = \"/* text\";", false),
+            ("char *s = \"\\\"/* text\";", false),
+        ] {
+            let source = format!("{opening}\n#include \"missing.h\"\n/* */\n");
+            // A comment that continues a replacement may itself be refused.
+            if let Ok(paths) = local_include_paths("main.c", &source) {
+                assert_eq!(paths.is_empty(), hides, "{source}");
+            }
+        }
+        let source = "int a; /*\n#if 0\n*/\nint b;\n/*\n#endif\n*/\n";
+        let sources = BTreeMap::from([("main.c", source)]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert!(expanded.source().contains("int b;"));
+    }
+
+    /// GCC and Clang splice a line whose backslash is followed by white space.
+    #[test]
+    fn a_line_splice_allows_white_space_after_its_backslash() {
+        for ending in ["\\", "\\ ", "\\ \t", "\\\r", "\\ \r"] {
+            let source = format!("#define A 1 {ending}\n+ 2\nA\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(
+                expanded.source().split_whitespace().collect::<Vec<_>>(),
+                ["1", "+", "2"]
+            );
+        }
+    }
+
+    /// C finds an invocation's `(` after the end of a replacement, on a later
+    /// line or in another file. Leaving the name there would call a function.
+    #[test]
+    fn an_invocation_that_leaves_its_text_is_refused() {
+        for usage in [
+            "#define NAME F\nNAME(1)",
+            "#define NAME F\nNAME /* c */ (1)",
+            "#define NAME F\n#define OUTER NAME\nOUTER(1)",
+            "#define ID(x) x\nID(F)(1)",
+            "F\n(1)",
+            "F // comment\n\n/* comment */ (1)",
+            "F\n#define A 1\n(1)",
+            "F\n#include \"arguments.h\"",
+            "#include \"name.h\"\n(1)",
+        ] {
+            let source = format!("#define F(x) (x)\n{usage}\n");
+            let sources = BTreeMap::from([
+                ("main.c", source.as_str()),
+                ("arguments.h", "(1)\n"),
+                ("name.h", "F\n"),
+            ]);
+            let error = expand_includes("main.c", &sources).expect_err(&source);
+            assert!(error.to_string().contains("macro `F`"), "{error}");
+        }
+        for (usage, expected) in [
+            ("#define NAME F\nNAME + 1", "F + 1"),
+            ("#define ID(x) x(1)\nID(F)", "(1)"),
+            ("F\n+ (1)", "F + (1)"),
+            ("#define ID(x) x\nID(F(1))(2)", "(1)(2)"),
+        ] {
+            let source = format!("#define F(x) (x)\n{usage}\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            let words = expanded.source().split_whitespace().collect::<Vec<_>>();
+            assert_eq!(words.join(" "), expected, "{source}");
+        }
+    }
+
+    /// A name kept because its own macro was being replaced stays kept when
+    /// the replacement it was passed to is scanned again.
+    #[test]
+    fn a_kept_macro_name_is_not_replaced_through_an_argument() {
+        let expand = |usage: &str| {
+            let source = format!(
+                "#define x x + 1\n#define SAME SAME\n#define ID(a) (a)\n#define F(a) F\n{usage}\n"
+            );
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            expand_includes("main.c", &sources).map(|expanded| expanded.source().trim().to_owned())
+        };
+        assert_eq!(expand("(x)").unwrap(), "(x + 1)");
+        assert_eq!(expand("ID(SAME)").unwrap(), "(SAME)");
+        for usage in ["ID(x)", "ID(ID(x))", "ID(F(1))"] {
+            let error = expand(usage).expect_err(usage);
+            assert!(error.to_string().contains("self-referential"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_header_guard_expands_to_nothing() {
+        let sources = BTreeMap::from([(
+            "main.c",
+            "#ifndef GUARD\n#define GUARD\nint a GUARD = 1;\n#endif\n",
+        )]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        let words = expanded.source().split_whitespace().collect::<Vec<_>>();
+        assert_eq!(words, ["int", "a", "=", "1;"]);
     }
 }

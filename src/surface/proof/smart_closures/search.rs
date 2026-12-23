@@ -4262,7 +4262,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         Ok(proof.driver().close_with_unsigned_lemma(
             "click::separation::distinct_elements",
-            arguments,
+            separation_index_arguments(arguments),
             indices_differ,
         ))
     }
@@ -10951,6 +10951,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut proof = search_input.clone();
         for (values, instance) in instances {
             check_verification_deadline()?;
+            let Some(instance) = instance else {
+                return Ok(None);
+            };
             if values.len() != binder_names.len() {
                 return Ok(None);
             }
@@ -14513,7 +14516,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                         application: TheoremApplication {
                             name: law.into(),
-                            arguments: arguments.into_iter().cloned().collect::<Vec<_>>().into(),
+                            arguments: separation_index_arguments(
+                                arguments.into_iter().cloned().collect(),
+                            )
+                            .into(),
                         },
                         premises: bounds,
                     })
@@ -14649,8 +14655,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                             application: TheoremApplication {
                                 name: "click::separation::contains_joined_ranges".into(),
-                                arguments: vec![base.clone(), lo.clone(), mid.clone(), hi.clone()]
-                                    .into(),
+                                arguments: separation_index_arguments(vec![
+                                    base.clone(),
+                                    lo.clone(),
+                                    mid.clone(),
+                                    hi.clone(),
+                                ])
+                                .into(),
                             },
                             premises: bounds,
                         })

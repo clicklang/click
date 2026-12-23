@@ -39,5 +39,5 @@ int32 f() {
 ```
 
 ```expect
-fail: writes the local `x` through a pointer the loop head does not know points to it
+fail: `ensures result == 1` failed for
 ```

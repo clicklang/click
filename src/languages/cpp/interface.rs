@@ -71,6 +71,13 @@ pub(super) fn prepare(
         overload_paths,
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
+        cpp_virtual_methods: import
+            .export()
+            .records
+            .iter()
+            .filter(|record| record.polymorphic)
+            .map(|record| (record.name.clone(), record.virtual_methods.clone()))
+            .collect(),
     })
 }
 
@@ -396,6 +403,7 @@ fn prepare_functions(
                         .and_then(super::standard_library::library_generic)
                 });
             let mut imported = function_interface(source, kernel, layouts)?;
+            imported.cpp_declaration = Some(source.declaration_id.as_str().into());
             imported.interface_only = source.external && import.assumes(&source.path);
             if imported.prelowered_kernel_function().is_some() {
                 imported.opaque_exception_constructor = opaque_exception_constructor;

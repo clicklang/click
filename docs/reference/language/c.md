@@ -233,10 +233,35 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
-The same refusal covers an external definition of `int isinf(double)` or
-`int isnan(double)`, whose calls GCC compiles as its builtins
-(`mdtests/an_external_definition_of_isinf_is_refused.md`,
-`mdtests/an_external_definition_of_isnan_is_refused.md`).
+A global with external linkage may not be named after one of these functions, one
+that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
+would bind another file's use of the library's symbol to the object
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted, but
+Click does not check that the compiler's own calls to a function such as
+`memcpy` miss it.
+The same refusal covers an external definition with the name and type of
+another library function that GCC or Clang knows, such as `abs`, `isdigit`,
+`isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
+some calls with its own code. For others it assumes the library function's
+behavior: a call to `int remove(struct node *)` in another file is compiled as
+one that changes nothing through its pointer. The type is the machine type, so
+`struct node *` counts as `const char *`, and a struct passed or returned by
+value counts as anything it could be passed as. The list is in
+`src/languages/c/syntax/compiler_builtins.rs`
+([how it was measured](../../internals/compiler-library-names.md)).
+A function of the same name at another type, such as `long remainder(long, long)`
+or `int remove(struct node *, int)`, is the program's own. The exceptions,
+refused at any type, are `exit`, `_exit`, `_Exit` and `abort`, and the functions
+compilers call themselves: `puts` and `putchar` in place of some `printf` calls,
+`fputc`, `fputs`, `fwrite`, `strcpy`, `bcmp`, `calloc` and `strlen`. There is no
+setting for a unit built with `-fno-builtin`, so C code that implements these
+functions, as a C library does, verifies only under other names
+(`mdtests/an_external_definition_of_abs_is_refused.md`,
+`mdtests/an_external_definition_of_isinf_is_refused.md`,
+`mdtests/an_external_definition_of_isnan_is_refused.md`,
+`mdtests/a_function_named_remove_at_the_library_type_is_refused.md`,
+`mdtests/a_function_named_remove_at_another_type_verifies.md`,
+`mdtests/an_abs_of_a_struct_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
@@ -1196,7 +1221,8 @@ Supported C surface includes:
   remain unsupported; `<stdarg.h>` supplies only the `va_list` type.
   See `mdtests/c_variadic_prototype_declared.md`.
 - project-local quoted `#include "header.h"` declarations supplied in the
-  verifying source bundle; headers may contain supported type declarations,
+  verifying source bundle; a path that steps back over a symbolic link, as
+  `link/../header.h` does, is refused; headers may contain supported type declarations,
   prototypes, and `static inline` or `static __always_inline` function bodies.
   Those helpers may carry the allowlisted declaration-only GNU forms
   `__attribute__((always_inline))` or `__attribute__((__always_inline__))`
@@ -1260,13 +1286,17 @@ Supported C surface includes:
   rejected. Canonical whole-header guards
   using `#ifndef NAME`/`#define NAME`/`#endif` and `#pragma once` are supported,
   so a shared header may be reached through multiple include paths without
-  being expanded twice; other function definitions in headers remain
+  being expanded twice; a second name for a `#pragma once` header, or a copy of
+  it, is refused, because compilers may skip it; other function definitions in headers remain
   unsupported
+- no trigraphs: `??/` and the other eight are refused wherever they appear,
+  because standard and GNU modes read them differently
 - object-like macros in C sources and local headers, including integer and
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in
   replacements become whitespace; quoted text is preserved. Backslash-newline
-  continuation is processed before comments and directives. `#undef NAME`
+  continuation, with optional white space between the two as in GCC and Clang,
+  is processed before comments and directives. `#undef NAME`
   removes a macro from later expansion and conditions.
 - one- to three-parameter function-like macros in C sources and local headers,
   such as `#define ADD(left, right) ((left) + (right))`; whitespace and block
@@ -1278,6 +1308,9 @@ Supported C surface includes:
   parameter occurrences. Character and string literal encoding prefixes are
   also preserved. Substituted arguments retain token boundaries, so
   adjacent operators such as `+` and `+` do not become `++`.
+  An invocation whose `(` lies on a later line, in another file, or after the
+  end of the replacement that names the macro is refused, and so is a
+  self-referential macro in an argument.
   Macro recursion, more than three
   parameters, empty arguments, stringification, and token pasting remain
   unsupported. Expansion is limited to depth 64 and one megabyte per expanded
@@ -1382,7 +1415,9 @@ Supported C surface includes:
   their offsets
   (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
   distance must be a whole number of elements, which such a subtraction owes
-  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`).
+  Subtracting two struct pointers is not modeled and is refused
+  (`mdtests/a_struct_pointer_difference_is_not_an_integer_offset.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -1665,7 +1700,9 @@ the same bundle linking and conflict checks as objects in function-bearing files
 Definitions without an initializer are tentative definitions and start at zero;
 repeated compatible tentative declarations coalesce, including across
 translation units, and one initialized definition supersedes them. Multiple
-initialized definitions remain rejected. Integer scalar initializers
+initialized definitions remain rejected, and so are declarations that differ in
+`const` or `volatile`, in one file or across files.
+<!-- verified-example: mdtests/a_global_declared_const_in_another_file_is_refused.md --> Integer scalar initializers
 may use bounded constant expressions built from supported integer literals and
 arithmetic, bitwise, shift, comparison, logical, and conditional operators,
 plus checked scalar integer casts, with the same usual arithmetic conversions
@@ -1675,7 +1712,9 @@ within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
 constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
-or the address of a declared scalar object. Address constants retain the target's stable
+or the address of a declared scalar object. An array plus a nonnegative
+constant, `a + 4`, is the address of that element, `&a[4]`.
+<!-- verified-example: mdtests/a_static_pointer_to_an_array_plus_an_offset_counts_elements.md --> Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
@@ -1894,7 +1933,8 @@ The helper, and for `rcu_assign_pointer` the `WRITE_ONCE` it calls, must have
 the recognized definition where the macro is used. The body is the evidence
 that the checked operation is the macro's meaning, so a macro with one of
 these names and any other body is expanded as written, like any macro: a
-`likely(x)` defined as `(x)` is its argument. A call spelled with one of these
+`likely(x)` defined as `(x)` is its argument. So is a use whose argument names
+`__value`: the body's own `__value` hides the caller's. A call spelled with one of these
 names that no definition expands is refused, including a call to a C function
 with that name. Units imported from a compiler's preprocessed output do not
 use this projection; their macros arrive already expanded.
@@ -1902,6 +1942,8 @@ use this projection; their macros arrive already expanded.
 <!-- verified-example: mdtests/a_write_once_macro_with_another_body_keeps_its_own_meaning.md -->
 <!-- verified-example: mdtests/a_write_once_helper_with_another_body_keeps_its_own_meaning.md -->
 <!-- verified-example: mdtests/a_function_named_write_once_is_refused.md -->
+<!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument.md -->
+<!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument_rejected.md -->
 
 `READ_ONCE(x)` reads one supported scalar or object-pointer lvalue and
 `WRITE_ONCE(x, value)` writes one such cell. Both evaluate their lvalue and
@@ -1952,7 +1994,9 @@ omitted fields become zero and the object still uses stable function-qualified
 storage. A static array of structs can use nested positional groups or literal
 element designators, such as `static struct state states[2] = {[1] =
 {.value = 5, .ready = 1}};`, and its indexed fields can be named in
-ownership clauses such as `owns states[1].value[0..1]`. These designated forms apply to
+ownership clauses such as `owns states[1].value[0..1]`. A later initializer for
+the same member or element replaces the earlier one completely
+(`mdtests/c_static_repeated_designator.md`). These designated forms apply to
 static-storage aggregates. Automatic/local aggregate values and fixed-dimensional
 struct arrays also support the designators described in the
 [struct subset](#struct-subset). Scalar static arrays support fixed multidimensional shapes
@@ -2791,7 +2835,9 @@ saying where it came from: an arena's `take(p)` may return the pointer it was
 given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
 It is `produces allocation(result, n)` of a block the call creates, which no
 pointer that existed before the call reaches. Its bytes are whatever the
-contract's other clauses say; `allocates` says nothing about them. An
+contract's other clauses say; `allocates` says nothing about them, nor about
+the block's alignment, which `ensures aligned(result, n)` states
+(`mdtests/an_allocates_contract_states_its_alignment.md`). An
 unconditional `allocates` gives a nonnull result. That result takes a heap
 identity distinct from every other block, so it differs from any pointer the
 caller held, owned or not, and no earlier store, local or parameter reaches it:
@@ -2996,7 +3042,8 @@ refer to the source name at the current proof state.
 
 A nested block, and the body of a GNU statement expression, ends the lifetimes
 of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
-pointer into one is an invalid access after the block.
+pointer into one is an invalid access after the block. Comparing,
+offsetting, testing or converting such a pointer is refused like a freed one.
 
 <!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
 <!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
@@ -3171,8 +3218,15 @@ access and are flattened row-major into typed leaf fields for copies. Changing
 a callee's ordinary fields therefore cannot mutate the caller's object, while
 writes through a copied data pointer can. Direct whole-struct lvalue loads and
 copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
-embedded aggregate assignments such as `dst->inner = src->inner` expand into
-typed leaf copies. The same address-backed form supports aggregate arguments
+embedded aggregate assignments such as `dst->inner = src->inner` run as one
+step that copies every typed leaf and leaves the destination's padding
+unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+It may write the padding, so the writer must own it with the fields:
+`owns *p` does, and an array field's clause leaves out the padding after it
+(`mdtests/a_struct_assignment_needs_its_targets_padding.md`).
+The two objects must be the same or separate, as C11 6.5.16.1p3 requires; the
+step owes that when their addresses do not settle it
+(`mdtests/a_struct_assignment_between_overlapping_objects_is_refused.md`). The same address-backed form supports aggregate arguments
 and returns without introducing a runtime aggregate value. Positional
 aggregate initializers for copyable struct-valued locals and fixed-dimensional
 local arrays of those structs use recursive typed leaf stores, preserve nested

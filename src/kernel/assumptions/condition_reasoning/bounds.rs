@@ -183,11 +183,14 @@ impl PureFactContext {
         if values.len() == variables.len() {
             let mut instantiated = body.clone();
             for ((variable, value), range) in variables.iter().zip(values.iter()).zip(ranges) {
-                instantiated = substitute_bitvector_variable_in_proposition(
+                let Some(next) = try_substitute_bitvector_variable_in_proposition(
                     &instantiated,
                     *variable,
                     &range.constant(*value),
-                );
+                ) else {
+                    return;
+                };
+                instantiated = next;
             }
             self.collect_derived_order_facts_from_proposition(&instantiated, order_facts);
             return;

@@ -3630,6 +3630,10 @@ pub(super) fn decode_with_interfaces(
     {
         return Err("Charon artifact differs from the locked compiler profile".into());
     }
+    match sources {
+        Some(files) => super::symbols::check_files(files)?,
+        None => super::symbols::check([(source, source_bytes)].into_iter())?,
+    }
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -4232,6 +4236,14 @@ pub(super) fn decode_with_interfaces(
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
+        // A sidecar's generic block of a library function's name is the
+        // library's, so the crate `Box`'s own `new<T>` has no name to state a
+        // contract under, and its instances would take the library's.
+        if f.generics.types.iter().next().is_some()
+            && super::standard_library::is_library_generic(name)
+        {
+            return Err(unsupported("colliding proof function names"));
+        }
         // An `impl Fn` parameter's type is the callable its bound names.
         *adapter.callable_parameters.borrow_mut() =
             adapter.callable_type_parameters(&f.generics)?;

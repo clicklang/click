@@ -487,9 +487,10 @@ value, `requires Adds(f, { amount: k })`, is met by refinement from the
 lambda's contract fixed to its captured values, as for a Rust closure (see
 [Rust closures](../rust.md#function-pointers-and-named-contracts)). A
 capture by reference is refused, since C++ does not keep the variable from
-changing while the closure lives, and so are captures of non-scalars,
-`std::function` locals, and calls through a `std::function` that is not a
-parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
+changing while the closure lives. So is a `mutable` lambda that captures,
+whose calls could change what the next one reads. Also refused are captures of
+non-scalars, `std::function` locals, and calls through a `std::function` that
+is not a parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
 in `tests/fixtures/libcxx-functional`).
 
 A direct free-function return call accepts one nested call argument, including
@@ -1246,8 +1247,16 @@ In selected runtime function bodies, `__builtin_is_constant_evaluated()`
 returns false. Clang still selects manifestly constant `if constexpr` branches;
 this operation does not replace compile-time evaluation. Supported read-only
 scalar locals retain initialized storage, but their initializers cannot observe
-constant-evaluation context directly or through reachable callees. This checked
-boundary prevents a runtime `false` from standing in for a constant evaluation;
+constant-evaluation context directly or through reachable callees. A `constexpr`
+function trusted by its interface may initialize one only if its body, and those
+of the functions it calls, hold just scalar locals, ordinary control flow,
+scalar operators and direct non-virtual calls to functions that are not builtins,
+and none has an attribute that can change what runs, such as `weak`,
+`gnu_inline` or `cleanup`
+(`readonly_scalar_initialization_refuses_context_sensitive_interfaces` in
+`tests/cpp_import.rs`). Verify its body instead, or drop the `const`.
+`if consteval` is refused.
+This checked boundary prevents a runtime `false` from standing in for a constant evaluation;
 unrelated runtime observers remain supported.
 `__builtin_unreachable()` becomes a checked false assertion: its execution
 path must be proved unreachable.
@@ -1811,6 +1820,33 @@ the count with `step(shorten, { count: old(source.count) });`. The call
 checks the equality on the copied record. The copy's storage is local
 to the callee, and copying pointer fields grants no backing authority.
 
+A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
+is refused, with or without `-ffreestanding`: compilers call these functions
+for ordinary object copies, clears and comparisons, so such a body changes
+statements that do not name it. So is a unit that defines an `extern "C"`
+function whose name starts with `__`, as the compiler's runtime does: a 128-bit
+division calls `__divti3`. Both rules cover a `static` function of an
+`extern "C"` block, whose plain name GCC keeps, unless a system include directory
+holds it. A global with such a symbol is refused as well, and so
+is a `#pragma weak` that aliases a symbol or names no declaration Clang finds:
+GCC reads it as a symbol, and the call may run another function
+(`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
+A verified function that is or calls the unit's own `extern "C"` definition of
+another function Clang or GCC knows by name and lowered type, such as `abs`,
+`ffs` or `remove`, is refused unless the unit is built with `-ffreestanding`: the
+compiler may replace the call, or assume what the library's function does
+(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A class
+passed or returned by value counts as anything it could be passed as. Defining
+one that compilers call themselves, such as `puts`, is refused at any type, even
+when no verified function calls it. A function of the same name in a namespace or
+class is the program's own.
+
+A unit that defines its own global `operator new` or `operator delete`, by name
+or by symbol, is refused too: `new`, `delete` and the standard library would run
+its body, which no proof checks. Click does not see a replacement in a file the
+sidecar does not verify; do not link one
+(`tests/cpp_import.rs::new_and_delete_admit_one_simple_record`).
+
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a
 non-deleted, non-virtual trivial copy assignment; the record and embedded
@@ -1861,10 +1897,21 @@ A sidecar that verifies the defining source too links the sources:
 source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
-against the contract the sidecar proves of that body. The one-definition rule
-is checked: two sources whose definitions of a function differ, whose
-declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. An inline function a shared header defines is the same
+against the contract the sidecar proves of that body. Clang's identity of the
+declaration must match too: a source's `static` function does not define one
+another source declares, nor `f(long)` a declared `f(long long)`, and the two
+are refused together. Click checks the
+one-definition rule only on what the linked captures contain: two sources whose
+definitions of a function differ, whose declarations of it differ, or whose
+layouts of a record differ are refused, naming both sources. It does not notice
+another definition in a function no capture reaches, or in a file the sidecar
+does not verify. Also refused are two sources that give a polymorphic class
+different virtual methods: their names, order, signatures, `override` and
+pure markers and inline bodies must match, and so must what those bodies name:
+constants' values, inline and `static` functions, overloads, default arguments
+and classes
+(`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
+`tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.
 
 A callee no linked source defines is checked against a contract the sidecar

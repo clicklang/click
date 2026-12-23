@@ -263,7 +263,7 @@ theorem separate_size_write_from_child_links<T>(links: T*, cache: Resource) {
     requires separate(memory(links[1..2]), cache);
     ensures separate(cache, memory(links[0..2])) by {
         apply(click::separation::separate_star(memory(links[0..1]), memory(links[1..2]), cache));
-        apply(click::separation::contains_joined_ranges(links, 0, 1, 2));
+        apply(click::separation::contains_joined_ranges(links, (0 : int32), 1, 2));
         apply(click::separation::contains_refl(cache));
         apply(click::separation::separate_restrict(
             memory(links[0..1]) * memory(links[1..2]), cache, memory(links[0..2]), cache));
