@@ -3,6 +3,25 @@
 ```click
 function first<T>(x: T, y: T) -> T { x }
 
+theorem datatype_parameter(x: Option<int32>, n: int32) {
+    ensures forall (x: uint8) { type_of(first(x + 1, x)) == type(uint8) } by {
+        intro() {
+            have type_of(x) == type(uint8);
+            have type_of(first(x, x + 1)) == type(uint8);
+            have tag(pack(first(x + 1, x))) == type(uint8);
+            have type_of(outer.x) == type(Option<int32>);
+            close();
+        }
+    }
+    ensures (0..n).all(|x| { x < n }) by {
+        intro() {
+            have type_of(first(x + 1, x)) == type(int32);
+            close();
+        }
+    }
+    ensures type_of(x) == type(Option<int32>);
+}
+
 theorem previous(n: uint32) {
     ensures forall (a: Integer) { forall (b: uint32) { b == b } } by {
         intro(n) {

@@ -3529,6 +3529,16 @@ fn expand_declared_resource_expression_node(
     expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     match expression {
+        // For `intro()` the parser does not yet know the goal's binder.
+        // A bare name it read as a datatype parameter can now denote the
+        // introduced variable. Resolve it lexically before typing calls,
+        // just as the parser does for an explicitly named introduction.
+        SyntaxTerm::AlgebraicVariable {
+            name: SurfaceBinder::Written(name),
+            ..
+        } if resource_definitions.constructors.intro_shadows(&name) => {
+            Ok(SyntaxTerm::Binding(name))
+        }
         SyntaxTerm::Resource(subject) => Ok(SyntaxTerm::Resource(Box::new(
             expand_declared_resource_subject(*subject, resource_definitions)?,
         ))),

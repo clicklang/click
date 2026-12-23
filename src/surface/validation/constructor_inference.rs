@@ -327,6 +327,10 @@ impl ConstructorTypes {
         previous
     }
 
+    pub(super) fn intro_shadows(&self, name: &str) -> bool {
+        self.variables.borrow().outer.contains_key(name)
+    }
+
     /// Read both endpoints before introducing the item, which can shadow
     /// either endpoint.
     pub(super) fn range_item(&self, start: &SyntaxTerm, end: &SyntaxTerm) -> ClickType {
