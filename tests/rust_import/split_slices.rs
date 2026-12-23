@@ -311,3 +311,79 @@ fn a_report_names_a_shadowed_slice_parameter_by_its_entry_value() {
         "{rendered}"
     );
 }
+
+/// A `let` that hides a scalar or reference parameter takes its name, as a
+/// `let` that hides a slice parameter does: in a `have`, in a contract's
+/// `at(...)`, and in a loop invariant. `old(x)` still reads the parameter.
+#[test]
+fn a_let_that_hides_a_parameter_takes_its_name() {
+    let p = gate_fixtures::project(
+        "shadowed-parameters",
+        include_str!("../../design/charon-trial/gate-fixtures/shadowed-parameters/borrow.rs"),
+    );
+    let prepared = p.prepared().unwrap();
+    let rebind = |claim: &str| {
+        format!(
+            "fn rebind(x: i32) -> i32 {{\n    requires x == 1;\n    ensures result == 4;\n}} by {{\n    \
+             step_until(assignment(y, 1).entry);\n    have {claim} by close();\n    step_until(function.exit);\n}}\n"
+        )
+    };
+    let contract = |claim: &str| {
+        format!("fn rebind(x: i32) -> i32 {{\n    requires x == 1;\n    ensures {claim};\n}}\n")
+    };
+    let repoint = |claim: &str| {
+        format!(
+            "fn repoint(p: &mut i32, q: &mut i32) -> i32 {{\n    owns *p;\n    owns *q;\n    requires *p == 1 and *q == 2;\n    \
+             ensures result == 10;\n}} by {{\n    step_until(assignment(y, 1).entry);\n    have {claim} by close();\n    step_until(function.exit);\n}}\n"
+        )
+    };
+    let count = |invariant: &str| {
+        format!(
+            "fn count(n: i32) -> i32 {{\n    requires n == 2;\n    ensures result == 3;\n}} by {{\n    step_until(loop(0).entry);\n    \
+             loop {{\n        invariant 0 <= i and i <= 3;\n        invariant {invariant};\n        decreases 3 - i;\n    }}\n}}\n"
+        )
+    };
+    let or_zero =
+        |claim: &str| format!("fn or_zero(x: Option<i32>) -> i32 {{ ensures {claim}; }}\n");
+    let second = |claim: &str| {
+        format!(
+            "fn second(a: Option<i32>, b: Option<i32>) -> i32 {{\n    requires a == Option<i32>::Some(1);\n    ensures {claim};\n}}\n"
+        )
+    };
+    for (claim, holds) in [
+        (rebind("x == 2"), true),
+        (rebind("program::x == 2"), true),
+        (rebind("old(x) == 1"), true),
+        (rebind("x == 1"), false),
+        (rebind("program::x == 1"), false),
+        (contract("at(statement(2).entry, x) == 2"), true),
+        (contract("at(statement(2).entry, x) == 1"), false),
+        (contract("result == 2 * x + 2"), true),
+        (repoint("*p == 9 and old(*p) == 1"), true),
+        (repoint("*p == 1"), false),
+        (count("n == 3"), true),
+        (count("n == 2"), false),
+        (
+            or_zero("result == (match x { Option::Some(v) => v, Option::None => 0 })"),
+            true,
+        ),
+        (or_zero("result == 0"), false),
+        (
+            second("result == (match b { Option::Some(v) => v, Option::None => 0 })"),
+            true,
+        ),
+        (
+            second("result == (match a { Option::Some(v) => v, Option::None => 0 })"),
+            false,
+        ),
+    ] {
+        let sidecar = format!("verifying \"borrow.rs\";\n{claim}");
+        let verified = ProgramVerificationSession::new_program_prepared(&sidecar, &prepared);
+        assert_eq!(
+            verified.is_ok(),
+            holds,
+            "{sidecar}\n{:?}",
+            verified.err().map(|error| error.to_string())
+        );
+    }
+}

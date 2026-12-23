@@ -9008,6 +9008,7 @@ impl ResourceContext {
         let mut next = first;
         let mut visited = BTreeSet::new();
         let mut joined: Option<ResourceFact> = None;
+        let mut request_fits = None;
         loop {
             if !visited.insert(next) {
                 return None;
@@ -9047,10 +9048,26 @@ impl ResourceContext {
             }
             let combined = match joined {
                 None => piece,
-                Some(ref prior) => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+                Some(ref prior) => {
+                    // The part joined so far stays inside this walk. Only the
+                    // request reaches a holder, so only it has to be proved to
+                    // fit one range's span.
+                    let request_fits = *request_fits.get_or_insert_with(|| {
+                        !range.has_wide_bounds() && int32_range_fits_one_span(range, assumptions)
+                    });
+                    let direct = prior
+                        .memory_own_range()
+                        .filter(|_| request_fits)
+                        .and_then(|prior| join_chain_prefix(prior, piece_range, assumptions));
+                    match direct {
+                        Some(joined) => ResourceFact::own_memory(joined),
+                        None => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+                    }
+                }
             };
             let combined_range = combined.memory_own_range()?;
             // Do not continue a chain outside the footprint the query names.
+            // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
                 return None;
             }
@@ -15005,13 +15022,7 @@ fn merge_memory_ranges(
     if left.has_holes() || right.has_holes() {
         return None;
     }
-    if !assumptions.provenance_equal(&left.provenance, &right.provenance)
-        || !match (left.carrier_owner(), right.carrier_owner()) {
-            (None, None) => true,
-            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
-            _ => false,
-        }
-    {
+    if !ranges_share_a_carrier(left, right, assumptions) {
         return None;
     }
     merge_abutting_memory_ranges(left, right, assumptions)
@@ -15118,6 +15129,61 @@ fn merge_abutting_memory_ranges(
         return joined(right_start, left_end);
     }
     None
+}
+
+/// Joins the next piece of a chain onto the part already joined, without
+/// requiring the result to fit one range's 32-bit span.
+///
+/// Pieces that run forward and meet end to end cover the interval from the
+/// first start to the last end. The caller still has to check that the result
+/// lies inside a range that fits: a cell restated at another base can wrap
+/// past the largest `int32`, and nothing here refuses it. The result can also
+/// be too long for a holder to read the span bound from it, so it must not
+/// enter a context.
+fn join_chain_prefix(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(prefix)
+        || !plain(piece)
+        || prefix.element_width() != piece.element_width()
+        || prefix.base() != piece.base()
+        || !ranges_share_a_carrier(prefix, piece, assumptions)
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (prefix.stored_bounds(), piece.stored_bounds());
+    Some(
+        MemoryRange::from_bound_operands(
+            prefix.base().clone(),
+            start.clone(),
+            end.clone(),
+            prefix.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(prefix),
+    )
+}
+
+/// Whether two ranges are named through one provenance.
+fn ranges_share_a_carrier(
+    left: &MemoryRange,
+    right: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    assumptions.provenance_equal(&left.provenance, &right.provenance)
+        && match (left.carrier_owner(), right.carrier_owner()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
+            _ => false,
+        }
 }
 
 /// Whether `required` keeps the 32-bit span bound when taken from `available`.
