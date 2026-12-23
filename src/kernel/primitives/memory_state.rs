@@ -674,6 +674,49 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
 mod call_havoc_local_retention_tests {
     use super::*;
 
+    /// A run of [`CALL_HAVOC_SLOT_BY_SLOT`] elements and one of an element
+    /// more forget and keep the same cells. The longer one only lacks the
+    /// record that the forgotten cells are still initialized, which could
+    /// refuse a later read but never supply a value.
+    #[test]
+    fn a_call_treats_runs_beside_the_slot_by_slot_bound_alike() {
+        let facts = PureFactContext::new();
+        for count in [CALL_HAVOC_SLOT_BY_SLOT, CALL_HAVOC_SLOT_BY_SLOT + 1] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+            let before = SymbolicMemory::new().with_seeded_cells(
+                base.clone(),
+                4,
+                ProgramType::Int32,
+                0,
+                count,
+                intern_memory(SymbolicMemory::new()),
+            );
+            let range = crate::kernel::test_terms::int32_width_range(base.clone(), 1, count - 1, 4);
+            let after = before.clone().with_call_memory_havoc(
+                Variable(944_040),
+                std::slice::from_ref(&range),
+                &facts,
+                None,
+            );
+            for element in 0..count {
+                let cell = base.offset_by_bytes(4 * element);
+                let written = (1..count - 1).contains(&element);
+                assert_eq!(
+                    after.known_value(&cell).is_none(),
+                    written,
+                    "{count}: {element}"
+                );
+                assert!(before.known_value(&cell).is_some());
+                assert_eq!(
+                    after.has_initialized_bytes_at(&cell, 4),
+                    written && count <= CALL_HAVOC_SLOT_BY_SLOT,
+                    "{count}: {element}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn havoc_guard_identity_preserves_call_hash_and_connective_order() {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -3912,8 +3955,11 @@ fn call_havoc_run_window(write: Option<&(Address, u32)>, run: &CellRun) -> Optio
 }
 
 /// The longest run a call asks slot by slot. The per-slot rule also records
-/// each dropped cell's initialization and knows more separations than constant
-/// bounds do, so runs this short keep its answer.
+/// each dropped cell as still initialized, and knows more separations than
+/// constant bounds do, so runs this short keep its answer. A longer run lacks
+/// both, which can only lose a proof: that record is looked up by the exact
+/// address of a cell, so keeping it would cost an entry for every element.
+/// The bound is a fixed amount of work for one run, not a semantic limit.
 const CALL_HAVOC_SLOT_BY_SLOT: u32 = 64;
 
 /// What a call leaves of a whole run when its write set has constant bounds
