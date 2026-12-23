@@ -378,6 +378,28 @@ public:
     return true;
   }
 
+  // An object that links by the name of a function compilers call takes those
+  // calls, which then jump into its bytes. A global of the global namespace has
+  // a plain symbol, with or without `extern "C"`.
+  bool VisitVarDecl(clang::VarDecl *declaration) {
+    if (declaration->getIdentifier() == nullptr || !declaration->hasExternalFormalLinkage() ||
+        declaration->isThisDeclarationADefinition() == clang::VarDecl::DeclarationOnly ||
+        !(declaration->isExternC() ||
+          declaration->getDeclContext()->getRedeclContext()->isTranslationUnit()))
+      return true;
+    const llvm::StringRef name = declaration->getName();
+    const auto listed = compiler_builtins_.find(name.str());
+    if (name == "memcpy" || name == "memmove" || name == "memset" || name == "memcmp" ||
+        name.starts_with("__") ||
+        (listed != compiler_builtins_.end() && !context_.getLangOpts().Freestanding &&
+         llvm::is_contained(listed->second, "*")))
+      fail(declaration->getLocation(),
+           "a global named `" + name.str() +
+               "` is not supported: compiled code calls a function of that name, and the "
+               "linker would bind the call to this object; rename the global");
+    return true;
+  }
+
   // Assembly in any function can bind another function's symbol, as at file
   // scope, and a function nobody selected is never lowered.
   bool VisitAsmStmt(clang::AsmStmt *statement) {
@@ -451,6 +473,22 @@ public:
              "a `static` function in an `extern \"C\"` block is not modeled when another "
              "declaration has the symbol `" + entry.getKey().str() +
                  "`: GCC gives both that symbol, and a use of the other reaches this one");
+  }
+
+  // `#pragma weak name = target` defines the symbol `name`. Without a target,
+  // GCC takes the name for a symbol and Clang for a declaration, so a C++
+  // function named by its symbol is weak to GCC only, and Clang drops the pragma.
+  void check_weak_pragmas() {
+    const clang::Sema &sema = compiler_.getSema();
+    const auto refuse = [&](clang::SourceLocation location) {
+      fail(location, "a `#pragma weak` that gives a symbol a target, or names no C++ declaration, "
+                     "is not modeled: a call may run another function in place of the one it names");
+    };
+    for (const clang::Decl *alias : compiler_.getSema().WeakTopLevelDecls())
+      refuse(alias->getLocation());
+    for (const auto &[name, pragmas] : sema.WeakUndeclaredIdentifiers)
+      for (const clang::WeakInfo &pragma : pragmas)
+        refuse(pragma.getLocation());
   }
 
   bool VisitTranslationUnitDecl(clang::TranslationUnitDecl *scope) {
@@ -8316,6 +8354,7 @@ public:
 
   void HandleTranslationUnit(clang::ASTContext &context) override {
     exporter_.TraverseDecl(context.getTranslationUnitDecl());
+    exporter_.check_weak_pragmas();
     exporter_.finish();
   }
 
