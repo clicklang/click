@@ -151,8 +151,8 @@ struct Options {
   std::string exception_behavior = "normal_only";
   std::map<std::string, llvm::json::Value> library_assertions;
   std::set<std::string> layout_free_library_records;
-  /// `signature:name` for each library function compilers substitute.
-  std::set<std::string> compiler_builtins;
+  /// The signatures of each library function compilers substitute, by name.
+  std::map<std::string, std::vector<std::string>> compiler_builtins;
   std::string compilation_directory;
   std::string compilation_file;
   std::vector<std::string> compilation_command;
@@ -217,8 +217,10 @@ std::optional<Options> parse_options(int argc, const char **argv) {
     } else if (option == "--compiler-builtins") {
       llvm::SmallVector<llvm::StringRef> names;
       llvm::StringRef(value).split(names, ' ', -1, /*KeepEmpty=*/false);
-      for (const llvm::StringRef name : names)
-        result.compiler_builtins.insert(name.str());
+      for (const llvm::StringRef name : names) {
+        const auto [signature, function] = name.split(':');
+        result.compiler_builtins[function.str()].push_back(signature.str());
+      }
     } else if (option == "--library-assertions") {
       auto parsed = llvm::json::parse(value);
       if (!parsed || !parsed->getAsArray() || parsed->getAsArray()->size() > 64) {
@@ -290,7 +292,7 @@ public:
                    std::string exception_behavior,
                    const std::map<std::string, llvm::json::Value> &library_assertions,
                    const std::set<std::string> &layout_free_library_records,
-                   const std::set<std::string> &compiler_builtins,
+                   const std::map<std::string, std::vector<std::string>> &compiler_builtins,
                    std::vector<GenericTemplate> generic_templates,
                    ExportState &state)
       : compiler_(compiler), context_(compiler.getASTContext()),
@@ -341,6 +343,13 @@ public:
                  "` is a library function compilers call for ordinary object "
                  "copies, clears and comparisons: a definition of it in a "
                  "verified unit is not supported; rename the function");
+        return true;
+      }
+      // A hosted compiler calls some others itself, such as `puts` for `printf`.
+      const auto listed = compiler_builtins_.find(name.str());
+      if (listed != compiler_builtins_.end() && !context_.getLangOpts().Freestanding &&
+          llvm::is_contained(listed->second, "*")) {
+        fail_compiler_builtin(declaration);
         return true;
       }
     }
@@ -575,11 +584,7 @@ private:
     // Compilers compile a call to a function they recognize as a library
     // builtin by the library's meaning, even at -O0, and not as this body.
     if (declaration->getDefinition() != nullptr && is_compiler_builtin(declaration)) {
-      fail(declaration->getLocation(),
-           "`" + declaration->getNameAsString() +
-               "` is a library function compilers build in: a call to it may not "
-               "run this definition; rename the function, or build the unit "
-               "with -ffreestanding");
+      fail_compiler_builtin(declaration);
       return std::nullopt;
     }
     // Clang has checked the definition. Keep its real signature, and
@@ -7445,28 +7450,70 @@ private:
     if (context_.getLangOpts().Freestanding || !function->isExternC() ||
         function->getIdentifier() == nullptr)
       return false;
+    const auto named = compiler_builtins_.find(function->getName().str());
+    if (named == compiler_builtins_.end())
+      return false;
     std::string signature(1, machine_class(function->getReturnType()));
     for (const clang::ParmVarDecl *parameter : function->parameters())
       signature += machine_class(parameter->getType());
-    const std::string name = ":" + function->getName().str();
-    return compiler_builtins_.count(signature + name) != 0 ||
-           compiler_builtins_.count("*" + name) != 0;
+    return llvm::any_of(named->second, [&](const std::string &entry) {
+      return entry == "*" || lowered_signature_fits(entry, signature);
+    });
   }
 
+  // `fits` in `compiler_builtins.rs`: whether a function of this signature can
+  // have a listed one's signature once lowered.
+  static bool lowered_signature_fits(llvm::StringRef entry, llvm::StringRef actual) {
+    if (actual.front() == 's') {
+      if (entry.front() == 'v')
+        return entry.size() > 1 && entry[1] == 'p' &&
+               lowered_parameters_fit(entry.drop_front(2), actual.drop_front());
+      return lowered_parameters_fit(entry.drop_front(), actual.drop_front());
+    }
+    return lowered_parameters_fit(entry.take_front(), actual.take_front()) &&
+           lowered_parameters_fit(entry.drop_front(), actual.drop_front());
+  }
+
+  static bool lowered_parameters_fit(llvm::StringRef entry, llvm::StringRef actual) {
+    if (actual.empty())
+      return entry.empty();
+    if (actual.front() == 's') {
+      for (size_t taken = 0; taken <= std::min<size_t>(entry.size(), 2); ++taken)
+        if (lowered_parameters_fit(entry.drop_front(taken), actual.drop_front()))
+          return true;
+      return false;
+    }
+    if (entry.empty())
+      return false;
+    const bool same = entry.front() == actual.front() ||
+                      (entry.front() == 'e' && (actual.front() == 'f' || actual.front() == 'd'));
+    return same && lowered_parameters_fit(entry.drop_front(), actual.drop_front());
+  }
+
+  void fail_compiler_builtin(const clang::FunctionDecl *function) {
+    fail(function->getLocation(),
+         "`" + function->getNameAsString() +
+             "` is a library function compilers build in: a call to it may not run "
+             "this definition, or may be compiled on the library function's promises; "
+             "rename the function, or build the unit with -ffreestanding");
+  }
+
+  // `s` is a type whose lowering is not one scalar of its own class: a record,
+  // or any type not named here.
   char machine_class(clang::QualType type) const {
     if (type->isVoidType())
       return 'v';
-    if (type->isPointerType())
+    if (type->isPointerType() || type->isReferenceType() || type->isNullPtrType())
       return 'p';
     if (type->isSpecificBuiltinType(clang::BuiltinType::Float))
       return 'f';
     if (type->isSpecificBuiltinType(clang::BuiltinType::Double))
       return 'd';
-    if (type->isIntegerType()) {
+    if (type->isIntegralOrEnumerationType()) {
       const auto bits = context_.getTypeSize(type);
-      return bits == 32 ? 'i' : bits == 64 ? 'l' : '?';
+      return bits == 32 ? 'i' : bits == 64 ? 'l' : bits < 32 ? '?' : 's';
     }
-    return '?';
+    return 's';
   }
 
   // A function declared in a system header is an axiom: its interface is
@@ -7793,7 +7840,7 @@ private:
   std::string exception_behavior_;
   const std::map<std::string, llvm::json::Value> &library_assertions_;
   const std::set<std::string> &layout_free_library_records_;
-  const std::set<std::string> &compiler_builtins_;
+  const std::map<std::string, std::vector<std::string>> &compiler_builtins_;
   std::vector<GenericTemplate> generic_templates_;
   // Every class template of the translation unit, by qualified name.
   std::map<std::string, const clang::ClassTemplateDecl *> class_templates_;

@@ -1134,6 +1134,16 @@ state as its clauses do, `apply(first_cons(x, old(items(container))));`, so
 a caller through `&mut dyn Container<u32>` can apply lemmas about the list
 ([`design/charon-trial/generic-container`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-container/container.click)).
 
+### Unmangled names
+
+`#[no_mangle]` and `#[export_name = "..."]` have no other effect on verification,
+but an item linked under a symbol that the compiler or `std` uses for the C
+library's or the runtime's own is refused: rustc calls `memcpy` for a large
+copy, LLVM knows `abs` and `remove`, and `std` calls `write` and `malloc`. Such
+an item would take calls the crate does not write. The names are in
+`src/languages/c/syntax/compiler_builtins.rs`
+(`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
+
 ### `extern` block functions
 
 A `safe fn` declared in an `unsafe extern "C" { ... }` block has no body in

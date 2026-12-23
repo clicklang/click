@@ -2498,6 +2498,25 @@ fn assert_native_boundary_proof(source: &str, sidecar: &str) {
 }
 
 #[test]
+fn rust_items_linked_under_library_symbols_are_refused() {
+    let function = |attribute: &str, name: &str| {
+        format!("#[unsafe({attribute})]\npub fn {name}(x: i32) -> i32 {{ x }}")
+    };
+    // LLVM knows both. rustc itself refuses some others, such as `write` here.
+    for (attribute, name, symbol) in [
+        ("no_mangle", "remove", "remove"),
+        ("export_name = \"abs\"", "own", "abs"),
+    ] {
+        let p = Project::new(&function(attribute, name));
+        let error = p.refresh().unwrap_err();
+        let expected = format!("an item linked as `{symbol}` is not supported");
+        assert!(error.contains(&expected), "{attribute}: {error}");
+    }
+    let p = Project::new(&function("no_mangle", "checked_step"));
+    p.refresh().unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live compiler/extraction checks measured at 10–20 s"]
 fn rust_compiler_and_subset_rejections_are_distinct() {
