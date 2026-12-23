@@ -1495,7 +1495,12 @@ int Square::area(int scale) const {
 
 Without object state the interface reads nothing through `this` and holds
 none of its resources, so an override whose contract needs its fields does
-not refine it. A
+not refine it. A class
+may declare an inherited virtual method again as pure, `= 0`. That
+declaration takes no contract, an override below it answers to the method
+above it (`mdtests/cpp_virtual_override_declared_again_as_pure.md`,
+`mdtests/cpp_virtual_override_below_a_pure_one_is_checked.md`), and a call
+through a reference to that class is refused. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
 selected and dependency sources. That includes a method of a class nested in a

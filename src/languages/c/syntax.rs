@@ -9016,6 +9016,7 @@ impl Parser {
             positional_parameters: false,
             closure_captures: 0,
             trait_interface: None,
+            pure_cpp_override: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
