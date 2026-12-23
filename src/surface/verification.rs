@@ -1537,13 +1537,16 @@ pub fn c_incremental_selection(
         || current_file.termination_proof != baseline_file.termination_proof
         || current_file.selected_thread_runtime() != baseline_file.selected_thread_runtime()
         || current_file.library_imports != baseline_file.library_imports
-        || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions();
+        || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions()
+        // `s + 1` in a theorem steps by the size the C sources give the
+        // struct. Its parsed text does not change with that size.
+        || current_file.record_sizes != baseline_file.record_sizes;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the thread runtime, or library imports changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the thread runtime, library imports, or struct sizes changed"
                     .to_string(),
             ],
             full_rebuild: true,

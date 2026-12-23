@@ -2187,8 +2187,8 @@ functions whose baseline result is reused, and bounded reasons. Click compares
 parsed C bodies, imported layouts, Click contracts, and proofs, so comments and
 formatting do not invalidate results. A changed function selects its transitive
 callers; the native verifier checks that set and its callees in one transaction.
-Changes to shared predicates, pure functions, resources, or theorems select the
-whole sidecar.
+Changes to shared predicates, pure functions, resources, theorems, or struct
+sizes select the whole sidecar.
 
 A different verifier executable (which includes its parser, kernel, proof
 engine, builtins, and embedded standard library), a missing or corrupt marker,
