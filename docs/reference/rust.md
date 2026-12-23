@@ -858,6 +858,9 @@ A default method, `fn twice(&self, scale: i32) -> i32 { self.area(scale) +
 self.area(scale) }` in the trait, can be verified with its contract in a
 sidecar `trait` block: `fn twice(&self, scale: i32) ->
 i32 { requires ...; ensures result <= 6002; } by { ... }`.
+The proof may be omitted, as any function's may; a contract the body does not
+meet is refused either way. Only an imported interface file declares a default
+method without proving it.
 The body is verified once, for every type: a call of `area` in it is a call
 through the trait, under `area`'s interface, and with object state it holds
 the object as any method of the trait does. A call of `twice` through a
