@@ -4837,6 +4837,19 @@ impl SymbolicMemory {
             .is_some_and(|block| block.declared_scalar_type.is_some())
     }
 
+    /// Whether a store at `pointer` must find the owner of the bytes it
+    /// writes. Every declared object, automatic or static, has one explicit
+    /// owner. Folding or transferring that owner leaves no second right to
+    /// write the object by name, so a folded fact cannot outlive its cells.
+    pub(in crate::kernel) fn store_requires_held_owner(&self, pointer: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.blocks.get(&pointer.base).is_some_and(|block| {
+            block.declared_scalar_type.is_some()
+                || pointer.base.is_local_block()
+                || pointer.base.is_static_storage_block()
+        })
+    }
+
     /// The declared class of the object `pointer` lies in, when its block
     /// records one (`design/effective-types.md`).
     pub(in crate::kernel) fn declared_class(
@@ -8215,6 +8228,17 @@ impl SymbolicMemory {
             false,
             None,
         )
+    }
+
+    /// [`Self::store_invalidating_with_context`] for a value that keeps its
+    /// retained execution form.
+    pub(in crate::kernel) fn store_retained_invalidating_with_context(
+        self,
+        pointer: Address,
+        value: ExecutionValue,
+        context: &PureFactContext,
+    ) -> Self {
+        self.store_with_effective_type(pointer, value.into(), context, None, true, None)
     }
 
     pub(in crate::kernel) fn store_retained_with_context(
@@ -12371,12 +12395,23 @@ impl ExecutionState {
 
     /// Resume the caller with the callee's memory and the checked return
     /// partition together. Resource recovery has already constructed the new
-    /// frame, so there is no old-frame projection to invalidate here.
+    /// frame, so there is no old-frame memory projection to invalidate here.
+    /// An open iterated fact is no such projection: the recovered frame still
+    /// holds it, and the call may have written its guard cells.
     pub(in crate::kernel) fn with_call_return(
         self,
         callee: &Self,
         resources: ResourceContext,
+        assumptions: &PureFactContext,
     ) -> Self {
+        let nothing = SymbolicMemory::new();
+        let before = self.at.as_ref().map_or(&nothing, |at| &at.memory);
+        let resources = resources.invalidate_iterated_facts(
+            before,
+            &callee.state_at().memory,
+            false,
+            Some((&self.resources, assumptions)),
+        );
         self.with_memory_and_resources_continuing(
             callee,
             callee.state_at().memory.clone(),
@@ -12422,7 +12457,7 @@ impl ExecutionState {
             .resources
             .clone()
             .invalidate_memory_support(before, &memory)
-            .invalidate_iterated_facts(before, &memory, stores_checked);
+            .invalidate_iterated_facts(before, &memory, stores_checked, None);
         self.install_memory(memory);
     }
 
