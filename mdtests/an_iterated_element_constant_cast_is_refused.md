@@ -20,5 +20,5 @@ int32 f(int32* d, int32* o) { ensures result == 1; }
 ```
 
 ```expect
-fail: casts the index or a constant to a type that may not hold its value
+fail: has a cast that may change its value
 ```
