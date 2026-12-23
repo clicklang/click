@@ -99,8 +99,8 @@ local libc++ copy, which is not included.
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
 | 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | FIXED, PR #7576 merged |
-| 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | merged, #7589 |
-| 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | merged, #7592 |
+| 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | FIXED, PR #7589 merged |
+| 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | FIXED, PR #7592 merged |
 | 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | FIXED, PR #7587 merged |
 | 5 | 3 | unary `+` does not promote | small | FIXED, PR #7587 merged |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small, about 70 lines | lane 3, own PR after the truthiness fix |
@@ -128,8 +128,8 @@ local libc++ copy, which is not included.
 | 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
 | 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; by text search a refusal breaks nothing in the repository, but `#ifdef __GNUC__` in users' code would be refused |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | PR #7594 |
-| 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | merged, #7593 |
-| 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | merged, #7593 |
+| 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | FIXED, PR #7593 merged |
+| 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | FIXED, PR #7593 merged |
 | 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | PR #7601 |
 | 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 35 | 20, 7 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others; also from the true axiom `uint8_pointer_add_address_uint64` and block-only distinctness, with no premises | LARGE | needs user decision with 8 |
@@ -137,7 +137,7 @@ local libc++ copy, which is not included.
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | FIXED, PR #7583 merged |
 | 38 | 20, 26 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision; accepting null with size 0 also contradicts what `capture.md` says about -O2 |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | FIXED, PR #7590 merged |
-| 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | merged, #7589 |
+| 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | FIXED, PR #7589 merged |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's updated draft a3dd4fdd passes 303 of 304 pthread mdtests; one scaling test fails for memory not reached through parameters |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | small, under 50 lines expected, not built | needs user decision (changes a trusted rule); proposal below |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old bytes, misses aliases, and leaves a scalar local's old value readable (`copy_aggregate_fields_from`) | small | PR #7596 |
@@ -155,10 +155,10 @@ local libc++ copy, which is not included.
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | small; nothing that verified stops | lane 16, one PR for 56 and 114 after #7601 |
 | 57 | 16, 8, 4, 5, 6, 26 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | small: no mdtest breaks (5,990 pass) | lane 5's fix 4f479374; lane 16 measuring examples, unit and scaling tests and statement expressions |
-| 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | lane 21, one PR for 58-61 |
-| 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
-| 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
-| 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | lane 21 |
+| 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | FIXED, PR #7588 merged |
+| 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | FIXED, PR #7588 merged |
+| 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | FIXED, PR #7588 merged |
+| 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | FIXED, PR #7588 merged |
 | 62 | 14, 18 | SEVERE: a resource body may read memory it does not own in a bound, base, argument or quantity; change that cell while folded and ownership appears from nothing | LARGE | needs user decision for loaded base pointers; lane 14 checking whether bounds, children and quantities are a small PR |
 | 63 | 11, 24 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | small | PR #7595 |
 | 64 | 14, 18 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | PR #7611 |
@@ -166,9 +166,9 @@ local libc++ copy, which is not included.
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
 | 67 | 22, 21 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, fixed locally |
 | 68 | 22, 11 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | recursion (`0 == 1`): expected small; wrong override used: LARGE | recursion: lane 11, after 124; the rest needs user decision, listing "unseen overrides of M" as an assumption recommended now; lane 22 prototyping the export of overrides a file never calls, without which the recursion stays open |
-| 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | merged, #7589 |
+| 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | FIXED, PR #7589 merged |
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
-| 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
+| 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | FIXED, PR #7588 merged |
 | 72 | 25 | SEVERE: `separate`/`contains` facts about a named resource outlive a change in what it covers; proves `0 == 1` | LARGE | needs user decision; lane 25 sending code locations |
 | 73 | 17 | the leak check at function exit skips allocations inside a resource left folded; a list destructor that frees only the head verifies (`functions.rs`, `project_exit_allocations`); also a block published through a flag whose `subscriber` right is dropped | about 160 source lines, one rule; nothing that verified stops | lane 17, after 47, 94 and 106 |
 | 74 | 4 | pointers to locals whose lifetime has ended compare as distinct; the gcc program disagrees | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
