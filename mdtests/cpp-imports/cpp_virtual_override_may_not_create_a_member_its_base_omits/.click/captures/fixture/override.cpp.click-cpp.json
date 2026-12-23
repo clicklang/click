@@ -741,7 +741,7 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual void hit(int *o) noexcept = 0"
+        "virtual void hit(int *o) noexcept = 0 // 976fe720af4ae3f8bd7e687647b0ff8882e0864f47ca8eb5df05b3c0f385d818"
       ]
     },
     {
@@ -781,7 +781,7 @@
         "start_line": 4
       },
       "virtual_methods": [
-        "void hit(int *o) noexcept override {\n    *o = *o + 1;\n}\n"
+        "void hit(int *o) noexcept override {\n    *o = *o + 1;\n}\n // 333a1a0a82be01b308f0a61b4abc2bbc4fdb4fe219be9b6d76f556179cb781ad"
       ]
     }
   ],
