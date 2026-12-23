@@ -2156,7 +2156,9 @@ size, so `aligned(p, alignof(T))` is `(address(p) & (alignof(T) - 1)) == 0`
 and holds at an instance that has `aligned(p, 4)` for `T = u32`
 (`design/abstract-types.md`). Click
 decides it from how the pointer was formed, never from its pointee type: a
-successful heap allocation is 16-byte aligned; a declared local's block is
+block that `malloc`, `calloc`, `realloc` or C++ `new` returns is 16-byte
+aligned, and a block that a contract `allocates` has only the alignment the
+contract states; a declared local's block is
 aligned for its type from its declaration, a struct local's for its
 layout; a file-scope or static object's block is aligned for its type from
 its creation; and a pointer reached through a parameter

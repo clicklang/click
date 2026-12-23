@@ -618,8 +618,9 @@ pub(super) fn symbolic_contract_result_with_freshness(
         } else {
             variable.0
         };
+        let block = AddressBase::Heap(AddressBase::contract_heap_identity(identity));
         return ProgramValue::typed_pointer(
-            Address::new(AddressBase::Heap(identity), AddressOffset::constant(0)),
+            Address::new(block, AddressOffset::constant(0)),
             interface.return_type(),
         )
         .with_pointer_declared_object_class(interface.return_pointee_class());
