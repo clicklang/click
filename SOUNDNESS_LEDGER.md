@@ -822,6 +822,11 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 17, 11:37 UTC, 768 attack files on 9e388eed plus #7667: nothing newly
+  accepted. One true `calloc`/`id`/`put(q + 1)` program lost, probably to #7660;
+  lane 5. Short form of 86: `free(p); q = malloc(4); return q` proves
+  `result != p`. Limitation: a clause guarded by `result != 0` next to a plain
+  `views` blocks a natural `strdup` contract.
 - Reviewer, 11:36 UTC: no bypass and nothing lost in #7681 (293 false claims) or
   #7678 (111; the one accepted is row 74, now with a loop-body form,
   `74/loop_body`, where gcc and clang return 4 and 5 is claimed).
