@@ -1811,6 +1811,17 @@ the count with `step(shorten, { count: old(source.count) });`. The call
 checks the equality on the copied record. The copy's storage is local
 to the callee, and copying pointer fields grants no backing authority.
 
+A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
+is refused, with or without `-ffreestanding`: compilers call these functions
+for ordinary object copies, clears and comparisons, so such a body changes
+statements that do not name it
+(`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
+A verified function that is or calls the unit's own `extern "C"` definition of
+another function Clang or GCC builds in, such as `abs` or `ffs`, is refused
+unless the unit is built with `-ffreestanding`
+(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A function
+of the same name in a namespace or class is the program's own.
+
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a
 non-deleted, non-virtual trivial copy assignment; the record and embedded
