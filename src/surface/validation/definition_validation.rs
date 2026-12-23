@@ -1392,6 +1392,9 @@ fn validate_resource_definition<'a>(
                 read.expression
             )));
         }
+        // The body owns nothing until its condition holds, so no authority
+        // in it can hold a population read by the condition still.
+        validate_resource_count_authority(definition, condition, "condition", &[])?;
     }
     reject_duplicate_owned_declared_resource_clauses(
         composite_body.contains(),
@@ -1424,12 +1427,82 @@ fn validate_resource_definition<'a>(
         |fact| {
             let context = format!("resource `{}` fact", definition.name());
             reject_held_outside_execution(fact, &context)?;
-            validate_proposition(fact, &context)
+            validate_proposition(fact, &context)?;
+            validate_resource_count_authority(definition, fact, "fact", composite_body.contains())
         },
         predicate_definitions,
         click_function_definitions,
         spec_definitions,
     )
+}
+
+/// Every population count a resource body reads must belong to an authority
+/// that the same body owns outright. `create` and `destroy` need that
+/// authority, so the count cannot change while the resource is folded.
+fn validate_resource_count_authority(
+    definition: &ResourceDefinition,
+    proposition: &SyntaxProposition,
+    position: &str,
+    contains: &[ResourceClause],
+) -> Result<(), ClickError> {
+    let is_body_name = |binder: &SurfaceBinder| {
+        let parameters = definition.parameters().iter().map(|it| it.name());
+        let witnesses = definition
+            .composite_body()
+            .into_iter()
+            .flat_map(|body| body.witnesses().iter().map(|it| it.name()));
+        parameters.chain(witnesses).any(|name| *binder == *name)
+    };
+    let mut counts = Vec::new();
+    collect_resource_counts(proposition, &is_body_name, &mut counts);
+    for (count, shadowed) in counts {
+        let covered = !shadowed
+            && contains.iter().any(|clause| {
+                owned_authority_population(clause)
+                    .is_some_and(|population| same_population(population, count))
+            });
+        if !covered {
+            return Err(ClickError::new(format!(
+                "resource `{}` {position} reads `count({})`, but its body does not own the authority for that population, so the count could change while the resource is folded",
+                definition.name(),
+                describe_resource_clause(count)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The resource whose population an `owns authority(...)` clause governs.
+fn owned_authority_population(clause: &ResourceClause) -> Option<&ResourceClause> {
+    match clause {
+        ResourceClause::Named { resource, .. } => owned_authority_population(resource),
+        ResourceClause::Declared {
+            access: ResourceAccessMode::Own,
+            name,
+            resource_type_arguments,
+            ..
+        } if name == "authority" => resource_type_arguments.first(),
+        _ => None,
+    }
+}
+
+/// A family's first argument names the population; the others select members.
+fn same_population(left: &ResourceClause, right: &ResourceClause) -> bool {
+    match (left, right) {
+        (
+            ResourceClause::Declared {
+                name: left,
+                arguments: left_arguments,
+                ..
+            },
+            ResourceClause::Declared {
+                name: right,
+                arguments: right_arguments,
+                ..
+            },
+        ) => left == right && left_arguments.first() == right_arguments.first(),
+        _ => false,
+    }
 }
 
 /// Checks every iterated guarded-ownership clause of one body: the kernel can

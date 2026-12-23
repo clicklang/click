@@ -332,6 +332,46 @@ pub(in crate::surface) fn collect_resource_count_families(
     collect(AnalysisInput::Proposition(proposition), families);
 }
 
+/// The resource of every `count(...)` in `proposition`, and whether it stands
+/// under a quantifier that reuses a name `is_outer` accepts.
+pub(super) fn collect_resource_counts<'a>(
+    proposition: &'a SyntaxProposition,
+    is_outer: &dyn Fn(&SurfaceBinder) -> bool,
+    counts: &mut Vec<(&'a ResourceClause, bool)>,
+) {
+    fn collect<'a>(
+        input: AnalysisInput<'a>,
+        shadowed: bool,
+        is_outer: &dyn Fn(&SurfaceBinder) -> bool,
+        counts: &mut Vec<(&'a ResourceClause, bool)>,
+    ) {
+        let mut shadowed = shadowed;
+        match input {
+            AnalysisInput::Term(SyntaxTerm::ResourceCount(resource)) => {
+                counts.push((resource, shadowed));
+            }
+            AnalysisInput::Resource(subject) => {
+                let Ok(()) = try_for_each_resource_input(subject, &mut |input| {
+                    if let ResourceInput::Expression(argument) = input {
+                        collect(AnalysisInput::Term(argument), shadowed, is_outer, counts);
+                    }
+                    Ok::<_, std::convert::Infallible>(())
+                });
+            }
+            AnalysisInput::Proposition(
+                SyntaxProposition::ForAll { name, .. }
+                | SyntaxProposition::Exists { name, .. }
+                | SyntaxProposition::RangeAll { item: name, .. }
+                | SyntaxProposition::RangeAny { item: name, .. },
+            ) => shadowed |= is_outer(name),
+            _ => {}
+        }
+        input.for_each_child(|child| collect(child, shadowed, is_outer, counts));
+    }
+    let input = AnalysisInput::Proposition(proposition);
+    collect(input, false, is_outer, counts);
+}
+
 pub(in crate::surface) fn collect_called_predicates(
     proposition: &SyntaxProposition,
     names: &mut BTreeSet<String>,

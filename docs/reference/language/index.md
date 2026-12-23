@@ -4905,10 +4905,17 @@ and its body at the written arguments.
 Pass a resource count to a predicate as an explicit `int32` argument.
 In `one(count(ticket(p)))` the caller reads the count and supplies its value.
 The same rule applies in `requires`, `ensures`, and `have`. A predicate body
-cannot read a resource count, even inside another call. Resource definitions
-can still use counts in their invariants
+cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
+
+A resource `fact` may count a population only if the same body has an
+`owns authority(...)` clause for it, with the same family and the same first
+argument. The count then cannot change while the resource is folded. The
+condition of an `if` body cannot read a count
+(`mdtests/resource_field_records_a_count_it_owns.md`,
+`mdtests/resource_fact_counts_a_population_it_does_not_own_rejected.md`,
+`mdtests/resource_condition_reads_a_count_rejected.md`).
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click
