@@ -24,7 +24,7 @@ finding has a row in the table, don't trace it again.
 | 44, 88 | 6: byte distance PR, then 88, then element index PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
-| 137 | 28; after 99 and 105 |
+| 140, 137 | 28; in that order, after 99 and 105 |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
 | 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6, 53 and 81 only |
 | 91 | done, PR #7597 |
@@ -225,6 +225,7 @@ local libc++ copy, which is not included.
 | 137 | 28 | SEVERE: a predicate over two pointers reads the second one's fields in the first one's state, so `kept(old(p), p)` with `a->x == b->x` holds after `p->x` changes (`checking/predicates.rs` ~90) | expected small | lane 28, after 99 and 105 |
 | 138 | 29 | arithmetic inside a `let` in a comparison is read with C's wrapping, so `(let s = n; s + 1) <= cap` verifies where `n + 1 <= cap` is refused (`spec_arithmetic.rs`, `has_result_operation`) | small | lane 7, after checking the user's #7604 |
 | 139 | 20 | SEVERE: `memcpy` or `memset` over a struct can put any byte in a `_Bool` field, which Click still reads as 0 or 1; 255 with gcc, and an array index proved in bounds reads outside | unknown | lane 20 sizing, next PR if small |
+| 140 | 28 | SEVERE: a `let` that reuses a pointer parameter's name still reads in that parameter's recorded state; proves `0 == 1` (`comparison_elaboration.rs` ~2634 and other binders clear `array_refs` but not `array_points`) | expected small | lane 28, before 137; same kind as 120 |
 
 ## Large findings
 
