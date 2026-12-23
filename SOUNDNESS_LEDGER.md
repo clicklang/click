@@ -23,7 +23,7 @@ finding has a row in the table, don't trace it again.
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
-| 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6 and 53 only |
+| 6, 7, 13, 52, 53, 75, 81 (evaluation order) | 3; PRs for 6, 53 and 81 only |
 | 91 | 26 |
 | 76, 77 (struct assignment) | 5; no PR |
 | 64 (`&` hides a read in a fact) | 14 |
@@ -73,7 +73,7 @@ Don't push only to update from `master`, reword or tidy.
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 19, PR #7580 |
-| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
+| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | being sized | lane 3 sizing a version that uses the callee's contract |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | PR #7585 |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | PR #7584 |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | lane 12, fix written, full suites running, PR after #7584 |
@@ -113,7 +113,7 @@ Don't push only to update from `master`, reword or tidy.
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | PR #7586 |
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | needs user decision; lane 1 may land the axiom bound alone and will measure option 1 |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
-| 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small, about 90 lines | lane 3, own PR after 6 |
+| 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small, about 90 lines | lane 3, one PR with 81 |
 | 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | small | PR #7595 |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
@@ -141,7 +141,7 @@ Don't push only to update from `master`, reword or tidy.
 | 78 | 10 | a lambda parameter named like the measure defeats the recursion check and proves `0 == 1` (`surface/validation/expression_analysis.rs`, `RecursionValidator`) | small | PR #7585 |
 | 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
-| 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
+| 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, one PR with 53; gcc and clang both give 6 where 10 is proved |
 | 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; lane 25 measuring one design |
 | 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | size not settled | lane 16, with lane 14 (same gap as part of 62) |
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
@@ -584,7 +584,7 @@ false claim, and also `arena_region` in `examples/arena/arena_cells.click` and
 `region->arena->data[start..end]` without owning `arena->data`. That list is
 incomplete: both scans stopped early.
 
-### 7, 13, 52, 75, 81. Evaluation order (lane 3's measurement)
+### 7, 13, 52, 75. Evaluation order (lane 3's measurement)
 
 The prototype on `claude/soundness-03-evaluation-order` adds 455 lines. All
 examples and all 5,979 existing mdtests pass; its own new mdtests, clippy and
