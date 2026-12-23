@@ -167,6 +167,9 @@ return. This is the directory form of the single-sidecar rule that refuses an
 `extern` declaration of a function one of its own `verifying` sources defines.
 Verify the defining source in the declaring sidecar as well (`verifying
 "callee.c" as callee;`), or put both in one sidecar.
+The check compares the sidecars of one [project](#target-selection). An `extern`
+declaration of a function that another project verifies stays an assumption, and
+its `assumptions:` line names it.
 Incremental explanation prints selected and reused functions with the reason
 for any full rebuild; an incremental verification prints the same assumption
 lines for the claims it actually verifies.

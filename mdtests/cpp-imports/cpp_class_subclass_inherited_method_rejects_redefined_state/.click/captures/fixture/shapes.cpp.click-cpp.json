@@ -717,7 +717,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int shade() const noexcept = 0 // 33033a0969286137d7149917244456a23ddac1034197a8cde81e526e876fce34"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -795,7 +798,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "int shade() const noexcept override {\n    return this->color;\n}\n // 5d4ee3fa16c37a9a7c70443bfaeaa87b3742b8832d57a09148ae3696c7e11ef9"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -853,7 +859,8 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": []
     }
   ],
   "schema": 62

@@ -1078,6 +1078,7 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
             let (right_start, right_end) = right.retained_bounds();
             left.element_width() == right.element_width()
                 && left.kind() == right.kind()
+                && left.holes() == right.holes()
                 && resource_words_equal_ignoring_memories(
                     left_start.operand_view(),
                     right_start.operand_view(),
@@ -9629,6 +9630,7 @@ impl PropositionDerivation {
                     && instances.iter().all(|proof| {
                         expected
                             .next()
+                            .flatten()
                             .is_some_and(|conclusion| proof.conclusion == conclusion)
                             && proof.check(available)
                     })

@@ -1668,7 +1668,9 @@ the same bundle linking and conflict checks as objects in function-bearing files
 Definitions without an initializer are tentative definitions and start at zero;
 repeated compatible tentative declarations coalesce, including across
 translation units, and one initialized definition supersedes them. Multiple
-initialized definitions remain rejected. Integer scalar initializers
+initialized definitions remain rejected, and so are declarations that differ in
+`const` or `volatile`, in one file or across files.
+<!-- verified-example: mdtests/a_global_declared_const_in_another_file_is_refused.md --> Integer scalar initializers
 may use bounded constant expressions built from supported integer literals and
 arithmetic, bitwise, shift, comparison, logical, and conditional operators,
 plus checked scalar integer casts, with the same usual arithmetic conversions
@@ -1897,7 +1899,8 @@ The helper, and for `rcu_assign_pointer` the `WRITE_ONCE` it calls, must have
 the recognized definition where the macro is used. The body is the evidence
 that the checked operation is the macro's meaning, so a macro with one of
 these names and any other body is expanded as written, like any macro: a
-`likely(x)` defined as `(x)` is its argument. A call spelled with one of these
+`likely(x)` defined as `(x)` is its argument. So is a use whose argument names
+`__value`: the body's own `__value` hides the caller's. A call spelled with one of these
 names that no definition expands is refused, including a call to a C function
 with that name. Units imported from a compiler's preprocessed output do not
 use this projection; their macros arrive already expanded.
@@ -1905,6 +1908,8 @@ use this projection; their macros arrive already expanded.
 <!-- verified-example: mdtests/a_write_once_macro_with_another_body_keeps_its_own_meaning.md -->
 <!-- verified-example: mdtests/a_write_once_helper_with_another_body_keeps_its_own_meaning.md -->
 <!-- verified-example: mdtests/a_function_named_write_once_is_refused.md -->
+<!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument.md -->
+<!-- verified-example: mdtests/c_kernel_macro_local_hides_an_argument_rejected.md -->
 
 `READ_ONCE(x)` reads one supported scalar or object-pointer lvalue and
 `WRITE_ONCE(x, value)` writes one such cell. Both evaluate their lvalue and
@@ -1955,7 +1960,9 @@ omitted fields become zero and the object still uses stable function-qualified
 storage. A static array of structs can use nested positional groups or literal
 element designators, such as `static struct state states[2] = {[1] =
 {.value = 5, .ready = 1}};`, and its indexed fields can be named in
-ownership clauses such as `owns states[1].value[0..1]`. These designated forms apply to
+ownership clauses such as `owns states[1].value[0..1]`. A later initializer for
+the same member or element replaces the earlier one completely
+(`mdtests/c_static_repeated_designator.md`). These designated forms apply to
 static-storage aggregates. Automatic/local aggregate values and fixed-dimensional
 struct arrays also support the designators described in the
 [struct subset](#struct-subset). Scalar static arrays support fixed multidimensional shapes

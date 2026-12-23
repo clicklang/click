@@ -683,7 +683,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void set(int half) noexcept = 0 // 193235df0cf21c819af3d65f74a496752680d3cac2b62d88f596798fe3874f2a"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -741,7 +744,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "void set(int half) noexcept override {\n    this->side = half + half;\n}\n // 8f6a4b2ea7e8cc4b6f05da8f92d2cd7d2e2cfe732df50a2770be8cd073751b45"
+      ]
     }
   ],
   "schema": 62
