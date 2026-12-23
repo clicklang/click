@@ -254,7 +254,7 @@ local libc++ copy, which is not included.
 | 154 | 12 | SEVERE: a loop can write a global that its function's contract never mentions, if the function owns something else; the caller then keeps the old value (1 proved, 7 at run time) | about 15 lines | lane 12, after #7609 |
 | 155 | 5 | a function given `views *p` may read the struct's padding bytes, which its caller never had to initialize; 0 with clang -O1 and up where 1 is proved (`functions/call_initialization.rs`) | changes a documented rule | lane 5 prototyping, no PR; user decides |
 | 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`); also with only the shipped `str::u32_start` | LARGE: slices need a recorded point like arrays; refusing breaks documented Rust code | lane 10 prototyping after 141, 143 and 151, no PR |
-| 157 | 16 | SEVERE: a plain call inside `with(R(p)) { ... }` can break the resource's fact and the scope still closes; proves `ensures false`, and hands callers a false resource | being traced | lane 16 |
+| 157 | 16 | SEVERE: a plain call inside `with(R(p)) { ... }` can break the resource's fact and the scope still closes; proves `ensures false`, and hands callers a false resource; the opened resource stays in the context as a second owner, so its cells look untouched after a call, and it can be moved away through an equal pointer or a wrapper; only resources without fields (`functions.rs` ~4138, `call_kept_ownership`) | expected small | lane 16, fixing now |
 
 ## Large findings
 
