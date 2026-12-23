@@ -1,0 +1,47 @@
+# Soundness hunt ledger
+
+As reported by the workers; the coordinator has not rerun these unless noted.
+
+| # | Lane | Finding | Size | Status |
+| --- | --- | --- | --- | --- |
+| 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | lane 17 fixing |
+| 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | lane 15 fixing |
+| 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | lane 2 fixing |
+| 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | lane 3, PR A |
+| 5 | 3 | unary `+` does not promote | small | lane 3, PR A |
+| 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
+| 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
+| 8 | 17 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision |
+
+## Large findings
+
+### 8. Integer addresses of different blocks are decided unequal
+
+```c
+int32 f() {
+    int32* p = malloc(8);
+    if (p == 0) { return 0; }
+    uint64 a = (uint64) p;
+    free(p);
+    int32* q = malloc(8);
+    if (q == 0) { return 0; }
+    uint64 b = (uint64) q;
+    free(q);
+    if (a == b) { return 7; }
+    return 0;
+}
+```
+
+`int32 f() { ensures result == 0; }` verifies; the program returns 7 with
+glibc. Also with `realloc(p, 4)`, with locals of sibling scopes, and with
+`(uint64)(a + 2)` against `(uint64)b` for two live `int32[2]` arrays.
+
+Cause (read, not traced): `AddressBase::proven_distinct`
+(`src/kernel/primitives.rs:2848`, `primitives/term_operations.rs:2631`)
+ignores lifetime and offset. Used by
+`assumptions/condition_reasoning/{selected_conditions.rs:757,order_paths.rs:461}`
+and `kernel_term/boolean/pointer_comparison.rs`. Pointer `==` is guarded.
+
+Options: guard integer address comparison by liveness and in-bounds offsets,
+or stop deciding numeric address equality from block identity. The second
+also covers `address(p) != address(q)` in contracts and may break proofs.
