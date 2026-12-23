@@ -44,7 +44,8 @@ finding has a row in the table, don't trace it again.
 | 133 | 25 |
 | 118 | 10 |
 | 128 | 10; no PR |
-| 84, 120, 127 | 7 |
+| 84, 120 | 7 |
+| 127 | 7; no PR |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 126, 110, 85 | 9; in that order |
 | 105 | 28 |
@@ -121,7 +122,7 @@ local libc++ copy, which is not included.
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | PR #7590 |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | PR #7589 |
-| 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's draft works but fails a scaling test |
+| 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's updated draft a3dd4fdd passes 303 of 304 pthread mdtests; one scaling test fails for memory not reached through parameters |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | small, under 50 lines expected, not built | needs user decision (changes a trusted rule); proposal below |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old bytes, misses aliases, and leaves a scalar local's old value readable (`copy_aggregate_fields_from`) | small | PR #7596 |
 | 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | two small fixes, if each stands alone | lane 6: byte distance first, then element index (`(p + i) + j` wraps too) |
@@ -207,7 +208,7 @@ local libc++ copy, which is not included.
 | 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
 | 125 | 12 | a loop can join the same thread on every pass, because the loop check never compares thread rights (`kernel/loops.rs` ~1023); undefined behavior, ThreadSanitizer aborts | expected small | lane 12, own PR after 16, 45, 107 and 108 |
 | 126 | 9 | SEVERE: opening a quantifier over any type leaves its variable inside a pointer read or conditional pointer, so `exists i, pp[i] == 0` proves `forall i, pp[i] == 0` (`term_rewrite.rs`, `pointer_with_read_point`); still open with #7586 applied | expected small | lane 9, first, with 110 if one fix covers both |
-| 127 | 7 | in an `ensures`, a bound variable named `result` is read as the function's return value, so `forall (result: int32) { result == k }` verifies (`surface/lowering/annotations.rs` ~7695) | small if local | lane 7, after 120 |
+| 127 | 7 | in an `ensures`, a bound variable named `result` is read as the function's return value, so `forall (result: int32) { result == k }` verifies (`surface/lowering/annotations.rs` ~7695); `program::k` under a binder `k` reads the binder | LARGE to fix fully; a refusal is small | needs user decision; lane 7 counting what a refusal affects |
 | 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | a few lines; five mdtests to rewrite | needs user decision; refusal recommended, lane 10 preparing it |
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
 | 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
