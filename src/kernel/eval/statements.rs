@@ -958,13 +958,7 @@ fn write_program_lvalue_paths_for_initialization(
                     obligations,
                 )]);
             }
-            if state
-                .memory()
-                .heap
-                .pending_reallocations
-                .values()
-                .any(|pending| pending.old_pointer.base == pointer.base)
-            {
+            if state.memory().is_in_reallocating_block(&pointer) {
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                     facts,
@@ -3077,7 +3071,7 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        if super::memory_loads::has_pending_reallocation_for_pointer(state.memory(), &old_pointer) {
+        if state.memory().is_in_reallocating_block(&old_pointer) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                 facts,
@@ -3525,13 +3519,7 @@ fn execute_program_heap_free_paths(
                 .equality_graph
                 .storage_address(pointer.address()),
         );
-        if state
-            .memory()
-            .heap
-            .pending_reallocations
-            .values()
-            .any(|pending| pending.old_pointer.base == pointer.base)
-        {
+        if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                 facts,
@@ -3562,7 +3550,10 @@ fn execute_program_heap_free_paths(
                 obligations,
             ));
             continue;
-        } else if let Some(bytes) = declared_allocation {
+        } else if let Some(bytes) =
+            // A zero-byte token names no block, so there is none to free.
+            declared_allocation.filter(|bytes| bytes.constant_bytes() != Some(0))
+        {
             let Some(memory) =
                 working_memory.with_heap_allocation_claim(pointer.address().clone(), bytes.clone())
             else {
