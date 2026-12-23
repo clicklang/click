@@ -270,45 +270,8 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
     have separate(memory(new->rb_left), memory(victim->rb_right)) by close();
     have separate(memory(new->rb_right), memory(victim->rb_right)) by close();
     step_until(statement(2).entry);
-    have separate(statement(1).region(0).footprint, memory(victim->rb_left)) by deduce(
-        separate(memory(new->__rb_parent_color), memory(victim->rb_left))
-    );
-    have at(statement(1).region(0).exit, victim->rb_left) == at(statement(1).region(0).entry, victim->rb_left) by {
-        close();
-    }
-    have separate(statement(1).region(1).footprint, memory(victim->rb_left)) by deduce(
-        separate(memory(new->rb_left), memory(victim->rb_left))
-    );
-    have at(statement(1).region(1).exit, victim->rb_left) == at(statement(1).region(1).entry, victim->rb_left) by {
-        close();
-    }
-    have separate(statement(1).region(2).footprint, memory(victim->rb_left)) by deduce(
-        separate(memory(new->rb_right), memory(victim->rb_left))
-    );
-    have at(statement(1).region(2).exit, victim->rb_left) == at(statement(1).region(2).entry, victim->rb_left) by {
-        close();
-    }
     have victim->rb_left == 0 by close();
-    have separate(statement(1).region(0).footprint, memory(victim->rb_right)) by deduce(
-        separate(memory(new->__rb_parent_color), memory(victim->rb_right))
-    );
-    have at(statement(1).region(0).exit, victim->rb_right) == at(statement(1).region(0).entry, victim->rb_right) by {
-        close();
-    }
-    have separate(statement(1).region(1).footprint, memory(victim->rb_right)) by deduce(
-        separate(memory(new->rb_left), memory(victim->rb_right))
-    );
-    have at(statement(1).region(1).exit, victim->rb_right) == at(statement(1).region(1).entry, victim->rb_right) by {
-        close();
-    }
-    have separate(statement(1).region(2).footprint, memory(victim->rb_right)) by deduce(
-        separate(memory(new->rb_right), memory(victim->rb_right))
-    );
-    have at(statement(1).region(2).exit, victim->rb_right) == at(statement(1).region(2).entry, victim->rb_right) by {
-        close();
-    }
     have victim->rb_right == 0 by close();
-    have at(statement(1).region(1).exit, new->rb_left) == 0 by close();
     have new->rb_left == 0 by close();
     have new->rb_right == 0 by close();
     have new->__rb_parent_color == old(victim->__rb_parent_color) by close();

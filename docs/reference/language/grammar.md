@@ -454,7 +454,9 @@ value arguments. A result annotation, a `type` value or a proof about an
 `x + 1` with `x: uint32` can take its
 [arithmetic domain](index.md#integer-specification-arithmetic) from
 another argument for the same parameter. If none fixes it, write the
-type list or annotate the expression.
+type list or annotate the expression. When all the direct arguments for
+a parameter are unsuffixed numerals or calculations on them alone, the
+parameter defaults to `Integer` (`mdtests/generic_arithmetic_defaults.md`).
 
 <!-- verified-example: mdtests/explicit_generic_calls.md -->
 ```click

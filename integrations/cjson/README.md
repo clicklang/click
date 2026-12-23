@@ -9,6 +9,18 @@ GCC in the project's C89 mode and the compiler's native header search path.
 
 It also verifies the static `parse_string` for these cases.
 
+- [Missing opening quote](cjson-parse-string-nonquote.click) covers any
+  in-bounds starting byte other than a double quote, including the last
+  byte in the buffer. The next offset must fit in `ptrdiff_t`.
+- [Unterminated string](cjson-parse-string-unterminated.click) covers an
+  opening quote with no later quote byte in the buffer. The buffer length
+  must fit in `ptrdiff_t`. The scan skips backslash pairs and fails either
+  at the buffer end or on a trailing backslash. The proof handles the
+  ordinary loop exit in `otherwise` with `finish()`, leaving the jump to
+  `fail` for the proof after the loop.
+  In both failure cases, the parser returns zero, sets the error offset to
+  the starting offset plus one and preserves `item->type` and
+  `item->valuestring`. Neither proof needs allocator hooks.
 - [Empty string](cjson-parse-string-empty.click): when the input at `offset`
   is `""` and `parse_string` returns 1, `input_buffer->offset` has advanced by
   exactly 2. The proof runs the allocator callback through a named contract,
@@ -21,8 +33,10 @@ It also verifies the static `parse_string` for these cases.
   2,147,483,647 bytes. The allocator may fail or return uninitialized
   storage. The parser returns zero or one. On success it sets the string
   tag, advances past at least two bytes and returns the allocation with a
-  byte count equal to the offset change. This contract leaves the contents
-  of the returned string unspecified.
+  byte count equal to the offset change. The byte at the offset change
+  minus two is NUL, immediately after the space for the unescaped payload.
+  The proof leaves the payload bytes unspecified. On failure, the parser
+  advances one byte and preserves the item's type and string pointer.
 - [Simple escapes](cjson-parse-string-simple-escape.click) covers a single
   quoted escape in a four-byte input starting at offset zero. For each of
   `\b`, `\f`, `\n`, `\r`, `\t`, `\"`, `\\` and `\/`, success sets the string
@@ -33,6 +47,23 @@ It also verifies the static `parse_string` for these cases.
   `\u0041` escape at offset zero. Success sets the string tag, advances to
   offset eight and returns a seven-byte allocation beginning with `A` and
   NUL. Allocation failure leaves the cursor at offset one.
+- For a single quoted `\uXXXX` at offset zero, the four positions may
+  contain any bytes except a quote or backslash. The
+  [one-byte](cjson-parse-string-unicode-one-byte.click),
+  [two-byte](cjson-parse-string-unicode-two-byte.click) and
+  [three-byte](cjson-parse-string-unicode-three-byte.click) cases check the
+  UTF-8 bytes, trailing NUL, string tag, allocation and final offset for
+  non-surrogates. They use cJSON's own digit interpretation, which maps
+  a group containing a non-hex digit to zero.
+- A [surrogate pair](cjson-parse-string-unicode-pair.click) in a quoted
+  `\uXXXX\uYYYY` at offset zero produces four UTF-8 bytes and NUL on
+  success. The allocation has twelve bytes and the cursor advances to
+  offset fourteen. Both groups have the same delimiter exclusions.
+- A [lone surrogate](cjson-parse-string-unicode-lone-surrogate.click)
+  or a [high surrogate followed by a second escape outside the low
+  surrogate range](cjson-parse-string-unicode-invalid-pair.click) fails at
+  offset one. Both cases preserve the item fields and release the output
+  if it was allocated.
 - [Unknown escape](cjson-parse-string-invalid-escape.click) covers the same
   input shape with any selector other than a simple escape or `u`. The
   parser returns zero at offset one and preserves both item fields. If
@@ -42,6 +73,12 @@ It also verifies the static `parse_string` for these cases.
   a quoted string of any length with no interior quote or backslash.
   When the allocator returns null, the parser returns zero, advances the
   input offset by one and preserves the item's type and string pointer.
+- [Arbitrary input with a failing allocator](cjson-parse-string-scan-failure.click)
+  starts at any in-bounds opening quote in a buffer whose length fits in
+  `ptrdiff_t`. The remaining bytes are unrestricted. The scan can reach
+  the buffer end, encounter a trailing backslash or find a closing quote
+  and call the allocator. In all three cases the parser returns zero,
+  advances one byte and preserves both item fields.
 
 It also verifies the static `buffer_skip_whitespace`:
 

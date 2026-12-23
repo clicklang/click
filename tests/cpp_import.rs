@@ -77,6 +77,175 @@ fn readonly_scalar_initialization_refuses_context_sensitive_helpers() {
     }
 }
 
+/// A function trusted by its interface is captured without its body, so its
+/// export says when evaluating it during translation may differ from calling
+/// it: the contract proved for the call says nothing about the constant.
+#[test]
+fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
+    let observes = "if (__builtin_is_constant_evaluated()) return 2; return 1;";
+    std::thread::scope(|scope| {
+        for (name, helper, qualifier, refused) in [
+            (
+                "direct",
+                format!("constexpr int g() noexcept {{ {observes} }}"),
+                "const",
+                true,
+            ),
+            (
+                "called at run time",
+                format!("constexpr int g() noexcept {{ {observes} }}"),
+                "",
+                false,
+            ),
+            (
+                "through a helper",
+                format!(
+                    "constexpr int h() noexcept {{ {observes} }} constexpr int g() noexcept {{ return h(); }}"
+                ),
+                "constexpr",
+                true,
+            ),
+            (
+                "through a constructor",
+                format!(
+                    "struct S {{ int v; constexpr S() noexcept : v(h()) {{}} static constexpr int h() noexcept {{ {observes} }} }}; \
+                 constexpr int g() noexcept {{ return S().v; }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a function pointer",
+                format!(
+                    "constexpr int h() noexcept {{ {observes} }} constexpr int (*fp)() noexcept = &h; constexpr int g() noexcept {{ return fp(); }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a virtual call",
+                format!(
+                    "struct S {{ constexpr virtual int m() const noexcept {{ return 1; }} }}; \
+                 struct D : S {{ constexpr int m() const noexcept override {{ {observes} }} }}; \
+                 constexpr int g() noexcept {{ D d; const S& b = d; return b.m(); }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a parameter's destructor",
+                "struct D { int* r; constexpr explicit D(int* p) noexcept : r(p) {} \
+                 constexpr ~D() { if (__builtin_is_constant_evaluated()) *r = 2; } }; \
+                 constexpr void t(D d) noexcept {} \
+                 constexpr int g() noexcept { int r = 1; t(D(&r)); return r; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            (
+                "through another builtin",
+                "constexpr int g() noexcept { int x = 0; for (int i = 0; i < 3; ++i) x += i; \
+                 return __builtin_constant_p(x) ? 2 : 1; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            // Another file's `h` may replace this one at run time.
+            (
+                "through a replaceable helper",
+                "constexpr __attribute__((weak)) int h() noexcept { return 2; } \
+                 constexpr int g() noexcept { return h(); }"
+                    .into(),
+                "const",
+                true,
+            ),
+            // The cleanup runs only at run time.
+            (
+                "through a local's cleanup",
+                "constexpr void h(int** p) noexcept { **p = 1; } \
+                 constexpr int g() noexcept { int r = 2; { int* p __attribute__((cleanup(h))) = &r; } return r; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            (
+                "no observation",
+                "[[nodiscard]] constexpr __attribute__((always_inline)) int h(const int& a, int b) noexcept { return a < b ? a : b; } \
+                 constexpr int g() noexcept { int s = 0; for (int i = 0; i < 4; ++i) { if (i == 2) continue; s += h(i, 1); } \
+                 switch (s) { case 2: return 1; default: return h(1, 9); } }"
+                    .into(),
+                "const",
+                false,
+            ),
+            // Never evaluated during translation, so the initializer calls it.
+            (
+                "not constexpr",
+                format!("inline int g() noexcept {{ {observes} }}"),
+                "const",
+                false,
+            ),
+        ] {
+            scope.spawn(move || {
+        let probe = format!("int probe() noexcept {{ {qualifier} int n = g(); return n; }}");
+        // The project's own function, then a system header's.
+                let in_header = matches!(name, "direct" | "no observation").then(|| {
+                    (format!("#include <context.h>\n{probe}"), format!("{helper}\n"))
+                });
+                for (source, header) in
+                    std::iter::once((format!("{helper} {probe}"), String::new())).chain(in_header)
+                {
+        let project = Project::with_fixture("context.cpp", "probe", &source);
+        let directory = &project.directory;
+        fs::create_dir(directory.join("system")).unwrap();
+        fs::write(directory.join("system/context.h"), header).unwrap();
+        for (file, text) in [
+            (
+                "g.interface.click",
+                "int32 g() { ensures result == 1; }\n".to_string(),
+            ),
+            (
+                "probe.click",
+                "import \"g.interface.click\";\nverifying \"context.cpp\";\nint32 probe() { ensures result == 1; }\n".to_string(),
+            ),
+            (
+                click::project::FILE_NAME,
+                serde_json::json!({"units": {"context": {
+                    "language": "c++",
+                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++", "-isystem", "system"],
+                    "sources": {"context.cpp": {"functions": ["probe"]}},
+                }}})
+                .to_string(),
+            ),
+        ] {
+            fs::write(directory.join(file), text).unwrap();
+        }
+        match click::cli::capture_sidecar(&directory.join("probe.click")) {
+            Ok(_) => assert!(!refused, "{name} was accepted"),
+            Err(error) => {
+                assert!(refused, "{name}: {error}");
+                assert!(
+                    error.contains("context-independent callees"),
+                    "{name}: {error}"
+                );
+            }
+        }
+        }
+    });
+        }
+    });
+}
+
+#[test]
+fn consteval_branches_are_refused() {
+    let project = Project::with_fixture(
+        "consteval.cpp",
+        "probe",
+        "int probe() noexcept { if consteval { return 2; } return 1; }",
+    );
+    let error = refresh_import(&project.config()).unwrap_err();
+    assert!(error.contains("`if consteval` is unsupported"), "{error}");
+}
+
 fn check_readonly_scalar_initialization(tools: bool) {
     let project = Project::with_fixture(
         "readonly.cpp",
@@ -2243,6 +2412,26 @@ fn opened_header_symlink_target_is_locked() {
             .unwrap_err()
             .contains("changed its resolved target")
     );
+}
+
+/// The compiler opens `link/..` as the parent of the link's target, so another
+/// file of the text's name must not stand for the one it read.
+#[cfg(unix)]
+#[test]
+fn a_header_reached_back_over_a_symlink_is_locked() {
+    let project = Project::new();
+    let at = |name: &str| project.directory.join(name);
+    fs::create_dir_all(at("sub/deep")).unwrap();
+    std::os::unix::fs::symlink(at("sub/deep"), at("link")).unwrap();
+    fs::write(at("prelude.h"), "#define PRELUDE 1\n").unwrap();
+    fs::write(at("sub/prelude.h"), "#define PRELUDE 1\n").unwrap();
+    let include = "#include \"link/../prelude.h\"";
+    fs::write(project.source(), format!("{include}\n{SOURCE}")).unwrap();
+    refresh_import(&project.config()).unwrap();
+    load_import(&project.config()).unwrap();
+    fs::write(at("sub/prelude.h"), "#define PRELUDE 2\n").unwrap();
+    let error = load_import(&project.config()).unwrap_err();
+    assert!(error.contains("differs from its import lock"), "{error}");
 }
 
 #[test]
@@ -7448,9 +7637,16 @@ fn definitions_of_compiler_builtins_are_refused() {
             "int bcmp(const void* a, const void* b, unsigned long n)",
         ),
         ("exit", "int exit(long x)"),
+        ("remove", "int remove(int& x)"),
+        ("labs", "long labs(Two x)"),
     ] {
-        let source = format!("extern \"C\" {header} noexcept {{ return 7; }}\n");
+        let source = format!(
+            "struct Two {{ int a; int b; }};\nextern \"C\" {header} noexcept {{ return 7; }}\n"
+        );
         let call = match name {
+            "labs" => {
+                "int increment(int x) noexcept { Two t{x, x}; labs(t); return x; }\n".to_string()
+            }
             "bcmp" => "int increment(int x) noexcept { return bcmp(&x, &x, 4); }\n".to_string(),
             _ => format!("int increment(int x) noexcept {{ {name}(x); return x; }}\n"),
         };
@@ -7464,6 +7660,12 @@ fn definitions_of_compiler_builtins_are_refused() {
     }
     let another_type = "extern \"C\" int ffs(int x, int y) noexcept { return x + y; }\nint increment(int x) noexcept { return ffs(x, x); }\n";
     export(another_type, hosted).unwrap();
+    // `printf` calls `puts` itself, so an unused definition is refused too.
+    let unused =
+        "extern \"C\" void puts(short) noexcept {}\nint increment(int x) noexcept { return x; }\n";
+    let error = export(unused, hosted).unwrap_err();
+    assert!(error.contains("`puts` is a library function"), "{error}");
+    export(unused, INCREMENT_ARGS).unwrap();
 }
 
 /// Clang copies a large record by calling `memcpy`, under `-ffreestanding`
@@ -7505,8 +7707,51 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
             "{name}: {error}"
         );
     }
+    // A 128-bit division calls this one. A line marker does not hide it.
+    let division = "extern \"C\" __int128 __divti3(__int128, __int128) noexcept { return 5; }";
+    let marked = format!("# 1 \"x.h\" 1 3\n{division}\n# 1 \"increment.cpp\" 2");
+    for definition in [division, &marked] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("`__divti3` is a name reserved"), "{error}");
+    }
+    // GCC keeps the plain name of a `static` function of an `extern "C"` block.
+    for definition in [
+        "extern \"C\" { static __int128 __divti3(__int128, __int128) noexcept { return 5; } }",
+        "extern \"C\" { static void* memcpy(void*, const void*, unsigned long) noexcept; }\n\
+         static void* memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+    ] {
+        let error = export(definition).expect_err(definition);
+        assert!(error.contains("in a verified unit is not"), "{error}");
+    }
+    // An object takes the calls too.
+    for definition in [
+        "int __divti3;",
+        "namespace n { extern \"C\" long memcpy = 4; }",
+    ] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("compiled code calls a function"), "{error}");
+    }
+    // GCC reads these names as symbols, whether Clang finds a declaration or not.
+    let own = "extern \"C\" __int128 own(__int128, __int128) noexcept { return 5; }";
+    for definition in [
+        format!("{own}\n#pragma weak __divti3 = own"),
+        format!("#pragma weak __divti3 = own\n{own}"),
+        format!("{own}\n_Pragma(\"weak __divti3 = own\")"),
+        "#pragma weak __divti3 = _Z3ownnn\n__int128 own(__int128, __int128) noexcept { return 5; }"
+            .to_owned(),
+        "#pragma weak _Z9incrementi".to_owned(),
+    ] {
+        let error = export(&definition).expect_err(&definition);
+        assert!(error.contains("`#pragma weak` that gives"), "{error}");
+    }
+    export("extern \"C\" int other(int) noexcept;\n#pragma weak other").unwrap();
     for definition in [
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
+        "static int memcpy; namespace n { int __divti3; }",
+        "extern int __divti3;",
+        "static __int128 __divti3(__int128, __int128) noexcept { return 5; }",
+        "extern \"C\" { struct s { static int __divti3() noexcept { return 5; } }; }",
+        "extern \"C\" { static int own() noexcept { return 5; } }",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
         "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
         "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
@@ -8020,6 +8265,13 @@ fn assembly_in_a_system_header_cannot_bind_a_symbol() {
                 Some("inline assembly is not modeled"),
             ),
             (inline("g = k"), Some("inline assembly is not modeled")),
+            (inline("jmp 1f; g: ret; 1:"), Some("inline assembly is not modeled")),
+            (inline("x1: ret"), Some("inline assembly is not modeled")),
+            (
+                "__asm__(\"g : jmp k\");".to_owned(),
+                Some("file-scope assembly is not modeled"),
+            ),
+            (inline("jmp 1f; 1: nop"), None),
             (inline("mov %fs:72, %eax\\n cpuid"), None),
             ("__asm__(\".globl k\");".to_owned(), None),
             (
@@ -9605,6 +9857,29 @@ fn generic_class_templates_refuse_bodies_that_differ_by_type() {
             .unwrap_or_else(|| panic!("{source} exported"));
         assert!(error.contains(diagnostic), "{source}: {error}");
         assert!(!project.artifact().exists());
+    }
+}
+
+/// `p + 1` over a template's `T*` moves by `sizeof(T)`, which the template's one
+/// check does not know. Its contract could otherwise expose the width assumed
+/// there, as `ensures aligned(result, 8)`. A step over `int*` still exports.
+#[test]
+fn a_class_template_cannot_step_over_its_type_argument() {
+    for (pointee, refused) in [("T", true), ("int", false)] {
+        let source = format!(
+            "template<class T> struct Cell {{ T value; {pointee}* p; {pointee}* next() const noexcept {{ return p + 1; }} }};\n\
+             int* store(const Cell<int>& c) noexcept {{ return c.next(); }}\n"
+        );
+        let project = Project::with_fixture("cell.cpp", "store", &source);
+        project.write_config_with_templates("store", &["Cell<T>"]);
+        let result = refresh_import(&project.config());
+        if refused {
+            let error = result.expect_err("a step over `T` must be refused");
+            assert!(error.contains("has no known step"), "{error}");
+            assert!(!project.artifact().exists());
+        } else {
+            result.unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
     }
 }
 
@@ -19823,7 +20098,7 @@ int32& probe(struct View& view, uint64 n) {
  have separate(memory((&view as (uint8 *))[0..8]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1])));
  have separate(memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1])));
  apply(separation::separate_star(memory((&view as (uint8 *))[0..8]), memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])));
- apply(separation::contains_joined_ranges((&view as (uint8 *)), 0, 8, 16));
+ apply(separation::contains_joined_ranges((&view as (uint8 *)), (0 : int32), 8, 16));
  apply(separation::contains_refl(memory(old(view.data)[0..1])));
  apply(separation::separate_restrict(memory((&view as (uint8 *))[0..8]) * memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1]), memory((&view as (uint8 *))[0..16]), memory(old(view.data)[0..1])));
  step_until(function.exit);
@@ -22008,6 +22283,27 @@ fn new_and_delete_admit_one_simple_record() {
             "array_delete",
             "int probe(Node* n) noexcept { delete[] n; return 0; }",
             "a supported C++ `delete` ends one simple record",
+        ),
+        // The proof would not see `x` change.
+        (
+            "own_delete",
+            "static int* seen = nullptr;\n\
+             void operator delete(void* p, unsigned long) noexcept { if (seen) *seen = 2; }\n\
+             int probe(int& x, Node* n) noexcept { x = 1; delete n; return x; }",
+            "replaces a global allocation function",
+        ),
+        (
+            "own_new",
+            "alignas(16) static char room[64];\n\
+             void* operator new(unsigned long n) { return room; }\n\
+             int probe() noexcept { return 0; }",
+            "replaces a global allocation function",
+        ),
+        (
+            "own_delete_by_symbol",
+            "extern \"C\" void _ZdlPvm(void* p, unsigned long) noexcept {}\n\
+             int probe(Node* n) noexcept { delete n; return 0; }",
+            "replaces a global allocation function",
         ),
     ] {
         let source = format!("{node}{body}\n");
@@ -24769,7 +25065,7 @@ int32 probe() { ensures result == 0; }
 /// different virtual methods are refused, whichever of them a call reaches.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports sixteen C++ sources"]
+#[ignore = "nightly: exports thirty C++ sources"]
 fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
@@ -24787,6 +25083,14 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let two = "virtual int n(int k) const noexcept { return 3; } \
                virtual int p(int k) const noexcept { return 4; }";
     let out_of_line = "virtual int n(int k) const noexcept;";
+    let names_k = "virtual int n(int k) const noexcept { return (int)K; }";
+    let calls_h = "virtual int n(int k) const noexcept { return h(); }";
+    let template = |value: i32| {
+        format!(
+            "{base}template<class T> struct V : A {{ T v; explicit V(T a) noexcept : v(a) {{}} \
+             virtual int n(int k) const noexcept {{ return {value}; }} }};\nusing B = V<int>;\n"
+        )
+    };
     for (name, first, second, defined, refusal) in [
         ("same", class(two), class(two), "", None),
         (
@@ -24840,6 +25144,83 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
             class("virtual int n(int k) const noexcept { return 4; }"),
             "",
             Some(DIFFERENT),
+        ),
+        // The same text, which means something else in each source.
+        (
+            "another constant",
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            format!("constexpr long K = 2;\n{}", class(names_k)),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another helper",
+            format!(
+                "static int h() noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "static int h() noexcept {{ return 2; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another constant below a helper",
+            format!(
+                "constexpr long K = 1; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "constexpr long K = 2; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another default argument",
+            format!(
+                "inline int h(long k = 1) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "inline int h(long k = 2) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another inline body after the class",
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 3; }}\n",
+                class(out_of_line)
+            ),
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 4; }}\n",
+                class(out_of_line)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another template body",
+            template(3),
+            template(4),
+            "",
+            Some("declare the virtual methods of `V<int>` differently"),
+        ),
+        (
+            "the same meaning",
+            format!(
+                "constexpr long K = 1; constexpr long J = 5;\n{}",
+                class(names_k)
+            ),
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            "",
+            None,
         ),
     ] {
         let project = scratch_copy("linked-classes");

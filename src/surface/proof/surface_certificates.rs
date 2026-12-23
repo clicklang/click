@@ -370,7 +370,11 @@ pub(super) fn plan_explicit_forall_instantiation(
             let Some(argument) = contract_expression_for_instantiation_value(&value) else {
                 continue;
             };
-            let instantiated = substitute_int32_variable_in_proposition(body, **var, value);
+            let Some(instantiated) =
+                crate::kernel::try_instantiate_guided_candidate(body, **var, &value)
+            else {
+                continue;
+            };
             let Ok((_, conclusion)) =
                 discharge_instantiated_guards(instantiated.clone(), &other_kernels)
             else {
@@ -491,8 +495,11 @@ fn plan_explicit_universal_conclusion_discharge(
     else {
         return None;
     };
-    let instantiated =
-        substitute_int32_variable_in_proposition(premise_body, **premise_var, argument_term);
+    let instantiated = crate::kernel::try_instantiate_guided_candidate(
+        premise_body,
+        **premise_var,
+        &argument_term,
+    )?;
     let (_, conclusion) =
         discharge_instantiated_guards(instantiated.clone(), discharge_kernels).ok()?;
     let closes_by_known =
@@ -1588,6 +1595,30 @@ fn viewability_resource(proposition: &SyntaxProposition) -> Option<ResourceSubje
     }
 }
 
+/// A memory index has a machine type. When a generated separation law
+/// takes only literal int32 indices, their unsuffixed spellings would
+/// instead infer I = Integer on replay. Keep one explicit witness for I.
+/// A named index, suffix or written context already supplies its type.
+pub(super) fn separation_index_arguments(mut arguments: Vec<SyntaxTerm>) -> Vec<SyntaxTerm> {
+    let int32_literal = |term: &SyntaxTerm| match term {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+            value.program_type() == ProgramType::Int32
+        }
+        _ => {
+            integer_inference::is_bare_numeral(term)
+                && integer_inference::native_numeral_type(term)
+                    == Some(ClickType::Program(InterfaceType::Int32))
+        }
+    };
+    if let [_, first, rest @ ..] = arguments.as_mut_slice()
+        && int32_literal(first)
+        && rest.iter().all(int32_literal)
+    {
+        *first = SyntaxTerm::MachineContext(InterfaceType::Int32, Box::new(first.clone()));
+    }
+    arguments
+}
+
 /// Ordinary proof of a selected viewability restriction. This visits only
 /// written descriptors and premises; no state, history, or ambient facts.
 pub(super) fn viewability_restriction_steps(
@@ -1721,11 +1752,10 @@ pub(super) fn viewability_restriction_steps(
                     ProofStep::ApplyPlannedTheorem {
                         application: TheoremApplication {
                             name: "click::separation::contains_subrange".into(),
-                            arguments: [base, lo, hi, inner_lo, inner_hi]
-                                .into_iter()
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .into(),
+                            arguments: separation_index_arguments(
+                                [base, lo, hi, inner_lo, inner_hi].map(Clone::clone).into(),
+                            )
+                            .into(),
                         },
                         premises: bounds.to_vec(),
                     },
@@ -1870,13 +1900,13 @@ pub(super) fn rebased_viewability_restriction_steps(
             &tail,
             apply(
                 "contains_subrange",
-                vec![
+                separation_index_arguments(vec![
                     base.clone(),
                     lo.clone(),
                     hi.clone(),
                     offset.clone(),
                     hi.clone(),
-                ]
+                ])
                 .into(),
                 cited.clone(),
             ),
@@ -1886,7 +1916,7 @@ pub(super) fn rebased_viewability_restriction_steps(
             &rebased,
             apply(
                 "contains_rebase",
-                vec![base.clone(), offset, hi.clone()].into(),
+                separation_index_arguments(vec![base.clone(), offset, hi.clone()]).into(),
                 cited.clone(),
             ),
         ),
@@ -1895,13 +1925,13 @@ pub(super) fn rebased_viewability_restriction_steps(
             &child,
             apply(
                 "contains_subrange",
-                vec![
+                separation_index_arguments(vec![
                     child_base.clone(),
                     zero.clone(),
                     remaining,
                     zero.clone(),
                     requested.clone(),
-                ]
+                ])
                 .into(),
                 cited.clone(),
             ),
@@ -2082,11 +2112,10 @@ pub(super) fn computed_viewability_restriction_steps(
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::separation::contains_subrange".into(),
-                    arguments: [base, lo, hi, inner_lo, inner_hi]
-                        .into_iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .into(),
+                    arguments: separation_index_arguments(
+                        [base, lo, hi, inner_lo, inner_hi].map(Clone::clone).into(),
+                    )
+                    .into(),
                 },
                 premises: cited.clone(),
             },
@@ -4359,6 +4388,34 @@ pub(super) fn plan_explicit_increment_lower_bound(
 mod shared_goal_spelling_tests {
     use super::*;
     use crate::kernel::test_terms::{int32_literal, int32_var};
+
+    #[test]
+    fn generated_separation_laws_preserve_their_index_domain() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = SyntaxTerm::Binding("p".into());
+        let zero = SyntaxTerm::IntegerLiteral("0".into());
+        let one = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1)));
+        let indices = separation_index_arguments(vec![base.clone(), zero.clone(), one.clone()]);
+        assert_eq!(
+            indices,
+            [
+                base.clone(),
+                SyntaxTerm::MachineContext(InterfaceType::Int32, Box::new(zero.clone())),
+                one,
+            ]
+        );
+        assert_eq!(separation_index_arguments(indices.clone()), indices);
+        for typed in [
+            SyntaxTerm::Binding("n".into()),
+            SyntaxTerm::MachineContext(
+                InterfaceType::UInt64(LongRank::Long),
+                Box::new(zero.clone()),
+            ),
+        ] {
+            let arguments = vec![base.clone(), zero.clone(), typed];
+            assert_eq!(separation_index_arguments(arguments.clone()), arguments);
+        }
+    }
 
     #[test]
     fn exact_certificate_literals_keep_their_carrier_and_high_bits() {
