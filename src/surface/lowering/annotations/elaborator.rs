@@ -1693,8 +1693,18 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> bool {
         [start, end].into_iter().any(|bound| {
+            let bound_type = self.contract_expression_click_type(bound, typing);
+            // The lowering context may not type `n + 1u64`, though it falls
+            // back to the C declaration of `n` below.
+            if bound_type.is_none()
+                && let SyntaxTerm::Add(left, right)
+                | SyntaxTerm::Subtract(left, right)
+                | SyntaxTerm::Multiply(left, right) = bound
+            {
+                return self.range_bounds_are_uint64(left, right, typing);
+            }
             matches!(
-                self.contract_expression_click_type(bound, typing),
+                bound_type,
                 Some(ClickType::Program(InterfaceType::UInt64(_)))
             ) || matches!(bound, SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
                     if self.declarations.c_variable_type(name) == Some(ProgramType::UInt64))

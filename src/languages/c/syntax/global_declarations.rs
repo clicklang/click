@@ -149,6 +149,11 @@ impl Parser {
                                 ));
                             }
                             let length = shape[0];
+                            length.checked_mul(layout.size_bytes()).ok_or_else(|| {
+                                self.error_here(format!(
+                                    "file-scope array dimensions are too large for `{name}`"
+                                ))
+                            })?;
                             let has_initializer = inferred_initializer.is_some()
                                 || self.peek() == Some(&Token::Equal);
                             let initializer = if let Some(initializer) = inferred_initializer {
