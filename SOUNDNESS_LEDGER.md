@@ -754,7 +754,7 @@ written and timed.
   new exporter), and 15, whose false case now fails for another reason.
 - #7589 loses a true claim: a helper clears a guard cell while that element is
   open and the caller folds it back (`soundness-repro/40/c_true_control`).
-- `soundness-repro/48` and `/100` need a captured `libcxx` folder that is not
+- `soundness-repro/48` and `/100` need captured `libcxx` and `sysroot` folders that are not
   committed here.
 - Reviewer: no bypass in #7612, #7614, #7615, #7616 or #7617. #7616 says
   nothing about a default method's contract that no root reaches (being
