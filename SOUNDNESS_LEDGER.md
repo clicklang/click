@@ -43,7 +43,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | PR #7583 |
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
-| 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | PR #7589 |
+| 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | PR #7589 |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; draft goes to `claude/soundness-18-concurrency`, no PR |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | needs user decision |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old bytes, misses aliases, and leaves a scalar local's old value readable (`copy_aggregate_fields_from`) | small | lane 5, fix written, unit tests building |
@@ -95,6 +95,10 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | size not settled | lane 22 |
 | 91 | 26 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | lane 26 |
+| 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, next PR |
+| 93 | 13 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
+| 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
+| 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
 
 ## Large findings
 
