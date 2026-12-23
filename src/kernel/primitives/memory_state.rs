@@ -8148,22 +8148,16 @@ impl SymbolicMemory {
         // external-argument block, but none of their elements can match.
         for run in self.cells.runs_meeting_slot_span(&probe, first) {
             crate::instrumentation::record_deterministic_work(1);
-            let same_slots = run.base() == &base && run.element_width() == element_width;
-            let length = count - first;
-            if (same_slots && run.holes().interval_count() > length as usize)
-                || (!same_slots && run.count() > length)
-            {
+            if let Some(shared) = run.live_intervals_shared_with(&probe, first) {
+                for (low, high) in shared {
+                    holes.insert_range(low, high);
+                }
+            } else if run.count() > count - first {
                 for index in first..count {
                     crate::instrumentation::record_deterministic_work(1);
                     if run.live_slot_index(&probe.slot_pointer(index)).is_some() {
                         holes.insert(index);
                     }
-                }
-            } else if same_slots {
-                // One spelling, one stride: the live slots of the older run
-                // are the elements it has in common with this one.
-                for (low, high) in run.holes().gaps(run.count()) {
-                    holes.insert_range(low.min(count), high.min(count));
                 }
             } else {
                 for index in run.live_indexes() {

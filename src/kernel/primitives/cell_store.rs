@@ -128,6 +128,11 @@ impl IndexIntervals {
             .filter(|(low, high)| *low <= index && index < *high)
     }
 
+    /// The first interval starting at or after `index`, if any.
+    fn next_interval_from(&self, index: u32) -> Option<(u32, u32)> {
+        self.intervals.range((index, 0)..).next().copied()
+    }
+
     pub(crate) fn contains(&self, index: u32) -> bool {
         self.interval_of(index).is_some()
     }
@@ -644,6 +649,95 @@ impl CellRun {
     pub(crate) fn live_slot_index(&self, pointer: &Address) -> Option<u32> {
         self.slot_index(pointer)
             .filter(|index| !self.holes.contains(*index))
+    }
+
+    /// The base's offset is spelled as the stem plus one constant, so every
+    /// slot pointer is too, and slots with equal line positions are equal
+    /// pointers. Holds of every offset [`AddressOffset::add`] built; `None`
+    /// when a slot's position does not fit the 64-bit constant.
+    fn canonical_line_start(&self) -> Option<(Option<&AddressOffset>, i64)> {
+        let (stem, start) = offset_stem_and_constant(&self.base.offset);
+        start.checked_add_unsigned(self.span())?;
+        let constant = AddressOffset::constant(start);
+        let spelled = match stem {
+            Some(stem) => AddressOffset::add(stem.clone(), constant),
+            None => constant,
+        };
+        (spelled == self.base.offset).then_some((stem, start))
+    }
+
+    /// The elements `first..` of `probe` whose slot is one of this run's live
+    /// slots, as ascending intervals of `probe`'s indexes. Two runs of one
+    /// stride share either no slot or the slots of one shifted window, so the
+    /// answer is this run's live intervals in that window, moved by a constant:
+    /// work follows this run's holes there, never the element count.
+    ///
+    /// `None` when the slots have to be compared one by one: the strides
+    /// differ, or the two bases differ and one is not spelled canonically.
+    pub(crate) fn live_intervals_shared_with(
+        &self,
+        probe: &Self,
+        first: u32,
+    ) -> Option<Vec<(u32, u32)>> {
+        if self.element_width != probe.element_width || self.element_width == 0 {
+            return None;
+        }
+        // `probe`'s element `index` is this run's element `index + shift`.
+        let shift = if self.base == probe.base {
+            0
+        } else {
+            if self.base.base != probe.base.base {
+                return Some(Vec::new());
+            }
+            let (stem, start) = self.canonical_line_start()?;
+            let (probe_stem, probe_start) = probe.canonical_line_start()?;
+            let distance = i128::from(probe_start) - i128::from(start);
+            let width = i128::from(self.element_width);
+            if stem != probe_stem || distance % width != 0 {
+                return Some(Vec::new());
+            }
+            distance / width
+        };
+        let low = (i128::from(first) + shift).max(0);
+        let high = (i128::from(probe.count) + shift).min(i128::from(self.count));
+        if low >= high {
+            return Some(Vec::new());
+        }
+        // Both ends are indexes of this run, and each index less `shift` is
+        // one of `probe`'s.
+        let own = |index: i128| u32::try_from(index).expect("an index of this run");
+        let shifted =
+            |index: u32| u32::try_from(i128::from(index) - shift).expect("an index of the probe");
+        Some(
+            self.live_intervals_in(own(low), own(high))
+                .map(|(low, high)| (shifted(low), shifted(high)))
+                .collect(),
+        )
+    }
+
+    /// The maximal intervals of live slots in `[low, high)`, ascending,
+    /// visiting only the holes that meet it.
+    fn live_intervals_in(&self, low: u32, high: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let high = high.min(self.count);
+        let mut next = low;
+        std::iter::from_fn(move || {
+            if next >= high {
+                return None;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some((_, end)) = self.holes.interval_of(next) {
+                next = end;
+                if next >= high {
+                    return None;
+                }
+            }
+            let start = next;
+            next = self
+                .holes
+                .next_interval_from(start)
+                .map_or(high, |(hole, _)| hole.min(high));
+            Some((start, next))
+        })
     }
 
     /// The value every live slot `index` holds. Naming goes through the
@@ -3840,6 +3934,100 @@ impl<'a> IntoIterator for &'a CellStore {
 mod tests {
     //! The run index against a per-cell model, and its cost against the
     //! number of runs.
+
+    /// The shifted window answers exactly what comparing every slot pointer
+    /// answers, for equal strides; other strides are left to that comparison.
+    #[test]
+    fn shared_live_intervals_match_the_slot_by_slot_comparison() {
+        use super::*;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = Address::symbolic(Variable(1_047_201));
+        let other_block = Address::symbolic(Variable(1_047_202));
+        let stem = AddressOffset::variable(Variable(1_047_203));
+        let at = |block: &Address, stem: Option<&AddressOffset>, constant: i64| {
+            let constant = AddressOffset::constant(constant);
+            block.with_offset(match stem {
+                Some(stem) => AddressOffset::add(stem.clone(), constant),
+                None => constant,
+            })
+        };
+        let run = |base: Address, width: u32, count: u32, holes: &[(u32, u32)]| {
+            let mut cut = IndexIntervals::default();
+            for (low, high) in holes {
+                cut.insert_range(*low, *high);
+            }
+            CellRun::constant(
+                base,
+                width,
+                if width == 1 {
+                    ProgramType::UInt8
+                } else {
+                    ProgramType::Int32
+                },
+                count,
+                crate::kernel::test_terms::int32_literal_value(0),
+                cut,
+            )
+        };
+        let hole_sets: [&[(u32, u32)]; 4] = [&[], &[(0, 2)], &[(3, 4), (6, 9)], &[(0, 1), (9, 10)]];
+        let mut shared_some = false;
+        for stem in [None, Some(&stem)] {
+            for holes in hole_sets {
+                let held = run(at(&block, stem, 16), 4, 10, holes);
+                for distance in [-48i64, -40, -36, -8, -4, -2, -1, 0, 1, 2, 4, 8, 36, 40] {
+                    for first in [0u32, 1, 5] {
+                        let probe = run(at(&block, stem, 16 + distance), 4, 8, &[]);
+                        let expected = (first..8)
+                            .filter(|index| {
+                                held.live_slot_index(&probe.slot_pointer(*index)).is_some()
+                            })
+                            .collect::<Vec<_>>();
+                        let shared = held
+                            .live_intervals_shared_with(&probe, first)
+                            .expect("one stride and canonical bases")
+                            .into_iter()
+                            .flat_map(|(low, high)| low..high)
+                            .collect::<Vec<_>>();
+                        assert_eq!(shared, expected, "{holes:?} {distance} {first}");
+                        shared_some |= !shared.is_empty();
+                    }
+                }
+            }
+        }
+        assert!(shared_some);
+
+        let held = run(at(&block, None, 0), 4, 10, &[]);
+        // Another block, and another stem of the same block, share no slot.
+        for base in [at(&other_block, None, 0), at(&block, Some(&stem), 0)] {
+            let probe = run(base, 4, 10, &[]);
+            assert!(held.live_slot_index(&probe.slot_pointer(0)).is_none());
+            assert_eq!(held.live_intervals_shared_with(&probe, 0), Some(Vec::new()));
+        }
+        // A distance of 2^32 elements, or of 2^32 bytes, is not distance 0.
+        for distance in [4i64 << 32, -(4i64 << 32), 1i64 << 32, -(1i64 << 32)] {
+            let probe = run(at(&block, None, distance), 4, 10, &[]);
+            assert_eq!(held.live_intervals_shared_with(&probe, 0), Some(Vec::new()));
+        }
+        // The window's ends are exact at the largest element counts.
+        let wide = run(at(&block, None, 0), 4, u32::MAX, &[]);
+        let probe = run(at(&block, None, 4), 4, u32::MAX, &[]);
+        assert_eq!(
+            wide.live_intervals_shared_with(&probe, 0),
+            Some(vec![(0, u32::MAX - 1)])
+        );
+        assert_eq!(
+            probe.live_intervals_shared_with(&wide, 0),
+            Some(vec![(1, u32::MAX)])
+        );
+        // Cells of another width are not this run's cells moved along.
+        let bytes = run(at(&block, None, 0), 1, 40, &[]);
+        assert_eq!(held.live_intervals_shared_with(&bytes, 0), None);
+        assert_eq!(bytes.live_intervals_shared_with(&held, 0), None);
+        // A slot past the 64-bit offsets has no position to shift.
+        let last = run(at(&block, None, i64::MAX - 7), 4, 10, &[]);
+        assert_eq!(last.live_intervals_shared_with(&held, 0), None);
+    }
 
     #[test]
     fn uint64_run_admission_keeps_a_registered_read_and_refuses_other_kinds() {
