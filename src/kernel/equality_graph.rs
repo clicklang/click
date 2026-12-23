@@ -2538,7 +2538,14 @@ impl EqualityGraph {
     ) -> bool {
         if value {
             return match pair {
-                WrittenPointerEquality::Address([a, b]) => self.are_equal(a, b),
+                WrittenPointerEquality::Address([a, b]) => {
+                    // A raw null test observes just the LP64 address. Its
+                    // word may have become zero via intermediate equations.
+                    // Do not merge pointer values or their provenance.
+                    self.are_equal(a, b)
+                        || ((a == &Address::null() || b == &Address::null())
+                            && self.numeric_pointer_words_equal(a, b))
+                }
                 WrittenPointerEquality::Offset([a, b]) => self.are_offsets_equal(a, b),
                 WrittenPointerEquality::Pointer([a, b]) => {
                     let mut state = self.state.lock().expect("equality graph");

@@ -12681,6 +12681,7 @@ impl ExecutionState {
             &callee.state_at().memory,
             false,
             Some((&self.resources, assumptions)),
+            Some(&callee.state_at().point),
         );
         self.with_memory_and_resources_continuing(
             callee,
@@ -12729,7 +12730,7 @@ impl ExecutionState {
             .resources
             .clone()
             .invalidate_memory_support(before, &memory)
-            .invalidate_iterated_facts(before, &memory, stores_checked, None);
+            .invalidate_iterated_facts(before, &memory, stores_checked, None, None);
         self.install_memory(memory);
     }
 

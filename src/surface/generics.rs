@@ -1452,6 +1452,7 @@ fn instantiate_expression(
             SyntaxTerm::SequenceConcat(Box::new(recurse(left)?), Box::new(recurse(right)?))
         }
         SyntaxTerm::Old(inner) => SyntaxTerm::Old(Box::new(recurse(inner)?)),
+        SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(Box::new(recurse(inner)?)),
         SyntaxTerm::Package { form, operand } => {
             let form = match form {
                 crate::surface::PackageForm::Project(target) => {
