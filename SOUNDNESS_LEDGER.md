@@ -49,6 +49,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old destination bytes it cannot carry (`functions/globals_and_aggregates.rs`, `copy_aggregate_fields_from`) | small | lane 5 fixing |
 | 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | root cause being traced | lane 6 |
 | 45 | 12 | SEVERE: a loop with no `owns` clause can write memory gained after function entry (e.g. `malloc`) and Click keeps the pre-loop value (`functions.rs` ~10429; back-edge write check skipped for proof-driven loops) | size not settled | lane 12 trying one fix for 16 and 45 |
+| 46 | 13 | a folded composite hides uninitialized bytes from the call's initialization check (`functions/call_initialization.rs`) | LARGE | needs user decision; lane 13 to measure option 1 |
 
 ## Large findings
 
