@@ -1882,7 +1882,9 @@ is checked: two sources whose definitions of a function differ, whose
 declarations of it differ, or whose layouts of a record differ are refused,
 naming both sources. So are two sources that give a polymorphic class
 different virtual methods: their names, order, signatures, `override` and
-pure markers, and the bodies written in the class must match
+pure markers and inline bodies must match, and so must what those bodies name:
+constants' values, inline and `static` functions, overloads, default arguments
+and classes
 (`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
 `tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.
