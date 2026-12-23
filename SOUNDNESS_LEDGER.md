@@ -287,6 +287,7 @@ local libc++ copy, which is not included.
 | 181 | 4 | the recognized kernel macros ignore the local `__value` their own bodies declare: (a) the `rcu_assign_pointer` that `c.md` requires passes `__value` to `WRITE_ONCE`, which initializes its own `__value` from itself, so it stores garbage; (b) `READ_ONCE(__value)` and `WRITE_ONCE` with a caller's `__value` (`languages/c/source.rs` ~1727, `classify_kernel_macro`) | (b) small; (a) small in code, changes a documented macro | (b) lane 4 after its queued PRs; (a) needs user decision: require a different local name in the documented macro (recommended) |
 | 182 | 16 | SEVERE: a function can return a borrow nested one level down in a resource without saying `from`, so the caller gets the lent memory back while the borrow is still in use; 7 at run time where 42 is proved, no threads | size unknown | lane 16, finding cause and size; ahead of 83 and 114 |
 | 183 | 25 | after an `if` whose arms write one global, local or heap array at a constant and a variable index, a cell one arm changed reads as unchanged; 9 at run time where 0 is proved (`program_point/touches.rs:115`, `TouchObject::joined`) | small | lane 25, writing; PR after #7629 |
+| 184 | 9 | `defined(...)` of an operation the kernel has no rule for (`(x as uint128) & 1`) becomes `false`, so `not defined(a & a)` verifies and a true requirement proves `false`; same cause as 84 (`spec/operation_defined.rs`, `definedness_claim`) | small | lane 9, written; PR after #7636 and #7625 |
 
 ## Large findings
 
