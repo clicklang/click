@@ -319,15 +319,6 @@ public:
   }
 
   bool VisitFunctionDecl(clang::FunctionDecl *declaration) {
-    // Every virtual method the translation unit declares outside system
-    // headers, so a reachable one brings the methods that override it,
-    // which a call through it may reach.
-    if (const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(declaration);
-        method != nullptr && method->isVirtual() &&
-        method == method->getCanonicalDecl() &&
-        !source_manager_.isInSystemHeader(
-            source_manager_.getExpansionLoc(method->getLocation())))
-      virtual_methods_.push_back(method);
     if (declaration->isThisDeclarationADefinition() &&
         is_in_logical_source(declaration->getLocation())) {
       const std::string name = declaration->getQualifiedNameAsString();
@@ -349,10 +340,7 @@ public:
     }
     if (!resolve_generic_templates())
       return;
-    // Each virtual method's overrides, indexed once.
-    for (const clang::CXXMethodDecl *method : virtual_methods_)
-      for (const clang::CXXMethodDecl *overridden : method->overridden_methods())
-        overriders_[overridden->getCanonicalDecl()].push_back(method);
+    index_overriders();
     // Every selected function is known before any is lowered, so a selected
     // function that another one calls is exported once, as selected.
     std::vector<const clang::FunctionDecl *> selected;
@@ -476,7 +464,6 @@ private:
 
   using Json = llvm::json::Value;
 
-  std::vector<const clang::CXXMethodDecl *> virtual_methods_;
   std::map<const clang::CXXMethodDecl *, std::vector<const clang::CXXMethodDecl *>>
       overriders_;
 
@@ -916,6 +903,37 @@ private:
     return Json(std::move(result));
   }
 
+  // Indexes every override the translation unit declares outside system
+  // headers, so a reachable virtual method brings the methods that override
+  // it, which a call through it may reach. The context's own record types
+  // are listed, not the declarations a traversal finds: a class nested in a
+  // template instance, or local to a function template's or a generic
+  // lambda's, overrides as a written one does.
+  void index_overriders() {
+    std::vector<const clang::CXXMethodDecl *> methods;
+    for (const clang::Type *type : context_.getTypes()) {
+      const auto *record_type = llvm::dyn_cast<clang::RecordType>(type);
+      const auto *record = record_type == nullptr
+                               ? nullptr
+                               : llvm::dyn_cast<clang::CXXRecordDecl>(record_type->getDecl());
+      if (record == nullptr || !record->hasDefinition() || record->isDependentContext())
+        continue;
+      for (const clang::CXXMethodDecl *method : record->getDefinition()->methods())
+        if (method->isVirtual() && !source_manager_.isInSystemHeader(
+                                       source_manager_.getExpansionLoc(method->getLocation())))
+          methods.push_back(method);
+    }
+    std::stable_sort(methods.begin(), methods.end(),
+                     [this](const clang::CXXMethodDecl *left, const clang::CXXMethodDecl *right) {
+                       return source_manager_.isBeforeInTranslationUnit(
+                           source_manager_.getExpansionLoc(left->getLocation()),
+                           source_manager_.getExpansionLoc(right->getLocation()));
+                     });
+    for (const clang::CXXMethodDecl *method : methods)
+      for (const clang::CXXMethodDecl *overridden : method->overridden_methods())
+        overriders_[overridden->getCanonicalDecl()].push_back(method->getCanonicalDecl());
+  }
+
   // A virtual method's dispatch: whether it is pure, the methods it
   // overrides, whose contracts it must refine, and, remembered here, every
   // method of the source that overrides it, which a call through it may
@@ -960,11 +978,10 @@ private:
     if (const auto found = overriders_.find(method->getCanonicalDecl());
         found != overriders_.end())
       candidates = found->second;
-    // The traversal does not visit class template instances, whose methods
-    // override as written ones do: each instance's, the instances at
-    // abstract type arguments' included, is found here. Each generic
-    // template is instantiated at them first, so an override there is
-    // listed by the method it overrides whichever is exported first.
+    // An instance made since the index was built, as those at abstract type
+    // arguments are, overrides as the others do. Each generic template is
+    // instantiated at them first, so an override there is listed by the
+    // method it overrides whichever is exported first.
     for (const auto &[declared, generic] : generic_by_template_)
       if (archetype_instance(declared, method->getLocation()) == nullptr)
         return std::nullopt;
@@ -5349,7 +5366,8 @@ private:
       return lower_expression(substitution->getReplacement(), function);
     }
     // A defaulted integral argument, as in `s.subspan(1)`, is the constant
-    // Clang evaluates for it, spanned at the call that uses it.
+    // Clang evaluates for it, spanned at the call that uses it. Evaluate the
+    // argument, not the written default: `__builtin_LINE()` is the call's line.
     if (const auto *defaulted =
             llvm::dyn_cast<clang::CXXDefaultArgExpr>(expression)) {
       const clang::Expr *value = defaulted->getExpr();
@@ -5357,8 +5375,8 @@ private:
       if (!value->getType()->isIntegerType() ||
           !supported_integer_type(value->getType()) ||
           !value->isCXX11ConstantExpr(context_) ||
-          !value->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/true)) {
+          !defaulted->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/true)) {
         fail(defaulted->getUsedLocation(),
              "C++ default arguments require an integral constant expression");
         return std::nullopt;
@@ -5366,8 +5384,8 @@ private:
       // The call evaluates its default argument at run time, where
       // `__builtin_is_constant_evaluated()` is false.
       clang::Expr::EvalResult runtime;
-      if (!value->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/false) ||
+      if (!defaulted->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/false) ||
           runtime.Val.getInt() != evaluated.Val.getInt()) {
         fail(defaulted->getUsedLocation(),
              "a C++ default argument cannot depend on constant-evaluation context");

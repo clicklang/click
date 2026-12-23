@@ -28,6 +28,12 @@ pub(in crate::surface) fn contains_old_expression(expression: &SyntaxTerm) -> bo
     search_expression(expression, ExpressionSearch::Old)
 }
 
+/// Whether the expression reads any part of itself at a state it names.
+pub(super) fn contains_state_selector(expression: &SyntaxTerm) -> bool {
+    contains_old_expression(expression)
+        || search_expression(expression, ExpressionSearch::At(&|_| true))
+}
+
 #[derive(Clone, Copy)]
 enum ExpressionSearch<'a> {
     Old,

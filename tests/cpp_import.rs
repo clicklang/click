@@ -7681,6 +7681,28 @@ fn programs_beside_refused_source_meanings_verify() {
     }
 }
 
+/// `__builtin_LINE()` in a default argument is the line of the call that omits
+/// the argument, here 4, and not the line that writes the default. A default
+/// that another default supplies is still the outermost call's.
+#[test]
+fn default_argument_source_line_is_the_line_of_the_call() {
+    let source = "constexpr int line(int n = __builtin_LINE()) noexcept { return n; }\nint g(int a = __builtin_LINE(), int b = line()) noexcept { return a - b; }\nint f() noexcept {\n  return g(); }";
+    let project = Project::with_fixture("line.cpp", "f", source);
+    refresh_import(&project.config()).unwrap();
+    let import = load_import(&project.config()).unwrap();
+    let verify = |line: i32| {
+        let path = project.directory.join("line.click");
+        let sidecar = format!(
+            "verifying \"line.cpp\";\nint32 g(int32 a, int32 b) {{ requires a == {line}; requires b == {line}; ensures result == 0; }}\nint32 f() {{ ensures result == 0; }}\n"
+        );
+        fs::write(&path, &sidecar).unwrap();
+        let project = read_click_project(&path, &sidecar).unwrap();
+        verify_program_prepared_project(&project, &import)
+    };
+    verify(4).unwrap();
+    verify(2).expect_err("the default's own line is not the call's");
+}
+
 #[test]
 fn exporter_path_is_not_needed_by_offline_load() {
     let project = Project::new();
