@@ -8774,7 +8774,9 @@ fn substitute_pointer_variable_in_spec_proposition(
                     SpecPredicateArgument::ArrayRef {
                         point: memory,
                         pointer,
+                        whole_state,
                     } => SpecPredicateArgument::ArrayRef {
+                        whole_state: *whole_state,
                         point: substitute_pointer_variable_in_spec_point(memory, from, to),
                         pointer: substitute_pointer_variable_in_spec_expression(pointer, from, to),
                     },

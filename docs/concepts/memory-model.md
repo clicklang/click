@@ -698,11 +698,26 @@ The current `p` argument carries post-state memory. The `old(p)` argument
 carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
 
+Every read in a predicate body uses the state of the pointer it starts from.
+In `kept(old(p), p)` with the body `a->x == b->x`, `a->x` reads entry memory
+and `b->x` reads post-state memory
+(`mdtests/a_two_pointer_predicate_reads_each_field_in_its_own_state.md`).
+
 In such a predicate a `let` name for a pointer reads in that pointer's state:
 after `let c = b`, `c[0]` reads where `b[0]` does. A pointer of no known
 state, such as a match binding, a quantified pointer or a conditional whose
 branches are at different states, is refused there. Read through a parameter
 instead, or give every array at one state.
+
+A fact about a predicate that reads only its parameters' own blocks holds
+until one of those blocks is written. A body can also read other memory,
+through a loaded pointer such as `p[0][0]` or a cast of a `void*` parameter.
+A fact about such a predicate names the whole state, so any later write ends
+it at the current state; `P(at(point, p))` still names the earlier one
+(`mdtests/a_predicate_through_a_loaded_pointer_holds_where_it_was_proved.md`).
+When no parameter can carry a state, as when the only one is a `void*`, the
+predicate reads the state it is written in
+(`mdtests/a_predicate_over_a_void_pointer_alone_reads_the_current_state.md`).
 
 Freeing an allocation ends its lifetime only in the current and later states. A load
 inside `old(...)` remains a historical entry-state value. A proof term's load is

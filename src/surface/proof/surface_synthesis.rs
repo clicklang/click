@@ -4455,11 +4455,15 @@ fn synthesize_surface_atomic_proposition(
                     };
                     // The current state's array read can select the retained
                     // version even if the point that introduced it has no name.
-                    let argument = if crate::kernel::predicate_array_read_point(
-                        state.program_point(),
-                        Some(pointer),
-                    ) == *point
-                    {
+                    let current = if point.is_whole_state_read() {
+                        state.program_point().for_whole_state_read()
+                    } else {
+                        crate::kernel::predicate_array_read_point(
+                            state.program_point(),
+                            Some(pointer),
+                        )
+                    };
+                    let argument = if current == *point {
                         raise_argument(state)
                     } else {
                         synthesize_at_read_origin(point, state, raise_argument)

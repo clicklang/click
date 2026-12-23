@@ -5215,6 +5215,10 @@ pub enum SpecPredicateArgument {
     ArrayRef {
         point: SpecPoint,
         pointer: SpecExpression,
+        /// The predicate's body reads memory outside its arguments' own
+        /// blocks, so the argument stands at the whole state rather than at
+        /// the version of its block.
+        whole_state: bool,
     },
 }
 

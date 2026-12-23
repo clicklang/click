@@ -1685,7 +1685,9 @@ impl<'a> TermRewrite<'a> {
             SpecPredicateArgument::ArrayRef {
                 point: memory,
                 pointer,
+                whole_state,
             } => SpecPredicateArgument::ArrayRef {
+                whole_state: *whole_state,
                 point: memory.clone(),
                 pointer: self.rewrite_spec_expression(pointer)?,
             },

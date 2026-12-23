@@ -51,6 +51,7 @@ pub(super) fn validate_read_sources(
         definition: &|name| functions.get(name).copied(),
         independent: &|name| independent.contains(name),
         predicates: None,
+        theorem_clause: false,
     };
     check_expression(body, &mut bindings, &callees).map_err(|()| {
         ClickError::new(format!(
@@ -97,6 +98,7 @@ pub(in crate::surface) fn reads_keep_recorded_arguments(
         definition: &|name| functions.get(name),
         independent: &|name| functions.is_memory_independent(name),
         predicates: None,
+        theorem_clause: false,
     };
     check_expression(body, &mut bindings, &callees).is_ok()
 }
@@ -128,7 +130,11 @@ pub(in crate::surface) fn clause_keeps_recorded_arguments(
     let callees = Callees {
         definition: &|name| functions.get(name),
         independent: &|name| functions.is_memory_independent(name),
-        predicates: Some(spec_definitions.predicates),
+        predicates: Some(PredicateCallees {
+            definitions: &spec_definitions.predicates.definitions,
+            beyond: spec_definitions.predicates_reading_whole_state(),
+        }),
+        theorem_clause: true,
     };
     check_proposition(clause, &mut bindings, &callees).is_ok()
 }
@@ -152,8 +158,130 @@ pub(in crate::surface) fn argument_names_recorded_state(argument: &SyntaxTerm) -
 struct Callees<'a> {
     definition: &'a dyn Fn(&str) -> Option<&'a ClickFunctionDefinition>,
     independent: &'a dyn Fn(&str) -> bool,
-    /// The predicates a theorem's clause may call. A function body calls none.
-    predicates: Option<&'a PredicateEnvironment>,
+    /// The predicates a predicate's body or a theorem's clause may apply. A
+    /// pure function's body applies none.
+    predicates: Option<PredicateCallees<'a>>,
+    /// This is a theorem's clause, whose parameters may stand for arrays of
+    /// different states.
+    theorem_clause: bool,
+}
+
+struct PredicateCallees<'a> {
+    definitions: &'a BTreeMap<String, PredicateDefinition>,
+    /// The predicates found to read beyond their parameters so far.
+    beyond: &'a BTreeSet<String>,
+}
+
+/// The predicates whose bodies read memory that no array or slice parameter
+/// carries: through a loaded pointer, a cast address or a C object. The
+/// version of the arguments' own blocks does not cover what such a body
+/// reads. A predicate that applies one of them is one too.
+///
+/// Reads each body once for each predicate it finds to be one and once more
+/// for its callers, following the applications rather than the definitions'
+/// order.
+pub(in crate::surface) fn predicates_reading_whole_state(
+    definitions: &BTreeMap<String, PredicateDefinition>,
+    functions: &ClickFunctionEnvironment,
+) -> BTreeSet<String> {
+    let mut callers = BTreeMap::<String, Vec<&str>>::new();
+    for definition in definitions.values() {
+        let mut called = BTreeSet::new();
+        collect_called_predicates(definition.body(), &mut called);
+        for name in called {
+            callers
+                .entry(generic_instance_source_name(&name).to_owned())
+                .or_default()
+                .push(definition.name());
+        }
+    }
+    let mut beyond = BTreeSet::new();
+    let mut pending = definitions.keys().map(String::as_str).collect::<Vec<_>>();
+    while let Some(name) = pending.pop() {
+        if beyond.contains(name) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let definition = &definitions[name];
+        let mut bindings = definition
+            .parameters()
+            .iter()
+            .map(|parameter| {
+                let state = if parameter_carries_click_memory_state(parameter) {
+                    ReadState::Carried
+                } else {
+                    ReadState::None
+                };
+                (parameter.name().to_string(), state)
+            })
+            .collect();
+        let callees = Callees {
+            definition: &|name| functions.get(name),
+            independent: &|name| functions.is_memory_independent(name),
+            predicates: Some(PredicateCallees {
+                definitions,
+                beyond: &beyond,
+            }),
+            theorem_clause: false,
+        };
+        if check_proposition(definition.body(), &mut bindings, &callees).is_err() {
+            beyond.insert(name.to_owned());
+            pending.extend(callers.get(name).into_iter().flatten().copied());
+        }
+    }
+    beyond
+}
+
+/// A resource subject inside a predicate. `observed` asks also that the
+/// memory it names be some parameter's.
+fn check_subject(
+    subject: &ResourceSubject,
+    observed: bool,
+    bindings: &mut BinderMap<ReadState>,
+    callees: &Callees<'_>,
+) -> Result<(), ()> {
+    if callees.predicates.is_none() {
+        return Err(());
+    }
+    match subject {
+        ResourceSubject::Memory(segment) => {
+            check_segment(segment, observed && !callees.theorem_clause, bindings)
+        }
+        ResourceSubject::Star(left, right) => {
+            check_subject(left, observed, bindings, callees)?;
+            check_subject(right, observed, bindings, callees)
+        }
+        ResourceSubject::Emp => Ok(()),
+        // A descriptor bound at the application reads nothing here.
+        ResourceSubject::Parameter { .. } | ResourceSubject::Captured { .. }
+            if callees.theorem_clause =>
+        {
+            Ok(())
+        }
+        // What a declared resource covers is its own body's to say.
+        ResourceSubject::Declared { .. } if !observed && !callees.theorem_clause => {
+            try_for_each_resource_input(subject, &mut |input| match input {
+                ResourceInput::Expression(argument) => {
+                    check_expression(argument, bindings, callees)
+                }
+                ResourceInput::Segment(_) => Err(()),
+            })
+        }
+        _ => Err(()),
+    }
+}
+
+fn check_segment(
+    segment: &ContractSegment,
+    observed: bool,
+    bindings: &BinderMap<ReadState>,
+) -> Result<(), ()> {
+    if observed && program_pointer_state(&segment.base, bindings) != ReadState::Carried {
+        return Err(());
+    }
+    [&segment.base, &segment.start, &segment.end]
+        .into_iter()
+        .try_for_each(|part| check_program_expression(part, bindings))
 }
 
 /// Whether `access` through `expression` reads the state its root carries.
@@ -461,7 +589,7 @@ fn check_expression(
                 // clause has its parameters bound, not substituted, so an
                 // alias there is an address too.
                 ReadState::Recorded
-                    if callees.predicates.is_some()
+                    if callees.theorem_clause
                         || click_type.is_some()
                         || !names_a_binding(value, bindings) =>
                 {
@@ -591,28 +719,6 @@ fn check_expression(
     Ok(())
 }
 
-fn check_resource(resource: &ResourceSubject, bindings: &BinderMap<ReadState>) -> Result<(), ()> {
-    match resource {
-        ResourceSubject::Memory(segment) => check_segment(segment, bindings),
-        ResourceSubject::Star(left, right) => {
-            check_resource(left, bindings)?;
-            check_resource(right, bindings)
-        }
-        // A descriptor bound at the application reads nothing here.
-        ResourceSubject::Emp
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Captured { .. } => Ok(()),
-        _ => Err(()),
-    }
-}
-
-fn check_segment(segment: &ContractSegment, bindings: &BinderMap<ReadState>) -> Result<(), ()> {
-    for part in [&segment.base, &segment.start, &segment.end] {
-        check_program_expression(part, bindings)?;
-    }
-    Ok(())
-}
-
 fn check_proposition(
     proposition: &SyntaxProposition,
     bindings: &mut BinderMap<ReadState>,
@@ -639,19 +745,16 @@ fn check_proposition(
             }
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
-            let predicate = callees
-                .predicates
-                .and_then(|predicates| predicates.get(generic_instance_source_name(name)))
-                .ok_or(())?;
-            for (parameter, argument) in predicate.parameters().iter().zip(arguments) {
-                let keeps_state = if parameter_carries_click_memory_state(parameter) {
-                    pointer_has_state(argument, Access::Element, bindings)
-                } else {
-                    // The body can read through a pointer it unpacks from an
-                    // algebraic argument, which carries no state.
-                    !matches!(parameter.click_type(), ClickType::Algebraic(_))
-                };
-                if !keeps_state {
+            let predicates = callees.predicates.as_ref().ok_or(())?;
+            let name = generic_instance_source_name(name);
+            let callee = predicates.definitions.get(name).ok_or(())?;
+            if predicates.beyond.contains(name) {
+                return Err(());
+            }
+            for (parameter, argument) in callee.parameters().iter().zip(arguments) {
+                if parameter_carries_click_memory_state(parameter)
+                    && !pointer_has_state(argument, Access::Element, bindings)
+                {
                     return Err(());
                 }
                 check(argument, bindings)?;
@@ -702,20 +805,22 @@ fn check_proposition(
         | SyntaxProposition::Contains {
             parent: left,
             child: right,
-        } if callees.predicates.is_some() => {
-            check_resource(left, bindings)?;
-            check_resource(right, bindings)?;
+        } => {
+            check_subject(left, false, bindings, callees)?;
+            check_subject(right, false, bindings, callees)?;
         }
-        SyntaxProposition::ResourceViewable { resource } if callees.predicates.is_some() => {
-            check_resource(resource, bindings)?;
+        SyntaxProposition::ResourceViewable { resource } => {
+            check_subject(resource, true, bindings, callees)?;
         }
-        SyntaxProposition::Loadable { segment } if callees.predicates.is_some() => {
-            check_segment(segment, bindings)?;
+        SyntaxProposition::Loadable { segment } => {
+            callees.predicates.as_ref().ok_or(())?;
+            check_segment(segment, !callees.theorem_clause, bindings)?;
         }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => return Err(()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/validation/function_memory.rs");
 }

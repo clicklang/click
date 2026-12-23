@@ -472,6 +472,7 @@ impl Gen {
                     SpecPredicateArgument::ArrayRef {
                         point: self.memory(),
                         pointer: self.expr(d),
+                        whole_state: self.pick(2) == 0,
                     },
                 ],
                 resource_state_dependent: self.pick(2) == 0,

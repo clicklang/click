@@ -834,7 +834,8 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // Inline a predicate with an Integer, algebraic or slice parameter.
+                // Inline a predicate with an Integer, algebraic or slice
+                // parameter, or one no recorded argument can state.
                 SurfaceProposition::InlinedPredicate {
                     definition,
                     arguments,
@@ -5403,7 +5404,10 @@ impl Elaborator<'_> {
                 .click_type()
                 .interface_type()
                 .is_some_and(InterfaceType::is_slice_pointer)
-        }) {
+        }) || self
+            .definitions
+            .predicate_reads_no_carried_state(&definition)
+        {
             return self.inlined_predicate(definition, arguments, typing);
         }
         let arguments = definition
@@ -5440,8 +5444,9 @@ impl Elaborator<'_> {
         })
     }
 
-    /// An Integer, algebraic value or slice needs the inline path. Elaborate
-    /// the arguments in the caller's scope and the body in its own scope.
+    /// An Integer, algebraic value or slice needs the inline path, as does a
+    /// predicate that reads memory with no parameter to record its state.
+    /// Elaborate the arguments in the caller's scope and the body in its own.
     fn inlined_predicate(
         &self,
         definition: PredicateDefinition,

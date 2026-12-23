@@ -2095,6 +2095,9 @@ enum ReadSelection {
     /// here is named at the version the path selects for its cell.
     Unselected,
     Exact,
+    /// An exact read by a predicate whose body also reads other blocks: the
+    /// state itself, not the version some one block has there.
+    WholeState,
     /// Selected for one cell by its last possible write on the observation path.
     CellVersion,
     Entry,
@@ -2111,6 +2114,7 @@ impl ReadSelection {
         match self {
             Self::Unselected => "Unselected",
             Self::Exact => "Exact",
+            Self::WholeState => "WholeState",
             Self::CellVersion => "CellVersion",
             Self::Entry => "Entry",
             Self::CallOutput => "CallOutput",
@@ -2681,6 +2685,21 @@ impl ProgramPoint {
         self
     }
 
+    /// The point a predicate that reads beyond its arguments' blocks stands
+    /// at. It names the same read as [`Self::for_exact_read`] and remembers
+    /// that no other point may stand for it.
+    pub fn for_whole_state_read(self) -> Self {
+        let mut point = self.for_exact_read();
+        if matches!(point.read, ReadSelection::Exact) {
+            point.read = ReadSelection::WholeState;
+        }
+        point
+    }
+
+    pub fn is_whole_state_read(&self) -> bool {
+        matches!(self.read, ReadSelection::WholeState)
+    }
+
     /// This point selected as an indexed cell read, as an unwritten static
     /// cell's entry version is: for tests that build one cell's load from
     /// two selection kinds of one point.
@@ -2691,8 +2710,10 @@ impl ProgramPoint {
     }
 
     pub fn is_exact_read(&self) -> bool {
-        matches!(self.read, ReadSelection::Exact | ReadSelection::CellVersion)
-            && self.id().is_some()
+        matches!(
+            self.read,
+            ReadSelection::Exact | ReadSelection::WholeState | ReadSelection::CellVersion
+        ) && self.id().is_some()
     }
 
     pub fn is_cell_version(&self) -> bool {

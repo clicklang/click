@@ -10340,6 +10340,31 @@ static NO_PACKABLE_PARAMETERS: BTreeSet<String> = BTreeSet::new();
 static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
+    /// See [`validation::predicates_reading_whole_state`].
+    fn predicates_reading_whole_state(self) -> &'a BTreeSet<String> {
+        self.predicates.whole_state.get_or_init(|| {
+            validation::predicates_reading_whole_state(&self.predicates.definitions, self.functions)
+        })
+    }
+
+    /// Whether the body of this predicate reads memory that no parameter
+    /// carries, so that its application stands at the whole state.
+    fn predicate_reads_whole_state(self, name: &str) -> bool {
+        self.predicates_reading_whole_state()
+            .contains(generic_instance_source_name(name))
+    }
+
+    /// Whether this predicate reads memory while no parameter of it can
+    /// carry a state. Its applications before and after a store would be
+    /// one fact, so each is inlined and reads where it is written.
+    fn predicate_reads_no_carried_state(self, definition: &PredicateDefinition) -> bool {
+        !definition
+            .parameters()
+            .iter()
+            .any(parameter_carries_click_memory_state)
+            && self.predicate_reads_whole_state(definition.name())
+    }
+
     /// Check the domain before instantiating an explicit or inferred call.
     fn check_packable_arguments(
         self,
@@ -10496,6 +10521,9 @@ struct PredicateEnvironment {
     contract_signatures: BTreeMap<String, InterfaceType>,
     contract_definitions: BTreeMap<String, ContractDefinition>,
     contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
+    /// See [`validation::predicates_reading_whole_state`]. Computed once,
+    /// from the definitions alone.
+    whole_state: std::sync::OnceLock<BTreeSet<String>>,
 }
 
 // Named argument maps print in the same declaration order used by lowering.
@@ -10528,6 +10556,7 @@ impl PredicateEnvironment {
             contract_signatures: BTreeMap::new(),
             contract_definitions: BTreeMap::new(),
             contract_value_parameters: None,
+            whole_state: std::sync::OnceLock::new(),
         }
     }
 
