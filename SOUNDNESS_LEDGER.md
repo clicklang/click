@@ -45,6 +45,7 @@ finding has a row in the table, don't trace it again.
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | 25 |
+| 145 | 14; after 64 and 97 |
 | 141, 143 | 10; one rule at the definition |
 | 118 | 10 |
 | 128 | 10; no PR |
@@ -231,6 +232,7 @@ local libc++ copy, which is not included.
 | 142 | 11 | SEVERE: a callback can call itself through an external function whose contract takes it, so a function that never returns is accepted; proves `0 == 1`, and the program recurses until it crashes (`kernel/termination/obligations.rs`) | expected small | lane 11, after 124, 113, 55 and 111 |
 | 143 | 14, 10 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | expected small | lane 10, one PR with 141 |
 | 144 | 20 | C loads and stores never check alignment, so a verified program can crash: segfault at -O2 with gcc and clang where 5 is proved | LARGE for the complete fix | needs user decision; lane 20 measuring |
+| 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | lane 14, after 64 and 97 |
 
 ## Large findings
 
