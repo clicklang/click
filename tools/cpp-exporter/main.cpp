@@ -355,6 +355,50 @@ public:
     return true;
   }
 
+  // Assembly in any function can bind another function's symbol, as at file
+  // scope, and a function nobody selected is never lowered.
+  bool VisitAsmStmt(clang::AsmStmt *statement) {
+    const auto *assembly = llvm::dyn_cast<clang::GCCAsmStmt>(statement);
+    if (!is_system_instructions(statement->getAsmLoc(),
+                                assembly == nullptr ? nullptr : assembly->getAsmString()))
+      fail(statement->getAsmLoc(),
+           "inline assembly is not modeled: it may change which function a call runs");
+    return true;
+  }
+
+  // A definition with an assembler label defines another function's symbol, and
+  // a call in the same file runs it, `static` or not. A label on a declaration
+  // alone changes only calls to it (`check_symbol_binding`). GCC writes a label
+  // or section name into its assembly as it stands, so one may not hold more
+  // than a name.
+  bool VisitDeclaratorDecl(clang::DeclaratorDecl *declaration) {
+    auto is_name = [](llvm::StringRef text) {
+      return llvm::all_of(text, [](char c) {
+        return llvm::isAlnum(c) || llvm::StringRef("_.$-@").contains(c);
+      });
+    };
+    const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+    const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+    const bool defined =
+        declaration->hasAttr<clang::AliasAttr>() || declaration->hasAttr<clang::IFuncAttr>() ||
+        (function != nullptr && function->isDefined()) ||
+        (variable != nullptr && variable->hasDefinition() != clang::VarDecl::DeclarationOnly);
+    // On a `register` variable the label names a register.
+    const auto *label = declaration->getAttr<clang::AsmLabelAttr>();
+    if (label != nullptr &&
+        !(variable != nullptr && variable->getStorageClass() == clang::SC_Register) && defined &&
+        !is_system_inline_copy(function, label))
+      fail(label->getLocation(),
+           "an `asm` label or `#pragma redefine_extname` is not modeled on a C++ definition: a "
+           "call may run it in place of the function that symbol names");
+    const auto *section = declaration->getAttr<clang::SectionAttr>();
+    if ((label != nullptr && !is_name(label->getLabel())) ||
+        (section != nullptr && !is_name(section->getName())))
+      fail(declaration->getLocation(), "a C++ `asm` label or section name may hold only a name: "
+                                       "GCC writes the rest into its assembly");
+    return true;
+  }
+
   bool VisitTranslationUnitDecl(clang::TranslationUnitDecl *scope) {
     return check_scope(scope);
   }
@@ -367,6 +411,13 @@ public:
   // a function's symbol to another function.
   bool check_scope(const clang::DeclContext *scope) {
     for (const clang::Decl *declaration : scope->decls()) {
+      if (const auto *assembly = llvm::dyn_cast<clang::FileScopeAsmDecl>(declaration)) {
+        if (is_system_instructions(assembly->getAsmLoc(), assembly->getAsmString()))
+          continue;
+        fail(assembly->getAsmLoc(),
+             "file-scope assembly is not modeled: it may change which function a call runs");
+        return true;
+      }
       if (llvm::isa<clang::FunctionDecl, clang::VarDecl, clang::TagDecl, clang::TypedefNameDecl,
                     clang::TemplateDecl, clang::IndirectFieldDecl, clang::NamespaceDecl,
                     clang::NamespaceAliasDecl, clang::BaseUsingDecl, clang::UsingDirectiveDecl,
@@ -376,13 +427,9 @@ public:
           source_manager_.isInSystemHeader(
               source_manager_.getExpansionLoc(declaration->getLocation())))
         continue;
-      if (llvm::isa<clang::FileScopeAsmDecl>(declaration))
-        fail(declaration->getLocation(),
-             "file-scope assembly is not modeled: it may change which function a call runs");
-      else
-        fail(declaration->getLocation(),
-             std::string("a C++ `") + declaration->getDeclKindName() +
-                 "` declaration at namespace scope is not modeled");
+      fail(declaration->getLocation(),
+           std::string("a C++ `") + declaration->getDeclKindName() +
+               "` declaration at namespace scope is not modeled");
       return true;
     }
     return true;
@@ -7495,6 +7542,50 @@ private:
       return bits == 32 ? 'i' : bits == 64 ? 'l' : '?';
     }
     return '?';
+  }
+
+  // Whether `location` is in a file found in a system include directory. A line
+  // marker, `# 1 "x.h" 1 3`, or `#pragma GCC system_header` can call project
+  // code a system header; neither moves the file.
+  bool in_system_directory(clang::SourceLocation location) const {
+    bool invalid = false;
+    const clang::SrcMgr::SLocEntry &entry = source_manager_.getSLocEntry(
+        source_manager_.getFileID(source_manager_.getExpansionLoc(location)), &invalid);
+    return !invalid && entry.isFile() &&
+           clang::SrcMgr::isSystem(entry.getFile().getFileCharacteristic());
+  }
+
+  // glibc's `<string.h>` gives `strchr` and others an inline copy for the
+  // optimizer, labelled with the function's own name. It defines no symbol.
+  bool is_system_inline_copy(const clang::FunctionDecl *function,
+                             const clang::AsmLabelAttr *label) const {
+    const clang::FunctionDecl *definition =
+        function == nullptr ? nullptr : function->getDefinition();
+    return definition != nullptr && definition->getIdentifier() != nullptr &&
+           definition->getName() == label->getLabel() &&
+           in_system_directory(label->getLocation()) &&
+           context_.GetGVALinkageForFunction(definition) == clang::GVA_AvailableExternally;
+  }
+
+  // Whether assembly is a system header's and only runs instructions, as
+  // `cpuid` does. A project can name its own directory with `-isystem`, so a
+  // directive or an assignment, either of which can define a symbol, is
+  // refused there too. `.globl` only exports one: libstdc++'s `<iostream>` does.
+  bool is_system_instructions(clang::SourceLocation location,
+                              const clang::StringLiteral *assembly) const {
+    if (assembly == nullptr || !in_system_directory(location))
+      return false;
+    const llvm::StringRef text = assembly->getString();
+    if (text.contains('='))
+      return false;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+      const bool within_word =
+          at > 0 && (llvm::isAlnum(text[at - 1]) || llvm::StringRef("_.$%").contains(text[at - 1]));
+      if (text[at] == '.' && !within_word && at + 1 < text.size() && !llvm::isDigit(text[at + 1]) &&
+          text.substr(at).take_until([](char c) { return llvm::isSpace(c); }) != ".globl")
+        return false;
+    }
+    return true;
   }
 
   // A function declared in a system header is an axiom: its interface is
