@@ -1204,6 +1204,17 @@ impl LoopPreservationContext {
         }
     }
 
+    /// Why a pass that returns to the head may not: it wrote memory the
+    /// head's abstraction still holds at its loop-entry value.
+    pub fn unabstracted_write(
+        &self,
+        state: &ExecutionState,
+        definitions: &[CompositeResourceDefinition],
+        assumptions: &PureFactContext,
+    ) -> Option<String> {
+        super::loops::unabstracted_loop_write(&self.head, state, definitions, assumptions)
+    }
+
     pub fn restored_exit(
         &self,
         state: &ExecutionState,
