@@ -39,6 +39,7 @@ finding has a row in the table, don't trace it again.
 | 116 | 15; before 87 |
 | 79, 80, 117 | 23 |
 | 118 | 10 |
+| 84, 120 | 7 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -187,6 +188,7 @@ local libc++ copy, which is not included.
 | 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | lane 23, second PR with 79 and 80 |
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | lane 10, with or right after #7585 |
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, one PR with 112 |
+| 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; no route to `false` found (`surface/parser.rs` ~18028, ~10323) | small | lane 7, after 84 |
 
 ## Large findings
 
