@@ -820,6 +820,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 11:24 UTC: no bypass and nothing lost in #7666 (115 claims, floats
+  not tried), #7665 (23) and #7670 (22). #7662: no bypass (51); at a `do` loop's
+  exit `ensuring` refuses true facts a later `have` proves, follow-up lane 12.
 - PR #7674 (lane 2): three crash fixes, not holes. Fuzzers on master of 10:50
   UTC plus #7655, #7657 and #7668: 1,282 and 1,919 programs, only 188 found.
 - Before closing 8 (reused addresses): `consumes allocation(p, 4); consumes
