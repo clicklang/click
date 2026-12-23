@@ -1770,10 +1770,10 @@ impl<'a> Proof<'a> {
             if &value.algebraic_type != algebraic_type {
                 return Err(self.step_error("algebraic witness has the wrong datatype"));
             }
-            let proposition =
-                crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-                    body, **var, &value,
-                );
+            let proposition = crate::kernel::reasoning::open_algebraic_variable_in_proposition(
+                body, **var, &value,
+            )
+            .map_err(|error| self.step_error(error))?;
             let context = self.refined_branch_state(self.facts().clone());
             return Ok(CheckedFocusedTransition::replacing(
                 self.state().locals().clone(),
@@ -2003,9 +2003,9 @@ impl<'a> Proof<'a> {
         if value.algebraic_type != algebraic_type {
             return Err(self.step_error("algebraic witness has the wrong datatype"));
         }
-        let proposition = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-            &body, *var, &value,
-        );
+        let proposition =
+            crate::kernel::reasoning::open_algebraic_variable_in_proposition(&body, *var, &value)
+                .map_err(|error| self.step_error(error))?;
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),

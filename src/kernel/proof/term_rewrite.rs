@@ -2569,14 +2569,8 @@ fn collect_integer_substitution_term_variables(term: &Term, variables: &mut Carr
             Some(root) => collect_typed_operand_carriers(std::slice::from_ref(root), variables),
             None => collect_algebraic_carriers(value.old_form(), variables),
         },
-        Term::Sequence(value)
-            if value
-                .element_type()
-                .is_none_or(crate::kernel::spec::retained_sequence_element_type) =>
-        {
-            collect_sequence_carriers(value, variables)
-        }
-        _ => {}
+        Term::Sequence(value) => collect_sequence_carriers(value, variables),
+        Term::ArrayReadPoint(_) | Term::ExecutionState(_) => {}
     }
 }
 
@@ -4846,13 +4840,9 @@ impl<'a> TermRewrite<'a> {
                     .unwrap_or_else(|| self.rewrite_written_field(v)),
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
-            Term::Sequence(v)
-                if v.element_type()
-                    .is_none_or(crate::kernel::spec::retained_sequence_element_type) =>
-            {
-                Term::Sequence(self.rewrite_sequence(v))
-            }
-            _ => term.clone(),
+            Term::Sequence(v) => Term::Sequence(self.rewrite_sequence(v)),
+            // A point and a state are fixed: they hold no bound variable.
+            Term::ArrayReadPoint(_) | Term::ExecutionState(_) => term.clone(),
         };
         if self.checked_work_exhausted() {
             exhausted_term(term)
@@ -5066,11 +5056,14 @@ impl<'a> TermRewrite<'a> {
     }
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
         match value {
-            ExecutionValue::Shared(root) => self
+            ExecutionValue::Shared(root) if value.machine().is_some() => self
                 .shared_machine_operand(root)
                 .map(ExecutionValue::Shared)
                 .unwrap_or_else(|| value.clone()),
-            ExecutionValue::Native(value) => ExecutionValue::Native(self.value(value)),
+            _ => self
+                .rewrite_value_expression(&RetainedProgramValue::from(value.clone()).into())
+                .value()
+                .clone(),
         }
     }
     fn algebraic(&mut self, term: &AlgebraicTerm) -> AlgebraicTerm {

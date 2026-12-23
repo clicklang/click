@@ -1455,7 +1455,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     crate::kernel::substitute_pointer_variable_in_proposition(&body, *var, &pointer)
                 }
                 Sort::Algebraic(algebraic_type) => {
-                    super::super::reasoning::substitute_algebraic_variable_in_proposition(
+                    super::super::reasoning::open_algebraic_variable_in_proposition(
                         &body,
                         *var,
                         &crate::kernel::AlgebraicTerm {
@@ -1463,6 +1463,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                             node: crate::kernel::AlgebraicTermNode::Variable(chosen),
                         },
                     )
+                    .map_err(|_| PropositionCloseError::IntegerChoiceFresheningExhausted)?
                 }
                 _ => unreachable!("checked above"),
             };

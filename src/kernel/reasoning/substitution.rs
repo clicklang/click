@@ -3150,6 +3150,27 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
     resolved
 }
 
+/// The body of an algebraic quantifier with its variable `from` replaced by
+/// `to`. A value the walk cannot enter refuses the opening: leaving the bound
+/// variable there would let it match one left by another quantifier.
+pub fn open_algebraic_variable_in_proposition(
+    body: &Proposition,
+    from: Variable,
+    to: &AlgebraicTerm,
+) -> Result<Proposition, String> {
+    let (program, integer) = Default::default();
+    let algebraic = BTreeMap::from([(from, to.clone())]);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_typed_variables(
+        &program, &integer, &algebraic,
+    );
+    let opened = rewrite.substitute_proposition(body);
+    match rewrite.refusal() {
+        Some(reason) => Err(format!("datatype substitution refused: {reason:?}")),
+        None if rewrite.replaced_anything() => Ok(opened),
+        None => Ok(body.clone()),
+    }
+}
+
 /// Capture-avoiding substitution for an algebraic quantifier variable.
 ///
 /// Algebraic values can contain C and Integer fields, but only algebraic
