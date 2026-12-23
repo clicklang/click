@@ -889,6 +889,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 18:53: the ten nightly Adler small-batch failures come from #7737 (lane 25): c038df4a passes, 7014346c fails; soundness-repro/lost/adler-7737. NOT lane 6's branch. A lost true proof; the fix's hole stays closed
 - 18:48: "reused addresses" ffac4ba52c (8, 34, 86, 166, 175): lane 11 finds nothing false past it; two live blocks with only the caller knowing `n >= 1` verify again; still loses sizes like `n * 4`, saved integer addresses, equal offsets into two blocks, addresses inside a block with no readable cells; shows 264 until #7758. Suite and Adler question pending with lane 6
 - `arithmetic operand` panic: PR #7769, auto-merge on. RERUN 272's reproduction on the next master build (release)
 - 18:45 UTC: the user said "Yeah do those": #7754 now, #7760 once updated and passing; #7688, #7739, #7732, #7729, #7750; open "refuse own allocators" (#7768); #7758 once the ten cJSON proofs pass
