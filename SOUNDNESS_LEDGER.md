@@ -211,7 +211,7 @@ local libc++ copy, which is not included.
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
 | 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
 | 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | lane 23, with 79, 80 and 117 |
-| 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473) | LARGE; 9 mdtests use one of these | needs user decision; lane 20 measuring a refusal |
+| 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473); compiler import at -O0 also accepts `const` and `noreturn`, which gcc acts on even there, contrary to `capture.md` (small in code) | LARGE; 9 mdtests use one of these | needs user decision; lane 20 measuring a refusal |
 
 ## Large findings
 
