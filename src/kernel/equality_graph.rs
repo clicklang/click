@@ -708,7 +708,9 @@ struct EqualityGraphState {
     /// Compound query dependencies already registered at this metadata
     /// generation. Later producer definitions invalidate a miss lazily.
     logical_query_dependencies: crate::persistent::PersistentMap<Address, u64>,
-    typed_reads: crate::persistent::PersistentSet<AddressBase>,
+    /// Typed reads and pointer-valued calls whose argument dependencies
+    /// have been filed. Their uses follow this graph's subsequent merges.
+    registered_applications: crate::persistent::PersistentSet<AddressBase>,
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
@@ -3300,16 +3302,16 @@ impl EqualityGraphState {
         };
         let mut pending: Vec<_> = roots.into_iter().filter(is_application).collect();
         let mut equalities = Vec::new();
-        let mut calls_seen = std::collections::BTreeSet::new();
         while let Some(block) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            if self.loads.contains_key(&block) || self.typed_reads.contains(&block) {
+            if self.loads.contains_key(&block) || self.registered_applications.contains(&block) {
                 continue;
             }
             if let AddressBase::PureFunctionApplication(application) = &block {
-                if !calls_seen.insert(application.clone()) {
-                    continue;
-                }
+                // As for a typed read below, only the first registration
+                // visits the operands. Keep the mark within this graph.
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 for pointer in EqualityGraph::expression_pointer_operands(
                     [],
                     [],
@@ -3352,7 +3354,8 @@ impl EqualityGraphState {
                 block,
                 AddressBase::Load(_) | AddressBase::FunctionSymbolic(_)
             ) {
-                self.typed_reads = self.typed_reads.with_value(block.clone());
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 let address_term = self.register_pointer_address(&address);
                 let value_term = self.register_pointer_address(&Address::new(
                     block.clone(),

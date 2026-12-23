@@ -1497,6 +1497,10 @@ translation unit, and the termination check refuses the cycles it cannot see:
 one that crosses linked sources through a virtual method, and one that returns
 to a class template's method through another instance
 (`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+An external function may call the virtual methods of any object its parameters
+reach, so an override that hands such an object to one that could
+call it back is refused too
+(`mdtests/cpp_external_calls_back_through_a_virtual_method_rejected.md`).
 
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method

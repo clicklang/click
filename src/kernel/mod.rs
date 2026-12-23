@@ -283,10 +283,11 @@ pub use reasoning::{
     collect_spec_integer_bound_variables, collect_spec_integer_variables,
 };
 pub use termination::{
-    IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
-    ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,
-    ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind, TerminationCause,
-    TerminationCheck, TerminationCheckReport, TerminationDispatch, termination_predicate_spelling,
+    CALLBACKS_DISPATCH, IndependentTerminationInputs, OrdinaryTerminationScope,
+    ProgramContractBodies, ProgramContractFailure, ProgramContractGoal, ProgramContractProof,
+    ProgramTerminationInputs, ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind,
+    TerminationCause, TerminationCheck, TerminationCheckReport, TerminationDispatch,
+    termination_predicate_spelling,
 };
 pub use termination::{
     TerminationRefusal, TerminationVerdicts, UnsuitableCallback, program_function_callees,
