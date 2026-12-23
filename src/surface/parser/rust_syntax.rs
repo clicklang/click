@@ -609,9 +609,11 @@ impl Parser {
                 result = Err(self.error("a `trait` block holds `fn` interfaces"));
                 break;
             }
-            // A sidecar may verify the default body. An interface file
-            // only declares the method's contract.
-            let external = self.in_interface_file() || !self.rust_trait_method_has_proof();
+            // A default method's contract is proved of its body, as any
+            // function's is, with a written proof or an omitted one. An
+            // interface file only declares it.
+            let external = self.in_interface_file()
+                || !(self.rust_trait_method_has_proof() || self.rust_trait_method_has_body());
             match self.parse_function_block(external) {
                 // Nor does it hold any of the receiver's resources.
                 Ok(block)
@@ -747,6 +749,20 @@ impl Parser {
         }
         self.expect(Token::GreaterThan)?;
         Ok(arguments)
+    }
+
+    /// Whether the method at `fn` is a default method, whose body the import
+    /// holds under its interface's name.
+    fn rust_trait_method_has_body(&self) -> bool {
+        let (Some(interface), Some(Token::Ident(method))) = (
+            &self.rust_trait_interface,
+            self.tokens.get(self.position + 1),
+        ) else {
+            return false;
+        };
+        let mut name = interface.clone();
+        crate::languages::rust::names::push_path_segment(&mut name, method);
+        self.rust_bodies.contains(&name)
     }
 
     /// Whether the trait method at the parser's position is written with a

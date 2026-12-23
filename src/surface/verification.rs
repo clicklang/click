@@ -5082,6 +5082,13 @@ impl parser::ProgramLayouts {
                 function.source_name().to_string(),
                 locals.struct_values().collect(),
             );
+            if function.prelowered_kernel_function().is_some()
+                && crate::languages::rust::names::is_rust_name(function.name())
+            {
+                tables
+                    .rust_bodies
+                    .insert(function.source_name().to_string());
+            }
             if let Some(interface) = function.trait_interface()
                 && let Some(interface) = source_names.get(interface)
             {
