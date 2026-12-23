@@ -1852,7 +1852,11 @@ are checked in under `mdtests/cpp-imports/<mdtest>/`, so the mdtest gate and
 the profile, expand, and audit commands load them without a compiler. A C++
 mdtest outside the corpus has none and needs `CLICK_CPP_EXPORTER`. After
 adding a C++ mdtest, changing its C++ fence, or changing the exporter, run
-`scripts/refresh-cpp-imports.sh` (LLVM 19.1.7) and commit the result. Where the
+`scripts/refresh-cpp-imports.sh` (LLVM 19.1.7) and commit the result. An
+exporter change that refuses C++ it accepted before, or exports the same C++
+differently, must also raise `exporter_version` in
+`src/languages/cpp/frontend-profile.json`: locks record it, so projects
+captured earlier are then captured again rather than trusted. Where the
 exporter is available, `cpp_mdtest_imports_match_the_pinned_exporter` in
 `tests/mdtests.rs` fails on a stale, missing or orphaned import.
 The C++ and C fences cannot be mixed in one mdtest. See

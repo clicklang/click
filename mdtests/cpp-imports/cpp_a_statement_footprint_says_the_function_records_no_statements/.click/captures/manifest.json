@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/footprint.cpp.click-cpp.json",
               "sha256": "34ff64210206a9796559c148bafcaf9e8a1fc4a25a0d84bd4456906b5d3402d8"
             },
-            "identity": "d217d8fe5dd06dd8b10524e506fd2bba94925a17954e58367be22f6fbff8bef0",
+            "identity": "68aec15a337544300017f87ad59352596bedbec9b79f938ef25932af71dd6432",
             "inputs": {
               "$unit/footprint.cpp": "896f110664d2878eb3fb99db83f8bd0fde9386378749a45292e44a5b93eab672"
             }

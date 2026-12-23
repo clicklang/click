@@ -132,7 +132,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
           "name": "clang"
         },
         "sources": {
@@ -142,7 +142,7 @@
               "path": ".click/captures/basic/increment.cpp.click-cpp.json",
               "sha256": "967f3e2f22a80d3cb949bddc3af875b9758e746e3a3e3c152f5f56c6c0bcc1ce"
             },
-            "identity": "cb3b3ef46a30d6ae4f156fcf4b943662cb4c692847855faed63ea0d959ca7705",
+            "identity": "fd9b45f26a82f057f198d9fea9f5a7c68f57a008f74d2226304d348389686300",
             "inputs": {
               "$unit/increment.cpp": "98f954b0fe5b5f723d353f51314736438160db69728a6ad6fa9b1019530e7332"
             }
@@ -153,7 +153,7 @@
               "path": ".click/captures/basic/with_restore.cpp.click-cpp.json",
               "sha256": "aeed3f8ed794ac4d89274a79db21fe8adabff2a0db66c75e8f8ab17479345074"
             },
-            "identity": "96efacf573d19338ac7ad734bd41998197014a2ea99368334ad8f47841556996",
+            "identity": "129cb01dca71ca38cc8116a7824010910a8350527e9f3590bb8b6e3e15e99468",
             "inputs": {
               "$unit/with_restore.cpp": "bf81009da5251597c4b7983a4383fc65aa4ea30fd27f873149578290dcc2cfc2"
             }
@@ -164,7 +164,7 @@
               "path": ".click/captures/basic/with_restore_caller.cpp.click-cpp.json",
               "sha256": "d3cf4eead1603887d50a2d4f48d3d3fbf67b30a07ba49a137fdacfea33d327b7"
             },
-            "identity": "4fd5829a4026bf7517d064d7dedbb0a1f837acf0f98cfaa1c6134cc21b40f756",
+            "identity": "f5cfa36d40d8833259e673bef2f1e3ea6decccbc47fc408ef1c3505927ee9367",
             "inputs": {
               "$unit/with_restore_caller.cpp": "0c332fb5f11166337ff19553521f2726060274a63acdfd217f4818d3f1d48c3f"
             }
