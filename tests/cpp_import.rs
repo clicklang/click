@@ -7691,6 +7691,22 @@ fn cpp_attributes_that_change_what_a_call_runs_are_refused() {
                 "int two(int* p) noexcept { return 2; }\nextern \"C\" void* pick() noexcept { return (void*)&two; }\n__attribute__((ifunc(\"pick\"))) int g(int* p) noexcept;",
                 unmodeled,
             ),
+            // Clang emits nothing after the call, wherever the promise is written.
+            (
+                "int g(int* p) noexcept;",
+                "int g(int* p) noexcept __attribute__((noreturn));",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept;",
+                "typedef int type(int* p) noexcept __attribute__((noreturn));\ntype g;",
+                promise,
+            ),
+            (
+                "int g(int* p) noexcept;\nint g(int* p) noexcept;",
+                "int g(int* p) noexcept;\nint g(int* p) noexcept __attribute__((noreturn));",
+                promise,
+            ),
             // `-O2` merges two calls although `*p` changes between them.
             (
                 "int g(int* p) noexcept;",
@@ -7774,6 +7790,13 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "file-scope assembly is not modeled",
             "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // `g` reads its arguments from other registers than `f` puts them in.
+            "int g(int a, int b) noexcept __attribute__((ms_abi));\nint f() noexcept { return g(5, 6); }",
+            "a C++ function type with a calling convention other than the default",
+            "int g(int a, int b) noexcept __attribute__((sysv_abi));\nint f() noexcept { return g(5, 6); }",
+            "extern int32 g(int32 a, int32 b) { ensures result == a; }\nint32 f() { ensures result == 5; }".to_string(),
         ),
         (
             // The call evaluates `pick()` at run time, where it is 2.

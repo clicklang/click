@@ -534,10 +534,10 @@ private:
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
     if (!check_symbol_binding(declaration))
       return std::nullopt;
-    if (is_axiom(declaration))
-      return lower_axiom(declaration);
     if (!check_function_attributes(declaration))
       return std::nullopt;
+    if (is_axiom(declaration))
+      return lower_axiom(declaration);
     if (is_external(declaration))
       return lower_axiom(declaration, /*external=*/true);
     // `#pragma weak` marks a definition without a written attribute.
@@ -1457,6 +1457,8 @@ private:
       fail(location, "a C++ function pointer must point to a noexcept, non-variadic function");
       return std::nullopt;
     }
+    if (!check_function_type(prototype, location))
+      return std::nullopt;
     if (!prototype->getReturnType()->isVoidType() &&
         !supported_callback_value(prototype->getReturnType())) {
       fail(location, "a C++ function pointer's function must return void, bool, a "
@@ -7329,8 +7331,25 @@ private:
     return true;
   }
 
+  // Clang keeps `noreturn` and the calling convention in the function's type,
+  // so an attribute written after the parameters, or one from a typedef,
+  // leaves none on the declaration. Only the default type is modeled.
+  bool check_function_type(const clang::FunctionType *type, clang::SourceLocation location) {
+    if (type->getExtInfo().withNoReturn(false) != clang::FunctionType::ExtInfo()) {
+      fail(location, "a C++ function type with a calling convention other than the default is "
+                     "not modeled: a caller and the function may pass values differently");
+      return false;
+    }
+    if (type->getNoReturnAttr() && context_.getLangOpts().Optimize) {
+      fail(location, "`noreturn` in a C++ function type is an optimizer promise Click does not "
+                     "check; at an optimizing level Clang trusts it");
+      return false;
+    }
+    return true;
+  }
+
   // A system-header function is an axiom whose contract Click supplies, so
-  // only the project's own declarations are refused. An attribute that is
+  // only declarations in project code are refused. An attribute that is
   // neither a known promise nor known to be neutral is refused by name
   // (`docs/reference/cli/capture.md#optimizer-promises`).
   bool check_function_attributes(const clang::FunctionDecl *declaration) {
@@ -7352,6 +7371,11 @@ private:
       return true;
     };
     for (const clang::FunctionDecl *redeclaration : declaration->redecls()) {
+      if (is_axiom(redeclaration))
+        continue;
+      if (!check_function_type(redeclaration->getType()->castAs<clang::FunctionType>(),
+                               redeclaration->getLocation()))
+        return false;
       for (const clang::Attr *attribute : redeclaration->attrs())
         if (refuse(attribute))
           return false;
