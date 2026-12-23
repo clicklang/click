@@ -12,7 +12,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
 | 8 | 17, 6, 8 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
-| 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | lane 25 fixing |
+| 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | PR #7579, auto-merge requested; also covers changed `static` functions and constant function tables |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | lane 23 fixing |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | lane 23 fixing |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 3, PR A |
