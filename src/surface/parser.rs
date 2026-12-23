@@ -15767,19 +15767,19 @@ impl Parser {
         ))
     }
 
-    /// Whether a typed load `load<T>(p)` starts here. A type word, a
-    /// qualifier, or tag keyword after `load <` makes it one, so a comparison
-    /// `load < x` of a value named `load` keeps its meaning.
+    /// A complete `load<T>(p)` belongs to the typed-load grammar even
+    /// when T is misspelled. A recognized type word also lets that grammar
+    /// diagnose an incomplete load. Keep `load < x` a comparison.
     fn at_typed_load(&self) -> bool {
         self.peek_ident() == Some("load")
             && self.peek_next() == Some(&Token::LessThan)
-            && matches!(
+            && (matches!(
                 self.tokens.get(self.position + 2),
                 Some(Token::Ident(word))
                     if is_c_type_keyword(word)
                         || matches!(word.as_str(), "const" | "volatile")
                         || self.c_typedefs.contains_key(word.as_str())
-            )
+            ) || self.call_open().is_some())
     }
 
     /// The head `load<T>` of a typed load, leaving the parser at its `(`.
@@ -20068,9 +20068,11 @@ mod integer_quantifier_parser_tests {
             assert!(parser.peek().is_none(), "{source}");
             (left, right)
         };
-        let (left, right) = comparison("x < y >> (1)");
-        assert!(!matches!(left, SyntaxTerm::Call { .. }));
-        assert!(matches!(right, SyntaxTerm::ShiftRight(..)));
+        for source in ["x < y >> (1)", "load < y >> (1)"] {
+            let (left, right) = comparison(source);
+            assert!(!matches!(left, SyntaxTerm::Call { .. }));
+            assert!(matches!(right, SyntaxTerm::ShiftRight(..)));
+        }
         let (left, right) = comparison("x < f<List<uint32>>(y >> 1)");
         assert!(!matches!(left, SyntaxTerm::Call { .. }));
         let SyntaxTerm::Call { arguments, .. } = right else {
