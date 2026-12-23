@@ -1262,7 +1262,30 @@ Without a written type list, Click first collects types from independent
 arguments. A variable, suffixed literal, cast, resolved call or annotated
 expression supplies a type. A bare numeral or a calculation waiting for a
 domain can use the type fixed by another argument, in either order.
-An enclosing comparison, result type or proof cannot select that domain.
+An enclosing comparison, result type or proof fact cannot select that domain.
+
+A proof variable supplies its declared type like any other variable. In an
+`executes` proof, use the parameter names in the written call. Inside
+`step() by { intro() { ... } }`, a quantified variable gets its type from
+the obligation being introduced. A range supplies its item type from the
+endpoints. When either `intro(n)` or an implicit `intro()` binds a name
+`n` that shadows a parameter, `outer.n` retains the previous type.
+`program::n` always selects the source variable. For example, given
+a C++ parameter `int32& v`, bare `v` reads an `int32`. Inside an
+introduction of `v: uint8`, `first(v + 1, v)` uses byte arithmetic.
+See `mdtests/generic_arithmetic_execution.md`,
+`mdtests/generic_arithmetic_step.md`,
+`mdtests/generic_arithmetic_step_names.md`,
+`mdtests/generic_arithmetic_binders.md` and
+`mdtests/cpp_a_binder_shadows_a_reference_parameter.md`.
+
+A fold can have an `int32` index `k` and an `Integer` accumulator `a`.
+In its body, `first(k + 1, k)` uses `int32` arithmetic and
+`first(k + 1, a)` computes the sum in `Integer`. The second argument
+fixes the type in both calls. Even a declared `Integer` fold result
+leaves `first(k + 1, k + 2)` ambiguous. See
+`mdtests/generic_arithmetic_folds.md` and
+`mdtests/generic_arithmetic_fold_ambiguous.md`.
 
 The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
 

@@ -310,6 +310,8 @@ pub fn resources_directly_match(
                         "resource memory match: width",
                         || left.element_width() == right.element_width(),
                     )
+                    // An object with a field taken out is not the object.
+                    && left.holes() == right.holes()
                     && match (left.kind(), right.kind()) {
                         // 64-bit bounds, such as a whole object of abstract
                         // size, `[0, sizeof(T))`, match as written.

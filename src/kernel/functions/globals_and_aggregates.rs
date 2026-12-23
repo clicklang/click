@@ -1329,7 +1329,12 @@ pub(super) fn copy_aggregate_fields_from(
                 })
             })
             .collect();
-        memory = memory.store_retained_union_views(destination_union, union.size_bytes(), views);
+        memory = memory.store_retained_union_views(
+            destination_union,
+            union.size_bytes(),
+            views,
+            assumptions,
+        );
     }
     memory
 }
