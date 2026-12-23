@@ -1106,6 +1106,17 @@ fn loop_state_components_match_at_back_edge_inner(
     if top_state.borrow_bindings() != next_state.borrow_bindings() {
         changed.push("stable-view occurrence bindings");
     }
+    // Joining a thread consumes its completion right, so a pass that joins
+    // one the head still holds would let the next pass join it again.
+    if !super::threads::ThreadLedger::same_live_rights(
+        top_state.thread_ledger.as_ref(),
+        next_state.thread_ledger.as_ref(),
+    ) {
+        changed.push("live thread completion rights");
+    }
+    if top_state.pending_thread_create != next_state.pending_thread_create {
+        changed.push("unresolved thread creation");
+    }
     if top_state.preserves_mutex_protocols != next_state.preserves_mutex_protocols {
         changed.push("mutex protocol frame");
     }
