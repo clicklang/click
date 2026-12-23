@@ -889,6 +889,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- `arithmetic operand` panic: PR #7769, auto-merge on. RERUN 272's reproduction on the next master build (release)
 - 18:45 UTC: the user said "Yeah do those": #7754 now, #7760 once updated and passing; #7688, #7739, #7732, #7729, #7750; open "refuse own allocators" (#7768); #7758 once the ten cJSON proofs pass
 - 18:42: #7702, #7753, #7756 merged
 - UNCONFIRMED (lane 23): `q < q + k` proved for every `q`, 2^64-1 included; no `false` reached
