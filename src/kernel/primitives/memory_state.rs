@@ -5737,6 +5737,32 @@ impl SymbolicMemory {
         }
     }
 
+    /// States the size of a live block as `bytes`, another form of the size
+    /// its claim recorded. No byte changes.
+    pub(in crate::kernel) fn with_restated_heap_allocation_claim(
+        mut self,
+        base: &Address,
+        bytes: AllocationSize,
+    ) -> Self {
+        if self
+            .heap
+            .live_allocations
+            .get(base)
+            .is_none_or(|existing| existing == &bytes)
+        {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .live_allocations
+            .insert(base.clone(), bytes);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
     /// Retires an input allocation at an opaque contract boundary.
     ///
     /// The contract leaves continuity undecided, so the callee may have freed
