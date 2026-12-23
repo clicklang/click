@@ -15,6 +15,7 @@ mod runtime;
 pub mod schema;
 pub mod source_statements;
 pub mod standard_library;
+mod symbols;
 pub(crate) use crate_inputs::CrateConfig;
 pub use import::PreparedRustImport;
 pub(crate) use import::{UnitConfig, load_unit, prepare_unit};

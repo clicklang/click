@@ -5194,6 +5194,7 @@ impl ResourceContext {
         after: &SymbolicMemory,
         stores_checked: bool,
         caller: Option<(&ResourceContext, &PureFactContext)>,
+        exit: Option<&program_point::PathLink>,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
@@ -5211,6 +5212,9 @@ impl ResourceContext {
         // side reads.
         let mut before_side = crate::kernel::intern_memory_ref(before);
         let mut after_side = crate::kernel::intern_memory_ref(after);
+        // Use the call's own edge when it connects these exact endpoints.
+        // A canonical snapshot can have a different, older predecessor.
+        let direct = exit.and_then(|point| point.direct_call_havoc(&before_side, &after_side));
         let unchanged_cell = |pointer: &Address| {
             matches!(
                 (before.cells.get(pointer), after.cells.get(pointer)),
@@ -5226,7 +5230,7 @@ impl ResourceContext {
             } else {
                 &before_side
             };
-            let Some(derivation) = current.derivation() else {
+            let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
             // A seeded run is the stores it stands for, each judged as one.
@@ -5327,6 +5331,9 @@ impl ResourceContext {
                 | MemoryDerivation::ObjectInitializationRecorded { .. }
                 | MemoryDerivation::CellObserved { .. }
                 | MemoryDerivation::CellsForgotten { .. } => {}
+            }
+            if direct.is_some() {
+                break;
             }
             let base = derivation.base().clone();
             if step_after {
@@ -8720,6 +8727,29 @@ impl ResourceContext {
         self.without_fact_incrementally_impl(fact, assumptions, None)
     }
 
+    /// Consume every clause in `facts`, the owners first. An owner supplies a
+    /// view without leaving the context, so a view checked before its owner
+    /// is taken would let one cell stand for both clauses. The error is the
+    /// clause that is missing and what was left when it was asked for.
+    pub fn without_facts_owners_first(
+        mut self,
+        facts: &[ResourceFact],
+        assumptions: &PureFactContext,
+    ) -> Result<Self, (usize, Self)> {
+        for owned in [true, false] {
+            for (index, fact) in facts.iter().enumerate() {
+                if fact.is_own() != owned {
+                    continue;
+                }
+                match self.clone().without_fact_incrementally(fact, assumptions) {
+                    Some(remaining) => self = remaining,
+                    None => return Err((index, self)),
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Commit split origins together with a successful persistent successor.
     pub(crate) fn without_fact_incrementally_with_origins(
         self,
@@ -8985,6 +9015,7 @@ impl ResourceContext {
         let mut next = first;
         let mut visited = BTreeSet::new();
         let mut joined: Option<ResourceFact> = None;
+        let mut request_fits = None;
         loop {
             if !visited.insert(next) {
                 return None;
@@ -9024,10 +9055,26 @@ impl ResourceContext {
             }
             let combined = match joined {
                 None => piece,
-                Some(ref prior) => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+                Some(ref prior) => {
+                    // The part joined so far stays inside this walk. Only the
+                    // request reaches a holder, so only it has to be proved to
+                    // fit one range's span.
+                    let request_fits = *request_fits.get_or_insert_with(|| {
+                        !range.has_wide_bounds() && int32_range_fits_one_span(range, assumptions)
+                    });
+                    let direct = prior
+                        .memory_own_range()
+                        .filter(|_| request_fits)
+                        .and_then(|prior| join_chain_prefix(prior, piece_range, assumptions));
+                    match direct {
+                        Some(joined) => ResourceFact::own_memory(joined),
+                        None => normalize_resource_fact_pair(prior, &piece, assumptions)?,
+                    }
+                }
             };
             let combined_range = combined.memory_own_range()?;
             // Do not continue a chain outside the footprint the query names.
+            // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
                 return None;
             }
@@ -11434,7 +11481,10 @@ fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
 /// A stored quantity is zero. A constant quantity is decided from its stored
 /// constant; any other quantity is compared with `0` through its retained
 /// root, so no old-format word is exported for it.
-fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn stored_quantity_is_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
     let zero = KernelTerm::int32_literal(0);
     quantity.as_const() == Some(0)
         || assumptions.proves_exact(&Proposition::condition_is(
@@ -13847,6 +13897,29 @@ fn exact_shifted_endpoint(
     assumptions.decide_overflow_query(&query) == Some(false)
 }
 
+/// `[start, end)` moved by `delta`, when both ends are the sums and not their
+/// residues, so that they may be compared as positions. An exact start settles
+/// the end too: a range runs forward and is shorter than `2^32`, so an end
+/// that carried lies below the start.
+pub(in crate::kernel) fn exact_shifted_range(
+    delta: MachineOperandView<'_>,
+    [start, end]: [MachineOperandView<'_>; 2],
+    assumptions: &PureFactContext,
+) -> Option<[SharedMachineIntegerTerm; 2]> {
+    let shift =
+        |endpoint| crate::kernel::assumptions::index_binary(MachineBinaryOp::Add, delta, endpoint);
+    let shifted = [shift(start), shift(end)];
+    let runs_forward = || {
+        let [start, end] = shifted.each_ref().map(|end| end.operand_view());
+        let order =
+            crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end);
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    };
+    (exact_shifted_endpoint(delta, start, assumptions)
+        && (exact_shifted_endpoint(delta, end, assumptions) || runs_forward()))
+    .then_some(shifted)
+}
+
 /// The wide lookup key of an `Int32` range: its [`wide_normalization_form`],
 /// or, for a range at its own root with nonnegative constant bounds, those
 /// bounds as unsigned 64-bit values. A constant piece a composite body
@@ -14982,13 +15055,7 @@ fn merge_memory_ranges(
     if left.has_holes() || right.has_holes() {
         return None;
     }
-    if !assumptions.provenance_equal(&left.provenance, &right.provenance)
-        || !match (left.carrier_owner(), right.carrier_owner()) {
-            (None, None) => true,
-            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
-            _ => false,
-        }
-    {
+    if !ranges_share_a_carrier(left, right, assumptions) {
         return None;
     }
     merge_abutting_memory_ranges(left, right, assumptions)
@@ -15097,6 +15164,61 @@ fn merge_abutting_memory_ranges(
     None
 }
 
+/// Joins the next piece of a chain onto the part already joined, without
+/// requiring the result to fit one range's 32-bit span.
+///
+/// Pieces that run forward and meet end to end cover the interval from the
+/// first start to the last end. The caller still has to check that the result
+/// lies inside a range that fits: a cell restated at another base can wrap
+/// past the largest `int32`, and nothing here refuses it. The result can also
+/// be too long for a holder to read the span bound from it, so it must not
+/// enter a context.
+fn join_chain_prefix(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(prefix)
+        || !plain(piece)
+        || prefix.element_width() != piece.element_width()
+        || prefix.base() != piece.base()
+        || !ranges_share_a_carrier(prefix, piece, assumptions)
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (prefix.stored_bounds(), piece.stored_bounds());
+    Some(
+        MemoryRange::from_bound_operands(
+            prefix.base().clone(),
+            start.clone(),
+            end.clone(),
+            prefix.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(prefix),
+    )
+}
+
+/// Whether two ranges are named through one provenance.
+fn ranges_share_a_carrier(
+    left: &MemoryRange,
+    right: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    assumptions.provenance_equal(&left.provenance, &right.provenance)
+        && match (left.carrier_owner(), right.carrier_owner()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => assumptions.bounds_owners_equal(a, b),
+            _ => false,
+        }
+}
+
 /// Whether `required` keeps the 32-bit span bound when taken from `available`.
 ///
 /// Part of a range that has the bound has it too. A range with 64-bit bounds
@@ -15119,7 +15241,10 @@ fn supplied_range_fits_one_span(
 /// sum, and from a 64-bit supplier ([`supplied_range_fits_one_span`]). Byte
 /// ranges need nothing: `int32` endpoints that run forward are always less
 /// than `2^32` bytes apart.
-fn int32_range_fits_one_span(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn int32_range_fits_one_span(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
     let width = range.element_width();
     if width == 1 {
         return true;

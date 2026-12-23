@@ -6,6 +6,36 @@ use super::*;
 use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
+fn predicate_integer_bindings_read_only_the_named_parameter() {
+    use crate::instrumentation::measure_deterministic_work;
+    use typing_environment::TypeScope;
+    for width in [8, 64, 512] {
+        let parameters = (0..width)
+            .map(|i| FunctionParameter {
+                click_type: if i + 1 == width {
+                    ClickType::Integer
+                } else {
+                    ClickType::Program(InterfaceType::Int32)
+                },
+                name: format!("p{i}"),
+                constant: false,
+                pointee_constant: false,
+                reference: false,
+            })
+            .collect::<Vec<_>>();
+        let (scope, setup) =
+            measure_deterministic_work(|| predicate_scope::PredicateScope::new(&parameters));
+        assert_eq!(setup, width);
+        let (_, reads) = measure_deterministic_work(|| {
+            assert!(scope.is_integer_binding(&format!("p{}", width - 1)));
+            assert!(!scope.is_integer_binding(&"p0".to_owned()));
+            assert!(!scope.is_integer_binding(&"absent".to_owned()));
+        });
+        assert_eq!(reads, 3);
+    }
+}
+
+#[test]
 fn integer_certificate_lowering_scales_with_nodes_not_unrelated_bindings() {
     use crate::kernel::{IntegerTerm, SpecIntegerExpression};
     let surface = SyntaxProposition::Comparison {
@@ -481,8 +511,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let elaborator = lowerer.elaborator();
         let mut typing = TypingEnvironment::of(&context);
         typing.declare("x", word.clone());
-        let signed = ClickType::Program(InterfaceType::Int32);
-        typing.declare("last", signed.clone());
+        typing.declare("last", ClickType::Program(InterfaceType::Int32));
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
@@ -563,7 +592,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let mut arguments =
             CallArguments::from(vec![SyntaxTerm::IntegerLiteral("1".into()); width]);
         let (defaults, all_literals) = unify(&arguments);
-        assert_eq!(defaults.unwrap()["T"], signed);
+        assert_eq!(defaults.unwrap()["T"], ClickType::Integer);
         arguments[width - 1] = SyntaxTerm::Binding("x".into());
         let (resolved, last_binder) = unify(&arguments);
         assert_eq!(resolved.unwrap()["T"], word);

@@ -565,7 +565,15 @@ pub(in crate::kernel) fn transported_scaled_index(
     if let Some(constant) = constant {
         return AddressOffset::constant(constant);
     }
-    scaled_index(view.retain(offset_format), byte_width, wide)
+    // The rebuilt index already carries the written points of nested reads.
+    // Re-observing it as arithmetic can erase those points and change the
+    // address seen by a later structural rewrite.
+    let index = if value.ty() == offset_format {
+        value
+    } else {
+        view.retain(offset_format)
+    };
+    scaled_index(index, byte_width, wide)
 }
 
 fn scaled_index(
@@ -583,6 +591,35 @@ fn scaled_index(
 mod tests {
     use super::*;
     use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession, test_terms as t};
+
+    #[test]
+    fn scaled_index_retains_the_written_read_in_a_sum() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let address = Address::symbolic(Variable(996_940));
+        for (format, wide) in [
+            (MachineIntegerType::Int32, None),
+            (MachineIntegerType::Int64, Some(false)),
+            (MachineIntegerType::Int64, Some(true)),
+        ] {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let read = KernelTerm::scalar_read_descriptor(format, &point, &address, kind).unwrap();
+            let j = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(996_941),
+            );
+            let sum = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [read, j]);
+            let index = SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap();
+            let offset = transported_scaled_index(index, 1, wide);
+            let rebuilt = match offset.view() {
+                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                    index
+                }
+                _ => panic!("a symbolic sum stays a scaled index"),
+            };
+            assert_eq!(rebuilt.producer(), &sum);
+        }
+    }
 
     #[test]
     fn held_index_comparison_and_scaling_match_written_reads_without_opening_words() {

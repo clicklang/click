@@ -220,8 +220,13 @@ impl ProgramStatement {
                 access_types: *access_types,
                 label: label.clone(),
             },
-            Self::Assert { condition, label } => Self::Assert {
+            Self::Assert {
+                condition,
+                exact,
+                label,
+            } => Self::Assert {
                 condition: condition.clone(),
+                exact: *exact,
                 label: label.clone(),
             },
             Self::CreateClosure {

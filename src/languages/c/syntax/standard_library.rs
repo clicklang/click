@@ -215,6 +215,14 @@ pub(super) fn declared(header: &CFunctionHeader) -> Option<(&'static Library, &'
     lookup(|name| name == header.linkage_name() || name == header.source_name)
 }
 
+/// Whether a library function that Click specifies, a function compilers call
+/// themselves, or a standard stream links by this name.
+pub(super) fn reserves_symbol(name: &str) -> bool {
+    matches!(name, "stdin" | "stdout" | "stderr")
+        || super::compiler_builtins::ANY_TYPE.contains(&name)
+        || lookup(|candidate| candidate == name).is_some()
+}
+
 pub fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
     declared(header)?.0.module
 }

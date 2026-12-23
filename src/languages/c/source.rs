@@ -267,17 +267,24 @@ struct ConditionalFrame {
 /// supported object-like and bounded function-like macro definitions are
 /// accepted.
 pub fn local_include_paths(source_path: &str, source: &str) -> Result<Vec<String>, CSourceError> {
-    local_include_paths_for_target(source_path, source, super::target::CTarget::SUPPORTED)
+    local_include_paths_for_target(
+        source_path,
+        source,
+        super::target::CTarget::SUPPORTED,
+        &|_| false,
+    )
 }
 
+/// `is_symlink` says whether a normalized path is a symbolic link.
 pub fn local_include_paths_for_target(
     source_path: &str,
     source: &str,
     target: super::target::CTarget,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    collect_local_include_paths(source_path, &analysis, target)
+    collect_local_include_paths(source_path, &analysis, target, is_symlink)
 }
 
 /// Expands all project-local quoted includes reachable from `root_path`.
@@ -303,7 +310,8 @@ pub fn expand_includes_for_target<'a>(
     })?;
     let mut dependencies = BTreeSet::new();
     let mut stack = Vec::new();
-    let mut expanded_once = BTreeSet::new();
+    // The path of each `#pragma once` file expanded so far, by its text.
+    let mut expanded_once = BTreeMap::new();
     let mut macros = target_macros(target);
     let mut expanded = String::new();
     let mut line_map = ExpandedLineMap::empty();
@@ -458,7 +466,7 @@ fn expand_source<'a>(
     target: super::target::CTarget,
     stack: &mut Vec<String>,
     dependencies: &mut BTreeSet<String>,
-    expanded_once: &mut BTreeSet<String>,
+    expanded_once: &mut BTreeMap<String, String>,
     macros: &mut BTreeMap<String, MacroDefinition>,
     include_site: Option<(&str, usize)>,
     builtin_pthread: bool,
@@ -468,8 +476,20 @@ fn expand_source<'a>(
 ) -> Result<(), CSourceError> {
     let source = splice_source_lines(source);
     let analysis = analyze_source(source_path, &source)?;
-    if expanded_once.contains(source_path) {
-        return Ok(());
+    // Compilers skip a second name of the same file, and GCC a copy of it.
+    match expanded_once.get(&source) {
+        Some(first) if first == source_path => return Ok(()),
+        Some(first) => {
+            let (error_path, error_line) = include_site.unwrap_or((source_path, 1));
+            return Err(CSourceError::new(
+                error_path,
+                error_line,
+                format!(
+                    "`{source_path}` has the same text as `{first}`, whose `#pragma once` may make a compiler skip it; include the header by one name"
+                ),
+            ));
+        }
+        None => {}
     }
     if let Some(cycle_start) = stack.iter().position(|path| path == source_path) {
         let mut cycle = stack[cycle_start..].to_vec();
@@ -544,7 +564,8 @@ fn expand_source<'a>(
             }
             _ if active == ConditionalTruth::False => {}
             SourceDirective::Include(include) => {
-                let included_path = resolve_include_path(source_path, line_number, include)?;
+                let included_path =
+                    resolve_include_path(source_path, line_number, include, &|_| false)?;
                 let included_source = lookup_source(sources, &included_path).ok_or_else(|| {
                     CSourceError::new(
                         source_path,
@@ -657,7 +678,7 @@ fn expand_source<'a>(
                 }
             }
             SourceDirective::PragmaOnce => {
-                expanded_once.insert(source_path.to_string());
+                expanded_once.insert(source.to_string(), source_path.to_string());
             }
             SourceDirective::Unsupported(message) => {
                 return Err(CSourceError::unsupported(source_path, line_number, message));
@@ -691,6 +712,7 @@ fn collect_local_include_paths(
     source_path: &str,
     analysis: &SourceAnalysis,
     target: super::target::CTarget,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, CSourceError> {
     let mut includes = Vec::new();
     let mut macros = target_macros(target);
@@ -722,7 +744,12 @@ fn collect_local_include_paths(
                 if active == ConditionalTruth::True {
                     may_have_external_macros = true;
                 }
-                includes.push(resolve_include_path(source_path, line_number, include)?);
+                includes.push(resolve_include_path(
+                    source_path,
+                    line_number,
+                    include,
+                    is_symlink,
+                )?);
             }
             SourceDirective::Include(_) => {}
             SourceDirective::SystemInclude(header) if active != ConditionalTruth::False => {
@@ -758,7 +785,7 @@ fn collect_local_include_paths(
                                 target,
                                 &mut Vec::new(),
                                 &mut BTreeSet::new(),
-                                &mut BTreeSet::new(),
+                                &mut BTreeMap::new(),
                                 &mut macros,
                                 Some((source_path, line_number)),
                                 false,
@@ -1128,6 +1155,21 @@ fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSo
     let (mut first, mut second, mut last) = (None, None, None);
     let mut in_comment = false;
     for (index, line) in source.lines().enumerate() {
+        // `-std=c11` replaces these before anything else, and GNU modes do not.
+        if let Some(trigraph) = line
+            .as_bytes()
+            .windows(3)
+            .find(|bytes| bytes.starts_with(b"??") && b"=/'()!<>-".contains(&bytes[2]))
+        {
+            return Err(CSourceError::unsupported(
+                source_path,
+                index + 1,
+                format!(
+                    "the trigraph `??{}` is not supported",
+                    char::from(trigraph[2])
+                ),
+            ));
+        }
         let Some(content) = leading_content(line, &mut in_comment) else {
             continue;
         };
@@ -1697,13 +1739,22 @@ fn mentions_identifier(text: &str, name: &str) -> bool {
     let mut index = 0;
     let mut member = false;
     while index < chars.len() {
-        let (end, identifier) = macro_token(&chars, index);
+        let (mut end, identifier) = macro_token(&chars, index);
         if !member && identifier.as_deref() == Some(name) {
             return true;
         }
+        // The longest operator is one token: `n-->m` compares `n--` with `m`.
+        if let Some(operator) = ["...", "--", "->"].into_iter().find(|operator| {
+            chars[index..]
+                .iter()
+                .copied()
+                .take(operator.len())
+                .eq(operator.chars())
+        }) {
+            end = index + operator.len();
+        }
         if !chars[index].is_whitespace() {
-            member = chars[index] == '.'
-                || (chars[index] == '>' && index > 0 && chars[index - 1] == '-');
+            member = matches!(chars[index..end], ['.'] | ['-', '>']);
         }
         index = end;
     }
@@ -2431,6 +2482,7 @@ fn resolve_include_path(
     source_path: &str,
     line_number: usize,
     include: &str,
+    is_symlink: &dyn Fn(&str) -> bool,
 ) -> Result<String, CSourceError> {
     if Path::new(include).is_absolute() {
         return Err(CSourceError::new(
@@ -2448,6 +2500,17 @@ fn resolve_include_path(
             Component::CurDir => {}
             Component::ParentDir => {
                 if components.last().is_some_and(|part| part != "..") {
+                    // A compiler opens `link/..` as the parent of the link's target.
+                    if is_symlink(&components.join("/")) {
+                        return Err(CSourceError::new(
+                            source_path,
+                            line_number,
+                            format!(
+                                "`#include \"{include}\"` steps back over the symbolic link `{}`, so it may name another file than its text does; include the header by a path without the link",
+                                components.join("/")
+                            ),
+                        ));
+                    }
                     components.pop();
                 } else {
                     components.push("..".to_string());
@@ -2581,6 +2644,29 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    /// Compilers apply `#pragma once` to the file, whatever name reaches it.
+    #[test]
+    fn a_pragma_once_header_is_included_by_one_name() {
+        let root = "#include \"x.h\"\n#undef V\n#define V 5\n#include \"y.h\"\nint f(void) { return V; }\n";
+        let once = "#pragma once\n#undef V\n#define V 7\n";
+        let expand = |x, y| {
+            expand_includes(
+                "main.c",
+                &BTreeMap::from([("main.c", root), ("x.h", x), ("y.h", y)]),
+            )
+        };
+        let error = expand(once, once).unwrap_err().to_string();
+        assert!(
+            error.contains("`y.h` has the same text as `x.h`"),
+            "{error}"
+        );
+        let other = "#pragma once\n#undef V\n#define V 9\n";
+        assert!(expand(once, other).unwrap().source().contains("return 9;"));
+        let unguarded = "#undef V\n#define V 7\n";
+        let expanded = expand(unguarded, unguarded).unwrap();
+        assert!(expanded.source().contains("return 7;"));
     }
 
     #[test]
@@ -2783,6 +2869,25 @@ int32 run(int32 value) {
                 "({ typeof(p[__value]) __value; __value = p[__value]; __value; })"
             ]
         );
+    }
+
+    #[test]
+    fn a_member_name_is_recognized_after_whole_operators() {
+        for (text, mentioned) in [
+            ("q->v", false),
+            ("q -> v", false),
+            ("q.v", false),
+            ("n-- ->v", false),
+            ("n-->v", true),
+            ("n-- >v", true),
+            ("n- >v", true),
+            ("n--->v", false),
+            ("n>-v", true),
+            ("n...v", true),
+            ("1. ?0:v", true),
+        ] {
+            assert_eq!(mentions_identifier(text, "v"), mentioned, "{text}");
+        }
     }
 
     #[test]
@@ -3662,6 +3767,24 @@ int selected_if;
         ]);
         let error = expand_includes("main.c", &cycle).unwrap_err();
         assert!(error.to_string().contains("include cycle"));
+    }
+
+    /// `??/` continues the comment over the assignment in standard C only.
+    #[test]
+    fn trigraphs_are_refused() {
+        for (line, source) in [
+            (1, "int n = 7; // why??/\nint m = 5;\n"),
+            (2, "int n;\nchar *s = \"???!\";\n"),
+        ] {
+            let error = local_include_paths("main.c", source).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("main.c:{line}: the trigraph `??"))
+            );
+        }
+        let accepted = "char *s = \"why?? é??é\"; // ok??\nint m = s ? 1 : 2;\n";
+        assert!(local_include_paths("main.c", accepted).unwrap().is_empty());
     }
 
     #[test]

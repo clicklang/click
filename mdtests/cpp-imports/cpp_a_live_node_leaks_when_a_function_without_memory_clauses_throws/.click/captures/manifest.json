@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "leaks.cpp": {
+              "compilation_database_sha256": "d33c7d5256517a6133dcc89b7bee1e3a42afe17d45326515d36e3fbbbac43824",
+              "dependencies": {},
+              "logical_source_sha256": "0e8be43d0b69031df92daccda68125cb362f1db969f6a4deac286c5643bff8bc",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fexceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "leaks.cpp",
+                  "-o",
+                  "leaks.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "leaks.cpp",
+                "exceptions": true,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "0e8be43d0b69031df92daccda68125cb362f1db969f6a4deac286c5643bff8bc"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
+          "name": "clang"
+        },
+        "sources": {
+          "leaks.cpp": {
+            "artifact": {
+              "bytes": 22686,
+              "path": ".click/captures/fixture/leaks.cpp.click-cpp.json",
+              "sha256": "bc70e2b30495bfd3ed2cd701ac073127dafe1013dcef41a7ed90bc81f48be836"
+            },
+            "identity": "5d15102c532b43bfb363ef8c73d60911ee36fc0c5e209e78001bde3d2762246e",
+            "inputs": {
+              "$unit/leaks.cpp": "0e8be43d0b69031df92daccda68125cb362f1db969f6a4deac286c5643bff8bc"
+            }
+          }
+        },
+        "unit": "400be4ec37419a907bcbe8795ee710aa331e7717a99d9b3584e87d0816a707cd"
+      }
+    }
+  }
+}
