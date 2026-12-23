@@ -271,6 +271,7 @@ local libc++ copy, which is not included.
 | 166 | 7 | a contract that reads one past the end of a global (`a[1]` with `&a[1] == &b[0]`) treats it as equal to the neighbour by address, but unchanged by a store to the neighbour; 1 proved, gcc -O0 and clang return 5 | LARGE; block separation is asked in about 60 places | lane 8 to take into option D (8, 34, 74, 86) |
 | 167 | 5 | SEVERE: unwritten locals and `malloc` memory may be read through any pointer a function returned (`int *q = id(&a); *q`), with no special contract; clang returns 0 where 1 is proved | being sized, one fix with 93 | lane 5 |
 | 168 | 26 | low: a pointer may cross from one row of a two-dimensional array to the next, undefined by C11 6.5.6p8; gcc and clang still give the proved value | gap in `design/pointer-subobject-bounds.md`, which doesn't mention rows | needs user decision: refuse, or say in the docs that rows aren't checked |
+| 169 | 5 | SEVERE: a callee's write to `calloc` memory is ignored when the pointer came back from another function, so the old zero is still provable; defined C, returns 5 where 0 is proved (`primitives/memory_state.rs` ~5500, `forget_zeroed_allocations_written_by`) | expected small | lane 5, first after #7621 |
 
 ## Large findings
 
