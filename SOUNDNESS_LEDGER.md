@@ -49,6 +49,7 @@ finding has a row in the table, don't trace it again.
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
 | 157 | 16; first |
+| 167, and 93 with it | 5; sizing |
 | 163 | 27; after #7602 |
 | 158 | 13; after 20, before 93 |
 | 164 | 23; measuring, no PR |
@@ -194,7 +195,7 @@ local libc++ copy, which is not included.
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | FIXED, PR #7597 merged |
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | PR #7617 |
-| 93 | 13, 17, 5 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`); clang returns 0 at -O1 and up where 1 is proved | 66 lines; costs more per read only when there are unwritten objects at symbolic indices | lane 13, PR after 20 if no example slows down |
+| 93 | 13, 17, 5 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`); clang returns 0 at -O1 and up where 1 is proved | 66 lines; costs more per read only when there are unwritten objects at symbolic indices | held: lane 5 sizing one fix for this and 167 |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
@@ -268,6 +269,7 @@ local libc++ copy, which is not included.
 | 164 | 14 | in a contract, a struct member that is itself a struct (`s->t`) means its address, so `ensures s->t == old(s->t)` holds however it changes; true comparisons are refused (`surface/parser.rs` ~16781); not documented | being measured | lane 23, no PR |
 | 165 | 14 | SEVERE: a function given an EMPTY range is told its end is within the address limit, though nobody proved it; a whole program with no requirements proves any result (`kernel/functions.rs` ~7485); also through fold and `branch ensuring` | being sized | lane 14, with 145 |
 | 166 | 7 | a contract that reads one past the end of a global (`a[1]` with `&a[1] == &b[0]`) treats it as equal to the neighbour by address, but unchanged by a store to the neighbour; 1 proved, gcc -O0 and clang return 5 | LARGE; block separation is asked in about 60 places | lane 8 to take into option D (8, 34, 74, 86) |
+| 167 | 5 | SEVERE: unwritten locals and `malloc` memory may be read through any pointer a function returned (`int *q = id(&a); *q`), with no special contract; clang returns 0 where 1 is proved | being sized, one fix with 93 | lane 5 |
 
 ## Large findings
 
