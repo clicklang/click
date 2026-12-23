@@ -2200,6 +2200,8 @@ impl CompositeResourceDefinition {
             facts_read_counts: false,
             thread_confined: false,
             contains_mutex_authority: false,
+            has_a_view: false,
+            nests_a_view: false,
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,

@@ -961,6 +961,8 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             instance_schema: definition.instance_schema.clone(),
             thread_confined: definition.thread_confined,
             contains_mutex_authority: definition.contains_mutex_authority,
+            has_a_view: definition.has_a_view,
+            nests_a_view: definition.nests_a_view,
             authorized: definition.authorized,
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,

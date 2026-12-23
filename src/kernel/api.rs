@@ -5924,6 +5924,7 @@ pub fn prove_symbolic_execution_statement_verification_paths_with_environment_an
     let crate::kernel::StatementProofInput {
         statement,
         loop_evidence,
+        root,
     } = statement.into();
     let loop_evidence =
         loop_evidence.map(|evidence| evidence.executed_under(execution_semantics.loops));
@@ -5962,6 +5963,7 @@ pub fn prove_symbolic_execution_statement_verification_paths_with_environment_an
         paths,
         &environment,
         loop_evidence,
+        root,
     )
 }
 
@@ -6043,6 +6045,7 @@ pub fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
     let crate::kernel::StatementProofInput {
         statement,
         loop_evidence,
+        root,
     } = statement.into();
     let loop_evidence =
         loop_evidence.map(|evidence| evidence.executed_under(LoopSemantics::ApplyVerifiedRules));
@@ -6098,6 +6101,7 @@ pub fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
         paths,
         &environment,
         loop_evidence,
+        root,
     )
 }
 
@@ -6108,6 +6112,7 @@ fn symbolic_execution_statement_execution_with_loop_rule(
     paths: Vec<StatementExecutionPath>,
     environment: &ExecutionEnvironment,
     loop_evidence: Option<crate::kernel::termination::loop_evidence::LoopEvidence>,
+    root: Option<WholeContractRoot>,
 ) -> (SymbolicExecution, Option<VerifiedLoopRule>) {
     // A rule's paths are the loop statement's successors: the joined exit,
     // a proven-divergent loop, each checked forward jump, and each
@@ -6159,6 +6164,16 @@ fn symbolic_execution_statement_execution_with_loop_rule(
         recursion_anchor: environment.recursion_anchor_handle(),
         variable_index: Default::default(),
     });
+    // The path that applies this rule may be refuted later and then publishes
+    // nothing, so the root learns here that its proof summarized the loop.
+    if let (Some(root), Some(evidence)) = (
+        root,
+        loop_rule
+            .as_ref()
+            .and_then(|rule| rule.loop_evidence.as_ref()),
+    ) {
+        root.record_summarized_loop(evidence.clone());
+    }
     let paths = paths
         .into_iter()
         .map(|path| {

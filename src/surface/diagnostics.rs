@@ -2235,6 +2235,12 @@ fn describe_returned_borrow(
         ReturnedBorrowReason::ExplicitSourceRequired => format!(
             "the produced borrowing composite `{output}` needs an explicit borrow source declared with `from`"
         ),
+        ReturnedBorrowReason::NestedView => format!(
+            "{prefix}: a resource inside it has a `views`, and `from` covers only the `views` in its own body. Write that `views` in the body of the resource this function returns, or return the inner resource on its own"
+        ),
+        ReturnedBorrowReason::UndecidedView => format!(
+            "{prefix}: its `views` are under an `if` whose condition is not known at this call, so the caller cannot check what they borrow. Prove the condition true or false before the call"
+        ),
         ReturnedBorrowReason::UnevaluableSource => {
             format!("{prefix}. The input view named by `from` could not be evaluated at entry.")
         }
