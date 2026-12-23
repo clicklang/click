@@ -116,6 +116,24 @@ impl AuthorityState {
             && self.obligations == other.obligations
     }
 
+    /// Whether the two states register the same populations, with the same
+    /// totals and owners, and the same members with the same holders. Cost is
+    /// the entries on which the states differ.
+    pub(super) fn same_populations_as(&self, other: &Self) -> bool {
+        self.registrations
+            .diff(&other.registrations)
+            .next()
+            .is_none()
+            && self.populations.diff(&other.populations).next().is_none()
+            && self.members.diff(&other.members).next().is_none()
+    }
+
+    pub(super) fn is_empty_population(&self, population: Population) -> bool {
+        self.populations
+            .get(&population)
+            .is_some_and(|record| record.total == 0)
+    }
+
     fn change_obligations(&mut self, holder: Holder, remove: u64, add: u64) {
         let prior = self.obligations.get(&holder).copied().unwrap_or(0);
         let next = prior

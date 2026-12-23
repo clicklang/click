@@ -373,7 +373,7 @@ pub(super) fn freed_pointer_return_conversion(
     if return_type == ProgramType::Void
         || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
-        || state.memory().heap_has_no_deallocations()
+        || state.memory().heap_has_no_stale_pointers()
     {
         return None;
     }
@@ -391,7 +391,7 @@ pub(super) fn freed_pointer_argument_conversion(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
     interface

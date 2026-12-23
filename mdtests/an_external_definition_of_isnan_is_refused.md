@@ -26,5 +26,5 @@ int32 f(double x) {
 ```
 
 ```expect
-fail: definition of `int isnan(double)` with external linkage is not supported
+fail: definition of `isnan` with external linkage is not supported
 ```

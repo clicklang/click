@@ -4458,6 +4458,40 @@ impl ResourceContext {
         }
     }
 
+    /// An owned fact behind a held fact that supplies `view`: the supplier
+    /// itself, or the owner it observes. `None` when every supplier came from
+    /// outside this context, as a borrow or a view the contract was given.
+    /// Only the facts the indexes nominate for `view` are checked.
+    pub fn owner_supplying_view(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let owner = |entry: ResourceEntryId| {
+            crate::instrumentation::record_deterministic_work(1);
+            let supplier = self.fact(entry);
+            if supplier.is_own() {
+                return Some(supplier);
+            }
+            let occurrence = *self.storage.support_occurrence_by_projection.get(&entry)?;
+            self.owned_fact_for_occurrence(occurrence)
+        };
+        if let Some(range) = view.memory_range() {
+            let candidates = self.memory_fact_candidates(range, false, assumptions);
+            return candidates.entries.iter().find_map(|entry| {
+                let aligned = candidates.requirement(entry, view)?;
+                resource_fact_entails(self.fact(entry), &aligned, assumptions)
+                    .then(|| owner(entry))?
+            });
+        }
+        self.direct_match_candidates_for(view, assumptions)
+            .into_iter()
+            .filter(|supplier| resource_fact_entails(supplier, view, assumptions))
+            .flat_map(|supplier| self.storage.index.exact.get(supplier))
+            .flat_map(ResourceEntryIds::iter)
+            .find_map(|entry| owner(*entry))
+    }
+
     pub(crate) fn owned_fact_for_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
@@ -4603,8 +4637,8 @@ impl ResourceContext {
         Some((next, supports, next_origins))
     }
 
-    /// A whole object of a symbolic layout reserved from its pieces: the
-    /// object held with holes and, for each hole, that whole field. By the
+    /// An object of a symbolic layout reserved from its pieces: the object
+    /// held with more holes and, for each further hole, that whole field. By the
     /// layout's rule the field fills its hole and no other field's bytes, so
     /// together they are the object, as `symbolic_object_with_field` joins
     /// them. The pieces are found by their `SymbolicField` keys, one index
@@ -4616,7 +4650,7 @@ impl ResourceContext {
     ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
         let range = required.memory_own_range()?;
         let layout = range.symbolic_object()?;
-        if range.has_holes() || required.owned_quantity()? != 1 {
+        if required.owned_quantity()? != 1 {
             return None;
         }
         let base = range.base().clone();
@@ -4651,7 +4685,12 @@ impl ResourceContext {
         }
         let object = object?;
         let mut joined = self.fact(object).memory_own_range()?.clone();
-        let holes = joined.holes().to_vec();
+        let holes = joined
+            .holes()
+            .iter()
+            .copied()
+            .filter(|hole| !range.holes().contains(hole))
+            .collect::<Vec<_>>();
         let mut pieces = vec![object];
         for hole in &holes {
             let field = *fields.get(hole)?;
@@ -4662,7 +4701,10 @@ impl ResourceContext {
             )?;
             pieces.push(field);
         }
-        if holes.is_empty() || !symbolic_object_covers_object(&joined, range) {
+        if holes.is_empty()
+            || joined.holes() != range.holes()
+            || !symbolic_object_covers_object(&joined, range)
+        {
             return None;
         }
         let supports = pieces.iter().map(|entry| self.occurrence(*entry)).collect();
@@ -5140,7 +5182,8 @@ impl ResourceContext {
     /// describe, not a write, so it keeps the fact; the loop rule frames out
     /// a fact its body does not hold (`loops.rs`). A call return supplies the
     /// `caller` partition the call was made from: a fact whose guard cells it
-    /// owns apart from every range the call wrote is kept. The walk visits the
+    /// owns apart from every range the call wrote is kept, and so is one the
+    /// call wrote only at a hole. The walk visits the
     /// derivation steps between the two states and, per step, only the
     /// facts whose cells may lie in the written block.
     pub(crate) fn invalidate_iterated_facts(
@@ -5250,6 +5293,10 @@ impl ResourceContext {
                                     owned.proves_owned_resources_separate(
                                         &Resource::Memory(range.clone()),
                                         &Resource::Memory(iterated.guard_range()),
+                                        assumptions,
+                                    ) || crate::kernel::iterated::writes_guard_cell_at_hole(
+                                        iterated,
+                                        range,
                                         assumptions,
                                     )
                                 })
@@ -8001,10 +8048,15 @@ impl ResourceContext {
             // on a persistent branch. The caller retains every occurrence;
             // indexed selection stops at a gap instead of normalizing candidates.
             if fact.owned_quantity() == Some(1) {
-                return self
+                let consumed = self
                     .clone()
                     .consume_unit_owned_memory(fact, assumptions, None, true)
                     .is_some();
+                // An object with fields taken out is also covered by one
+                // held object that has them, which the candidates decide.
+                if consumed || !range.has_holes() {
+                    return consumed;
+                }
             }
             let candidates = self.memory_fact_candidates(range, fact.is_own(), assumptions);
             if candidates.entries.iter().any(|entry| {
@@ -8847,6 +8899,14 @@ impl ResourceContext {
             )
         {
             return Some(self);
+        }
+        // The object of a symbolic layout can be held as its fields.
+        if range.symbolic_object().is_some()
+            && let Some((remaining, _)) = self
+                .clone()
+                .reserve_symbolic_object_from_pieces(required, assumptions)
+        {
+            return Some(remaining);
         }
         // A constant request can cross a symbolic partition boundary.
         if range.has_symbolic_bounds()

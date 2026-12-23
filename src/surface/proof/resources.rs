@@ -3116,6 +3116,14 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 _ => false,
             }
         });
+    // The body's views belong to the owned resource being opened. A view
+    // opened out of another keeps what is known of its parent.
+    let body_views_were_held = !already_unfolded
+        && if opening_view {
+            state.opened_resource_held_view(&abstract_resource, &assumptions)
+        } else {
+            abstract_resource.is_own()
+        };
     let body_was_already_exposed = composite_body.condition().is_none()
         && (already_unfolded || access == ResourceBodyAccess::Open || viewed_body_is_exposed)
         && unfolded_facts
@@ -3311,6 +3319,23 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         available_pure_facts.insert(lowered_fact);
     }
 
+    if body_views_were_held {
+        let inserted = constructed_body
+            .as_ref()
+            .map_or(&[][..], |(_, inserted)| inserted.as_slice());
+        let views = inserted
+            .iter()
+            .map(|(child, occurrence)| (child, *occurrence))
+            .chain(
+                preexisting_child_sources
+                    .iter()
+                    .map(|(child, occurrence)| (child, *occurrence)),
+            )
+            .filter(|(child, _)| child.is_view())
+            .map(|(_, occurrence)| occurrence)
+            .collect::<Vec<_>>();
+        state.record_opened_resource_views(views);
+    }
     let mut inserted_unfolded_occurrences = Vec::new();
     if let Some((resources, inserted)) = constructed_body {
         if borrowed_parent_binding.is_some() {
@@ -4210,6 +4235,24 @@ fn fold_composite_resources_on_outcome_with_facts(
                                 "`{claim_label}` path {path_index}: `fold({})` body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
                                 describe_resource_clause(resource),
                                 render_resource_fact_diagnostic(&lowered, parameter_binding)
+                            )));
+                        }
+                        // A loop body reads what the function kept through
+                        // views no borrow backs, however deep the owner is
+                        // folded. It may store only a view it owns the memory
+                        // of, or one a resource it opened already held.
+                        let assumptions = pure_facts.assumptions();
+                        let resources = post_state.resources();
+                        if post_state.is_inside_withholding_loop()
+                            && resources
+                                .owner_supplying_view(&lowered, assumptions)
+                                .is_none()
+                            && !post_state.opened_resource_held_view(&lowered, assumptions)
+                        {
+                            let view = render_resource_fact_diagnostic(&lowered, parameter_binding);
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` path {path_index}: `fold({})` body views memory this loop only reads: no borrow keeps `{view}` live, so the function around the loop could write or free that memory while the resource still views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
+                                describe_resource_clause(resource),
                             )));
                         }
                         body_has_unbound_view = true;

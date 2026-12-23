@@ -1,7 +1,9 @@
 use super::*;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
-use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
+use crate::kernel::{
+    IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64, RetainedWord64,
+};
 
 pub(super) mod division_domains;
 #[cfg(test)]
@@ -1092,7 +1094,20 @@ fn promote_uint64_operator_input(value: ProgramValue) -> Option<RetainedUInt64> 
         return None;
     }
     let format = MachineIntegerType::UInt64;
-    RetainedUInt64::from_operator_result(promote_program_path_root(&value, format)?).ok()
+    promoted_evaluated_word(promote_program_path_root(&value, format)?)
+}
+
+/// An operand after its usual arithmetic conversion. The operator consumes
+/// it, so an indexed read inside it registers here.
+fn promoted_evaluated_word<const SIGNED: bool>(root: KernelTerm) -> Option<RetainedWord64<SIGNED>> {
+    RetainedWord64::from_operator_result(root)
+        .or_else(|root| {
+            if !root.register_evaluated_reads() {
+                return Err(root);
+            }
+            RetainedWord64::from_operator_result(root)
+        })
+        .ok()
 }
 
 fn apply_retained_uint64_binary(
@@ -5099,7 +5114,7 @@ fn apply_retained_int64_binary(
         }
         let root = promote_program_path_root(&value, format)?;
         Some(ExecutionValue::from(ProgramValue::Int64(
-            RetainedInt64::from_operator_result(root).ok()?,
+            promoted_evaluated_word(root)?,
         )))
     };
     let (Some(left), Some(right)) = (promote(left), promote(right)) else {

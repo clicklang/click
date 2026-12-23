@@ -210,7 +210,7 @@ fn check_array_initializer(program_type: ProgramType, values: &ArrayContents) {
         .flat_array_parts()
         .expect("valid fixed array bounds");
     assert!(
-        MachineIntegerType::from_program_type(element).is_some() || element.is_thin_pointer(),
+        LoadKind::of_type(element).is_some(),
         "C arrays require supported scalar or pointer elements"
     );
     assert!(count > 0, "C arrays must have positive length");
@@ -768,6 +768,7 @@ impl FunctionContractInterface {
             recursion_peers: Vec::new(),
             recursion_binder: None,
             recursion_resource: None,
+            diverges: false,
         }
     }
 
@@ -975,6 +976,11 @@ impl FunctionContractInterface {
     /// expression measure ranks calls to, sorted.
     pub fn recursion_peers(&self) -> &[String] {
         &self.recursion_peers
+    }
+
+    /// Whether the signature is marked `diverges`.
+    pub fn diverges(&self) -> bool {
+        self.diverges
     }
 
     /// The binder a call-ranked structural `decreases t` measure names.
@@ -1347,6 +1353,7 @@ impl FunctionContractInterface {
                     && self.recursion_binder == other.recursion_binder,
             )
         })
+        .or_else(|| whole(Divergence, self.diverges == other.diverges))
     }
 
     /// Compare the signature and resource vocabulary used by automatic
@@ -1369,6 +1376,8 @@ impl FunctionContractInterface {
             // A function that never throws implements a contract that may.
             && (other.exceptional_signature.is_empty()
                 || self.exceptional_signature == other.exceptional_signature)
+            // A function that returns implements a contract that may not.
+            && (self.diverges || !other.diverges)
             && self.parameters.len() == other.parameters.len()
             && self
                 .parameters
@@ -1746,6 +1755,12 @@ impl ProgramFunction {
     /// Declares an anonymous resource requirement ranked at each recursive call.
     pub fn with_recursion_resource(mut self, requirement: Option<usize>) -> Self {
         Arc::make_mut(&mut self.contract_interface).recursion_resource = requirement;
+        self
+    }
+
+    /// Records the signature's `diverges` marker.
+    pub fn with_divergence(mut self, diverges: bool) -> Self {
+        Arc::make_mut(&mut self.contract_interface).diverges = diverges;
         self
     }
 
@@ -4867,6 +4882,13 @@ impl ExecutionEnvironment {
     ) -> Self {
         let binders = crate::kernel::functions::function_instance_binders(function);
         self.function_binders = Some(std::sync::Arc::new(binders));
+        // A helper without a contract runs under the promise of its caller.
+        self.proved_function.get_or_insert_with(|| {
+            (
+                function.name().into(),
+                function.contract_interface().diverges(),
+            )
+        });
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
     }
@@ -4875,6 +4897,27 @@ impl ExecutionEnvironment {
         &self,
     ) -> Option<&super::FunctionInstanceBinders> {
         self.function_binders.as_deref()
+    }
+
+    /// Why a call through `object` under `contract` cannot be made here: the
+    /// contract admits a call that never returns, and the function being
+    /// proved promises to return.
+    pub(in crate::kernel) fn diverging_contract_refusal(
+        &self,
+        object: &str,
+        contract: &FunctionContract,
+    ) -> Option<String> {
+        let caller = match &self.proved_function {
+            Some((_, true)) => return None,
+            Some((name, false)) => format!("`{name}`"),
+            None => "the calling function".to_string(),
+        };
+        contract.interface().diverges().then(|| {
+            format!(
+                "the named contract `{}` is declared `diverges`, so the call through `{object}` may not return; declare {caller} `diverges` too, or require a contract without the marker",
+                contract.name()
+            )
+        })
     }
 
     /// Enables proof-only case splitting at verified conditional-resource
@@ -5721,6 +5764,7 @@ pub enum InterfacePart {
     MutableFrame,
     ResourceDefinitions,
     Recursion,
+    Divergence,
 }
 
 /// Where two contract interfaces first differ: the part, and for a list of

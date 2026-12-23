@@ -25,5 +25,5 @@ void f(struct s *s, int32 i) {
 ```
 
 ```expect
-fail: missing resource fact `owns s->a[i]`
+fail: pointer arithmetic left the pointed-to object
 ```

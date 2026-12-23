@@ -278,6 +278,7 @@ fn record_inventory_reachability_rejects_unused_layouts() {
         span: cleanup_span(),
         base: None,
         polymorphic: false,
+        virtual_methods: None,
         path: Vec::new(),
         fields: vec![CppField {
             declaration_id: "field".into(),
@@ -387,6 +388,7 @@ fn standard_byte_template_metadata_validation_scales_with_inventory() {
                 alignment_bytes: 4,
                 base: None,
                 polymorphic: false,
+                virtual_methods: None,
                 path: Vec::new(),
                 destructor: None,
                 span: cleanup_span(),
@@ -444,6 +446,7 @@ fn embedded_record_graph_validation_is_linear_and_rejects_cycles() {
                 span: cleanup_span(),
                 base: None,
                 polymorphic: false,
+                virtual_methods: None,
                 path: Vec::new(),
                 fields: vec![CppField {
                     declaration_id: format!("f{index}"),
@@ -541,6 +544,7 @@ fn field_projection_lookup_does_not_scan_sibling_fields() {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: None,
             path: Vec::new(),
             fields: (0..size)
                 .map(|index| CppField {
@@ -607,6 +611,7 @@ fn single_base_inventory_walks_have_linear_work_and_reject_cycles() {
                 destructor: None,
                 span: cleanup_span(),
                 polymorphic: false,
+                virtual_methods: None,
                 path: Vec::new(),
                 base: (index + 1 < size).then(|| CppBase {
                     value_type: CppType::Record {
