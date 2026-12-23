@@ -43,7 +43,8 @@ finding has a row in the table, don't trace it again.
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 70, 123, 115, 129 | 21; in that order |
 | 116, 87, 135 | 15; in that order |
-| 79, 80, 117, 131 | 23 |
+| 79, 80, 117, 131 | done, PR #7606 |
+| 143 | 14; before 64, 65, 96 and 97; shares a rule with 141 |
 | 133 | 25 |
 | 141 | 10 |
 | 118 | 10 |
@@ -165,8 +166,8 @@ local libc++ copy, which is not included.
 | 76 | 5, 22 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | about 80 lines; 1 of 5,989 mdtests fails, being restated | lane 5, after 112 and 119 if no true claim is lost |
 | 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | about 80 lines; 1 of 5,989 mdtests fails, being restated | lane 5, after 112 and 119 if no true claim is lost |
 | 78 | 10 | a lambda parameter named like the measure defeats the recursion check and proves `0 == 1` (`surface/validation/expression_analysis.rs`, `RecursionValidator`) | small | FIXED, PR #7585 merged |
-| 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
-| 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
+| 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | PR #7606 |
+| 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | PR #7606 |
 | 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, one PR with 53; gcc and clang both give 6 where 10 is proved |
 | 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; option 2 measured below |
 | 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | being measured | needs user decision if closed for bodies without facts, since that changes a documented rule; lanes 14 and 16; also a use-after-free |
@@ -203,7 +204,7 @@ local libc++ copy, which is not included.
 | 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 16, one rule with 56 |
 | 115 | 21 | C++: a local passed next to a call that changes it through its address is read after the change; clang gives 2 where 7 is proved (`languages/cpp/schema.rs` ~4721, `tools/cpp-exporter/main.cpp` ~3299) | small if no example relies on it | lane 21, PR after 70 |
 | 116 | 29 | stale guard cells (40) again, with #7589 applied: a call writes a global guard array that the resource names through an equal parameter (`primitives/resource_algebra.rs` ~5130, `facts_in_block`) | small if an index suffices | lane 15, follow-up to #7589; also reached by a direct store, without a call (`plan_iterated_guard_store`) |
-| 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | lane 23, second PR with 79 and 80 |
+| 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | PR #7606 |
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | PR #7605 |
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, one PR with 112 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
@@ -217,7 +218,7 @@ local libc++ copy, which is not included.
 | 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | a few lines; five mdtests to rewrite | needs user decision; refusal recommended, lane 10 preparing it |
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
 | 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
-| 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | lane 23, with 79, 80 and 117 |
+| 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | PR #7606 |
 | 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473); compiler import at -O0 also accepts `const` and `noreturn`, which gcc acts on even there, contrary to `capture.md` (small in code) | LARGE; 9 mdtests use one of these | needs user decision; found independently by lanes 20 and 26; lane 20 measuring a refusal |
 | 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | lane 25 |
 | 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | refusing `loop diverges` in C++ breaks nothing here; requiring `-fno-finite-loops` means regenerating 115 captures and a rebuild by users | needs user decision: refuse now (recommended), the flag later if wanted; C not affected |
@@ -229,6 +230,7 @@ local libc++ copy, which is not included.
 | 140 | 28 | SEVERE: a `let` that reuses a pointer parameter's name still reads in that parameter's recorded state; proves `0 == 1` (`comparison_elaboration.rs` ~2634 and other binders clear `array_refs` but not `array_points`) | expected small | lane 28, before 137; same kind as 120 |
 | 141 | 10 | SEVERE: a resource with a field may state a `fact` about `count(...)` it doesn't own, which stays true after a `create`; proves `0 == 1` (`surface/proof/resources.rs` ~2866; the path without a field refuses it) | expected small | lane 10 |
 | 142 | 11 | SEVERE: a callback can call itself through an external function whose contract takes it, so a function that never returns is accepted; proves `0 == 1`, and the program recurses until it crashes (`kernel/termination/obligations.rs`) | expected small | lane 11, after 124, 113, 55 and 111 |
+| 143 | 14 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | expected small | lane 14, with lane 10's 141 |
 
 ## Large findings
 
