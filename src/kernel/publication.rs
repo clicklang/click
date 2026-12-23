@@ -729,6 +729,42 @@ mod tests {
         );
     }
 
+    /// As `one_acquire_and_settle_ignore_unrelated_flags_and_resources`, from
+    /// a state whose derived indexes a function entry has filled.
+    #[test]
+    fn an_acquire_after_a_function_entry_ignores_unrelated_cells() {
+        let empty = PureFactContext::new();
+        let environment = environment();
+        let samples = [8usize, 16, 32, 64]
+            .into_iter()
+            .map(|unrelated| {
+                let state = state(1, unrelated);
+                state
+                    .memory()
+                    .prepare_parameter_store_partition(&state.resources, &empty);
+                let mut budget = ExecutionBudget::new();
+                let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    acquire_load(
+                        "atomic_load_explicit",
+                        &state,
+                        &flag(0),
+                        &int32(2),
+                        &empty,
+                        &environment,
+                        &mut budget,
+                    )
+                    .unwrap()
+                    .unwrap()
+                });
+                (unrelated, work)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            samples[samples.len() - 1].1 <= samples[0].1 * 2,
+            "acquire work grew with unrelated cells: {samples:?}"
+        );
+    }
+
     #[test]
     fn settling_reads_scales_with_the_reads_settled() {
         let samples = [8usize, 16, 32, 64]

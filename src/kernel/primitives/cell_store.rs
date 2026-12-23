@@ -1486,6 +1486,12 @@ impl CellStore {
         ));
     }
 
+    /// Fill the index of cells no flat owner covers, so the first call pays
+    /// only for what changed since.
+    pub(super) fn warm_unowned_object_cells(&self, resources: &crate::kernel::ResourceContext) {
+        drop(self.unowned_object_cells(resources));
+    }
+
     fn prepare_parameter_partition(
         &self,
         resources: &crate::kernel::ResourceContext,
