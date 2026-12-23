@@ -43,7 +43,7 @@ finding has a row in the table, don't trace it again.
 | 118 | 10 |
 | 84, 120 | 7 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
-| 110 | 9 |
+| 126, 110, 85 | 9; in that order |
 | 105 | 28 |
 | 108 | 12 |
 | 98 | 27 |
@@ -203,6 +203,7 @@ local libc++ copy, which is not included.
 | 123 | 29 | C++: a default argument using `__builtin_LINE()` or similar is evaluated where it is written, not at the call; 3 at run time where 1 is proved; still open with #7588 applied | small | lane 21, with 70 |
 | 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
 | 125 | 12 | a loop can join the same thread on every pass, because the loop check never compares thread rights (`kernel/loops.rs` ~1023); undefined behavior, ThreadSanitizer aborts | expected small | lane 12, own PR after 16, 45, 107 and 108 |
+| 126 | 9 | SEVERE: opening a quantifier over any type leaves its variable inside a pointer read or conditional pointer, so `exists i, pp[i] == 0` proves `forall i, pp[i] == 0` (`term_rewrite.rs`, `pointer_with_read_point`); still open with #7586 applied | expected small | lane 9, first, with 110 if one fix covers both |
 
 ## Large findings
 
