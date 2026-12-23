@@ -38,7 +38,7 @@ def gen():
     for a in range(n):
         for b in range(a+1,n+1):
             for m in M:
-                for fr in ([0,1] if m!='owns' else [0]): up(a,b,m,fr)
+                for fr in ([0,1] if m!='owns' and p.L[b-1][0]=='views' and (m=='views' or any(l[0]=='views' for l in p.L[:a])) else [0]): up(a,b,m,fr)
     for i in range(n+1):
         for m in M: get(i,m)
         if i: end(i); [down(i,j) for j in range(i)]
@@ -55,17 +55,32 @@ def caller(p):
     pool=p.pool+[('store',0,None),('unfold0',0,None)]
     k={x:[o for o in pool if o[0]==x] for x in('up','get','end','down','set','store','unfold0')}
     if not k['up'] or not k['get']: return None
-    ops=[]; lv=0
-    for _ in range(R.choice([2,3,3,4,5])):
-        r=R.random()
-        c=[o for o in k['up'] if o[2][2]==str(lv)] if r<.6 else k[R.choice(['get','end','down','set','store','up'])]
-        if not c: continue
-        o=R.choice(c); ops.append(o)
-        if o[0]=='up': lv=o[1]
-        if o[0]=='down': lv=int(o[2][5])
-        if o[0]=='end': lv=0
-    g=[o for o in k['get'] if o[1]==lv] or k['get']
-    ops.append(R.choice(g if R.random()<.8 else k['get']))
+    ops=[]; held=collections.Counter({0:1}); used=set()
+    def src(o): return int(o[2][2]) if o[0]=='up' else o[1]
+    def ok(o):
+        if o[0]=='store': return held['cell']>0 or held[0]>0
+        if held[src(o)]<1: return False
+        return not(o[0]=='up' and any(z in used for z in p.zs if src(o)<z<=o[1]))
+    def do(o):
+        a=src(o)
+        if o[0]=='up':
+            if 'c' in o[2][4:]: held[a]-=1
+            held[o[1]]+=1; used.update(z for z in p.zs if a<z<=o[1])
+        elif o[0]=='get':
+            if o[2].endswith('c'): held[a]-=1
+        elif o[0]=='end': held[a]-=1
+        elif o[0]=='down': held[a]-=1; held[int(o[2][5])]+=1
+        elif o[0]=='set': held[0]-=1; held['cell']+=1
+        elif o[0]=='store' and not held['cell']: held[0]-=1; held['cell']+=1
+        ops.append(o)
+    W={'up':5,'get':1.5,'end':1,'down':1,'set':1.2,'store':.8}
+    for _ in range(R.choice([2,3,3,4,5,6])):
+        c=[o for x in W for o in k[x] if ok(o) and not(x in('set','store') and held['cell'])]
+        if not c: break
+        do(R.choices(c,[W[o[0]]/len([q for q in c if q[0]==o[0]]) for o in c])[0])
+    g=[o for o in k['get'] if ok(o)]
+    if not g: return p if False else caller(p)
+    top=max(o[1] for o in g); ops.append(R.choice([o for o in g if o[1]==top] if R.random()<.7 else g))
     p.ops=ops; p.bad=any(o[0] in('set','store') for o in ops); p.fn={o[2]:p.allfn[o[2]] for o in ops if o[2]}
     return p
 def render(p):
@@ -82,10 +97,11 @@ def render(p):
         if o=='store': pr+=[f'step_until(statement({len(st)}).entry);','unfold(v(q));']; st.append('*q = 7;'); continue
         call=f'{nm}('+', '.join(['q']+(args(i) if o!='set' else []))+');'
         st.append(call)
-    o,i,nm=p.ops[-1]; st.append(f'int r = {nm}('+', '.join(['q']+args(i))+');'); st.append('return r;')
+    o,i,nm=p.ops[-1]; st.append(f'return {nm}('+', '.join(['q']+args(i))+');')
     c+=f'int run({", ".join(top)}) {{ {" ".join(st)} }}\n'
     ce=['q']+[f'z{j}' for j in p.zs]
     sep=[f'requires separate(memory({ce[a]}[0..1]), memory({ce[b]}[0..1]));' for a in range(len(ce)) for b in range(a+1,len(ce))]
+    if len(ce)>2: sep.append('requires separate(memory(q[0..1]), '+' * '.join(f'memory({x}[0..1])' for x in ce[1:])+');')
     k+=f'int run({", ".join(top)}) {{ {" ".join(sep+[f"consumes *{x};" for x in ce]+(["requires g != 0;"] if p.g else []))} ensures result == 42; }} by {{ {" ".join(pr)} step_until(function.exit); close(); }}\n'
     return c,k
 def verify(c,k):
