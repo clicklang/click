@@ -895,6 +895,13 @@ or a contract without one. Such a call is itself what justifies the caller's
 marker, so the unjustified-marker refusal does not then ask for it back; see
 `mdtests/diverges_named_contract_requires_marked_caller.md`.
 
+A contract that returns refines a `diverges` one, and never the reverse: a
+function, trait method or override marked `diverges` cannot stand behind an
+interface without the marker, whether the refinement is automatic or an
+`executes` theorem. See
+`mdtests/a_returning_named_contract_refines_a_diverging_one.md` and
+`mdtests/diverges_named_contract_does_not_refine_a_returning_one.md`.
+
 <!-- verified-example: mdtests/diverges_named_contract_in_marked_caller.md -->
 ```click
 contract int32 Spinner(int32 x) diverges {
