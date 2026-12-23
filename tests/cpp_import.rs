@@ -21274,6 +21274,15 @@ fn virtual_dispatch_refuses_construction_recursion_and_other_class_shapes() {
             )][..],
             "pure virtual C++ method with a definition",
         ),
+        // A base destructor runs after the derived class's overrides are
+        // gone, so its call reaches the pure virtual method itself.
+        (
+            &[(
+                "= 0; };",
+                "= 0;\n    int twice(int scale) const noexcept { return area(scale); }\n    virtual ~Shape() noexcept { int last = twice(1); }\n};",
+            )][..],
+            "may not reach a pure virtual method",
+        ),
     ] {
         let mut source = VIRTUAL_SOURCE.to_string();
         for (from, to) in edits {
