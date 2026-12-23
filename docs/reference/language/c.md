@@ -1343,6 +1343,10 @@ Supported C surface includes:
   pointer expression. The body and final value are lowered into an explicit
   temporary in source order, preserving assignments and calls; `return`,
   `break`, and `continue` inside the statement expression remain unsupported.
+  An assignment in the body to a name declared outside it, or a call or store
+  there, counts as an effect of the operand when Click checks unsequenced
+  operands
+  (`mdtests/statement_expression_effects_are_ordered_with_operands.md`).
   As a statement, such as Linux's `do_div(n, base);`, its value is discarded,
   and so is the value of an operand cast to `void`, such as `(void)(x = 1);`.
   The value is still computed, so an operation that is undefined there is
