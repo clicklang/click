@@ -1686,6 +1686,39 @@ const LIKELY_BODY: &str = "__builtin_expect(!!(x), 1)";
 const UNLIKELY_BODY: &str = "__builtin_expect(!!(x), 0)";
 const RCU_ASSIGN_POINTER_BODY: &str = "({ typeof(p) __value = (v); WRITE_ONCE(p, __value); })";
 
+/// The local variable the recognized `READ_ONCE`, `WRITE_ONCE` and
+/// `rcu_assign_pointer` bodies declare.
+const KERNEL_PRIMITIVE_LOCAL: &str = "__value";
+
+/// Whether `text` has `name` as an ordinary identifier. The name of a member
+/// after `.` or `->` is not one.
+fn mentions_identifier(text: &str, name: &str) -> bool {
+    let chars = text.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    let mut member = false;
+    while index < chars.len() {
+        let (mut end, identifier) = macro_token(&chars, index);
+        if !member && identifier.as_deref() == Some(name) {
+            return true;
+        }
+        // The longest operator is one token: `n-->m` compares `n--` with `m`.
+        if let Some(operator) = ["...", "--", "->"].into_iter().find(|operator| {
+            chars[index..]
+                .iter()
+                .copied()
+                .take(operator.len())
+                .eq(operator.chars())
+        }) {
+            end = index + operator.len();
+        }
+        if !chars[index].is_whitespace() {
+            member = matches!(chars[index..end], ['.'] | ['-', '>']);
+        }
+        index = end;
+    }
+    false
+}
+
 /// Whether `replacement` is `form` up to whitespace between tokens.
 fn macro_body_is(replacement: &str, form: &str) -> bool {
     normalized_macro_body(replacement) == normalized_macro_body(form)
@@ -2040,9 +2073,9 @@ fn expand_macro_text(
                     continue;
                 };
                 let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
-                let modeled =
+                let grounded =
                     primitive.is_some_and(|kind| kernel_primitive_is_grounded(kind, macros));
-                if !modeled
+                if !grounded
                     && (arguments.len() != parameters.len()
                         || arguments.iter().any(|a| a.trim().is_empty()))
                 {
@@ -2061,6 +2094,13 @@ fn expand_macro_text(
                     .iter()
                     .map(|a| expand_macro_text(a.trim(), macros, &mut false, state))
                     .collect::<Result<Vec<_>, _>>()?;
+                // An argument that names the local a primitive's body declares
+                // means that local in C, so the body is expanded as written.
+                let modeled = grounded
+                    && (arguments.len() != parameters.len()
+                        || !arguments
+                            .iter()
+                            .any(|a| mentions_identifier(a, KERNEL_PRIMITIVE_LOCAL)));
                 // The replacement is scanned again with the expanded
                 // arguments in it, which would replace a kept name.
                 if state.kept_name && !modeled {
@@ -2731,6 +2771,46 @@ int32 run(int32 value) {
                 .collect::<Vec<_>>(),
             ["READ_ONCE(a)", "fallback(b)"]
         );
+    }
+
+    #[test]
+    fn a_kernel_macro_argument_naming_the_body_local_expands_as_written() {
+        let source = format!(
+            "#define V __value\n#define READ_ONCE(x) {READ_ONCE_BODY}\nREAD_ONCE(my__value)\nREAD_ONCE(q->__value)\nREAD_ONCE(p[V])\n"
+        );
+        let expanded =
+            expand_includes("main.c", &BTreeMap::from([("main.c", source.as_str())])).unwrap();
+        assert_eq!(
+            expanded
+                .source()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>(),
+            [
+                "READ_ONCE(my__value)",
+                "READ_ONCE(q->__value)",
+                "({ typeof(p[__value]) __value; __value = p[__value]; __value; })"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_member_name_is_recognized_after_whole_operators() {
+        for (text, mentioned) in [
+            ("q->v", false),
+            ("q -> v", false),
+            ("q.v", false),
+            ("n-- ->v", false),
+            ("n-->v", true),
+            ("n-- >v", true),
+            ("n- >v", true),
+            ("n--->v", false),
+            ("n>-v", true),
+            ("n...v", true),
+            ("1. ?0:v", true),
+        ] {
+            assert_eq!(mentions_identifier(text, "v"), mentioned, "{text}");
+        }
     }
 
     #[test]

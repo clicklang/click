@@ -1380,6 +1380,11 @@ impl<'ctx> Context<'ctx> {
         })
     }
     fn assign_place(&mut self, target: &E, value: &E) -> Result<ProgramStatement, String> {
+        // A slice in memory is a data pointer and a count. No store writes both,
+        // and reading such a field is refused too.
+        if self.place_type(target)?.is_slice_pointer() {
+            return Err("storing a slice or string reference in memory is unsupported".into());
+        }
         let (mut checks, mut value) = self.prepared_expr(value)?;
         if matches!(target, E::Index { .. }) {
             // Rust evaluates the RHS before the destination index,
