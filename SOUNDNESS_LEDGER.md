@@ -75,6 +75,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | lane 15, fix written, one PR with 2 and 40 |
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
 | 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
+| 72 | 25 | SEVERE: `separate`/`contains` facts about a named resource outlive a change in what it covers; proves `0 == 1` | LARGE | needs user decision; lane 25 sending code locations |
 
 ## Large findings
 
