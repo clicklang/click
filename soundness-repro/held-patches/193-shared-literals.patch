@@ -1,8 +1,8 @@
 diff --git a/docs/reference/language/c.md b/docs/reference/language/c.md
-index 354881f9..b4570792 100644
+index f91407f9..e316be8c 100644
 --- a/docs/reference/language/c.md
 +++ b/docs/reference/language/c.md
-@@ -2047,9 +2047,12 @@ occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
+@@ -2051,9 +2051,12 @@ occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
  Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
  The storage is stable across calls and remains
  read-only even after the pointer is copied to another local; an indirect store
@@ -106,10 +106,10 @@ index 00000000..3233d3e2
 +fail: `ensures result == 0` failed
 +```
 diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
-index 33a09510..133c6b6c 100644
+index 9b5f01ce..4d0a6d9b 100644
 --- a/src/kernel/primitives.rs
 +++ b/src/kernel/primitives.rs
-@@ -2916,9 +2916,11 @@ impl AddressBase {
+@@ -2927,9 +2927,11 @@ impl AddressBase {
                  && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
          };
          // A literal can overlap another literal (including a suffix)
@@ -122,3 +122,102 @@ index 33a09510..133c6b6c 100644
                  && matches!(
                      right,
                      Self::AggregateReturn { .. }
+diff --git a/src/kernel/primitives/alias_candidates.rs b/src/kernel/primitives/alias_candidates.rs
+index 9322f3b6..510d42ce 100644
+--- a/src/kernel/primitives/alias_candidates.rs
++++ b/src/kernel/primitives/alias_candidates.rs
+@@ -28,12 +28,13 @@
+ //!   non-heap blocks, the heap identities that origin holds, and the
+ //!   temporaries;
+ //! * two different `Concrete` names are distinct, and a `StringLiteral` is
+-//!   distinct from every `Concrete` block, so an access into a `Concrete`
+-//!   block can alias its own block and the non-heap blocks from the
+-//!   `Function` variant on (`local:` blocks also skip the two external
+-//!   variants, which are distinct from them), and an access into a
+-//!   `StringLiteral` block can alias the non-heap blocks from the
+-//!   `StringLiteral` variant on;
++//!   distinct from every `Concrete` block except the `global:` ones, so an
++//!   access into a `Concrete` block can alias its own block and the non-heap
++//!   blocks from the `Function` variant on (`local:` blocks also skip the two
++//!   external variants, which are distinct from them; `global:` blocks also
++//!   have the literals), and an access into a `StringLiteral` block can alias
++//!   the `global:` blocks and the non-heap blocks from the `StringLiteral`
++//!   variant on;
+ //! * every other access can alias at most the non-heap prefix of the map:
+ //!   storage the program declares, bounded by source size and not by the
+ //!   number of allocations.
+@@ -200,6 +201,17 @@ fn first_string_literal() -> AddressBase {
+     }
+ }
+ 
++/// The blocks of objects with external linkage, which are contiguous because
++/// their names share a prefix. `;` is the character after `:`.
++fn external_objects() -> BlockInterval {
++    BlockInterval {
++        start: Some(AddressBase::Concrete(
++            super::GLOBAL_BLOCK_PREFIX.to_string(),
++        )),
++        end: Upper::Before(AddressBase::Concrete("global;".to_string())),
++    }
++}
++
+ fn first_function() -> AddressBase {
+     AddressBase::Function(String::new())
+ }
+@@ -329,6 +341,13 @@ impl AliasCandidates {
+                     symbolic(),
+                 ]
+             }
++            AddressBase::Concrete(name) if AddressBase::is_global_name(name) => vec![
++                own(),
++                BlockInterval {
++                    start: Some(first_string_literal()),
++                    end: Upper::Before(first_heap()),
++                },
++            ],
+             AddressBase::StaticObject { .. } | AddressBase::Concrete(_) => vec![
+                 own(),
+                 BlockInterval {
+@@ -336,11 +355,15 @@ impl AliasCandidates {
+                     end: Upper::Before(first_heap()),
+                 },
+             ],
+-            // A literal is never a declared object.
+-            AddressBase::StringLiteral { .. } => vec![BlockInterval {
+-                start: Some(first_string_literal()),
+-                end: Upper::Before(first_heap()),
+-            }],
++            // Of the declared objects, a literal can only be one with external
++            // linkage.
++            AddressBase::StringLiteral { .. } => vec![
++                external_objects(),
++                BlockInterval {
++                    start: Some(first_string_literal()),
++                    end: Upper::Before(first_heap()),
++                },
++            ],
+             AddressBase::Function(_) | AddressBase::FunctionSymbolic(_) => vec![
+                 BlockInterval {
+                     start: None,
+diff --git a/src/kernel/tests/memory_reasoning_tests.rs b/src/kernel/tests/memory_reasoning_tests.rs
+index 2c19a62e..02f5f60c 100644
+--- a/src/kernel/tests/memory_reasoning_tests.rs
++++ b/src/kernel/tests/memory_reasoning_tests.rs
+@@ -4265,11 +4265,12 @@ fn string_literal_blocks_may_overlap_other_literals() {
+     assert!(ok.observable_by_load(&merged));
+     let global = AddressBase::Concrete("global:g".to_string());
+     let local = AddressBase::Concrete("local:lifetime:0:tmp".to_string());
+-    for declared in [&global, &local] {
+-        assert!(ok.proven_distinct(declared), "{ok} vs {declared}");
+-        assert!(declared.proven_distinct(&ok), "{declared} vs {ok}");
+-        assert!(!ok.observable_by_load(declared));
+-    }
++    assert!(ok.proven_distinct(&local));
++    assert!(local.proven_distinct(&ok));
++    assert!(!ok.observable_by_load(&local));
++    // clang stores a literal and a constant object with external linkage once.
++    assert!(!ok.proven_distinct(&global));
++    assert!(!global.proven_distinct(&ok));
+     assert!(!ok.proven_distinct(&AddressBase::ExternalArgument));
+     assert!(ok.observable_by_load(&AddressBase::ExternalArgument));
+ }
