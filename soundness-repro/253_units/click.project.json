@@ -1,0 +1,1 @@
+{"units":{"o":{"language":"c","compiler":"/usr/bin/gcc","env":{"PATH":"/usr/bin:/bin","LC_ALL":"C"},"args":["-DTWO"],"sources":{"go.c":{},"inner/k.c":{}}}}}
