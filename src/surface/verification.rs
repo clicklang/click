@@ -6299,10 +6299,11 @@ mod override_contract_scaling_tests {
     include!("../scaling_tests/surface/verification/override_contracts.rs");
 }
 
-/// The bodies a call to each bodyless Rust declaration may execute: a trait
-/// method's interface runs any implementation of it, and a generic function's
-/// instance runs the generic function. C++ calls keep their virtual
-/// interfaces apart from method bodies, and its recursion is refused at import.
+/// The bodies a call to each dispatching declaration may execute beyond its
+/// own: a trait method's interface runs any implementation of it, a virtual
+/// method any override, and a generic function's instance the generic
+/// function. The C++ importer refuses recursion within one translation unit;
+/// these edges find a cycle that crosses two.
 fn termination_dispatch(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
 ) -> crate::kernel::TerminationDispatch {
@@ -6311,9 +6312,6 @@ fn termination_dispatch(
     let mut dispatch = crate::kernel::TerminationDispatch::new();
     let mut generic_interfaces = BTreeMap::<_, BTreeSet<String>>::new();
     for (_, function) in parsed_sources.values() {
-        if !is_rust_name(function.name()) {
-            continue;
-        }
         if let Some(generic) = function.generic_instance() {
             dispatch
                 .entry(function.name().to_string())
@@ -6325,7 +6323,9 @@ fn termination_dispatch(
                 .entry(interface.to_string())
                 .or_default()
                 .insert(function.name().to_string());
-            if let Some((method, true)) = generic_interface_method(interface) {
+            if is_rust_name(function.name())
+                && let Some((method, true)) = generic_interface_method(interface)
+            {
                 generic_interfaces
                     .entry(method)
                     .or_default()
