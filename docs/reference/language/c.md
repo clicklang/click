@@ -234,16 +234,28 @@ target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
 The same refusal covers an external definition with the name and type of
-another library function that GCC or Clang builds in, such as `abs`, `isdigit`,
-`isnan`, `floor` or `atoi`; the list is in
-`src/languages/c/syntax/compiler_builtins.rs`. It includes `putchar` and `puts`,
-which compilers call in place of some `printf` calls. A function of the same name at
-another type, such as `long remainder(long, long)`, is the program's own. There
-is no setting for a unit built with `-fno-builtin`, so C code that implements
-these functions, as a C library does, verifies only under other names
+another library function that GCC or Clang knows, such as `abs`, `isdigit`,
+`isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
+some calls with its own code. For others it assumes the library function's
+behavior: a call to `int remove(struct node *)` in another file is compiled as
+one that changes nothing through its pointer. The type is the machine type, so
+`struct node *` counts as `const char *`, and a struct passed or returned by
+value counts as anything it could be passed as. The list is in
+`src/languages/c/syntax/compiler_builtins.rs`
+([how it was measured](../../internals/compiler-library-names.md)).
+A function of the same name at another type, such as `long remainder(long, long)`
+or `int remove(struct node *, int)`, is the program's own. The exceptions,
+refused at any type, are `exit`, `_exit`, `_Exit` and `abort`, and the functions
+compilers call themselves: `puts` and `putchar` in place of some `printf` calls,
+`fputc`, `fputs`, `fwrite`, `strcpy`, `bcmp`, `calloc` and `strlen`. There is no
+setting for a unit built with `-fno-builtin`, so C code that implements these
+functions, as a C library does, verifies only under other names
 (`mdtests/an_external_definition_of_abs_is_refused.md`,
 `mdtests/an_external_definition_of_isinf_is_refused.md`,
-`mdtests/an_external_definition_of_isnan_is_refused.md`).
+`mdtests/an_external_definition_of_isnan_is_refused.md`,
+`mdtests/a_function_named_remove_at_the_library_type_is_refused.md`,
+`mdtests/a_function_named_remove_at_another_type_verifies.md`,
+`mdtests/an_abs_of_a_struct_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
@@ -3006,7 +3018,8 @@ refer to the source name at the current proof state.
 
 A nested block, and the body of a GNU statement expression, ends the lifetimes
 of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
-pointer into one is an invalid access after the block.
+pointer into one is an invalid access after the block. Comparing,
+offsetting, testing or converting such a pointer is refused like a freed one.
 
 <!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
 <!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->

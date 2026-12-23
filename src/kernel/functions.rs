@@ -22271,6 +22271,26 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    // The segment above spans the clause's indices. The pointer has to
+    // designate the cells those indices scale to, and only the pointer value
+    // itself keeps the subobject it designates.
+    let element_base = match evaluate_loop_effect_segment_value(
+        state,
+        &spec.element.base,
+        assumptions,
+        "iterated element base",
+        budget,
+    )? {
+        Ok(ProgramValue::Pointer(pointer)) => pointer,
+        _ => return failure("element base"),
+    };
+    if let Some(refusal) = crate::kernel::memory_range_bounds_refusal(
+        &element_base,
+        &iterated.spanning_range(),
+        assumptions,
+    ) {
+        return failure(&format!("element range ({refusal})"));
+    }
     let resource = Resource::iterated(iterated);
     Ok(Ok(if view {
         ResourceFact::View(resource)

@@ -1858,6 +1858,35 @@ impl LocalEnvironment {
         );
         self.visible_names.insert(source.to_owned(), entries);
     }
+    /// The declaration of `name` is running, so every scope nested in its own
+    /// has ended. A bare block runs no statement at its end, so a local it
+    /// declared under the same source name can still be visible; it is not
+    /// from here on.
+    pub(in crate::kernel) fn hide_ended_scopes_at_declaration(&mut self, name: &BindingName) {
+        let BindingName::Local(id) = name else {
+            return;
+        };
+        let Some(source) = id.spelling() else {
+            return;
+        };
+        let Some(entries) = self.visible_names.get(source) else {
+            return;
+        };
+        let ended = entries
+            .iter()
+            .rev()
+            .map(|(_, binding)| binding)
+            .take_while(|binding| {
+                binding
+                    .local_id()
+                    .is_some_and(|local| local.scope_depth() > id.scope_depth())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for binding in &ended {
+            self.unindex_source_binding(binding);
+        }
+    }
     fn unindex_source_binding(&mut self, name: &BindingName) {
         let BindingName::Local(id) = name else {
             return;
@@ -5780,6 +5809,12 @@ impl SymbolicMemory {
     /// by a `realloc` whose outcome is undecided.
     pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
         self.heap.deallocated_allocations.is_empty() && self.heap.reallocating_blocks.is_empty()
+    }
+
+    /// Whether no pointer value can be stale: no local's lifetime has ended,
+    /// and [`Self::heap_has_no_stale_pointers`].
+    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
+        self.forgotten.ended_local_blocks.is_empty() && self.heap_has_no_stale_pointers()
     }
 
     /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
@@ -10010,7 +10045,6 @@ impl SymbolicMemory {
                 .any(|block| !block.is_local_block() && !block.is_havoc_block())
     }
 
-    #[cfg(test)]
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
