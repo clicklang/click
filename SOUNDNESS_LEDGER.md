@@ -49,7 +49,7 @@ finding has a row in the table, don't trace it again.
 | 133 | 25 |
 | 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
-| 148 | 17; after 73, no PR |
+| 148 | 17; after 73 |
 | 145 | 14; after 64 and 97 |
 | 141, 143 | 10; one rule at the definition |
 | 118 | 10 |
@@ -240,7 +240,7 @@ local libc++ copy, which is not included.
 | 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | lane 14, fix written (about 20 lines), after #7611 |
 | 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | lane 20, follow-up to #7600 |
 | 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | unknown; sequential proofs could stay as they are | needs user decision; lane 18 measuring |
-| 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits) | probably a few lines | lane 17 trying a fix, no PR; a `throws` contract has no way to hand a block back, so it may need a user decision |
+| 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits); also an unjoined thread and an unchecked `malloc` | about 30 lines | lane 17, small PR after 73 if the C++ and Rust fixtures pass unchanged |
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5 measuring with lane 1 |
 | 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | duplicate of 7 |
 
