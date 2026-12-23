@@ -7885,6 +7885,13 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
         ),
         (
+            // GCC gives `N::g` the symbol `g`, so the last call runs it.
+            "namespace N { extern \"C\" { static int g() noexcept { return 2; } } }\nextern \"C\" int g() noexcept;\nint f() noexcept { int a = N::g(); return g(); }",
+            "a `static` function in an `extern \"C\"` block inside a namespace is not modeled",
+            "namespace N { static int g() noexcept { return 2; } }\nextern \"C\" int g() noexcept;\nint f() noexcept { int a = N::g(); return g(); }",
+            "int32 N::g() { ensures result == 2; }\nextern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
             // and this one.
             "asm(\".set g, k\");\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
             "file-scope assembly is not modeled",
@@ -22485,7 +22492,7 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "extern \"C\" int g(int x) noexcept;",
             "namespace N { extern \"C\" int g(int x) noexcept { return 1; } }\nusing N::g;",
             "int32",
-            Some("give the linker symbol `g` to different functions"),
+            Some("the linker symbol `g` names both `g`"),
         ),
     ] {
         let template = name.ends_with("template");
@@ -22496,7 +22503,7 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
         } else {
             "return g(1);"
         };
-        let function = if template { "g<int32>" } else { "g" };
+        let function = if template { "g<int>" } else { "g" };
         let project = scratch_copy(&format!("linked-name-{name}"));
         for (file, source) in [
             (

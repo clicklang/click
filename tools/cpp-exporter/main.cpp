@@ -7451,6 +7451,16 @@ private:
   // an implicit attribute, for `#pragma redefine_extname`. A system header
   // may label its own functions; project code may not label any.
   bool check_symbol_binding(const clang::FunctionDecl *declaration) {
+    // GCC gives a `static` function of C language linkage its plain name even
+    // inside a namespace, so a call of that name in this source runs it.
+    if (!is_axiom(declaration) && !declaration->isExternallyVisible() &&
+        declaration->isInExternCContext() &&
+        !declaration->getDeclContext()->getEnclosingNamespaceContext()->isTranslationUnit()) {
+      fail(declaration->getLocation(),
+           "a `static` function in an `extern \"C\"` block inside a namespace is not modeled: "
+           "GCC gives it the symbol of another function of its name");
+      return false;
+    }
     for (const clang::FunctionDecl *redeclaration : declaration->redecls())
       for (const auto *label : redeclaration->specific_attrs<clang::AsmLabelAttr>()) {
         if (is_axiom(declaration) && source_manager_.isInSystemHeader(

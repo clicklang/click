@@ -127,7 +127,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                 // An overloaded function's name depends on its source.
                 if !other.shares_cpp_declaration(function) {
                     return Err(format!(
-                        "the C++ sources `{first_source}` and `{source}` give the linker symbol `{symbol}` to different functions, `{}` and `{}`",
+                        "the linker symbol `{symbol}` names both `{}`, declared in the C++ source `{first_source}`, and `{}`, declared in `{source}`; linking joins only declarations Clang gives one identity",
                         crate::languages::display_source_names(other.name()),
                         crate::languages::display_source_names(&name),
                     ));
@@ -409,7 +409,10 @@ mod tests {
         let error = link(&[("counter.cpp", &renamed), ("client.cpp", &declaring)])
             .err()
             .unwrap();
-        assert!(error.contains("give the linker symbol"), "{error}");
+        assert!(
+            error.contains("the linker symbol `_Z3onev` names both"),
+            "{error}"
+        );
     }
 
     /// A capture made before virtual methods were recorded still links,

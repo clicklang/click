@@ -92,6 +92,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
             span: cleanup_span(),
         };
         let mut caller = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -142,6 +143,7 @@ fn graph_reference_checks_index_growing_caller_places_once() {
             });
         }
         let callee = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -196,6 +198,7 @@ fn call_depth_budget_accounts_for_previously_checked_subgraphs() {
         };
         let mut functions = (0..size)
             .map(|index| CppFunction {
+                link_symbol: None,
                 axiom: None,
                 external: false,
                 virtual_method: None,
@@ -346,6 +349,7 @@ fn record_inventory_reachability_rejects_unused_layouts() {
             .contains("outside the selected")
     );
     let function = CppFunction {
+        link_symbol: None,
         axiom: None,
         external: false,
         virtual_method: None,
@@ -710,6 +714,7 @@ fn cross_header_call_origins_have_linear_graph_work() {
         ..cleanup_span()
     };
     let function = |name: String, source: String, body| CppFunction {
+        link_symbol: None,
         axiom: None,
         external: false,
         virtual_method: None,

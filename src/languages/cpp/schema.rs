@@ -8428,6 +8428,7 @@ mod tests {
             span: span.clone(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -8590,6 +8591,7 @@ mod tests {
     #[test]
     fn static_helper_artifacts_require_class_identity_and_scalar_signature() {
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -8920,6 +8922,7 @@ mod tests {
                 .is_err()
         );
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -9002,6 +9005,7 @@ mod tests {
             span: cleanup_span(),
         };
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -9117,6 +9121,7 @@ mod tests {
     #[test]
     fn return_call_graphs_check_callee_identity_destination_arguments_and_cycles() {
         let function = |name: &str, body| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -9272,6 +9277,7 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -9410,6 +9416,7 @@ mod tests {
     fn wide_artifact_function_boundaries_require_matching_types() {
         let sources = BTreeSet::from(["fixture.cpp".into()]);
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
@@ -9798,6 +9805,7 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             virtual_method: None,
