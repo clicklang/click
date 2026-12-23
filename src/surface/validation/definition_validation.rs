@@ -1425,6 +1425,7 @@ fn validate_resource_definition<'a>(
         composite_body,
         composite_body.facts(),
         composite_body.contains(),
+        resource_definitions,
         |fact| {
             let context = format!("resource `{}` fact", definition.name());
             reject_held_outside_execution(fact, &context)?;
@@ -1645,6 +1646,7 @@ fn validate_iterated_resource_clauses(
             composite_body,
             std::slice::from_ref(&guard_fact),
             &[],
+            &BTreeMap::new(),
             |_| Ok(()),
             predicate_definitions,
             click_function_definitions,
@@ -1804,6 +1806,7 @@ fn validate_resource_fact_memory_read_authority(
     composite_body: &CompositeResourceBody,
     facts: &[SyntaxProposition],
     clauses: &[ResourceClause],
+    resource_definitions: &BTreeMap<&str, &ResourceDefinition>,
     validate: impl Fn(&SyntaxProposition) -> Result<(), ClickError>,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
@@ -1926,6 +1929,10 @@ fn validate_resource_fact_memory_read_authority(
             .iter()
             .any(|read| matches!(read.position, "argument" | "quantity"))
     });
+    // A clause may read a cell that a resource the body owns holds in turn.
+    if !clauses.is_empty() {
+        ordered.contains = with_nested_memory(ordered.contains, resource_definitions);
+    }
     let root = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new());
     let (materialized, formation) = crate::surface::proof::probe_open_obligations(|| {
         instantiate_composite_resource_body_resources(
@@ -1992,7 +1999,11 @@ fn validate_resource_fact_memory_read_authority(
             for read in reads {
                 let analysis = analyze_resource_fact_read_authority(
                     &read,
-                    composite_body.contains(),
+                    if fact.is_some() {
+                        composite_body.contains()
+                    } else {
+                        ordered.contains()
+                    },
                     &assumptions,
                     ContractEnvironment::new(&values, &array_refs),
                     &at,
@@ -2875,6 +2886,77 @@ fn collect_resource_fact_reads_from_program_expression(
         dimension: None,
         position: "fact",
     });
+}
+
+/// `clauses`, each followed by the memory its resource owns outright: the plain
+/// memory clauses of an unguarded body, at the arguments the clause passes, and
+/// those of the resources that body owns. A body with fields or witnesses names
+/// values its owner cannot, and is not entered. A recursive resource has no
+/// last level, so the walk stops at a fixed depth and size: stopping early only
+/// leaves a read uncovered.
+fn with_nested_memory(
+    clauses: Vec<ResourceClause>,
+    definitions: &BTreeMap<&str, &ResourceDefinition>,
+) -> Vec<ResourceClause> {
+    const DEPTH: usize = 4;
+    let mut budget = 64;
+    let mut all = Vec::with_capacity(clauses.len());
+    for clause in clauses {
+        let mut pending = vec![(clause.clone(), 0)];
+        all.push(clause);
+        while let Some((clause, depth)) = pending.pop() {
+            let ResourceClause::Declared {
+                access: ResourceAccessMode::Own,
+                name,
+                arguments,
+                resource_type_arguments,
+                resource_arguments,
+                ..
+            } = &clause
+            else {
+                continue;
+            };
+            let Some(definition) = definitions.get(name.as_str()) else {
+                continue;
+            };
+            let Some(body) = definition.composite_body().filter(|body| {
+                resource_type_arguments.is_empty()
+                    && resource_arguments.is_empty()
+                    && body.condition.is_none()
+                    && body.matched.is_none()
+                    && body.fields.is_empty()
+                    && body.witnesses.is_empty()
+            }) else {
+                continue;
+            };
+            let names = definition
+                .parameters()
+                .iter()
+                .map(|it| it.name().to_owned());
+            let substitutions: BTreeMap<String, SyntaxTerm> =
+                names.zip(arguments.iter().cloned()).collect();
+            for contained in body.contains().iter().take(budget) {
+                budget -= 1;
+                match crate::surface::verification::substitute_resource_clause_for_summary(
+                    contained,
+                    &substitutions,
+                ) {
+                    Ok(
+                        memory @ (ResourceClause::OwnMemory(_)
+                        | ResourceClause::MemoryAggregate {
+                            access: ResourceAccessMode::Own,
+                            ..
+                        }),
+                    ) => all.push(memory),
+                    Ok(child @ ResourceClause::Declared { .. }) if depth < DEPTH => {
+                        pending.push((child, depth + 1));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    all
 }
 
 /// Collect what a clause's `base` reads besides pointers. A clause may still

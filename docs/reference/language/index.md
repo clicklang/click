@@ -3053,7 +3053,11 @@ resource's argument or a quantity may read only cells that the body owns or
 views, because another owner could change any other cell while the resource is
 folded. `owns *n; owns buf[0..*n];` is accepted and `owns buf[0..*n];` alone is
 refused (`resource_clauses_read_the_cells_they_own.md`,
-`resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A clause may still
+`resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A cell that a nested
+`owns` resource holds in a plain memory clause also counts, up to four resources
+deep (`resource_clauses_read_cells_a_nested_resource_owns.md`); one held under a
+guard, `match`, `forall` or `views`, or by a resource with fields or witnesses,
+does not, and the body must then own the cell itself. A clause may still
 name memory through a pointer it does not own, as in
 `owns s->region->data[0..n];`.
 
