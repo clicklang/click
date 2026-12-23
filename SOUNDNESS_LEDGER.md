@@ -116,7 +116,7 @@ local libc++ copy, which is not included.
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | FIXED, PR #7581 merged |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | FIXED, PR #7581 merged |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | FIXED, PR #7580 merged |
-| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | about 110 lines | PR #7673 open; until its follow-up (lane 3, asked for by 13:00 UTC) it refuses true programs whose operand uses `/ % < ! ~ ?: &&`, int to double or floats, when the local's address is taken later in a loop |
+| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | about 110 lines | PR #7673 open; follow-up written (`claude/soundness-03-float-rereads`, about 170 lines), accepts all 22 true programs again except a float local passed to an extern that promises not to change it; waits for the reviewer |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | FIXED, PR #7585 merged |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | FIXED, PR #7584 merged |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | FIXED, PR #7609 merged |
@@ -817,6 +817,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Crash on master, not a hole (lane 3): `ensures p[0] == old(p[0])` on a
+  `float *` after a store and an external call panics at
+  `eval/memory_loads.rs:4592`; fixed in the follow-up to 13.
 - PR #7675 (lane 27): four panics (A, B, D, E of lane 26's list) and the two
   Clippy errors in `tests/rust_import`; F stays open; Rust import tests not run.
 - Reviewer on #7659 (ed26ff65): no bypass; 53 false claims, master accepts 20,
