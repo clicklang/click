@@ -17,8 +17,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 19, PR #7580 |
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | small | lane 3, PR B |
-| 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | lane 10 fixing |
-| 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | lane 12 fixing |
+| 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | PR #7585 |
+| 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | PR #7584 |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | size not settled | lane 12 trying one fix for 16 and 45 |
 | 17 | 19, 4, 20 | a program's own function or function-pointer parameter named `free`, `malloc`, `calloc`, `realloc`, `isnan`, `isinf`, `isfinite`, `iszero` or `issubnormal` is replaced by the builtin (`languages/c/syntax.rs` ~11547, ~17130) | small | lane 20, all names in one PR |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
@@ -53,7 +53,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, one PR with 31 and 32 |
 | 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | LARGE | needs user decision; lane 20 prototyping option (a) |
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | expected small | lane 24 fixing |
-| 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | lane 9 fixing |
+| 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | PR #7586 |
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | needs user decision; lane 1 may land the axiom bound alone and will measure option 1 |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
