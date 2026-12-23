@@ -12532,7 +12532,7 @@ int32 probe() {{
     let after = statement({calls}).exit;
     have 0 != 255 by {{ close(); }}
     have separate(memory(g[255]), memory(g[0])) by {{
-        apply(click::separation::separate_elements(g, 255, 0));
+        apply(click::separation::separate_elements(g, (255 : int32), 0));
     }}
     have separate(statement({calls}).footprint, memory(g[0])) by {{
         close();

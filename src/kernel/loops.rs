@@ -1079,8 +1079,6 @@ fn loop_state_components_match_at_back_edge_inner(
         aggregate_destination: _,
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
-        // Set by the head for every visit and lowered only by an exit.
-        loops_withholding: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -3601,7 +3599,6 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
-        loops_withholding,
         // Provenance, like the mint log below.
         opened_resource_views: _,
         thread_ledger,
@@ -3687,7 +3684,6 @@ fn loop_exit_state_difference(
     }
     component!(borrow_ledger, "stable-view borrow authority");
     component!(borrow_participant, "stable-view borrow participant");
-    component!(loops_withholding, "loops withholding resources", values);
     if left.borrow_bindings() != right.borrow_bindings() {
         differences.push("stable-view occurrence bindings".to_string());
     }
@@ -5370,12 +5366,8 @@ pub(crate) fn restore_loop_exit_state(
     frame: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
-    let outside = |mut state: ExecutionState| {
-        state.loops_withholding = state.loops_withholding.saturating_sub(1);
-        state
-    };
     if state.resources() == body {
-        return outside(state.clone().with_resource_context(frame.clone()));
+        return state.clone().with_resource_context(frame.clone());
     }
     let Some(resources) = state
         .resources()
@@ -5385,7 +5377,7 @@ pub(crate) fn restore_loop_exit_state(
         // conflicting exchange. Exit obligations still see the actual state.
         return state.clone();
     };
-    outside(state.clone().with_resource_context(resources))
+    state.clone().with_resource_context(resources)
 }
 
 /// Every composite resource definition this environment's functions declare,
@@ -5985,7 +5977,7 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
-    let mut body_state = with_selected_arm_views(
+    let body_state = with_selected_arm_views(
         &body_state,
         &top_state,
         &entry_state,
@@ -6007,11 +5999,6 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
-    // A body that holds what the head holds has nothing withheld from it, and
-    // its exits restore no frame (`LoopHead::narrows_resources`).
-    if body_state.resources() != top_state.resources() {
-        body_state.loops_withholding = top_state.loops_withholding + 1;
-    }
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -7901,22 +7888,20 @@ pub(super) fn loop_effect_segment_contains_range(
     if range.element_width() != segment.element_width {
         return false;
     }
-    let Some(base_index) = range
-        .base()
-        .shared_element_index_from_base_with_width(&segment.base, segment.element_width)
-    else {
+    let Some(base_index) = assumptions.exact_element_index_from_base(
+        range.base(),
+        &segment.base,
+        segment.element_width,
+    ) else {
         return false;
     };
-    let range_start = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
+    let Some([range_start, range_end]) = crate::kernel::primitives::exact_shifted_range(
         base_index.operand_view(),
-        range.retained_bounds().0.operand_view(),
-    );
-    let range_end = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        base_index.operand_view(),
-        range.retained_bounds().1.operand_view(),
-    );
+        [range.start_operand(), range.end_operand()],
+        assumptions,
+    ) else {
+        return false;
+    };
     condition_is_decided_true(
         assumptions,
         &crate::kernel::assumptions::index_comparison(

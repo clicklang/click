@@ -20098,7 +20098,7 @@ int32& probe(struct View& view, uint64 n) {
  have separate(memory((&view as (uint8 *))[0..8]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1])));
  have separate(memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1])));
  apply(separation::separate_star(memory((&view as (uint8 *))[0..8]), memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])));
- apply(separation::contains_joined_ranges((&view as (uint8 *)), 0, 8, 16));
+ apply(separation::contains_joined_ranges((&view as (uint8 *)), (0 : int32), 8, 16));
  apply(separation::contains_refl(memory(old(view.data)[0..1])));
  apply(separation::separate_restrict(memory((&view as (uint8 *))[0..8]) * memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1]), memory((&view as (uint8 *))[0..16]), memory(old(view.data)[0..1])));
  step_until(function.exit);
@@ -22283,6 +22283,27 @@ fn new_and_delete_admit_one_simple_record() {
             "array_delete",
             "int probe(Node* n) noexcept { delete[] n; return 0; }",
             "a supported C++ `delete` ends one simple record",
+        ),
+        // The proof would not see `x` change.
+        (
+            "own_delete",
+            "static int* seen = nullptr;\n\
+             void operator delete(void* p, unsigned long) noexcept { if (seen) *seen = 2; }\n\
+             int probe(int& x, Node* n) noexcept { x = 1; delete n; return x; }",
+            "replaces a global allocation function",
+        ),
+        (
+            "own_new",
+            "alignas(16) static char room[64];\n\
+             void* operator new(unsigned long n) { return room; }\n\
+             int probe() noexcept { return 0; }",
+            "replaces a global allocation function",
+        ),
+        (
+            "own_delete_by_symbol",
+            "extern \"C\" void _ZdlPvm(void* p, unsigned long) noexcept {}\n\
+             int probe(Node* n) noexcept { delete n; return 0; }",
+            "replaces a global allocation function",
         ),
     ] {
         let source = format!("{node}{body}\n");

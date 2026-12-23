@@ -1841,6 +1841,12 @@ one that compilers call themselves, such as `puts`, is refused at any type, even
 when no verified function calls it. A function of the same name in a namespace or
 class is the program's own.
 
+A unit that defines its own global `operator new` or `operator delete`, by name
+or by symbol, is refused too: `new`, `delete` and the standard library would run
+its body, which no proof checks. Click does not see a replacement in a file the
+sidecar does not verify; do not link one
+(`tests/cpp_import.rs::new_and_delete_admit_one_simple_record`).
+
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a
 non-deleted, non-virtual trivial copy assignment; the record and embedded

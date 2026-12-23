@@ -860,7 +860,7 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
                 have to_integer($index) != to_integer($index + 1) by {
                     deduce(j == 0);
                 }
-                apply(separation::separate_elements(p, $index, $index + 1));
+                apply(separation::separate_elements(p, ($index : int32), $index + 1));
                 have separate(statement(3).footprint, memory(p[$index])) by {
                     deduce(separate(memory(p[$index]), memory(p[$index + 1])));
                 }
@@ -874,7 +874,7 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
                 have p[$index] == p[0] by {
                     have p + $index == p by { rewrite($index, 0); close(); }
                     have viewable(p[0..3]) by { observe(p[0..3]); }
-                    apply(separation::contains_element(p, 0, 3, 0));
+                    apply(separation::contains_element(p, (0 : int32), 3, 0));
                     apply(separation::viewable_restrict(memory(p[0..3]), memory(p[0])));
                     apply(read_same_swap_cell(p, p + $index));
                     close();
@@ -988,7 +988,7 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
     let cell_alias = r#"
         have p + j == p by { rewrite(j, 0); close(); }
         have viewable(p[0..3]) by { observe(p[0..3]); }
-        apply(click::separation::contains_element(p, 0, 3, 0));
+        apply(click::separation::contains_element(p, (0 : int32), 3, 0));
         apply(click::separation::viewable_restrict(memory(p[0..3]), memory(p[0])));
         have p[j] == p[0] by {
             apply(read_same_swap_cell(p, p + j));

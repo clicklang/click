@@ -194,7 +194,8 @@ impl AssumedMutexProtocol {
         } else {
             resources
         };
-        site.install(&mut state, memory);
+        // Acquisition itself forgets nothing (`acquire_payload`).
+        site.install(&mut state, memory, &[], assumptions);
         state.borrow_ledger = Some(next);
         if let (Some(payload), Some(definition)) = (&payload, definition) {
             state = state
@@ -365,7 +366,7 @@ impl AssumedMutexProtocol {
         } else {
             resources
         };
-        let memory = match &restored {
+        let (memory, forgotten) = match &restored {
             Some(released) => forget_released_protected_memory(
                 state,
                 site.reads(state),
@@ -375,12 +376,12 @@ impl AssumedMutexProtocol {
                 assumptions,
                 budget,
             )?,
-            None => state.memory().clone(),
+            None => (state.memory().clone(), Vec::new()),
         };
         let evidence = self.evidence(borrows, transition, &next)?;
         let mut state = state.clone();
         state.resources = resources;
-        site.install(&mut state, memory);
+        site.install(&mut state, memory, &forgotten, assumptions);
         state.borrow_ledger = Some(next);
         Ok(AssumedMutexTransition { state, evidence })
     }
@@ -709,7 +710,7 @@ pub(super) fn mint_protected_instance(
 /// A footprint the derivation cannot name forgets every cell the thread does
 /// not keep owning in `residual`.
 /// `state`'s memory with what the thread stops owning forgotten; the
-/// released footprint is read at `reads`.
+/// released footprint is read at `reads`. Also returns that footprint.
 fn forget_released_protected_memory(
     state: &ExecutionState,
     reads: &ExecutionState,
@@ -718,7 +719,13 @@ fn forget_released_protected_memory(
     definitions: &Arc<[crate::kernel::CompositeResourceDefinition]>,
     assumptions: &PureFactContext,
     budget: &mut crate::kernel::ExecutionBudget,
-) -> Result<crate::kernel::SymbolicMemory, MutexTransitionError> {
+) -> Result<
+    (
+        crate::kernel::SymbolicMemory,
+        Vec<crate::kernel::MemoryRange>,
+    ),
+    MutexTransitionError,
+> {
     let ranges = crate::kernel::functions::checked_owned_memory_ranges(
         released,
         definitions,
@@ -727,7 +734,7 @@ fn forget_released_protected_memory(
     )
     .ok_or("protected mutex resource has no checked memory footprint")?;
     if ranges.is_empty() {
-        return Ok(state.memory().clone());
+        return Ok((state.memory().clone(), ranges));
     }
     let kept = ranges
         .iter()
@@ -742,10 +749,13 @@ fn forget_released_protected_memory(
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
-    Ok(state
-        .memory()
-        .clone()
-        .with_call_memory_havoc(variable, &ranges, assumptions, kept.as_ref()))
+    let memory = state.memory().clone().with_call_memory_havoc(
+        variable,
+        &ranges,
+        assumptions,
+        kept.as_ref(),
+    );
+    Ok((memory, ranges))
 }
 
 /// `state`'s memory with a fresh protected payload, whose footprint is read

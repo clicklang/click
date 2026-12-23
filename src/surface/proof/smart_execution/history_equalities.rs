@@ -659,7 +659,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::separation::separate_elements".into(),
-                    arguments: vec![base.clone(), write_index.clone(), read_index.clone()].into(),
+                    arguments: separation_index_arguments(vec![
+                        base.clone(),
+                        write_index.clone(),
+                        read_index.clone(),
+                    ])
+                    .into(),
                 },
                 premises: vec![distinct.clone()],
             },
@@ -966,7 +971,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Some(ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::separation::contains_element".into(),
-                arguments: vec![base.clone(), lo.clone(), hi.clone(), index.clone()].into(),
+                arguments: separation_index_arguments(vec![
+                    base.clone(),
+                    lo.clone(),
+                    hi.clone(),
+                    index.clone(),
+                ])
+                .into(),
             },
             premises: vec![
                 SyntaxProposition::Comparison {

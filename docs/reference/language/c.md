@@ -1286,8 +1286,11 @@ Supported C surface includes:
   rejected. Canonical whole-header guards
   using `#ifndef NAME`/`#define NAME`/`#endif` and `#pragma once` are supported,
   so a shared header may be reached through multiple include paths without
-  being expanded twice; other function definitions in headers remain
+  being expanded twice; a second name for a `#pragma once` header, or a copy of
+  it, is refused, because compilers may skip it; other function definitions in headers remain
   unsupported
+- no trigraphs: `??/` and the other eight are refused wherever they appear,
+  because standard and GNU modes read them differently
 - object-like macros in C sources and local headers, including integer and
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in
@@ -2832,7 +2835,9 @@ saying where it came from: an arena's `take(p)` may return the pointer it was
 given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
 It is `produces allocation(result, n)` of a block the call creates, which no
 pointer that existed before the call reaches. Its bytes are whatever the
-contract's other clauses say; `allocates` says nothing about them. An
+contract's other clauses say; `allocates` says nothing about them, nor about
+the block's alignment, which `ensures aligned(result, n)` states
+(`mdtests/an_allocates_contract_states_its_alignment.md`). An
 unconditional `allocates` gives a nonnull result. That result takes a heap
 identity distinct from every other block, so it differs from any pointer the
 caller held, owned or not, and no earlier store, local or parameter reaches it:

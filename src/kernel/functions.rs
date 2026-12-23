@@ -1567,22 +1567,18 @@ fn candidate_memory_ranges_proven_separate(
     }
     let separate_in_frame = |anchor: &MemoryRange, other: &MemoryRange| {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(base_delta) = other
-            .base()
-            .shared_element_index_from_base_with_width(anchor.base(), anchor.element_width())
+        let Some([other_start, other_end]) = assumptions
+            .exact_element_index_from_base(other.base(), anchor.base(), anchor.element_width())
+            .and_then(|delta| {
+                crate::kernel::primitives::exact_shifted_range(
+                    delta.operand_view(),
+                    [other.start_operand(), other.end_operand()],
+                    assumptions,
+                )
+            })
         else {
             return false;
         };
-        let other_start = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.start_operand(),
-        );
-        let other_end = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.end_operand(),
-        );
         assumptions.decide_boolean_operand(
             crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
@@ -5748,9 +5744,12 @@ fn execute_verified_function_applications_with_suspension(
             return_resources,
             &effective_assumptions,
         );
-        refresh_call_written_locals(
+        // The caller's locals, unlike the memory, have not been through the
+        // steps of the call's mutex uses: `worker_effects` adds what those
+        // forgot to the callee's own writes.
+        refresh_locals_after_forgetting(
             &mut return_state,
-            &transfer.memory_effects,
+            &worker_effects,
             &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
@@ -6185,19 +6184,23 @@ pub(super) fn record_writes_through_local_aliases(
     ));
 }
 
-fn refresh_call_written_locals(
+/// Brings the locals `ranges` may hold back in step with `state`'s memory,
+/// after a step that forgot those ranges: a call's writes, or memory another
+/// thread may change. A scalar local's binding repeats what its cell held, so
+/// every step that forgets memory by range must run this on the state it
+/// leaves.
+///
+/// `kept` is what the writer was not given: a local whose cell is in it keeps
+/// its value. Visits only the local a range names, or those its pointer may
+/// reach, never the unrelated local environment.
+pub(in crate::kernel) fn refresh_locals_after_forgetting(
     state: &mut ExecutionState,
-    effects: &[MemoryRange],
+    ranges: &[MemoryRange],
     kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
-    // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only the local this effect names, or those its pointer
-    // may reach, never the caller's unrelated local environment. The callee
-    // writes only what it was given, so a local whose cell the caller `kept`
-    // is not one of them.
     let mut refreshed = BTreeSet::new();
-    for range in effects {
+    for range in ranges {
         let base = range.base();
         if base.base.is_local_block() {
             if refreshed.insert(base.base.clone()) {
@@ -6330,7 +6333,7 @@ fn exceptional_direct_function_path(
         caller_state
             .clone()
             .with_call_return(&post_state, resources, effective_assumptions);
-    refresh_call_written_locals(
+    refresh_locals_after_forgetting(
         &mut throw_state,
         &transfer.memory_effects,
         &transfer.caller_resources_after_requirements,

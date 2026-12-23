@@ -2548,6 +2548,10 @@ impl std::fmt::Display for StringLiteralId {
 /// ([`AddressBase::possibly_empty_heap_identity`]).
 const POSSIBLY_EMPTY_HEAP: u64 = 1 << 62;
 
+/// The bit of a heap identity that marks a block a function contract
+/// allocated ([`AddressBase::contract_heap_identity`]).
+const CONTRACT_HEAP: u64 = 1 << 61;
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum AddressBase {
     Concrete(String),
@@ -2839,6 +2843,26 @@ impl AddressBase {
         identity | POSSIBLY_EMPTY_HEAP
     }
 
+    /// The heap identity of a block that a contract's `allocates(result, n)`
+    /// creates. One reserved bit marks it, because the allocator it came from
+    /// promises only what the contract states, not `malloc`'s alignment.
+    pub(in crate::kernel) fn contract_heap_identity(identity: u64) -> u64 {
+        debug_assert_eq!(identity & CONTRACT_HEAP, 0);
+        identity | CONTRACT_HEAP
+    }
+
+    /// The alignment of this block's first byte, from how the block was made:
+    /// `malloc`'s for a block the C allocator made, and the alignment recorded
+    /// when the compiler placed it for a local, static, or global.
+    pub(in crate::kernel) fn intrinsic_alignment(&self) -> Option<u64> {
+        match self {
+            Self::Heap(identity) => {
+                (identity & CONTRACT_HEAP == 0).then_some(HEAP_ALLOCATION_ALIGNMENT)
+            }
+            block => registered_block_alignment(block),
+        }
+    }
+
     /// Whether this is a heap block that may be zero bytes
     /// ([`Self::possibly_empty_heap_identity`]).
     pub(in crate::kernel) fn is_possibly_empty_heap(&self) -> bool {
@@ -2850,7 +2874,7 @@ impl AddressBase {
     /// identity, not a block that existed before the call.
     pub(in crate::kernel) fn is_object_created_as(&self, identity: Variable) -> bool {
         match self {
-            Self::Heap(block) => block & !POSSIBLY_EMPTY_HEAP == identity.0,
+            Self::Heap(block) => block & !(POSSIBLY_EMPTY_HEAP | CONTRACT_HEAP) == identity.0,
             Self::Temporary(block) => *block == identity.0,
             _ => false,
         }
@@ -11678,11 +11702,6 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
-    /// How many loops this state is inside whose resource clauses hold part
-    /// of the function's resources back from the body. Such a body reads the
-    /// memory it was not given through views no borrow backs, so it may not
-    /// leave one in a resource.
-    pub(super) loops_withholding: u32,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Live child completion rights travel with the C path through ordinary
@@ -11748,12 +11767,6 @@ pub struct ExecutionState {
 }
 
 impl ExecutionState {
-    /// Whether this state is in the body of a loop whose resource clauses
-    /// hold part of the function's resources back.
-    pub fn is_inside_withholding_loop(&self) -> bool {
-        self.loops_withholding != 0
-    }
-
     /// Records the `occurrences` an owned resource had for its views when it
     /// was opened. Cost is those occurrences.
     pub fn record_opened_resource_views(
@@ -11764,6 +11777,22 @@ impl ExecutionState {
             crate::instrumentation::record_deterministic_work(1);
             self.opened_resource_views.0.insert(occurrence);
         }
+    }
+
+    /// Whether a resource may keep `view` though no borrow holds it: an opened
+    /// resource already held it, nothing in the program can write or end its
+    /// memory, or its range is proved empty and names no memory.
+    pub fn unborrowed_view_is_stable(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.opened_resource_held_view(view, assumptions)
+            || view.memory_view_range().is_some_and(|range| {
+                self.memory()
+                    .is_permanent_constant_block(&range.base().base)
+                    || resource_algebra::memory_range_is_proven_empty(range, assumptions)
+            })
     }
 
     /// Whether `view` is one an opened resource already held. Cost is the
@@ -11795,7 +11824,6 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
-            loops_withholding,
             opened_resource_views,
             thread_ledger,
             mutex_ledger,
@@ -11826,7 +11854,6 @@ impl ExecutionState {
                 resources,
                 borrow_ledger,
                 borrow_participant,
-                loops_withholding,
                 opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
