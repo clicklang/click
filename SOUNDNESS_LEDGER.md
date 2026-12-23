@@ -350,6 +350,7 @@ local libc++ copy, which is not included.
 | 244 | 9 | SEVERE: `ensures defined(&q[3])` is proved for a pointer with unknown bounds and is false for null, a freed block or a short array, so any claim follows: `result == 7` for `return 0`, by a plain call with no written proof (`244`) or by a theorem (`244/theorem`), both reproduced on a0f4ce70 (`eval/operators.rs` ~3700, `spec/operation_defined.rs`) | expected small | lane 9, first priority |
 | 245 | 20 | C++: a program's own replacement `operator new` is accepted without mention, so a broken one (one static buffer) makes `first(a, b) == a` false (1 proved, 2 returned by g++ and clang++); lane 20's run | policy: name it in the assumptions, or refuse | user decision with 227 and 246 |
 | 246 | 20 | Rust: a crate's own `#[global_allocator]` is accepted without mention, same effect as 245 (`Vec` pushes, no `unsafe` in the verified function); lane 20's run | policy, as 245 | user decision with 227 and 245 |
+| 247 | 22 | low, C++: two linked sources define one inline function differently, and only a capture that uses it holds it, so the difference goes unseen (1 proved, 2 at -O0, program breaks the one-definition rule); lane 22's run | (a) one doc sentence, (b) list digests of every inline definition in each capture | (a) goes with 236's PR; (b) user decision, size being measured |
 
 ## Large findings
 
