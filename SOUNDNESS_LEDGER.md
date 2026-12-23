@@ -89,7 +89,7 @@ Don't push only to update from `master`, reword or tidy.
 | 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4 fixing |
 | 27 | 4 | self-referential object macro expands twice as a macro argument | small | lane 4 fixing |
 | 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
-| 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; lane 20 measuring a refusal |
+| 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; by text search a refusal breaks nothing in the repository, but `#ifdef __GNUC__` in users' code would be refused |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | PR #7594 |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | PR #7593 |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | PR #7593 |
