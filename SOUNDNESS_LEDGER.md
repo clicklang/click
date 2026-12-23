@@ -791,6 +791,7 @@ written and timed.
   and at a false guard is now always refused at `loop` (before, only when the
   guard was undecided at entry). Supporting two exits would be a feature and
   needs the user's yes.
+- PR #7618 restores the `==` claims below (lane 2).
 - Lost true claims, PR #7592: some `==` tests such as
   `(unsigned long)(x - 1) == 3u` no longer decide `x`. Lane 2 to see whether
   they can be proved soundly at the same cost.
