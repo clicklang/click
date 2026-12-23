@@ -1,13 +1,432 @@
-out=[]
-for l in lines:
-l=l[4:] if l.startswith('    ') else l
-if l=='```': break
-out.append(l)
-p='/home/user/click/soundness-repro/held-patches/127-program-names.patch'
-open(p,'w').write(html.unescape('\n'.join(out))+'\n'); print(len(out))
-EOF
-git -C $S/repro-tree apply --check -C1 --ignore-whitespace $PWD/soundness-repro/held-patches/127-program-names.patch && echo applies; grep -cE '^\+' soundness-repro/held-patches/127-program-names.patch
-git add -A; git commit -qm "Lane 28's program-name patch, held for a free session
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8"; git push -q; git status -sb|head -1
+diff --git a/mdtests/program_name_under_a_binder_reads_the_program_variable.md b/mdtests/program_name_under_a_binder_reads_the_program_variable.md
+new file mode 100644
+index 00000000..68d6a3da
+--- /dev/null
++++ b/mdtests/program_name_under_a_binder_reads_the_program_variable.md
+@@ -0,0 +1,34 @@
++# `program::x` under a binder named `x` reads the program variable
++
++A quantifier, `let`, match arm or fold that binds `x` hides the parameter from
++the bare name. The qualified name still reads the parameter, in a contract, in
++a proof, inside `old(..)` and at a recorded point.
++
++```c filename=program_name_under_a_binder_reads_the_program_variable.c
++int32 f(int32 x) { return 0; }
++```
++
++```click
++verifying "program_name_under_a_binder_reads_the_program_variable.c";
++
++spec enum Item { Empty, Full(int32) }
++
++int32 f(int32 x) {
++    requires x == 1;
++    ensures forall (x: int32) { x == 5 implies program::x == 1 };
++} by {
++    have forall (x: int32) { x == 5 implies program::x == 1 } by { intro() { intro() { close(); } } }
++    have forall (x: int32) { x == 5 implies old(program::x) == 1 } by { intro() { intro() { close(); } } }
++    have forall (x: int32) { x == 5 implies at(function.entry, program::x) == 1 } by { intro() { intro() { close(); } } }
++    have (let x: int32 = 5; program::x) == 1 by { close(); }
++    have (let x: int32 = 5; old(program::x)) == 1 by { close(); }
++    have (match Item::Full(5) { Item::Empty => 1, Item::Full(x) => program::x }) == 1 by { close(); }
++    have (0..1).fold(0, |a, x| { program::x }) == 1 by { close(); }
++    step();
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/program_name_under_a_let_does_not_read_the_bound_variable.md b/mdtests/program_name_under_a_let_does_not_read_the_bound_variable.md
+new file mode 100644
+index 00000000..d546c748
+--- /dev/null
++++ b/mdtests/program_name_under_a_let_does_not_read_the_bound_variable.md
+@@ -0,0 +1,27 @@
++# `program::x` under a `let` that binds `x` is not the bound variable
++
++`program::x` is the parameter, which is 1. In a proof, a `let` that binds `x` to 5
++used to capture it, and this false `have` closed.
++
++```c filename=program_name_under_a_let_does_not_read_the_bound_variable.c
++int32 f(int32 x) { return 0; }
++```
++
++```click
++verifying "program_name_under_a_let_does_not_read_the_bound_variable.c";
++
++spec enum Item { Empty, Full(int32) }
++
++int32 f(int32 x) {
++    requires x == 1;
++    ensures result == 0;
++} by {
++    have (let x: int32 = 5; program::x) == 5 by { close(); }
++    step();
++    close();
++}
++```
++
++```expect
++fail: could not establish
++```
+diff --git a/mdtests/program_name_under_a_match_arm_does_not_read_the_bound_variable.md b/mdtests/program_name_under_a_match_arm_does_not_read_the_bound_variable.md
+new file mode 100644
+index 00000000..715aaf6f
+--- /dev/null
++++ b/mdtests/program_name_under_a_match_arm_does_not_read_the_bound_variable.md
+@@ -0,0 +1,27 @@
++# `program::x` under a match arm that binds `x` is not the bound variable
++
++`program::x` is the parameter, which is 1. In a proof, a match arm that binds `x` to 5
++used to capture it, and this false `have` closed.
++
++```c filename=program_name_under_a_match_arm_does_not_read_the_bound_variable.c
++int32 f(int32 x) { return 0; }
++```
++
++```click
++verifying "program_name_under_a_match_arm_does_not_read_the_bound_variable.c";
++
++spec enum Item { Empty, Full(int32) }
++
++int32 f(int32 x) {
++    requires x == 1;
++    ensures result == 0;
++} by {
++    have (match Item::Full(5) { Item::Empty => 5, Item::Full(x) => program::x }) == 5 by { close(); }
++    step();
++    close();
++}
++```
++
++```expect
++fail: could not establish
++```
+diff --git a/mdtests/program_name_under_a_quantifier_does_not_read_the_bound_variable.md b/mdtests/program_name_under_a_quantifier_does_not_read_the_bound_variable.md
+new file mode 100644
+index 00000000..478c63ae
+--- /dev/null
++++ b/mdtests/program_name_under_a_quantifier_does_not_read_the_bound_variable.md
+@@ -0,0 +1,21 @@
++# `program::x` under a quantifier over `x` is not the bound variable
++
++`program::x` is the parameter, which is 1, so it does not equal every `x`. The
++quantifier used to capture it, and this false claim verified.
++
++```c filename=program_name_under_a_quantifier_does_not_read_the_bound_variable.c
++int32 f(int32 x) { return 0; }
++```
++
++```click
++verifying "program_name_under_a_quantifier_does_not_read_the_bound_variable.c";
++
++int32 f(int32 x) {
++    requires x == 1;
++    ensures forall (x: int32) { program::x == x };
++}
++```
++
++```expect
++fail: program::x == x
++```
+diff --git a/src/surface.rs b/src/surface.rs
+index 61a008cf..4aee655d 100644
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -7298,2 +7298,6 @@ struct SpecElaborationContext {
+     program_values: Option<PersistentBinderMap<SpecBinding>>,
++    /// The names a specification `let`, match arm or C-valued fold around
++    /// this term binds by name when the kernel evaluates it. Such a binder
++    /// captures a program variable that is lowered to its bare name.
++    captured_names: PersistentBinderMap<()>,
+     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+@@ -7351,2 +7355,3 @@ impl Default for SpecElaborationContext {
+             program_values: None,
++            captured_names: PersistentBinderMap::default(),
+             integer_values: PersistentBinderMap::default(),
+@@ -7382,2 +7387,8 @@ impl SpecElaborationContext {
+ 
++    /// Bind `name` as a binder the kernel evaluates by name.
++    fn bind_by_name(&mut self, name: &SurfaceBinder, ty: Option<InterfaceType>) {
++        self.values.insert(name, SpecBinding::Variable(ty));
++        self.captured_names.insert(name, ());
++    }
++
+     fn with_current_point(current_point: SpecPoint) -> Self {
+@@ -7440,2 +7451,3 @@ impl SpecElaborationContext {
+                 program_values: self.program_values.clone(),
++                captured_names: self.captured_names.clone(),
+                 integer_values: self.integer_values.clone(),
+@@ -7471,2 +7483,11 @@ impl SpecElaborationContext {
+ 
++        // `program::name` reads the entry's own bindings, without the binders
++        // around it.
++        let program_values = self.program_values.is_some().then(|| {
++            values
++                .iter()
++                .map(|(name, value)| (name, value.clone()))
++                .collect()
++        });
++
+         // A `let` name the proof holds as an expression reads the same at
+@@ -7491,3 +7512,4 @@ impl SpecElaborationContext {
+                 .collect(),
+-            program_values: None,
++            program_values,
++            captured_names: self.captured_names.clone(),
+             integer_values: self.integer_values.clone(),
+diff --git a/src/surface/lowering/annotations.rs b/src/surface/lowering/annotations.rs
+index c99fb8c5..c2bfaa20 100644
+--- a/src/surface/lowering/annotations.rs
++++ b/src/surface/lowering/annotations.rs
+@@ -2359,3 +2359,3 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
+         match capture {
+-            QuantifierCapture::Name(name) => {
++            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => {
+                 referenced.insert(name);
+@@ -2590,2 +2590,4 @@ enum QuantifierCapture {
+     Name(String),
++    /// `program::x`, which no binder named `x` hides.
++    Program(String),
+     Variable(Variable),
+@@ -2600,2 +2602,5 @@ impl From<String> for QuantifierCapture {
+ impl ReferencedBinding for QuantifierCapture {
++    fn qualified(name: &str) -> Option<Self> {
++        Some(Self::Program(name.to_owned()))
++    }
+     fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
+@@ -5553,3 +5558,3 @@ impl AnnotationLowerer<'_> {
+         )?;
+-        let mut body_environment = environment.clone();
++        let mut body_environment = environment.under_lexical_binding();
+         body_environment.integer_values.remove(name);
+@@ -5738,3 +5743,3 @@ impl AnnotationLowerer<'_> {
+         let item_value = SpecExpression::value(item_carrier.clone());
+-        let mut body_environment = environment.clone();
++        let mut body_environment = environment.under_lexical_binding();
+         body_environment
+@@ -6551,5 +6556,3 @@ impl AnnotationLowerer<'_> {
+             .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()));
+-        body_environment
+-            .values
+-            .insert(name, SpecBinding::Variable(reference_type));
++        body_environment.bind_by_name(name, reference_type);
+         Ok(SpecExpression::Let {
+@@ -6637,6 +6640,3 @@ impl AnnotationLowerer<'_> {
+                     scope.algebraic_values.remove(binding);
+-                    scope.values.insert(
+-                        binding,
+-                        SpecBinding::Variable(Some(InterfaceType::from(*ty))),
+-                    );
++                    scope.bind_by_name(binding, Some(InterfaceType::from(*ty)));
+                 }
+@@ -6876,7 +6876,5 @@ impl AnnotationLowerer<'_> {
+         }
+-        let mut body_environment = environment.clone();
++        let mut body_environment = environment.under_lexical_binding();
+         for name in [accumulator, item] {
+-            body_environment
+-                .values
+-                .insert(name, SpecBinding::Variable(Some(InterfaceType::Int32)));
++            body_environment.bind_by_name(name, Some(InterfaceType::Int32));
+         }
+@@ -7299,2 +7297,29 @@ impl AnnotationLowerer<'_> {
+ 
++    /// `program::name`: the program's variable, past every binder around it.
++    /// A recorded value or a read through an address means the same under any
++    /// binder. A bare variable is left for the kernel to look up, which would
++    /// find a binder of the same name first, so it is refused under one.
++    pub(super) fn lower_qualified_program_binding(
++        &self,
++        name: &str,
++        environment: &SpecElaborationContext,
++    ) -> Result<SpecExpression, String> {
++        let values = environment
++            .program_values
++            .as_ref()
++            .unwrap_or(&environment.values);
++        let value = self.lower_binding_to_spec(name.into(), environment, values)?;
++        if environment.captured_names.contains_key(name)
++            && matches!(
++                value,
++                SpecExpression::ProgramExpression(ProgramExpression::Variable(_))
++            )
++        {
++            return Err(format!(
++                "`program::{name}` cannot be read under a binder that is also named `{name}`; give the binder another name"
++            ));
++        }
++        Ok(value)
++    }
++
+     fn lower_binding_to_spec(
+@@ -9102,3 +9127,3 @@ fn point_environment(
+     };
+-    let mut values = environment.values.clone();
++    let at_state = |mut values: PersistentBinderMap<SpecBinding>| -> Result<_, String> {
+         // A parameter reads as its entry value at any state that does not
+@@ -9162,2 +9187,10 @@ fn point_environment(
+         }
++        Ok(values)
++    };
++    let program_values = environment
++        .program_values
++        .clone()
++        .map(&at_state)
++        .transpose()?;
++    let mut values = at_state(environment.values.clone())?;
+     // A proof local's captured value is the same in every state.
+@@ -9213,3 +9246,4 @@ fn point_environment(
+         values,
+-        program_values: None,
++        program_values,
++        captured_names: environment.captured_names.clone(),
+         integer_values: environment.integer_values.clone(),
+diff --git a/src/surface/lowering/annotations/comparison_elaboration.rs b/src/surface/lowering/annotations/comparison_elaboration.rs
+index c2ef0f10..674fd881 100644
+--- a/src/surface/lowering/annotations/comparison_elaboration.rs
++++ b/src/surface/lowering/annotations/comparison_elaboration.rs
+@@ -1476,10 +1476,5 @@ impl AnnotationLowerer<'_> {
+             // Reads a C name the program binds.
+-            SurfaceTerm::ProgramBinding { name, .. } => self.lower_binding_to_spec(
+-                name.into(),
+-                environment,
+-                environment
+-                    .program_values
+-                    .as_ref()
+-                    .unwrap_or(&environment.values),
+-            ),
++            SurfaceTerm::ProgramBinding { name, .. } => {
++                self.lower_qualified_program_binding(name, environment)
++            }
+             // Reads a resource's scalar field.
+@@ -1626,3 +1621,3 @@ impl AnnotationLowerer<'_> {
+         )?;
+-        let mut body_environment = environment.clone();
++        let mut body_environment = environment.under_lexical_binding();
+         body_environment.integer_values.insert(
+diff --git a/src/surface/lowering/annotations/elaborator.rs b/src/surface/lowering/annotations/elaborator.rs
+index d9b546cb..1f78ebde 100644
+--- a/src/surface/lowering/annotations/elaborator.rs
++++ b/src/surface/lowering/annotations/elaborator.rs
+@@ -1872,3 +1872,3 @@ pub(in crate::surface) fn elaborate_proof_clause(
+         .filter_map(|capture| match capture {
+-            QuantifierCapture::Name(name) => Some(name),
++            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => Some(name),
+             QuantifierCapture::Variable(_) => None,
+diff --git a/src/surface/lowering/contract_substitution.rs b/src/surface/lowering/contract_substitution.rs
+index ee7d6ac4..72e409ce 100644
+--- a/src/surface/lowering/contract_substitution.rs
++++ b/src/surface/lowering/contract_substitution.rs
+@@ -2362,8 +2362,5 @@ pub(in crate::surface) fn collect_contract_expression_referenced_names(
+ ) {
+-    let bindings = contract_expression_referenced_bindings(expression);
+-    names.extend(
+-        bindings
+-            .iter()
+-            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
+-    );
++    let mut references = BTreeSet::<ReadName>::new();
++    collect_contract_expression_referenced_bindings(expression, &mut references);
++    names.extend(references.into_iter().filter_map(ReadName::spelling));
+ }
+@@ -2374,9 +2371,5 @@ pub(in crate::surface) fn collect_click_proposition_referenced_names(
+ ) {
+-    let mut bindings = BTreeSet::<crate::kernel::BindingName>::new();
+-    collect_click_proposition_referenced_bindings(proposition, &mut bindings);
+-    names.extend(
+-        bindings
+-            .iter()
+-            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
+-    );
++    let mut references = BTreeSet::<ReadName>::new();
++    collect_click_proposition_referenced_bindings(proposition, &mut references);
++    names.extend(references.into_iter().filter_map(ReadName::spelling));
+ }
+@@ -2416,2 +2409,55 @@ impl ReferencedBinding for crate::kernel::BindingName {
+ 
++/// The bindings whose values `expression` reads from its context.
++pub(in crate::surface) fn contract_expression_read_bindings(
++    expression: &SyntaxTerm,
++) -> BTreeSet<crate::kernel::BindingName> {
++    let mut reads = BTreeSet::<ReadName>::new();
++    collect_contract_expression_referenced_bindings(expression, &mut reads);
++    reads.into_iter().map(ReadName::binding).collect()
++}
++
++/// The bindings whose values `proposition` reads from its context.
++pub(in crate::surface) fn click_proposition_read_bindings(
++    proposition: &SyntaxProposition,
++) -> BTreeSet<crate::kernel::BindingName> {
++    let mut reads = BTreeSet::<ReadName>::new();
++    collect_click_proposition_referenced_bindings(proposition, &mut reads);
++    reads.into_iter().map(ReadName::binding).collect()
++}
++
++/// A name a term reads from its context. `program::x` reads the program's
++/// `x` under every binder, so a binder named `x` does not hide it.
++#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
++enum ReadName {
++    Lexical(crate::kernel::BindingName),
++    Program(String),
++}
++impl ReadName {
++    fn binding(self) -> crate::kernel::BindingName {
++        match self {
++            Self::Lexical(binding) => binding,
++            Self::Program(name) => name.into(),
++        }
++    }
++    fn spelling(self) -> Option<String> {
++        match self {
++            Self::Lexical(binding) => binding.metadata_name().map(str::to_owned),
++            Self::Program(name) => Some(name),
++        }
++    }
++}
++impl From<String> for ReadName {
++    fn from(name: String) -> Self {
++        Self::Lexical(name.into())
++    }
++}
++impl ReferencedBinding for ReadName {
++    fn qualified(name: &str) -> Option<Self> {
++        Some(Self::Program(name.to_owned()))
++    }
++    fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
++        Some(Self::Lexical(binding.clone()))
++    }
++}
++
+ /// All referenced lexical identities, including references under their binder.
+diff --git a/src/surface/proof/fixed_state_proofs/have_proofs.rs b/src/surface/proof/fixed_state_proofs/have_proofs.rs
+index 5b57f718..69926d0f 100644
+--- a/src/surface/proof/fixed_state_proofs/have_proofs.rs
++++ b/src/surface/proof/fixed_state_proofs/have_proofs.rs
+@@ -1120,4 +1120,3 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
+     if logical_arguments {
+-        for binding in crate::surface::lowering::contract_expression_referenced_bindings(elaborated)
+-        {
++        for binding in crate::surface::lowering::contract_expression_read_bindings(elaborated) {
+             if let Some(name) = binding.unresolved_name()
+@@ -1333,3 +1332,3 @@ impl FixedStateLowering {
+         Self::for_names(
+-            crate::surface::lowering::contract_expression_referenced_bindings(expression),
++            crate::surface::lowering::contract_expression_read_bindings(expression),
+             contract_environment,
+@@ -1352,3 +1351,3 @@ impl FixedStateLowering {
+         Self::for_names(
+-            crate::surface::lowering::contract_expression_referenced_bindings(expression),
++            crate::surface::lowering::contract_expression_read_bindings(expression),
+             contract_environment,
+@@ -1368,7 +1367,3 @@ impl FixedStateLowering {
+     ) -> Self {
+-        let mut names = BTreeSet::new();
+-        crate::surface::lowering::collect_click_proposition_referenced_bindings(
+-            proposition,
+-            &mut names,
+-        );
++        let names = crate::surface::lowering::click_proposition_read_bindings(proposition);
+         // A running proof reads the callee's live aggregate copy. Once a
