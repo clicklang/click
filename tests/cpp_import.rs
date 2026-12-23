@@ -22017,16 +22017,33 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "int32",
             Some(SYMBOL),
         ),
+        // Both classes are laid out under one name.
+        (
+            "record",
+            "struct Outer { struct S { int v; }; };\n\
+             using Mine = Outer::S;\n\
+             int g(const Mine& x) noexcept;",
+            "struct S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept { return 1; }",
+            "const S&",
+            Some(DIFFERENT),
+        ),
     ] {
+        let call = if name == "record" {
+            "Mine x{1}; return g(x);"
+        } else {
+            "return g(1);"
+        };
         let project = scratch_copy(&format!("linked-name-{name}"));
         for (file, source) in [
             (
                 "a.cpp",
-                format!("{declared}\nint f() noexcept {{ return g(1); }}\n"),
+                format!("{declared}\nint f() noexcept {{ {call} }}\n"),
             ),
             (
                 "b.cpp",
-                format!("{defined}\nint h() noexcept {{ return g(1); }}\n"),
+                format!("{defined}\nint h() noexcept {{ {call} }}\n"),
             ),
             (
                 "names.click",
