@@ -449,26 +449,39 @@ fn read_click_project_at_root_with_offset(
         Some(profile) => project.with_c_profile(profile),
         None => project,
     };
-    let sources = read_imported_c_sources(&root, &project);
-    Ok(project.with_imported_c_sources(sources))
+    let projects = (project.modules().iter())
+        .filter_map(|module| {
+            let identity = module.identity();
+            let file = match project_unit_selection(&root.join(identity), module.source()) {
+                Ok(None) => return None,
+                Ok(Some((project, _))) => project.root().to_string_lossy().into_owned(),
+                // An unreadable project file is no other module's.
+                Err(error) => format!("{identity}: {error}"),
+            };
+            Some((identity.to_owned(), file))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let sources = read_imported_c_sources(&root, &project, &projects);
+    Ok(project
+        .with_imported_c_sources(sources)
+        .with_unit_projects(projects))
 }
 
 /// Reads the C sources the imported modules verify, with their local
 /// headers. One that cannot be read, or that a project unit compiles with
 /// its own flags, is left out: the verifier then refuses a contract that
 /// depends on it.
-fn read_imported_c_sources(root: &Path, project: &ClickProject) -> Vec<(String, String)> {
+fn read_imported_c_sources(
+    root: &Path,
+    project: &ClickProject,
+    unit_projects: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
     let Ok(target) = crate::surface::selected_project_c_target(project) else {
         return Vec::new();
     };
     let mut roots = std::collections::BTreeSet::new();
     for module in project.modules() {
-        if module.identity() == project.entry()
-            || !matches!(
-                project_unit_selection(&root.join(module.identity()), module.source()),
-                Ok(None)
-            )
-        {
+        if module.identity() == project.entry() || unit_projects.contains_key(module.identity()) {
             continue;
         }
         for source in verifying_source_paths(module.source()).unwrap_or_default() {

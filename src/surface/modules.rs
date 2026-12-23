@@ -616,6 +616,7 @@ fn merge_imports(
         termination_span: own.termination_span.clone(),
         declaration_owners: BTreeMap::new(),
         entry_module: Some(entry.to_string()),
+        imported_sidecars: Vec::new(),
         source_spans: own.source_spans.clone(),
     };
     for (identity, local) in imported
@@ -747,6 +748,9 @@ fn append_declarations(
     // A selection belongs to this entry only. Retain the declaration's
     // origin and check the imported clauses as an ordinary body proof.
     let origin = std::sync::Arc::new(ContractOrigin::new(merged, identity, local));
+    if merged.entry_module.as_deref() != Some(identity) && !origin.sources.is_empty() {
+        merged.imported_sidecars.push(origin.clone());
+    }
     for mut block in local.function_blocks.iter().cloned() {
         let name = block.signature().name();
         if block.is_external() && identity.ends_with(".interface.click") && requested.contains(name)

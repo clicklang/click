@@ -111,6 +111,8 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     c_source_containers: BTreeMap<String, crate::source::SourceContainer>,
     /// The C sources the imported modules verify, from the Click project.
     imported_c_sources: Arc<BTreeMap<String, String>>,
+    /// The project file whose units compile each module's sources.
+    unit_projects: Arc<BTreeMap<String, String>>,
     /// Units parsed to compare definitions, by input text and the file each is
     /// parsed as.
     comparable_units: RefCell<BTreeMap<imported_contracts::UnitKey, Arc<syntax::CTranslationUnit>>>,
@@ -175,6 +177,7 @@ impl<'a> ProgramSourceContext<'a> {
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: None,
             #[cfg(test)]
@@ -239,6 +242,7 @@ impl<'a> ProgramSourceContext<'a> {
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: None,
             #[cfg(test)]
@@ -287,6 +291,7 @@ impl<'a> ProgramSourceContext<'a> {
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
             comparable_units: Default::default(),
             _model_accessors: model_accessors,
             #[cfg(test)]
@@ -353,6 +358,7 @@ impl<'a> ProgramSourceContext<'a> {
         self.interface_candidates = project.interface_candidates();
         self.c_source_containers = project.c_source_containers().clone();
         self.imported_c_sources = Arc::clone(&project.imported_c_sources);
+        self.unit_projects = Arc::clone(&project.unit_projects);
         let mut modules = project.modules().iter().collect::<Vec<_>>();
         modules.sort_by_key(|module| module.identity());
         let mut hasher = Sha256::new();
@@ -375,7 +381,9 @@ impl<'a> ProgramSourceContext<'a> {
                 hasher.update(imported.as_bytes());
             }
         }
-        for (path, source) in project.imported_c_sources.iter() {
+        for (path, source) in
+            (project.imported_c_sources.iter()).chain(project.unit_projects.iter())
+        {
             for part in [path.as_bytes(), source.as_bytes()] {
                 hasher.update((part.len() as u64).to_be_bytes());
                 hasher.update(part);

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::languages::interface::ImportedFunction;
-use crate::surface::modules::ContractOrigin;
+use crate::surface::modules::{ContractOrigin, project_relative_source};
 
 /// The source text's address, its path, and the path it is parsed as.
 pub(super) type UnitKey = (Option<usize>, String, String);
@@ -16,6 +16,7 @@ pub(super) fn check(
     c_sources: &ProgramSourceContext<'_>,
     functions: &BTreeMap<String, (String, ImportedFunction)>,
 ) -> Result<(), ClickError> {
+    check_declarations(file, c_sources)?;
     let mut blocks = BTreeMap::<&str, Vec<&FunctionBlock>>::new();
     for block in file.function_blocks() {
         blocks
@@ -54,7 +55,10 @@ pub(super) fn check(
         let Some(origin) = &block.signature().origin else {
             continue;
         };
-        if origin.shared.contains(source) {
+        let project = |module: &str| c_sources.unit_projects.get(module);
+        if origin.shared.contains(source)
+            && project(&origin.module) == project(file.entry_module().unwrap_or_default())
+        {
             continue;
         }
         if let Err(reason) = same_definition(file, c_sources, block, origin, source, name) {
@@ -66,6 +70,61 @@ pub(super) fn check(
         }
     }
     Ok(())
+}
+
+/// Refuses an imported sidecar whose sources declare a type or object
+/// differently from this sidecar's. Its theorems, definitions and contracts
+/// were proved with its own declarations and are read here with these.
+fn check_declarations(
+    file: &ClickFile,
+    c_sources: &ProgramSourceContext<'_>,
+) -> Result<(), ClickError> {
+    let ProgramSource::Bundle(bundle) = &c_sources.source else {
+        return Ok(());
+    };
+    if file.imported_sidecars.is_empty() || file.verifying_sources.is_empty() {
+        return Ok(());
+    }
+    let target = file.selected_c_target();
+    let imported = imported_bundle(c_sources);
+    for origin in &file.imported_sidecars {
+        // A project unit's declarations are in its capture.
+        if c_sources.unit_projects.contains_key(&origin.module) {
+            continue;
+        }
+        let refuse = |reason: String| {
+            ClickError::new(format!(
+                "`{}` cannot be imported here: {reason}; what it proves holds of its own declarations",
+                origin.module
+            ))
+            .with_proof_refusal(ProofRefusal::Contract)
+        };
+        for ours in &file.verifying_sources {
+            let left = comparable_unit(ours, ours, bundle, c_sources, target).map_err(refuse)?;
+            for theirs in &origin.sources {
+                if origin.shared.contains(ours)
+                    && project_relative_source(file.entry_module().unwrap_or_default(), ours)
+                        == *theirs
+                {
+                    continue;
+                }
+                let right =
+                    comparable_unit(theirs, ours, &imported, c_sources, target).map_err(refuse)?;
+                if let Some(name) = differing_declaration(&left, &right) {
+                    return Err(refuse(format!(
+                        "`{theirs}` and `{ours}` declare `{name}` differently"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn imported_bundle<'a>(c_sources: &'a ProgramSourceContext<'_>) -> BTreeMap<&'a str, &'a str> {
+    (c_sources.imported_c_sources.iter())
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect()
 }
 
 /// Parses `path` as the file `logical_path`, to compare its definitions.
@@ -119,9 +178,7 @@ fn same_definition(
         );
     };
     let target = file.selected_c_target();
-    let imported = (c_sources.imported_c_sources.iter())
-        .map(|(path, source)| (path.as_str(), source.as_str()))
-        .collect();
+    let imported = imported_bundle(c_sources);
     let our_unit = |path: &str| comparable_unit(path, path, bundle, c_sources, target);
     // Parsed under one of our files' names, declarations local to either file
     // have the same identities, so equality decides.
@@ -129,7 +186,7 @@ fn same_definition(
         |path: &str, ours: &str| comparable_unit(path, ours, &imported, c_sources, target);
 
     let selected = (block.signature().c_source.as_deref())
-        .map(|path| crate::surface::modules::project_relative_source(&origin.module, path));
+        .map(|path| project_relative_source(&origin.module, path));
     let mut proved_in = Vec::new();
     for path in &origin.sources {
         if selected.as_ref().is_none_or(|selected| selected == path)
@@ -150,18 +207,10 @@ fn same_definition(
 
     let entry = file.entry_module.as_deref().unwrap_or_default();
     for ours in &file.verifying_sources {
-        let same_as = crate::surface::modules::project_relative_source(entry, ours);
+        let same_as = project_relative_source(entry, ours);
         for theirs in &origin.sources {
             let left = our_unit(ours)?;
             let right = their_unit(theirs, ours)?;
-            let differs = |name| {
-                Err(format!(
-                    "`{theirs}` and `{ours}` declare `{name}` differently"
-                ))
-            };
-            if let Some(name) = differing_declaration(&left, &right) {
-                return differs(name);
-            }
             // `source` has its own copy of each `static` object `proved_in`
             // has. No other file may know the object by the same name, since
             // a function there would change one copy and not the other.

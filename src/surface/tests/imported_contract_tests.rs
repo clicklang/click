@@ -201,3 +201,67 @@ fn an_imported_contract_does_not_apply_across_two_copies_of_a_static_object() {
         error.message()
     );
 }
+
+/// `a.click` proves a theorem of its `struct s`, and `b.c` declares another.
+#[test]
+fn an_import_is_refused_when_its_sources_declare_a_type_differently() {
+    let library = "verifying \"a.c\";\n\
+        theorem size() { ensures sizeof(struct s) == 4u64 by { close(); } }\n";
+    let entry = "import \"a.click\";\nverifying \"b.c\";\nint32 go() { ensures result == 4; } by {\n\
+        apply(size()); step_until(function.exit); close();\n}\n";
+    let a = "struct s { int a; };\nint one(void) { return 1; }\n";
+    for (declared, refused) in [("int a;", false), ("int a; int b;", true)] {
+        let project = ClickProject::new(
+            "b.click",
+            [
+                ClickModuleSource::new("a.click", library, []),
+                ClickModuleSource::new("b.click", entry, ["a.click".to_string()]),
+            ],
+        )
+        .with_imported_c_sources([("a.c".to_string(), a.to_string())]);
+        let b =
+            format!("struct s {{ {declared} }};\nint go(void) {{ return sizeof(struct s); }}\n");
+        match verify_c_project(&project, &[("b.c", &b)]) {
+            Ok(_) => assert!(!refused, "{b}"),
+            Err(error) => assert!(
+                refused
+                    && error
+                        .message()
+                        .contains("`a.c` and `b.c` declare `s` differently"),
+                "{b}: {}",
+                error.message()
+            ),
+        }
+    }
+}
+
+/// Two project files can compile one source with different options.
+#[test]
+fn an_imported_contract_does_not_apply_to_another_projects_build_of_its_source() {
+    let library = "verifying \"a.c\";\nint32 k() { ensures result == 1; }\n";
+    let entry = "import \"a.click\";\nverifying \"a.c\";\nint32 go() { ensures result == 1; }\n";
+    let a = "int k(void) { return 1; }\nint go(void) { return k(); }\n";
+    for (project, refused) in [("p", false), ("q", true)] {
+        let projects = [("a.click", "p"), ("b.click", project)]
+            .map(|(module, project)| (module.to_string(), project.to_string()));
+        let project = ClickProject::new(
+            "b.click",
+            [
+                ClickModuleSource::new("a.click", library, []),
+                ClickModuleSource::new("b.click", entry, ["a.click".to_string()]),
+            ],
+        )
+        .with_unit_projects(projects.into_iter().collect());
+        match verify_c_project(&project, &[("a.c", a)]) {
+            Ok(_) => assert!(!refused),
+            Err(error) => assert!(
+                refused
+                    && error
+                        .message()
+                        .contains("was not proved for the definition"),
+                "{}",
+                error.message()
+            ),
+        }
+    }
+}

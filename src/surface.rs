@@ -942,6 +942,8 @@ pub struct ClickFile {
     /// The module whose proofs this resolved file selects. Imported modules
     /// contribute declarations, never executable proof targets.
     entry_module: Option<String>,
+    /// The imported sidecars that verify sources.
+    imported_sidecars: Vec<std::sync::Arc<modules::ContractOrigin>>,
     /// Where the parser read the entry module's declarations and proofs, so
     /// a tool addresses the source through what the parser read.
     source_spans: std::sync::Arc<parser::SourceSpans>,
@@ -1055,6 +1057,9 @@ pub struct ClickProject {
     /// The C sources the imported modules verify, with their local headers,
     /// by project-relative path.
     imported_c_sources: std::sync::Arc<BTreeMap<String, String>>,
+    /// The project file whose units compile a module's sources, by module.
+    /// Two project files can compile one source to different programs.
+    unit_projects: std::sync::Arc<BTreeMap<String, String>>,
 }
 
 /// One project-wide C implementation selection. Files loaded without a
@@ -1076,6 +1081,7 @@ impl ClickProject {
             c_profile: None,
             c_source_containers: BTreeMap::new(),
             imported_c_sources: Default::default(),
+            unit_projects: Default::default(),
         }
     }
 
@@ -1087,6 +1093,12 @@ impl ClickProject {
         sources: impl IntoIterator<Item = (String, String)>,
     ) -> Self {
         self.imported_c_sources = std::sync::Arc::new(sources.into_iter().collect());
+        self
+    }
+
+    /// Supplies the project file whose units compile each module's sources.
+    pub(crate) fn with_unit_projects(mut self, projects: BTreeMap<String, String>) -> Self {
+        self.unit_projects = std::sync::Arc::new(projects);
         self
     }
 
