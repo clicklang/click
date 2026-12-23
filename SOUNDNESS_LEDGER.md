@@ -800,6 +800,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7642 repairs every generic Rust fixture (reviewer, 7d43c8b5). A crash older
+  than the hunt remains: passing a generic struct by value in tail position
+  after a field write panics at `symbolic_layout.rs:183`; lane 5, later PR.
 - Reviewer, 09:37 UTC: no bypass in #7643, #7646, #7647, #7648. Master
   d45483ed: 2,356 corpus cases, no false claim newly accepted, 32 true ones
   newly refused (mainly #7611, #7615), to be grouped by cause.
