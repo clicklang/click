@@ -1,0 +1,1 @@
+{"units": {"u": {"language": "rust", "sources": {"lib.rs": {}}, "crate": {"name": "u", "edition": "2024", "features": [], "roots": ["u::f", "u::memcpy"], "files": ["lib.rs"]}}}}
