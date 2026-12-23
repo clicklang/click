@@ -23815,8 +23815,13 @@ pub(super) fn contract_exit_outcome(
 /// unnamed members; named ones are counted here against their recorded births
 /// and deaths.
 ///
-/// A contract that returns only memory gives no control back, so a population
-/// whose authority the body still holds has no caller left to misread it.
+/// One kind of contract has no caller to mislead: it takes the control and
+/// returns only memory. A direct call or tactic application refuses it, by the
+/// same `authority_supports_resource_contract` test as here, so a contract that
+/// becomes callable is checked from then on. A call through a named contract
+/// reads that contract instead, but gets no authority back from this body, so
+/// no later count can be read. The body must still hold the authority: one
+/// deposited in a mutex can be acquired again.
 fn check_entry_population_changes(
     entry: &ExecutionState,
     exit: &ExecutionState,
@@ -23830,11 +23835,13 @@ fn check_entry_population_changes(
     ) else {
         return Ok(Ok(()));
     };
-    let may_return_control = interface
-        .resource_ensures()
-        .iter()
-        .any(|spec| !matches!(spec.term(), ResourceTerm::Memory(_)));
-    let mut undeclared = after.imports_changed_since(before, may_return_control);
+    let swallows_control = contract_reaches_population(interface)
+        && !authority_supports_resource_contract(interface)
+        && interface
+            .resource_ensures()
+            .iter()
+            .all(|spec| matches!(spec.term(), ResourceTerm::Memory(_)));
+    let mut undeclared = after.imports_changed_since(before, swallows_control);
     // Unnamed members that came and went need no clause. Named ones may still
     // differ from a declared change that the body cancelled.
     undeclared

@@ -1353,12 +1353,12 @@ impl CreationEvents {
     /// Populations held at `entry` that this proof has touched since. Each says
     /// whether its membership changed, in total or for one exact member, with
     /// `Some(true)` when members were created; `None` is no net change. Only
-    /// touched populations are visited. Unless the contract `may_return_control`, a
+    /// touched populations are visited. When the contract `swallows_control`, a
     /// population whose authority this proof still holds is left out.
     pub(in crate::kernel) fn imports_changed_since(
         &self,
         entry: &Self,
-        may_return_control: bool,
+        swallows_control: bool,
     ) -> Vec<(ResourceDescription, Option<bool>)> {
         entry
             .0
@@ -1368,7 +1368,7 @@ impl CreationEvents {
                 held?;
                 let import = import?;
                 if import.retired_authority
-                    || (!may_return_control && import.authority_holder == self.0.opaque_actor)
+                    || (swallows_control && import.authority_holder == self.0.opaque_actor)
                 {
                     return None;
                 }
