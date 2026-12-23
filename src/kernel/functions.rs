@@ -4131,9 +4131,11 @@ fn execute_verified_function_applications_with_suspension(
             // Stable views escrow their owned backing outside the residual.
             // The checked borrow plan protects that backing from the callee's
             // writes just as it protects the remaining caller-owned frame.
-            let caller_frame = transfer
-                .caller_resources_after_requirements
-                .clone()
+            let caller_frame = caller_state
+                .owners_kept_outside_open_members(
+                    &transfer.caller_resources_after_requirements,
+                    &effective_assumptions,
+                )
                 .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned());
             let kept = call_kept_ownership(
                 &caller_frame,
@@ -4434,6 +4436,24 @@ fn execute_verified_function_applications_with_suspension(
                 result.clone()
             };
             stage_contract_result(&mut post_state, interface, output_binding);
+        }
+        // The callee creates an `allocates` block before it returns, so what
+        // it writes can hold the block's address. Claim the block in the
+        // memory those writes are read from: a pointer read there does not
+        // predate it.
+        if let Some((base, bytes)) = fresh_result_claim(
+            interface,
+            &entry_contract_state,
+            &post_state,
+            &result,
+            &effective_assumptions,
+            budget,
+        )? && let Some(claimed) = post_state
+            .memory()
+            .clone()
+            .with_heap_allocation_claim(base, bytes)
+        {
+            post_state.stage_memory(claimed);
         }
         // Every value the call writes is in place: the call's effect point,
         // at which everything it reads before its exit is read.
@@ -5700,9 +5720,11 @@ fn execute_verified_function_applications_with_suspension(
             }
         };
 
-        let mut return_state = caller_state
-            .clone()
-            .with_call_return(&post_state, return_resources);
+        let mut return_state = caller_state.clone().with_call_return(
+            &post_state,
+            return_resources,
+            &effective_assumptions,
+        );
         refresh_call_written_locals(
             &mut return_state,
             &transfer.memory_effects,
@@ -6230,9 +6252,10 @@ fn exceptional_direct_function_path(
                 ));
             }
         };
-    let mut throw_state = caller_state
-        .clone()
-        .with_call_return(&post_state, resources);
+    let mut throw_state =
+        caller_state
+            .clone()
+            .with_call_return(&post_state, resources, effective_assumptions);
     refresh_call_written_locals(
         &mut throw_state,
         &transfer.memory_effects,
@@ -17353,6 +17376,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         {
             opened_iterated = Some(clause.clone());
         }
+        if let Resource::Iterated(clause) = fact.resource() {
+            facts.extend(clause.index_bound_facts());
+        }
         if let Some(coverage) = fact.allocation_bounds_fact(assumptions) {
             facts.push(coverage);
         }
@@ -23014,6 +23040,105 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     )))
 }
 
+/// The block an `allocates(result, n)` call creates, when the call's result
+/// has the heap identity of a new block: its base and its stated size.
+fn fresh_result_claim(
+    interface: &FunctionContractInterface,
+    entry: &ExecutionState,
+    effect: &ExecutionState,
+    result: &ProgramValue,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<(Address, AllocationSize)>> {
+    let Some(base) = result.pointer().map(Pointer::address).filter(|address| {
+        interface.fresh_result_allocation()
+            && matches!(address.base, AddressBase::Heap(identity)
+                if !effect.memory().heap_identity_allocated(identity))
+    }) else {
+        return Ok(None);
+    };
+    for resource in interface.resource_ensures() {
+        if resource.role() != ResourceTransferRole::Produce
+            || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
+        {
+            continue;
+        }
+        if let Ok(allocation) = evaluate_function_resource_spec_with_entry(
+            entry,
+            effect,
+            resource,
+            assumptions,
+            budget,
+        )? && let Some((pointer, bytes)) = allocation.allocation_size()
+            && pointer.address() == base
+        {
+            return Ok(Some((base.clone(), bytes)));
+        }
+    }
+    Ok(None)
+}
+
+/// Checks the freshness an `allocates(result, n)` contract claims of its own
+/// body: a caller gives the result a heap identity no earlier pointer has, so
+/// the returned pointer must be the base of a block this execution created.
+/// An allocation the function was handed, or one a call merely `produces`,
+/// may be a pointer the caller already holds.
+pub(crate) fn check_fresh_result(
+    caller_state: &ExecutionState,
+    state: &ExecutionState,
+    value: &StoredExecutionValue,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> Result<(), RuntimeError> {
+    if !function.contract_interface.fresh_result_allocation() {
+        return Ok(());
+    }
+    if let Some(pointer) = value.pointer() {
+        let address = assumptions
+            .equality_graph
+            .storage_address(pointer.address());
+        if let AddressBase::Heap(identity) = address.base
+            && address.offset.as_const() == Some(0)
+            && !caller_state.memory().heap_identity_allocated(identity)
+        {
+            return Ok(());
+        }
+    }
+    // Under a condition, `allocates` claims nothing where it is false.
+    if let Some(guard) = function.contract_interface.fresh_result_allocation_guard()
+        && let Some(argument_values) = arguments
+            .iter()
+            .map(|argument| match argument {
+                ProgramExpression::Value(value) => Some(value.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        && let Some(entry_state) =
+            bind_contract_proof_arguments(caller_state, function, &argument_values)
+    {
+        let mut output_state = with_contract_argument_views(state, function, &argument_values);
+        set_function_result(&mut output_state, function, value.clone());
+        if evaluate_guarded_contract_condition_with_loop_entry(
+            guard,
+            &output_state,
+            Some(&entry_state),
+            assumptions,
+            budget,
+        ) == Some(false)
+        {
+            return Ok(());
+        }
+    }
+    Err(RuntimeError::FunctionContract(
+        "`allocates(result, n)` returns a pointer that is not proved to be a block this function \
+         allocated; state `produces allocation(result, n)` for an allocation that may be one the \
+         caller held"
+            .into(),
+    ))
+}
+
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
@@ -23493,9 +23618,10 @@ fn function_outcome_from_body_with_resource_transfer(
         Ok(None) => {}
     }
 
-    let mut return_state = caller_state
-        .clone()
-        .with_call_return(&state, return_resources);
+    let mut return_state =
+        caller_state
+            .clone()
+            .with_call_return(&state, return_resources, assumptions);
     return_state.borrow_ledger = return_ledger;
     return_state.borrow_participant = return_participant;
     return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -24520,6 +24646,7 @@ mod provisional_ensure_obligation_tests;
 mod reference_binding_holds_tests;
 
 mod call_initialization;
+mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;

@@ -20021,13 +20021,13 @@ fn qualified_static_direct_assignment_requires_effect_or_ownership() {
 void clear() { ensures count == 0; }"#;
     let error = verify_c_sources(unqualified, &sources)
         .expect_err("a direct static write needs an effect or owned resource");
-    assert!(error.message().contains("outside the mutable footprint"));
+    assert!(error.message().contains("missing resource fact `owns"));
     let qualified = unqualified
         .replace("\"left.c\";", "\"left.c\" as left;")
         .replace("ensures count", "ensures left::count");
     let error = verify_c_sources(&qualified, &sources)
         .expect_err("qualification must not grant an implicit effect");
-    assert!(error.message().contains("outside the mutable footprint"));
+    assert!(error.message().contains("missing resource fact `owns"));
 }
 
 #[test]

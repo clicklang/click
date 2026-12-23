@@ -1088,12 +1088,14 @@ impl PureFactContext {
                     &base,
                     self,
                 )
-                || shared_pointer_byte_offset_from_base(prefix_base, &base).is_some_and(|offset| {
-                    self.byte_operands_equal(
-                        offset.operand_view(),
-                        MachineOperandView::Shared(&int32_literal_root(0)),
-                    )
-                });
+                || self
+                    .exact_byte_offset_from_base(prefix_base, &base)
+                    .is_some_and(|offset| {
+                        self.byte_operands_equal(
+                            offset.operand_view(),
+                            MachineOperandView::Shared(&int32_literal_root(0)),
+                        )
+                    });
             if !prefix_starts_at_goal {
                 continue;
             }
@@ -1164,14 +1166,13 @@ impl PureFactContext {
                             self,
                         )
                 } else {
-                    shared_pointer_byte_offset_from_base(suffix_base, &base).is_some_and(
-                        |suffix_start| {
+                    self.exact_byte_offset_from_base(suffix_base, &base)
+                        .is_some_and(|suffix_start| {
                             self.byte_operands_equal(
                                 suffix_start.operand_view(),
                                 prefix_bytes.operand_view(),
                             )
-                        },
-                    )
+                        })
                 };
                 let byte_concatenation = byte_adjacent
                     && equal(
@@ -1499,7 +1500,7 @@ impl PureFactContext {
         {
             return true;
         }
-        let Some(byte_offset) = shared_pointer_byte_offset_from_base(base, range_base) else {
+        let Some(byte_offset) = self.exact_byte_offset_from_base(base, range_base) else {
             return false;
         };
         let Some(access_end) =
@@ -1866,7 +1867,7 @@ impl PureFactContext {
             return true;
         }
 
-        if let Some(byte_offset) = shared_pointer_byte_offset_from_base(base, range_base) {
+        if let Some(byte_offset) = self.exact_byte_offset_from_base(base, range_base) {
             let Some(access_end) =
                 self.nonwrapping_signed_byte_sum_end(byte_offset.operand_view(), bytes)
             else {
@@ -2085,7 +2086,7 @@ impl PureFactContext {
             return true;
         }
 
-        if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, base) {
+        if let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, base) {
             let byte_width = int32_literal_root(byte_width);
             let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
                 byte_offset.operand_view(),
@@ -5352,31 +5353,38 @@ impl PureFactContext {
                 MachineOperandView::Shared(&KernelTerm::int32_literal(element_width)),
             ],
         );
-        if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, &range_base) {
-            let access_end = index_binary(
-                MachineBinaryOp::Add,
+        // `range_bytes` is a residue too. In a range whose ends are in order
+        // it never exceeds the bytes the range really holds; a reversed range
+        // holds none, and its residue can still be positive.
+        let ends_in_order = || {
+            let ends = [end.view(), start.view()];
+            let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, ends);
+            proves_order(start.view(), end.view(), false)
+                || self.rebuilt_offset_operation_is_exact(
+                    crate::kernel::machine_integer::Operation::Subtract,
+                    ends,
+                ) && proves_order(
+                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    MachineOperandView::Shared(&count),
+                    false,
+                )
+        };
+        if let Some(byte_offset) = self.exact_byte_offset_from_base(pointer, &range_base)
+            && let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
                 byte_offset.operand_view(),
                 MachineOperandView::Shared(&int32_literal_root(byte_width)),
-            );
-            if self.decide_boolean_operand(
+            )
+            && ends_in_order()
+            && self.decide_boolean_operand(
                 index_comparison(
-                    CompareRelation::GreaterEqual,
-                    byte_offset.operand_view(),
-                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    CompareRelation::LessEqual,
+                    access_end.operand_view(),
+                    MachineOperandView::Shared(&range_bytes),
                 )
                 .producer_view(),
             ) == Some(true)
-                && self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessEqual,
-                        access_end.operand_view(),
-                        MachineOperandView::Shared(&range_bytes),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-            {
-                return true;
-            }
+        {
+            return true;
         }
         // The same footprint holding a struct-array element's field: the
         // element index and the field are bounded separately.
@@ -5438,7 +5446,7 @@ impl PureFactContext {
         }
 
         if byte_width == 1 && element_width == 1 {
-            let Some(index) = shared_pointer_byte_offset_from_base(pointer, base) else {
+            let Some(index) = self.exact_byte_offset_from_base(pointer, base) else {
                 return false;
             };
             return self.decide_boolean_operand(
@@ -5927,12 +5935,9 @@ impl PureFactContext {
             } else {
                 None
             };
-            if let Some(forward_offset) = forward_offset {
-                let range_start = index_binary(
-                    MachineBinaryOp::Add,
-                    forward_offset.operand_view(),
-                    range.start_operand(),
-                );
+            if let Some(range_start) = forward_offset.and_then(|offset| {
+                crate::kernel::memory_history::forward_range_start(range, &offset, self)
+            }) {
                 if self.decide_boolean_operand(
                     index_comparison(
                         CompareRelation::LessThan,

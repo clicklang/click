@@ -11,10 +11,13 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
-        let checked =
-            crate::surface::validation::validate_query(expression, self.definitions, |name| {
-                typing
-                    .binding_click_type(name)
+        let checked = crate::surface::validation::validate_query(
+            expression,
+            self.definitions,
+            |name| {
+                name.written()
+                    .and_then(|name| self.contract_result_type(name, typing))
+                    .or_else(|| typing.binding_click_type(name))
                     .or_else(|| typing.algebraic_binding_click_type(name))
                     .or_else(|| typing.program_binding_click_type(name))
                     .or_else(|| {
@@ -33,7 +36,9 @@ impl Elaborator<'_> {
                             .map(InterfaceType::from)
                             .map(ClickType::Program)
                     })
-            })?;
+            },
+            |name| self.qualified_program_type(name, typing),
+        )?;
         Ok(self.infer_value_type(expression, typing)?.or(checked))
     }
 

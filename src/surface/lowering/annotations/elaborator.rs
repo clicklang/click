@@ -125,6 +125,33 @@ impl Elaborator<'_> {
         self.declarations.program_name_type(name, typing)
     }
 
+    /// A qualified program name and the contract return value have
+    /// distinct declarations, even when both are spelled `result`.
+    pub(super) fn qualified_program_type(
+        &self,
+        name: &str,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickType> {
+        if !typing.hides_declarations()
+            && let Some(ty) = self.declarations.c_variable_type(name)
+        {
+            return Some(ClickType::Program(InterfaceType::from(ty)));
+        }
+        typing.qualified_program_type(name)
+    }
+
+    pub(super) fn contract_result_type(
+        &self,
+        name: &str,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickType> {
+        (name == "result"
+            && typing.contract_result_in_scope()
+            && !typing.declares(name)
+            && self.declarations.result_type != ProgramType::Void)
+            .then(|| ClickType::Program(InterfaceType::from(self.declarations.result_type)))
+    }
+
     pub(super) fn program_expression_array_element_type(
         &self,
         expression: &ProgramExpression,
@@ -307,7 +334,9 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => typing.binding_click_type(name),
+            )) => self
+                .contract_result_type(name, typing)
+                .or_else(|| typing.binding_click_type(name)),
             // An integer C variable the front end resolved to its declaration
             // has the type that declaration recorded. (An aggregate's
             // binding records its storage carrier, not a value type.)
@@ -321,7 +350,7 @@ impl Elaborator<'_> {
                     .map(InterfaceType::from)
                     .map(ClickType::Program)
             }
-            SyntaxTerm::ProgramBinding(name) => typing.program_binding_click_type(name),
+            SyntaxTerm::ProgramBinding(name) => self.qualified_program_type(name, typing),
             // A slice a Rust call returned is of its slice type
             // (`design/rust-slice-values.md`, step 3c-i), so `slice::len(R)`
             // and `slice::as_ptr(R)` infer their element.
@@ -428,11 +457,9 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::Call { name, arguments } => {
                 let function = self.definitions.functions.get(name)?;
-                if matches!(function.return_type(), ClickType::Parameter(_)) {
-                    self.call_result_type(function, arguments, typing).ok()
-                } else {
-                    Some(function.return_type().clone())
-                }
+                // Type parameters can occur inside the result as well as
+                // at its root. A match needs the instantiated variant fields.
+                self.call_result_type(function, arguments, typing).ok()
             }
             _ => None,
         }
@@ -1467,6 +1494,7 @@ impl Elaborator<'_> {
             {
                 Ok(Some(ClickType::Program(InterfaceType::from(slice))))
             }
+            SyntaxTerm::ProgramBinding(name) => Ok(self.qualified_program_type(name, typing)),
             // A Rust slice's components, `s.len()` and `s.as_ptr()`, and a
             // slice a Rust call returned (step 3c-i).
             SyntaxTerm::ProgramExpression(
@@ -1479,8 +1507,9 @@ impl Elaborator<'_> {
             // function, has its declared type.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => Ok(typing
-                .algebraic_binding_click_type(name)
+            )) => Ok(self
+                .contract_result_type(name, typing)
+                .or_else(|| typing.algebraic_binding_click_type(name))
                 .or_else(|| typing.program_binding_click_type(name))
                 .or_else(|| self.contract_expression_click_type(argument, typing))
                 .or_else(|| {

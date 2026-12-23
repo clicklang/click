@@ -94,6 +94,8 @@ pub struct ImportedFunction {
     /// The interface function a crate trait method's implementation
     /// implements, whose contract its own must refine.
     pub(super) trait_interface: Option<String>,
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub(super) pure_cpp_override: bool,
     /// The generic function this declaration is an instance of, verified
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
@@ -121,6 +123,9 @@ pub struct ImportedFunction {
     pub(super) prepared_record_layouts: std::sync::Arc<BTreeMap<String, RecordLayout>>,
     /// Source paths shared by overloaded C++ declarations.
     pub(super) cpp_overload_paths: Option<std::sync::Arc<BTreeMap<String, String>>>,
+    /// Clang's identity for the C++ function, which names the source file of
+    /// one with internal linkage.
+    pub(super) cpp_declaration: Option<std::sync::Arc<str>>,
     pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
@@ -938,6 +943,16 @@ impl ImportedFunction {
         self
     }
 
+    pub(crate) fn with_pure_cpp_override(mut self, pure: bool) -> Self {
+        self.pure_cpp_override = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub fn is_pure_cpp_override(&self) -> bool {
+        self.pure_cpp_override
+    }
+
     /// The interface function this function implements, when it is a crate
     /// trait method's implementation.
     pub fn trait_interface(&self) -> Option<&str> {
@@ -1090,6 +1105,7 @@ impl ImportedFunction {
             positional_parameters: false,
             closure_captures: 0,
             trait_interface: None,
+            pure_cpp_override: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
@@ -1105,6 +1121,7 @@ impl ImportedFunction {
             structs: DeclarationMap::new(),
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
+            cpp_declaration: None,
             cpp_source_signature: None,
             enums: DeclarationMap::new(),
             unions: DeclarationMap::new(),
@@ -1206,10 +1223,18 @@ impl ImportedFunction {
         other.requires_read_only_contract = self.requires_read_only_contract;
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
+        other.cpp_declaration = self.cpp_declaration.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
         // Every record of its source; the linker compares each by name.
         other.prepared_record_layouts = self.prepared_record_layouts.clone();
         *self == other
+    }
+
+    /// Whether `self` and `other` are one C++ function of a linked program: a
+    /// function with internal linkage is its own source's, whatever another
+    /// source declares under its name.
+    pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+        self.cpp_declaration == other.cpp_declaration
     }
 
     /// Whether `self` and `other` declare the same interface: what a call

@@ -218,6 +218,11 @@ impl Binder {
                 .into_iter()
                 .map(|path| wrap_spec_universal_path(path, &data, known))
                 .collect()
+        } else if paths.is_empty() {
+            // Lowering gave the body no value. That is not a false body, so
+            // the existential has no value either and its clause is refused,
+            // as a universal's is.
+            Ok(Vec::new())
         } else {
             Ok(vec![
                 existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)

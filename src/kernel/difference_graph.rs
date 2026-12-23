@@ -116,6 +116,10 @@ pub(crate) struct DifferenceGraph {
     in_edges: PersistentMap<NodeId, PersistentMap<NodeId, i128>>,
     /// `base -> node -> link`: links waiting on `base`'s interval.
     pending: PersistentMap<NodeId, PersistentMap<NodeId, PendingLink>>,
+    /// `node -> base` for each conversion in `pending` that keeps only
+    /// non-negative values: a bound on the converted word can settle the
+    /// sign of its operand (`conversion_keeps_sign`).
+    conversions: PersistentMap<NodeId, NodeId>,
     /// Excluded values by node. Tightening an interval jumps past a run
     /// touching an endpoint.
     excluded: PersistentMap<NodeId, ExcludedIntegers>,
@@ -556,6 +560,7 @@ impl DifferenceGraph {
                     work.push((*previous, Some(new_low.saturating_sub(*weight)), None));
                 }
             }
+            self.resolve_conversion(node);
             self.resolve_pending(node);
             self.resolve_flip(node);
             self.resolve_reading(node);
@@ -673,6 +678,28 @@ impl DifferenceGraph {
         }
     }
 
+    /// Settles the sign of the operand `node` converts, if `node`'s
+    /// interval now decides it: tightening the operand's base adds the link.
+    fn resolve_conversion(&mut self, node: NodeId) {
+        let Some(base) = self.conversions.get(&node).copied() else {
+            return;
+        };
+        charge();
+        let link = self
+            .pending
+            .get(&base)
+            .and_then(|waiting| waiting.get(&node))
+            .copied();
+        match link {
+            Some(link) => {
+                if conversion_keeps_sign(self.interval(base).0, link, self.interval(node).1) {
+                    self.tighten(base, Some(-link.offset), None);
+                }
+            }
+            None => self.conversions.remove(&node),
+        }
+    }
+
     /// Adds every link waiting on `base` whose value now provably stays in
     /// its domain.
     fn resolve_pending(&mut self, base: NodeId) {
@@ -682,11 +709,15 @@ impl DifferenceGraph {
         let (low, high) = self.interval(base);
         let mut remaining = waiting.clone();
         let mut linked = Vec::new();
+        // The least value of `base` its converted words leave possible.
+        let mut settled_low = low;
         for (node, link) in waiting.iter().take(EDGE_LIMIT) {
             charge();
             if link_fits((low, high), link.offset, link.domain, link.nonnegative) {
                 remaining = remaining.without_key(node);
                 linked.push((*node, link.offset));
+            } else if conversion_keeps_sign(low, *link, self.interval(*node).1) {
+                settled_low = settled_low.max(-link.offset);
             }
         }
         if remaining.is_empty() {
@@ -698,6 +729,9 @@ impl DifferenceGraph {
             // node = base + offset
             self.constrain((Some(base), 0), (Some(node), 0), offset);
             self.constrain((Some(node), 0), (Some(base), 0), -offset);
+        }
+        if settled_low > low {
+            self.tighten(base, Some(settled_low), None);
         }
     }
 
@@ -840,6 +874,9 @@ impl DifferenceGraph {
                             },
                         ),
                     );
+                    if nonnegative {
+                        self.conversions.insert(node, base_node);
+                    }
                     self.resolve_pending(base_node);
                 }
             }
@@ -1263,13 +1300,27 @@ type OverflowKey = (Domain, OverflowOperation, Affine, Affine);
 
 /// Whether a value in `(low, high)` plus `offset` stays in `domain` (and,
 /// for a conversion that keeps only non-negative values, is non-negative).
+/// The converted value is the sum: `(uint64)(x - 5)` waits on `x`, and
+/// `x >= 0` does not make `x - 5` non-negative.
 fn link_fits((low, high): (i128, i128), offset: i128, domain: Domain, nonnegative: bool) -> bool {
     let (min, max) = domain.range();
-    if nonnegative {
-        low >= 0 && high <= max
-    } else {
-        low + offset >= min && high + offset <= max
-    }
+    let min = if nonnegative { min.max(0) } else { min };
+    low + offset >= min && high + offset <= max
+}
+
+/// Whether a converted word at most `converted_high` has a non-negative
+/// operand, for the waiting conversion `link` of an operand at least
+/// `base_low + link.offset`. A negative operand `v` converts to `v + 2^64`,
+/// or to `v + 2^32` when a `uint32` is read as `int64`, so a word below that
+/// sum for the least `v` converts a non-negative one.
+fn conversion_keeps_sign(base_low: i128, link: PendingLink, converted_high: i128) -> bool {
+    let modulus = match link.domain {
+        Domain::UInt64 => 1i128 << 64,
+        // `Int64FromUInt32`, the only signed conversion that waits for a sign.
+        Domain::Int64 => UNSIGNED32_MODULUS,
+        _ => return false,
+    };
+    link.nonnegative && converted_high < base_low + link.offset + modulus
 }
 
 /// A cast between integer types held as `int32` values: its operand, the

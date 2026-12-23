@@ -511,14 +511,18 @@ private:
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
     if (is_axiom(declaration))
       return lower_axiom(declaration);
+    if (!refuse_other_symbol(declaration))
+      return std::nullopt;
     if (is_external(declaration))
       return lower_axiom(declaration, /*external=*/true);
     if (!refuse_optimizer_promises(declaration))
       return std::nullopt;
     // Clang has checked the definition. Keep its real signature, and
-    // leave the body and its outgoing calls outside this capture.
+    // leave the body and its outgoing calls outside this capture. A pure
+    // virtual method has none, and dispatch needs its overrides.
     if (interfaces_.count(declaration->getQualifiedNameAsString()) &&
-        !declaration->isImplicit() && declaration->getBuiltinID() == 0)
+        !declaration->isPureVirtual() && !declaration->isImplicit() &&
+        declaration->getBuiltinID() == 0)
       return lower_axiom(declaration, /*external=*/true);
     auto source = executable_source(declaration->getLocation());
     if (!source) {
@@ -5414,7 +5418,8 @@ private:
       return lower_expression(substitution->getReplacement(), function);
     }
     // A defaulted integral argument, as in `s.subspan(1)`, is the constant
-    // Clang evaluates for it, spanned at the call that uses it.
+    // Clang evaluates for it, spanned at the call that uses it. Evaluate the
+    // argument, not the written default: `__builtin_LINE()` is the call's line.
     if (const auto *defaulted =
             llvm::dyn_cast<clang::CXXDefaultArgExpr>(expression)) {
       const clang::Expr *value = defaulted->getExpr();
@@ -5422,8 +5427,8 @@ private:
       if (!value->getType()->isIntegerType() ||
           !supported_integer_type(value->getType()) ||
           !value->isCXX11ConstantExpr(context_) ||
-          !value->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/true)) {
+          !defaulted->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/true)) {
         fail(defaulted->getUsedLocation(),
              "C++ default arguments require an integral constant expression");
         return std::nullopt;
@@ -5431,8 +5436,8 @@ private:
       // The call evaluates its default argument at run time, where
       // `__builtin_is_constant_evaluated()` is false.
       clang::Expr::EvalResult runtime;
-      if (!value->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/false) ||
+      if (!defaulted->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/false) ||
           runtime.Val.getInt() != evaluated.Val.getInt()) {
         fail(defaulted->getUsedLocation(),
              "a C++ default argument cannot depend on constant-evaluation context");
@@ -6278,6 +6283,24 @@ private:
     return true;
   }
 
+  // Each virtual method `record` declares, in order, as written after
+  // preprocessing. Linked sources that declare the class must agree on them:
+  // a call one makes runs the override another's object carries.
+  llvm::json::Array virtual_methods(const clang::CXXRecordDecl *record) {
+    llvm::json::Array methods;
+    for (const clang::CXXMethodDecl *method : record->methods()) {
+      if (!method->isVirtual() || method->isImplicit()) continue;
+      clang::PrintingPolicy policy = context_.getPrintingPolicy();
+      // An instance's body is made where it is used, so not in every source.
+      policy.TerseOutput = method->getTemplateInstantiationPattern() != nullptr;
+      std::string text;
+      llvm::raw_string_ostream stream(text);
+      method->getCanonicalDecl()->print(stream, policy);
+      methods.push_back(without_archetypes(stream.str()));
+    }
+    return methods;
+  }
+
   // Whether `statement` reads `this`, directly or through an implicit
   // member access.
   static bool reads_this(const clang::Stmt *statement) {
@@ -6593,8 +6616,10 @@ private:
     result["alignment_bytes"] = static_cast<std::int64_t>(alignment);
     result["fields"] = std::move(fields);
     // Its leading bytes hold the vtable pointer, which no field names.
-    if (record->isPolymorphic())
+    if (record->isPolymorphic()) {
       result["polymorphic"] = true;
+      result["virtual_methods"] = virtual_methods(record);
+    }
     // Keep the new nominal type argument even when no field mentions it.
     // The offline importer authenticates its actual locked declaration.
     llvm::json::Array byte_arguments;
@@ -6876,7 +6901,7 @@ private:
           const auto *owner = source_type->getAsCXXRecordDecl();
           if (owner != nullptr) owner = owner->getDefinition();
           std::vector<Json> edges;
-          const clang::CXXRecordDecl *converted = reverse_path.empty() ? owner : nullptr;
+          const clang::CXXRecordDecl *converted = owner;
           if (cast->path_empty()) {
             fail(cast->getExprLoc(), "C++ base conversion requires an explicit nominal base path");
             return std::nullopt;
@@ -7309,6 +7334,23 @@ private:
           if (refuse(attribute))
             return false;
     }
+    return true;
+  }
+
+  // Sources are joined by what they declare, so a project function whose
+  // symbol an attribute takes from elsewhere is refused: a call would run
+  // another function. `#pragma redefine_extname` adds the same asm label.
+  bool refuse_other_symbol(const clang::FunctionDecl *declaration) {
+    for (const clang::FunctionDecl *redeclaration : declaration->redecls())
+      for (const clang::Attr *attribute : redeclaration->attrs())
+        if (llvm::isa<clang::AsmLabelAttr, clang::AliasAttr, clang::IFuncAttr,
+                      clang::WeakRefAttr>(attribute)) {
+          fail(attribute->getLocation().isValid() ? attribute->getLocation()
+                                                  : redeclaration->getLocation(),
+               "a C++ function of the project may not take its symbol from an asm "
+               "label, `alias`, `ifunc` or `weakref`");
+          return false;
+        }
     return true;
   }
 

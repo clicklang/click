@@ -15,5 +15,5 @@ void set_second() {
 ```
 
 ```expect
-fail: unproved obligation: `separate(
+fail: missing resource fact `owns (char *)&bytes + 1`
 ```

@@ -234,8 +234,11 @@ The unsigned address-word laws are checked in
 
 The byte-pointer distance axiom is checked in
 [`uint8_pointer_distance_of_offset_uint64.md`](uint8_pointer_distance_of_offset_uint64.md)
+and [`uint8_pointer_distance_of_a_bounded_offset_uint64.md`](uint8_pointer_distance_of_a_bounded_offset_uint64.md),
 and refused without its offset premise in
-[`uint8_pointer_distance_of_offset_uint64_needs_the_offset.md`](uint8_pointer_distance_of_offset_uint64_needs_the_offset.md):
+[`uint8_pointer_distance_of_offset_uint64_needs_the_offset.md`](uint8_pointer_distance_of_offset_uint64_needs_the_offset.md)
+and for an offset outside `ptrdiff_t` in
+[`uint8_pointer_distance_of_offset_uint64_needs_a_ptrdiff_offset.md`](uint8_pointer_distance_of_offset_uint64_needs_a_ptrdiff_offset.md):
 `integer::uint8_pointer_distance_of_offset_uint64`.
 
 The scalar-pointer translation and association families are checked by the

@@ -16,6 +16,10 @@ pub(super) enum TerminationCallObligation {
         callee: String,
         recursive: bool,
     },
+    /// A dispatching declaration on a cycle of calls, which nothing ranks.
+    RecursiveDispatch {
+        callee: String,
+    },
 }
 
 #[derive(Debug)]
@@ -75,6 +79,7 @@ impl TerminationObligations {
             heights,
             assumed_terminating,
             &BTreeSet::new(),
+            &TerminationDispatch::new(),
             declared_diverging,
             diverging_contracts,
             allow_unused_recursive_measure,
@@ -91,6 +96,7 @@ impl TerminationObligations {
         heights: &BTreeMap<String, usize>,
         assumed_terminating: &BTreeSet<String>,
         cpp_virtual_terminating: &BTreeSet<String>,
+        dispatch: &TerminationDispatch,
         declared_diverging: &BTreeSet<String>,
         diverging_contracts: &BTreeSet<String>,
         allow_unused_recursive_measure: bool,
@@ -98,6 +104,15 @@ impl TerminationObligations {
     ) -> Result<Self, TerminationError> {
         let partial_rules = &inputs.rules;
         let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
+        let mut taken_addresses = BTreeMap::new();
+        for (name, function) in &functions {
+            charge_termination_work(1);
+            let mut taken = BTreeSet::new();
+            function_address_taken(function, &mut taken);
+            taken_addresses.insert(name.clone(), taken);
+        }
+        let recursive_dispatch =
+            recursive_dispatch(&calls, dispatch, taken_addresses.values().flatten());
         charge_termination_work(plan_entries.len());
         let mut plans = plan_entries
             .iter()
@@ -154,6 +169,12 @@ impl TerminationObligations {
             for callee in &calls[name] {
                 charge_termination_work(1);
                 let callee = match callee {
+                    CallDependency::CppVirtual(method) if recursive_dispatch.contains(method) => {
+                        requirements.push(TerminationCallObligation::RecursiveDispatch {
+                            callee: method.clone(),
+                        });
+                        continue;
+                    }
                     CallDependency::CppVirtual(method) => {
                         requirements.push(TerminationCallObligation::External {
                             callee: method.clone(),
@@ -164,6 +185,12 @@ impl TerminationObligations {
                     CallDependency::Named(callee) => callee,
                 };
                 if callee == MODELED_REALLOC {
+                    continue;
+                }
+                if recursive_dispatch.contains(callee) {
+                    requirements.push(TerminationCallObligation::RecursiveDispatch {
+                        callee: callee.clone(),
+                    });
                     continue;
                 }
                 if let Some(object) = callee.strip_suffix("#indirect") {
@@ -284,9 +311,7 @@ impl TerminationObligations {
                     calls: requirements,
                 },
             );
-            let mut taken = BTreeSet::new();
-            function_address_taken(function, &mut taken);
-            for callback in taken {
+            for callback in taken_addresses.remove(name).unwrap_or_default() {
                 charge_termination_work(1);
                 callbacks.push(CallbackTerminationObligation {
                     taker: name.clone(),

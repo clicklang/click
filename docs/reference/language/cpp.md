@@ -257,7 +257,12 @@ results as well as existing object lvalues. These calls preserve record
 identity, const qualification, subobject bounds and backing authority; the
 returned address grants no ownership or initialization. A dangling address
 under an alias-only claim does not promise live backing; later accesses still
-check storage lifetime and permissions.
+check storage lifetime and permissions. A call through a reference to a polymorphic
+class reads the object's vtable pointer, so binding such a reference local to a
+call's result requires the object to be live. A function that gets it back from
+its own reference parameter states that, `requires viewable(memory(shape));`
+(`mdtests/cpp_returned_polymorphic_reference_to_a_live_parameter.md`,
+`mdtests/cpp_returned_polymorphic_reference_must_be_live.md`).
 
 A direct integer field read such as `return outer.get().value;` uses the
 expression observer rules, including a nonthrowing getter with a read-only
@@ -522,7 +527,8 @@ non-`constexpr`, `noexcept` helper with no arguments, such as `limit()` for
 nested-call sequencing checks and runs once before `limit` is entered.
 The import tracks the source supplying the default and records the nested
 call at the omission site. An explicit argument uses the ordinary call path.
-Integral constant defaults continue to use Clang's evaluated value, and are
+Integral constant defaults continue to use Clang's evaluated value at the
+omission site, so `__builtin_LINE()` is the line of the call. They are
 refused when that value depends on constant-evaluation context: the call
 evaluates its default at run time.
 
@@ -1379,6 +1385,10 @@ identity, independently of the artifact's cleanup lists. A scoped construction
 stack supplies cleanup for returns, lexical fallthrough, and exceptional exits;
 validation checks that exported lists match the live objects in reverse order.
 An initializer's exceptional continuation never activates its destination.
+A local without a destructor ends in the same order: one declared after an
+object ends before that object's destructor runs, which can no longer read it
+(`mdtests/cpp_destructor_cannot_read_a_later_local.md`,
+`mdtests/cpp_destructor_reads_an_earlier_local.md`).
 Catch boundaries delimit unwinding, while returning captures the result before
 destruction. This replaces arrangement-specific lowering and final-return-based
 destructor discovery. Constructors remain nonthrowing in this profile; partial
@@ -1469,6 +1479,12 @@ execution remain unsupported. Multiple or virtual bases, empty bases, own
 derived fields and tail-padding reuse remain outside this profile; polymorphic
 classes have their own, below.
 
+Recursion is refused. The importer refuses a cycle of calls within one
+translation unit, and the termination check refuses the cycles it cannot see:
+one that crosses linked sources through a virtual method, and one that returns
+to a class template's method through another instance
+(`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
@@ -1495,7 +1511,12 @@ int Square::area(int scale) const {
 
 Without object state the interface reads nothing through `this` and holds
 none of its resources, so an override whose contract needs its fields does
-not refine it. A
+not refine it. A class
+may declare an inherited virtual method again as pure, `= 0`. That
+declaration takes no contract, an override below it answers to the method
+above it (`mdtests/cpp_virtual_override_declared_again_as_pure.md`,
+`mdtests/cpp_virtual_override_below_a_pure_one_is_checked.md`), and a call
+through a reference to that class is refused. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
 selected and dependency sources. That includes a method of a class nested in a
@@ -1830,10 +1851,18 @@ A sidecar that verifies the defining source too links the sources:
 source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
-against the contract the sidecar proves of that body. The one-definition rule
+against the contract the sidecar proves of that body. Clang's identity of the
+declaration must match too: a source's `static` function does not define one
+another source declares, nor `f(long)` a declared `f(long long)`, and the two
+are refused together. A project function that takes its symbol from an asm
+label, `alias`, `ifunc` or `weakref` is refused. The one-definition rule
 is checked: two sources whose definitions of a function differ, whose
 declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. An inline function a shared header defines is the same
+naming both sources. So are two sources that give a polymorphic class
+different virtual methods: their names, order, signatures, `override` and
+pure markers, and the bodies written in the class must match
+(`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
+`tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.
 
 A callee no linked source defines is checked against a contract the sidecar
