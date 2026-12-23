@@ -784,6 +784,11 @@ written and timed.
 
 ## Other notes
 
+- True claims refused, older than the hunt (lane 2): `owns p[1].b;` on a struct
+  pointer (`held_range_membership`, `kernel/eval/operators.rs:4669`; the fix
+  relaxes an undefined-behaviour check, so it needs the user); and `return G1;`
+  under `owns *s; owns G1;` for `struct S { int a; int *q; }` ("a 4-byte load
+  at `&G1` did not fit the cell's value").
 - Reviewer, 09:28 UTC: no bypass in #7645, #7644 or lane 3's branch for 13.
 - `RECORD_DISPLAY` (process-wide C++ class names, exposed by #7613) fails up to
   three `cpp_virtual_override*` mdtests when they share a process. Text only.
