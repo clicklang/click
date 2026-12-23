@@ -48,5 +48,5 @@ int32 client() {
 ```
 
 ```expect
-fail contains function `peek` does not satisfy named contract `Acquire` automatically
+fail: function `peek` does not satisfy named contract `Acquire` automatically
 ```
