@@ -15691,40 +15691,60 @@ fn bind_composite_witness_values(
     let mut values = Vec::new();
     for (index, witness) in definition.witnesses().iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
-        let word = words.get(witness.name()).copied().and_then(|word| {
-            let mut budget = ExecutionBudget::beside_live_state();
-            let paths = super::spec::evaluate_spec_expression_paths_with_loop_entry(
-                state,
-                word,
-                None,
-                assumptions,
-                &mut budget,
-            )
-            .ok()?;
-            let [path] = paths.as_slice() else {
-                return None;
-            };
-            // A complete pointer-sized record is not a scalar witness.
-            // The tag recognizer and canonical witness name consume written words.
-            let (format, operand) = path.value.written_machine()?;
-            if !matches!(
-                format,
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64
-            ) {
-                return None;
-            }
-            Some(KernelTerm::written_machine_operand_view(format, operand))
-        });
+        let equation = words.get(witness.name()).copied();
+        let word =
+            equation.and_then(|(word, _)| witness_word_term(state, word, false, assumptions));
         let origin = word
             .as_ref()
-            .and_then(|term| {
-                let view = MachineOperandView::Shared(term);
-                if view.uint64_constant() == Some(0) {
-                    return Some(Address::null());
-                }
-                let mut used = super::eval::pointer_tags::UsedFacts::new();
-                super::eval::pointer_tags::tagged_address_form_view(view, assumptions, &mut used)
-                    .map(|form| form.pointer)
+            .zip(equation)
+            .and_then(|(word, (_, side))| {
+                let form = |term: &KernelTerm| {
+                    let view = MachineOperandView::Shared(term);
+                    let mut used = super::eval::pointer_tags::UsedFacts::new();
+                    super::eval::pointer_tags::tagged_address_form_view(
+                        view,
+                        assumptions,
+                        &mut used,
+                    )
+                };
+                let recorded = form(word);
+                let pointer = match &recorded {
+                    _ if MachineOperandView::Shared(word).uint64_constant() == Some(0) => {
+                        Address::null()
+                    }
+                    Some(recorded) => recorded.pointer.clone(),
+                    None => return None,
+                };
+                // The recorded origin is some pointer whose address the word
+                // carries, at some tag. It is the witness only when the
+                // body's own equation, with the body's tag, holds of it.
+                let mut candidate = state.clone();
+                candidate.locals.bind_logical_typed(
+                    witness.name().to_string(),
+                    ProgramValue::typed_pointer(pointer.clone(), witness.program_type()),
+                    witness.program_type(),
+                );
+                let address = witness_word_term(&candidate, side, true, assumptions)?;
+                let equal = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+                    let equation =
+                        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                            MachineIntegerType::UInt64,
+                            crate::kernel::CompareRelation::Equal,
+                            [left, right],
+                        );
+                    assumptions.decide_boolean_operand(equation.producer_view()) == Some(true)
+                };
+                let same_tag = recorded.zip(form(&address)).is_some_and(|(word, body)| {
+                    body.pointer == pointer
+                        && (super::eval::pointer_tags::same_tag_syntax(&word.tag, &body.tag)
+                            || equal(word.tag.operand_view(), body.tag.operand_view()))
+                });
+                (same_tag
+                    || equal(
+                        MachineOperandView::Shared(word),
+                        MachineOperandView::Shared(&address),
+                    ))
+                .then_some(pointer)
             })
             .or_else(|| {
                 held.and_then(|held| {
@@ -15830,15 +15850,56 @@ fn held_child_witness(
     candidates.all(|other| other == first).then_some(first)
 }
 
-/// Build the selected definition's witness-to-word table once, preserving the
+/// One side of a witness's word equation, as the 64-bit word it evaluates to.
+/// `names_witness` marks the side whose address is the witness's.
+fn witness_word_term(
+    state: &ExecutionState,
+    expression: &SpecExpression,
+    names_witness: bool,
+    assumptions: &PureFactContext,
+) -> Option<KernelTerm> {
+    let mut budget = ExecutionBudget::beside_live_state();
+    let paths = super::spec::evaluate_spec_expression_paths_with_loop_entry(
+        state,
+        expression,
+        None,
+        assumptions,
+        &mut budget,
+    )
+    .ok()?;
+    let [path] = paths.as_slice() else {
+        return None;
+    };
+    // A complete pointer-sized record is not a scalar witness.
+    // The tag recognizer and canonical witness name consume written words.
+    if let Some((format, operand)) = path.value.written_machine() {
+        return matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
+        .then(|| KernelTerm::written_machine_operand_view(format, operand));
+    }
+    // The side that names the witness carries its pointer beside its word.
+    match &path.value {
+        ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) if names_witness => {
+            super::eval::pointer_tags::tag_word(value)
+        }
+        _ => None,
+    }
+}
+
+/// Each witness's equation `word == address(witness) + tag`, as the word and
+/// the side that names the witness. Built once per definition, preserving the
 /// first declaration and right-before-left precedence of the origin relation.
-fn indexed_witness_origin_words(facts: &[SpecProposition]) -> BTreeMap<&str, &SpecExpression> {
+fn indexed_witness_origin_words(
+    facts: &[SpecProposition],
+) -> BTreeMap<&str, (&SpecExpression, &SpecExpression)> {
     fn addresses<'a>(
-        expression: &'a SpecExpression,
+        side: &'a SpecExpression,
         word: &'a SpecExpression,
-        words: &mut BTreeMap<&'a str, &'a SpecExpression>,
+        words: &mut BTreeMap<&'a str, (&'a SpecExpression, &'a SpecExpression)>,
     ) {
-        let mut pending = vec![expression];
+        let mut pending = vec![side];
         while let Some(expression) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             // An address can be a program cast or a cast whose operand
@@ -15866,7 +15927,7 @@ fn indexed_witness_origin_words(facts: &[SpecProposition]) -> BTreeMap<&str, &Sp
             if let ProgramExpression::Variable(name) = operand
                 && let Some(name) = name.named()
             {
-                words.entry(name).or_insert(word);
+                words.entry(name).or_insert((word, side));
             }
         }
     }

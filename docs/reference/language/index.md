@@ -3029,6 +3029,9 @@ symbolic pointer constrained by the `where` fact, and the program's own cast
 binds it to the recorded origin of the word the `where` fact relates it to, so
 after `node->word = (unsigned long)tail;` the witness is `tail`. A word with no
 recorded origin cannot fold, and the diagnostic names the missing body fact.
+The origin is used only when the `where` equation holds of it, tag included:
+knowing `w == address(q)` does not make `q` the witness of
+`w == address(cell) + n[0]` (`mdtests/a_witness_takes_a_recorded_origin_only_with_the_bodys_tag_rejected.md`).
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in
