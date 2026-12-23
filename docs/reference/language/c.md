@@ -2980,6 +2980,14 @@ the enclosing object again. Declarations in sibling blocks may reuse a name as
 well. This lexical resolution is an import detail: Click contracts continue to
 refer to the source name at the current proof state.
 
+A nested block, and the body of a GNU statement expression, ends the lifetimes
+of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
+pointer into one is an invalid access after the block.
+
+<!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
+<!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
+<!-- verified-example: mdtests/a_statement_expression_ends_its_local.md -->
+
 ## Local arrays
 
 Local arrays allocate stack memory blocks:

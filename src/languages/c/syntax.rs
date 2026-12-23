@@ -5485,6 +5485,20 @@ fn validate_direct_forward_gotos(
     Ok(targets)
 }
 
+/// Whether control leaves `statement` only through its last statement, a jump.
+fn ends_with_control_transfer(mut statement: &CStatement) -> bool {
+    while let CStatement::Seq(_, last) = statement {
+        statement = last;
+    }
+    matches!(
+        statement,
+        CStatement::Break
+            | CStatement::Continue
+            | CStatement::Goto { .. }
+            | CStatement::Return(_, _)
+    )
+}
+
 fn statement_contains_control_transfer(statement: &CStatement) -> bool {
     match statement {
         CStatement::Break
@@ -7547,6 +7561,55 @@ impl Parser {
     fn push_scope(&mut self) {
         self.scopes.push(Vec::new());
         self.compound_literal_declarations.push(Default::default());
+    }
+
+    /// The automatic objects the innermost scope declared that a pointer can
+    /// designate: aggregates, whose names convert to their address, and
+    /// scalars whose address was taken. No read can reach any other local
+    /// after the scope ends.
+    fn scope_objects_with_reachable_storage(&self) -> Vec<BindingName> {
+        self.scopes
+            .last()
+            .into_iter()
+            .flatten()
+            .rev()
+            .map(|binding| {
+                crate::instrumentation::record_deterministic_work(1);
+                &binding.kernel_name
+            })
+            .filter(|name| {
+                name.local_id().is_some()
+                    && (self.address_taken_variables.contains(name)
+                        || self.local_bit_fields.contains_key(name)
+                        || self
+                            .variable_types
+                            .get(name)
+                            .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// A nested block's statements join the enclosing sequence, so no control
+    /// statement ends its scope: the block itself ends the lifetimes of its
+    /// own objects (C11 6.2.4p6). A block that ends in a jump leaves that to
+    /// the scope the jump exits.
+    fn end_nested_block_lifetimes(&self, body: CStatement) -> CStatement {
+        if ends_with_control_transfer(&body) {
+            return body;
+        }
+        let names = self.scope_objects_with_reachable_storage();
+        if names.is_empty() {
+            return body;
+        }
+        CStatement::Seq(
+            Box::new(body),
+            Box::new(CStatement::EndAggregateLifetimes {
+                names,
+                steps: Vec::new(),
+                site: CSite::NONE,
+            }),
+        )
     }
 
     /// Closes the innermost scope; its names, and any struct layouts they
@@ -10898,8 +10961,10 @@ impl Parser {
             Site(usize, Option<std::sync::Arc<[u32]>>, CSourceBindings),
             Controlled,
             ControlScope,
-            Block(Vec<CStatement>, bool),
-            BlockChild(Vec<CStatement>, bool),
+            // Its statements, whether one is lowerable, and whether the block
+            // is nested in another block instead of controlled by an `if`.
+            Block(Vec<CStatement>, bool, bool),
+            BlockChild(Vec<CStatement>, bool, bool),
             Then(Box<CExpression>),
             Else(Box<CExpression>, Box<CStatement>, bool),
         }
@@ -10943,7 +11008,7 @@ impl Parser {
                             self.function_block_depth += 1;
                         }
                         self.push_scope();
-                        tasks.push(Task::Block(Vec::new(), false));
+                        tasks.push(Task::Block(Vec::new(), false, controlled.is_none()));
                     } else if self.peek_ident() == Some("if") {
                         self.position += 1;
                         self.expect(Token::LParen)?;
@@ -10977,7 +11042,7 @@ impl Parser {
                     }
                     results.push((body, lowerable));
                 }
-                Task::Block(statements, lowerable) => {
+                Task::Block(statements, lowerable, nested) => {
                     if self.peek() == Some(&Token::RBrace) {
                         self.expect(Token::RBrace)?;
                         let body = statement_sequence(statements);
@@ -10987,6 +11052,11 @@ impl Parser {
                             body
                         };
                         let body = self.finish_compound_literal_block(body);
+                        let body = if nested {
+                            self.end_nested_block_lifetimes(body)
+                        } else {
+                            body
+                        };
                         self.pop_scope();
                         if self.current_function_source_name.is_some() {
                             self.function_block_depth -= 1;
@@ -10998,14 +11068,18 @@ impl Parser {
                                 self.error_here("expected statement or `}`, got end of input")
                             );
                         }
-                        tasks.push(Task::BlockChild(statements, lowerable));
+                        tasks.push(Task::BlockChild(statements, lowerable, nested));
                         tasks.push(Task::Parse(None));
                     }
                 }
-                Task::BlockChild(mut statements, lowerable) => {
+                Task::BlockChild(mut statements, lowerable, nested) => {
                     let (statement, child_lowerable) = results.pop().expect("block child");
                     statements.push(statement);
-                    tasks.push(Task::Block(statements, lowerable || child_lowerable));
+                    tasks.push(Task::Block(
+                        statements,
+                        lowerable || child_lowerable,
+                        nested,
+                    ));
                 }
                 Task::Then(condition) => {
                     let (then_branch, lowerable) = results.pop().expect("then branch");
@@ -18560,7 +18634,8 @@ impl Parser {
                 }
                 let body = self.lower_call_expressions(body)?;
                 let (calls, assigned) = statement_outer_effects(&body);
-                let (body, scope_lifetimes) = self.compound_literal_block_storage(body);
+                let (body, mut scope_lifetimes) = self.compound_literal_block_storage(body);
+                scope_lifetimes.extend(self.scope_objects_with_reachable_storage());
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
