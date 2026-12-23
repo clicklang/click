@@ -386,9 +386,11 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                     &source,
                     self.operand(),
                 );
-                rewrite
-                    .shared_machine_operand(root)
-                    .expect("substitution rewrites a stored word's root")
+                let rewritten = rewrite.shared_machine_operand(root);
+                if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+                    return refused_substitution(error, word.clone());
+                }
+                rewritten.expect("substitution rewrites a stored word's root")
             }
         };
         StoredMachineTerm::from_root(rewritten.with_machine_observation_type(format))
@@ -716,8 +718,30 @@ pub(crate) fn try_substitute_bitvector_variable_in_proposition(
     from: Variable,
     to: &KernelTerm,
 ) -> Option<Proposition> {
+    budgeted_walk(|| walk_proposition(proposition, &BitvectorSubstitution::from_operand(from, to)))
+}
+
+/// [`try_substitute_bitvector_variable_in_proposition`] on one machine word.
+pub(in crate::kernel) fn try_substitute_bitvector_variable_in_word(
+    word: &StoredMachineTerm,
+    from: Variable,
+    to: &KernelTerm,
+) -> Option<StoredMachineTerm> {
+    budgeted_walk(|| substitute_bitvector_variable_in_word(word, from, to))
+}
+
+/// [`try_substitute_bitvector_variable_in_proposition`] on one address offset.
+pub(in crate::kernel) fn try_substitute_bitvector_variable_in_pointer_offset(
+    offset: &AddressOffset,
+    from: Variable,
+    to: &KernelTerm,
+) -> Option<AddressOffset> {
+    budgeted_walk(|| substitute_bitvector_variable_in_pointer_offset(offset, from, to))
+}
+
+fn budgeted_walk<T>(walk: impl FnOnce() -> T) -> Option<T> {
     let previous = BUDGETED_WALK.with(|walk| walk.replace(Some(false)));
-    let result = walk_proposition(proposition, &BitvectorSubstitution::from_operand(from, to));
+    let result = walk();
     let exhausted = BUDGETED_WALK.with(|walk| walk.replace(previous)) == Some(true);
     (!exhausted).then_some(result)
 }
@@ -11313,8 +11337,29 @@ mod checked_singleton_substitution_tests {
                 .map(|(_, instance)| instance)
                 .last()?
         };
+        // The guided search also walks a lone index word and address offset.
+        let mut index_word = crate::kernel::test_terms::int32_variable(variable.0);
+        for other in 70_140..70_240 {
+            index_word = crate::kernel::test_terms::int32_add(
+                index_word,
+                crate::kernel::test_terms::int32_variable(other),
+            );
+        }
+        let any = source.clone();
+        let stored_word = crate::kernel::test_terms::stored(index_word.clone());
+        let word = || {
+            try_substitute_bitvector_variable_in_word(&stored_word, variable, &witness)
+                .map(|_| any.clone())
+        };
+        let scaled = crate::kernel::test_terms::scaled_int32_node(index_word, 4);
+        let offset = || {
+            try_substitute_bitvector_variable_in_pointer_offset(&scaled, variable, &witness)
+                .map(|_| any.clone())
+        };
         for walk in [
             &instantiate as &dyn Fn() -> Option<Proposition>,
+            &word,
+            &offset,
             &guided,
             &close,
             &enumerated,

@@ -3766,6 +3766,15 @@ struct RecordedHistoryMark(Option<std::sync::Arc<RecordedStateChange>>);
 
 type RecordedCallResults = crate::persistent::PersistentMap<usize, RetainedProgramValue>;
 
+/// Why a point inside a loop names no one state after it.
+#[derive(Clone, Copy)]
+struct AmbiguousExitPoint {
+    loop_index: usize,
+    /// The ways out of the loop, and how many of them recorded the point.
+    paths: usize,
+    recorded: usize,
+}
+
 /// Points one path recorded at a range of regions, with their call results.
 #[derive(Clone, Default)]
 struct RecordedRegionPoints {
@@ -3965,10 +3974,10 @@ struct RecordedStates {
     /// Prelowered result steps retain their result table at each citable
     /// state. An `at` expression selects a table by its program point.
     call_result_snapshots: imbl::OrdMap<ProgramPointSelector, RecordedCallResults>,
-    /// The points inside a loop that left at several places, by the loop
-    /// and its number of leaving paths: each path recorded the point at its
-    /// own state, so after the loop the name has no one state.
-    ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
+    /// The points inside a loop with several ways out, by the loop and its
+    /// ways out: after the loop such a name has no one state.
+    ambiguous_exit_points:
+        crate::persistent::PersistentMap<ProgramPointSelector, AmbiguousExitPoint>,
     /// The points a branch join dropped, by why: recorded on one arm only,
     /// or by both arms each at its own state. A read of one after the join
     /// is refused naming the join, not as a point never reached.
@@ -5129,16 +5138,26 @@ impl RecordedStates {
         points
     }
 
-    /// Notes that loop `loop_index` left on several paths, which recorded
-    /// these points: each at its own state, so none is recorded here and a
-    /// read of one is refused naming the paths.
+    /// Notes that loop `loop_index` has several ways out, which recorded
+    /// these points: no one state is each point's after the loop, so none is
+    /// recorded here and a read of one is refused naming the paths.
     fn record_ambiguous_exit_points(&mut self, loop_index: usize, paths: &[RecordedRegionPoints]) {
+        let mut recorded = BTreeMap::<&ProgramPointSelector, usize>::new();
         for points in paths {
             for (selector, _, _) in &points.retained_states {
                 crate::instrumentation::record_deterministic_work(1);
-                self.ambiguous_exit_points
-                    .insert(selector.clone(), (loop_index, paths.len()));
+                *recorded.entry(selector).or_insert(0) += 1;
             }
+        }
+        for (selector, recorded) in recorded {
+            self.ambiguous_exit_points.insert(
+                selector.clone(),
+                AmbiguousExitPoint {
+                    loop_index,
+                    paths: paths.len(),
+                    recorded,
+                },
+            );
         }
     }
 
@@ -5162,12 +5181,22 @@ impl RecordedStates {
                 ),
             });
         }
-        let (loop_index, paths) = self.ambiguous_exit_points.get(selector)?;
+        let AmbiguousExitPoint {
+            loop_index,
+            paths,
+            recorded,
+        } = self.ambiguous_exit_points.get(selector)?;
         let ProgramPointSelector::ProgramPoint(point) = selector;
-        Some(format!(
-            "`loop({loop_index})` left on {paths} paths, and each recorded `{}` at its own state, so after the loop it names no one state; a fact every leaving path states about that point is kept after the loop, so state what you need on each path before it leaves",
-            crate::surface::diagnostics::describe_program_point_ref(point)
-        ))
+        let named = crate::surface::diagnostics::describe_program_point_ref(point);
+        Some(if recorded < paths {
+            format!(
+                "`loop({loop_index})` can be left on {paths} paths, and only {recorded} of them recorded `{named}`, so after the loop it names no one state; read it inside the loop, or state what you need after the loop as an invariant that also holds where a `break` leaves"
+            )
+        } else {
+            format!(
+                "`loop({loop_index})` left on {paths} paths, and each recorded `{named}` at its own state, so after the loop it names no one state; a fact every leaving path states about that point is kept after the loop, so state what you need on each path before it leaves"
+            )
+        })
     }
 
     /// Records points another path recorded, as `recorded_since` returned
