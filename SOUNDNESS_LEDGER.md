@@ -861,6 +861,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Speed, not a hole, for after the hunt (lanes 11, 17): opening one element of an
+  iterated clause with a large constant capacity counts every element's variables
+  (`collect_run_slot_bitvector_variables`): 4.5 s at 100,000 cells with #7705,
+  panic at 1,000,000 (load.rs:185). A fix may change which proofs are found.
+  Also a call at a symbolic offset, `put(u + i)` with `owns u[0..1000]`, runs out
+  of proof budget at 1,000 elements.
 - For the user, "warn about g++ order" (lane 11; not counted as a hole): in C++
   `rat(r).b += r.a`, where `rat` changes `r.a`, C++17 requires the right side
   first. Click and clang++ do that; g++ evaluates the left side first, even with
