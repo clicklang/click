@@ -880,6 +880,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #83's branch also refuses `fold` of `views *a; owns *b` with a == b, both orders (lane 16)
+- 56/114 on db0936f8 + #83: gate mdtests and examples pass, 10,698 of 10,699 unit and scaling tests (one timeout under load, rerun pending); local, after #83; needs the user's yes ("end locals safely")
+- Internal errors on true or valid programs, also on master (lane 16): `with(top(p))` around a call ensuring `*q == old(*q)` where `top` nests a resource taking `p[0]` ("could not construct the postcondition's entry and exit views"; a written unfold/have/fold works); `with(top(p)) { loop { } }` ("no checked proof driver accepts this proof script's shape")
 - 273's split elsewhere (lane 18, db0936f8): `fold` of a resource with `views *a; owns *b` and a == b is accepted, no false result known; direct calls, function pointers, refinement, threads, throwing functions, returns and C++ member calls refuse it; virtual calls not tried
 - Check-in 17:11 UTC: master unchanged since db0936f8, whose rerun was clean; #7735's queue build lost its GitHub machine and was rerun; 22 open hunt PRs, 5 in the queue
 - In a single-file Rust project (no `crate` entry), `Box::new` of a struct is refused with "expects Bx, got struct Bx" (lane 26); works with a crate
