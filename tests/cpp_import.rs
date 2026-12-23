@@ -7514,6 +7514,106 @@ fn cpp_unit_arguments_cannot_leave_the_pinned_slice() {
     }
 }
 
+/// Hosted compilers compile a call to an `extern "C"` `abs` as the library's, so
+/// the exporter refuses this definition of it. Under `-ffreestanding`, or in a
+/// class or namespace, `abs` is an ordinary function.
+#[test]
+fn definitions_of_compiler_builtins_are_refused() {
+    let hosted = &["-funsigned-char"][..];
+    let library = "extern \"C\" int abs(int x) noexcept { return x + 3; }\nint increment(int x) noexcept { return abs(x); }\n";
+    let own = "namespace n { int abs(int x) noexcept { return x + 3; } }\nstruct S { int d; int abs(int x) const noexcept { return x + d; } };\nint increment(int x) noexcept { S s{3}; return n::abs(x) + s.abs(x); }\n";
+    let export = |source: &str, args: &[&str]| {
+        let project = Project::new();
+        fs::write(project.source(), source).unwrap();
+        let project_file = write_increment_project(&project, args, serde_json::json!({}));
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)))
+    };
+    let error = export(library, hosted).unwrap_err();
+    assert!(
+        error.contains("`abs` is a library function compilers build in"),
+        "{error}"
+    );
+    export(library, INCREMENT_ARGS).unwrap();
+    export(own, hosted).unwrap();
+    // Clang's front end does not know these; its optimizer or GCC does.
+    for (name, header) in [
+        ("ffs", "int ffs(int x)"),
+        ("toascii", "int toascii(int x)"),
+        ("isascii", "int isascii(int x)"),
+        ("imaxabs", "long imaxabs(long x)"),
+        (
+            "bcmp",
+            "int bcmp(const void* a, const void* b, unsigned long n)",
+        ),
+        ("exit", "int exit(long x)"),
+    ] {
+        let source = format!("extern \"C\" {header} noexcept {{ return 7; }}\n");
+        let call = match name {
+            "bcmp" => "int increment(int x) noexcept { return bcmp(&x, &x, 4); }\n".to_string(),
+            _ => format!("int increment(int x) noexcept {{ {name}(x); return x; }}\n"),
+        };
+        let error = export(&(source + &call), hosted).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "`{name}` is a library function compilers build in"
+            )),
+            "{name}: {error}"
+        );
+    }
+    let another_type = "extern \"C\" int ffs(int x, int y) noexcept { return x + y; }\nint increment(int x) noexcept { return ffs(x, x); }\n";
+    export(another_type, hosted).unwrap();
+}
+
+/// Clang copies a large record by calling `memcpy`, under `-ffreestanding`
+/// too, so a unit's own body for it changes an assignment that never names it.
+/// The refusal holds although `increment` calls none of these definitions.
+#[test]
+fn definitions_of_functions_compilers_call_implicitly_are_refused() {
+    let export = |definition: &str| {
+        let project = Project::new();
+        let source = format!("{definition}\nint increment(int x) noexcept {{ return x; }}\n");
+        fs::write(project.source(), source).unwrap();
+        let project_file = write_increment_project(&project, INCREMENT_ARGS, serde_json::json!({}));
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&project.exporter)))
+    };
+    for (name, definition) in [
+        (
+            "memcpy",
+            "extern \"C\" void* memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+        ),
+        (
+            "memmove",
+            "namespace n { extern \"C\" void* memmove(void* a, const void*, unsigned long) noexcept { return a; } }",
+        ),
+        (
+            "memset",
+            "extern \"C\" { void* memset(void* a, int, unsigned long) noexcept { return a; } }",
+        ),
+        (
+            "memcmp",
+            "extern \"C\" int memcmp(const void*, const void*, unsigned long) noexcept { return 0; }",
+        ),
+    ] {
+        let error = export(definition).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "`{name}` is a library function compilers call for ordinary object"
+            )),
+            "{name}: {error}"
+        );
+    }
+    for definition in [
+        "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
+        "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+        "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
+        "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
+    ] {
+        export(definition).unwrap_or_else(|error| panic!("{definition}: {error}"));
+    }
+}
+
 /// Writes a project with one C++ unit exporting `increment` from the
 /// fixture's source, with `args` and the project fields `extra`.
 fn write_increment_project(project: &Project, args: &[&str], extra: serde_json::Value) -> PathBuf {

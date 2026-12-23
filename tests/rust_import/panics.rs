@@ -151,7 +151,7 @@ fn charon_assert_eq_operand_is_not_reread_through_a_reassigned_reference() {
     // Reassigned before the assertion, it is the new reference that is read.
     let p = Project::new(&source("    p = &y;\n    assert_eq!(*p, 2);\n"));
     p.refresh().unwrap();
-    ProgramVerificationSession::new_program_prepared(&sidecar("x == 1"), &p.prepared().unwrap())
+    ProgramVerificationSession::new_program_prepared(&sidecar("x == 1"), p.prepared().unwrap())
         .unwrap_or_else(|error| panic!("{error:?}"));
     // The same comparison written out needs the old value to be 2.
     let p = Project::new(&source(

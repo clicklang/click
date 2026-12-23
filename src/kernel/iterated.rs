@@ -698,6 +698,53 @@ impl IteratedStorePlan {
     }
 }
 
+/// Whether `range`, which a call may have written, is one whole guard cell at
+/// an index `iterated` has as a hole. The fact makes no claim there, so the
+/// write leaves what it holds unchanged, as a store at a hole does
+/// ([`plan_iterated_guard_store`]). Reads only the range and the holes.
+pub(in crate::kernel) fn writes_guard_cell_at_hole(
+    iterated: &IteratedMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let guard = iterated.guard();
+    if range.kind() != RangeIndexKind::Int32
+        || !range.holes().is_empty()
+        || range.element_width() != guard.cell_width
+    {
+        return false;
+    }
+    let [start, end] = range.stored_bounds();
+    let one = KernelTerm::int32_literal(1);
+    let next = KernelTerm::machine_binary_folded(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [start.operand_view(), MachineOperandView::Shared(&one)],
+    );
+    let Some(next) = StoredMachineTerm::from_root(next) else {
+        return false;
+    };
+    if !terms_equal(assumptions, end, &next) {
+        return false;
+    }
+    let index = if range.base() == guard.base() {
+        Some(start.clone())
+    } else if range.constant_start() == Some(0) {
+        range
+            .base()
+            .shared_element_index_from_base_with_width(guard.base(), guard.cell_width)
+            .and_then(|index| StoredMachineTerm::from_root(index.producer().clone()))
+    } else {
+        None
+    };
+    index.is_some_and(|index| {
+        iterated
+            .holes()
+            .iter()
+            .any(|hole| terms_equal(assumptions, hole, &index))
+    })
+}
+
 /// The store rule. A store of `value` to `pointer` may change a guard cell,
 /// and so change which elements an iterated fact claims. It is permitted at
 /// index `j` exactly when

@@ -5577,13 +5577,37 @@ impl SymbolicMemory {
         }
         // Keeping the zeros needs evidence of separation. A range spelled from
         // another block, such as a pointer a call returned, can name any part
-        // of the allocation, so only proven distinct blocks are evidence.
+        // of the allocation, so only proven distinct blocks are evidence: the
+        // range's own, or that of a pointer its base is stated to be. Equal
+        // addresses alone are not: one object can end where the allocation
+        // starts. A stated separation from the whole allocation is evidence.
+        let apart = |base: &Address, range: &MemoryRange| {
+            let root = range.base().object_base();
+            assumptions
+                .stated_same_pointers(range.base())
+                .chain(assumptions.stated_same_pointers(&root))
+                .any(|alias| base.base.proven_distinct(&alias.base))
+                || self.block_allocation_size(&base.base).is_some_and(|size| {
+                    let allocation = size.local_storage_range(base.clone());
+                    let covers = |write_side: &MemoryRange, block_side: &MemoryRange| {
+                        crate::kernel::assumptions::memory_range_shallowly_contained(
+                            range, write_side,
+                        ) && crate::kernel::assumptions::memory_range_shallowly_contained(
+                            &allocation,
+                            block_side,
+                        )
+                    };
+                    assumptions
+                        .memory_separation_candidates(&range.base().base, &base.base)
+                        .any(|(_, left, right)| covers(left, right) || covers(right, left))
+                })
+        };
         let written = |base: &Address| {
             mutable_ranges.iter().any(|range| {
                 if base.base == range.base().base {
                     heap_allocation_may_contain_pointer(base, range.base(), assumptions)
                 } else {
-                    !base.base.proven_distinct(&range.base().base)
+                    !apart(base, range)
                 }
             })
         };
@@ -5591,17 +5615,22 @@ impl SymbolicMemory {
         // base contains none of them.
         let candidates =
             AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base));
-        if !candidates.any_element(&self.heap.zeroed_allocations, |base| written(base))
-            && !candidates.any_entry(&self.heap.zeroed_prefix_allocations, |base, _| {
-                written(base)
-            })
-        {
+        let mut dropped = BTreeSet::new();
+        let mut note = |base: &Address| {
+            if written(base) {
+                dropped.insert(base.clone());
+            }
+            false
+        };
+        candidates.any_element(&self.heap.zeroed_allocations, &mut note);
+        candidates.any_entry(&self.heap.zeroed_prefix_allocations, |base, _| note(base));
+        if dropped.is_empty() {
             return;
         }
         let heap = std::sync::Arc::make_mut(&mut self.heap);
-        candidates.retain_set(&mut heap.zeroed_allocations, |base| !written(base));
+        candidates.retain_set(&mut heap.zeroed_allocations, |base| !dropped.contains(base));
         candidates.retain_map(&mut heap.zeroed_prefix_allocations, |base, _| {
-            !written(base)
+            !dropped.contains(base)
         });
     }
 
@@ -5719,9 +5748,20 @@ impl SymbolicMemory {
             })
     }
 
-    /// Whether no allocation has been freed in this state.
-    pub(in crate::kernel) fn heap_has_no_deallocations(&self) -> bool {
-        self.heap.deallocated_allocations.is_empty()
+    /// Whether no allocation has been freed in this state, or may have been
+    /// by a `realloc` whose outcome is undecided.
+    pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
+        self.heap.deallocated_allocations.is_empty() && self.heap.reallocating_blocks.is_empty()
+    }
+
+    /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
+    /// undecided. Asks the entries of `pointer`'s own block only.
+    pub(in crate::kernel) fn is_in_reallocating_block(&self, pointer: &Address) -> bool {
+        if self.heap.reallocating_blocks.is_empty() {
+            return false;
+        }
+        AliasCandidates::only_block(&pointer.base)
+            .any_entry(&self.heap.reallocating_blocks, |_, _| true)
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
@@ -5960,9 +6000,10 @@ impl SymbolicMemory {
             .copied_cells
             .iter()
             .any(|(_, cell)| cell.keeps_written_machine_producer());
-        std::sync::Arc::make_mut(&mut self.heap)
-            .pending_reallocations
-            .insert(base, pending);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.reallocating_blocks
+            .insert(pending.old_pointer.clone(), base.clone());
+        heap.pending_reallocations.insert(base, pending);
         self.record_diagnostic_transform(
             "register pending reallocation",
             vec![diagnostic_base],
@@ -6170,9 +6211,9 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
     ) -> Option<(Self, AllocationSize, Address, PendingReallocation)> {
         let diagnostic_base = self.clone();
-        let pending = std::sync::Arc::make_mut(&mut self.heap)
-            .pending_reallocations
-            .remove(base)?;
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let pending = heap.pending_reallocations.remove(base)?;
+        heap.reallocating_blocks.remove(&pending.old_pointer);
         self.record_diagnostic_transform(
             "consume pending reallocation",
             vec![diagnostic_base.clone()],
@@ -6540,6 +6581,7 @@ impl SymbolicMemory {
             return Err("interface arms disagree on pending heap object classes".to_string());
         }
         let pending_reallocations = first.heap.pending_reallocations.clone();
+        let reallocating_blocks = first.heap.reallocating_blocks.clone();
         if sibling_memories
             .iter()
             .any(|memory| memory.heap.pending_reallocations != pending_reallocations)
@@ -6784,6 +6826,7 @@ impl SymbolicMemory {
             zeroed_prefix_allocations,
             zeroed_pending_allocations,
             pending_reallocations,
+            reallocating_blocks,
             effective_types,
         });
         self.forget_zero_readings_under(forgotten_blocks.iter());
@@ -10379,7 +10422,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10405,6 +10448,10 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
+            ),
+            (
+                "the loops withholding resources",
+                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",
@@ -10839,6 +10886,19 @@ impl ExecutionState {
                 Some(super::super::population_authority::storage_creation::CreationEvents::new());
         }
         self
+    }
+
+    /// Whether a loop back edge reaching this state returns the population
+    /// counts and member custody of `head`, which the next visit reads.
+    pub(in crate::kernel) fn returns_populations_of(&self, head: &Self) -> bool {
+        match (
+            self.population_effects.creation.as_ref(),
+            head.population_effects.creation.as_ref(),
+        ) {
+            (Some(next), Some(head)) => next.returns_populations_of(head),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     /// Equality that also identifies two creation ledgers recording nothing.

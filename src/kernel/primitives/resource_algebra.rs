@@ -4458,6 +4458,40 @@ impl ResourceContext {
         }
     }
 
+    /// An owned fact behind a held fact that supplies `view`: the supplier
+    /// itself, or the owner it observes. `None` when every supplier came from
+    /// outside this context, as a borrow or a view the contract was given.
+    /// Only the facts the indexes nominate for `view` are checked.
+    pub fn owner_supplying_view(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<&ResourceFact> {
+        let owner = |entry: ResourceEntryId| {
+            crate::instrumentation::record_deterministic_work(1);
+            let supplier = self.fact(entry);
+            if supplier.is_own() {
+                return Some(supplier);
+            }
+            let occurrence = *self.storage.support_occurrence_by_projection.get(&entry)?;
+            self.owned_fact_for_occurrence(occurrence)
+        };
+        if let Some(range) = view.memory_range() {
+            let candidates = self.memory_fact_candidates(range, false, assumptions);
+            return candidates.entries.iter().find_map(|entry| {
+                let aligned = candidates.requirement(entry, view)?;
+                resource_fact_entails(self.fact(entry), &aligned, assumptions)
+                    .then(|| owner(entry))?
+            });
+        }
+        self.direct_match_candidates_for(view, assumptions)
+            .into_iter()
+            .filter(|supplier| resource_fact_entails(supplier, view, assumptions))
+            .flat_map(|supplier| self.storage.index.exact.get(supplier))
+            .flat_map(ResourceEntryIds::iter)
+            .find_map(|entry| owner(*entry))
+    }
+
     pub(crate) fn owned_fact_for_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
@@ -5140,7 +5174,8 @@ impl ResourceContext {
     /// describe, not a write, so it keeps the fact; the loop rule frames out
     /// a fact its body does not hold (`loops.rs`). A call return supplies the
     /// `caller` partition the call was made from: a fact whose guard cells it
-    /// owns apart from every range the call wrote is kept. The walk visits the
+    /// owns apart from every range the call wrote is kept, and so is one the
+    /// call wrote only at a hole. The walk visits the
     /// derivation steps between the two states and, per step, only the
     /// facts whose cells may lie in the written block.
     pub(crate) fn invalidate_iterated_facts(
@@ -5250,6 +5285,10 @@ impl ResourceContext {
                                     owned.proves_owned_resources_separate(
                                         &Resource::Memory(range.clone()),
                                         &Resource::Memory(iterated.guard_range()),
+                                        assumptions,
+                                    ) || crate::kernel::iterated::writes_guard_cell_at_hole(
+                                        iterated,
+                                        range,
                                         assumptions,
                                     )
                                 })
