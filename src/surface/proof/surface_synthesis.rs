@@ -15794,10 +15794,17 @@ fn retype_pointer_arithmetic(
 ) -> Option<SyntaxTerm> {
     use crate::surface::parser::cast_operand_reads_another_point;
     use crate::surface::proof::raise_lower_audit::note_reason;
-    if !cast_operand_reads_another_point(&expression)
-        || matches!(expression, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    // A selector around the sum does not make an inner read current.
+    // In old(p + (n - at(head, n))) the cast must still go on p.
+    let mut sum = &expression;
+    while let SyntaxTerm::Old(inner)
+    | SyntaxTerm::At {
+        expression: inner, ..
+    } = sum
     {
-        // `old(p + i)` and `at(x, p + i)` cast inside their point.
+        sum = inner;
+    }
+    if !cast_operand_reads_another_point(sum) {
         return synthesize_observation_operand(expression, program_type);
     }
     let width = program_type.pointee_width()?;
@@ -15814,6 +15821,22 @@ fn retype_pointer_arithmetic(
         base_in_its_point: &dyn Fn(&SyntaxTerm) -> bool,
     ) -> Option<SyntaxTerm> {
         match expression {
+            SyntaxTerm::Old(inner) => Some(SyntaxTerm::Old(Box::new(cast_innermost_base(
+                inner,
+                program_type,
+                base_in_its_point,
+            )?))),
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => Some(SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(cast_innermost_base(
+                    expression,
+                    program_type,
+                    base_in_its_point,
+                )?),
+            }),
             SyntaxTerm::Add(base, index) => Some(SyntaxTerm::Add(
                 Box::new(cast_innermost_base(base, program_type, base_in_its_point)?),
                 index.clone(),
@@ -15826,7 +15849,7 @@ fn retype_pointer_arithmetic(
     }
     if width == 1
         && byte_stepped(&pointer.offset)
-        && matches!(expression, SyntaxTerm::Add(..))
+        && matches!(sum, SyntaxTerm::Add(..))
         && let Some(cast) = cast_innermost_base(&expression, program_type, &base_in_its_point)
     {
         return Some(cast);

@@ -447,6 +447,9 @@ pub(in crate::surface) struct ProgramLayouts {
     /// Each C++ override with the virtual method it overrides, by their
     /// sidecar names: the override inherits that method's interface.
     pub(in crate::surface) virtual_overrides: Vec<(String, String)>,
+    /// The Rust functions the import has bodies of, a trait's default methods
+    /// among them.
+    pub(in crate::surface) rust_bodies: BTreeSet<String>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -1415,6 +1418,8 @@ struct Parser {
     /// Each crate trait method implementation read, by name, with the
     /// interface it inherits.
     rust_trait_implementations: Vec<(String, String)>,
+    /// See [`ProgramLayouts::rust_bodies`].
+    rust_bodies: BTreeSet<String>,
     cpp_dispatches: BTreeSet<String>,
     cpp_receiver_calls: BTreeMap<String, Vec<crate::languages::interface::CppReceiverCall>>,
     /// The crate traits whose objects carry state, by importer name: the
@@ -2059,6 +2064,7 @@ impl Parser {
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
+        parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
         parser
             .implied_library_modules
@@ -2425,6 +2431,7 @@ impl Parser {
             rust_written_instances: BTreeSet::new(),
             cpp_generic_instances: BTreeMap::new(),
             rust_trait_implementations: Vec::new(),
+            rust_bodies: BTreeSet::new(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
             tokens,

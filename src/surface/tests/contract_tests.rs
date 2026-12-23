@@ -4840,7 +4840,7 @@ fn a_string_literal_byte_read_raises_as_a_load() {
     });
     let reads = lines
         .iter()
-        .filter(|line| line.contains("load<uint8>(((\"hello.c\"::main.string_literal(0)"))
+        .filter(|line| line.contains("load<uint8>((\"hello.c\"::main.string_literal(0)"))
         .collect::<Vec<_>>();
     assert!(!reads.is_empty(), "the byte read is raised: {lines:#?}");
     for line in &reads {

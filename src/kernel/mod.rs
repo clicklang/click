@@ -273,6 +273,7 @@ pub use reasoning::memory_resolution::with_closure_failure_memo;
 pub(crate) use reasoning::memory_resolution::{ClosureFactCheck, closure_memoized_fact_check};
 pub use reasoning::resolve_load_variables_from_registry;
 pub use reasoning::substitute_pointer_value_in_proposition;
+#[cfg(test)]
 pub(crate) use reasoning::substitute_pointer_variable_in_proposition;
 pub use reasoning::substitute_shared_integer_variable_in_pure_proposition;
 pub use reasoning::{LoweringIntroduction, LoweringIntroductions};
