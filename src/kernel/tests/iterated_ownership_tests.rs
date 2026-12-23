@@ -278,6 +278,131 @@ fn cells_definition() -> Vec<CompositeResourceDefinition> {
     )]
 }
 
+/// A fact with elements in one heap block, whose guard cells are named by
+/// `guards`, over four indices with every guard unknown.
+fn fact_guarded_at(guards: Address) -> ResourceFact {
+    ResourceFact::own(Resource::iterated(
+        IteratedMemory::new(
+            "cells",
+            heap_base(DATA),
+            4,
+            1,
+            0,
+            1,
+            int32_literal(0),
+            int32_literal(4),
+            IteratedGuard::new(guards, ProgramType::Int32, 4, true, int32_literal(0)),
+        )
+        .expect("a one-cell element with stride one is a valid shape"),
+    ))
+}
+
+/// Guard cells named by a pointer value may lie in any block the program can
+/// point into. An event there drops the fact, or the store rule refuses it,
+/// although the two blocks are spelled differently and in either direction.
+#[test]
+fn an_event_in_a_block_the_guards_may_alias_reaches_the_fact() {
+    let assumptions = PureFactContext::new();
+    let symbolic = Address::symbolic(Variable(UNRELATED));
+    let object = Address::new(
+        AddressBase::ExternalObject(Variable(UNRELATED + 3)),
+        AddressOffset::constant(0),
+    );
+    let global = SymbolicMemory::global_pointer("iterated-guards");
+    let local = Address::new("local:iterated-guards".into(), AddressOffset::constant(0));
+    let cells = |base: &Address| crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4);
+    for (guards, written) in [
+        (&symbolic, &global),
+        (&symbolic, &local),
+        (&global, &symbolic),
+        (&object, &global),
+        (&global, &object),
+    ] {
+        let mut memory = SymbolicMemory::new();
+        if written.base.is_local_block() {
+            memory = memory.with_block(written.base.clone(), 16);
+        }
+        let state = ExecutionState::new()
+            .with_memory(memory.clone())
+            .with_resource_context(
+                ResourceContext::new().unchecked_with_fact(fact_guarded_at(guards.clone())),
+            );
+        let value = int32_value(0);
+        let refusal = crate::kernel::plan_iterated_guard_store(
+            &state,
+            written,
+            &value.clone().into(),
+            &assumptions,
+        )
+        .err()
+        .expect("the store may clear a guard cell");
+        assert!(refusal.contains("may change a guard cell"), "{refusal}");
+        let mut events = vec![
+            (
+                "store",
+                memory.clone().store(written.clone(), value.clone()),
+            ),
+            (
+                "byte write",
+                memory.clone().store_partial_byte(
+                    written.clone(),
+                    1,
+                    crate::kernel::uint8(0u32),
+                    &assumptions,
+                ),
+            ),
+            (
+                "call",
+                memory.clone().with_call_memory_havoc(
+                    Variable(UNRELATED + 1),
+                    &[cells(written)],
+                    &assumptions,
+                    None,
+                ),
+            ),
+        ];
+        if written.base.is_local_block() {
+            events.push(("ended lifetime", memory.without_local_block(&written.base)));
+        }
+        for (event, after) in events {
+            let next = state.clone().with_memory(after);
+            assert!(
+                next.resources().iterated_facts().is_empty(),
+                "{event} in {written:?} keeps guards at {guards:?}"
+            );
+        }
+    }
+    let allocation = heap_base(UNRELATED + 2);
+    let live = SymbolicMemory::new()
+        .with_heap_allocation_claim(allocation.clone(), crate::kernel::AllocationSize::int32(16))
+        .expect("a fresh allocation claim");
+    let state = ExecutionState::new()
+        .with_memory(live.clone())
+        .with_resource_context(
+            ResourceContext::new().unchecked_with_fact(fact_guarded_at(symbolic.clone())),
+        );
+    let freed = live
+        .free_heap_block(&allocation, &assumptions)
+        .expect("the allocation is live");
+    assert!(
+        state
+            .with_memory(freed)
+            .resources()
+            .iterated_facts()
+            .is_empty(),
+        "a free of a block the guards may lie in keeps the fact"
+    );
+    // Two declared objects are never one: the fact outlives the write.
+    let other = SymbolicMemory::global_pointer("iterated-other");
+    let state = ExecutionState::new()
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(fact_guarded_at(global)));
+    let after = state.memory().clone().store(other, int32_value(0));
+    assert_eq!(
+        state.with_memory(after).resources().iterated_facts().len(),
+        1
+    );
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/tests/iterated_ownership_tests.rs");

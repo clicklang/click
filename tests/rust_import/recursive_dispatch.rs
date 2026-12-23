@@ -32,6 +32,15 @@ impl borrow::Level for borrow::Seven {
 }
 fn borrow::seven<T: Copy>(x: T) -> i32 { ensures result == 7; }
 fn borrow::measure<L: borrow::Level>(level: &L, scale: i32) -> i32 { ensures result == 7; }
+
+contract fn Answers(n: i32) -> i32 { ensures result == 7; }
+fn borrow::relay<T: Copy>(x: T, f: fn(i32) -> i32, n: i32) -> i32 {
+    requires Answers(f);
+    ensures result == 7;
+}
+fn borrow::handed(n: i32) -> i32 { ensures result == 7; }
+fn borrow::given(n: i32) -> i32 { ensures result == 7; }
+fn borrow::relays(n: i32) -> i32 { ensures result == 7; }
 "#;
 
 fn item(name: &str) -> String {
@@ -98,13 +107,22 @@ fn recursion_through_generic_function_instances_is_refused() {
     refused(vec![item("ping"), item("pong")], "borrow::pong<u32>");
 }
 
-// The same two kinds of call, where the body reached returns.
+// `handed` passes itself to an instance of `relay`, whose body calls it.
+#[test]
+fn recursion_through_a_pointer_a_generic_function_calls_is_refused() {
+    refused(vec![item("handed"), item("relay")], "borrow::relay<i32>");
+}
+
+// The same kinds of call, where the body reached returns.
 #[test]
 fn calls_through_an_interface_and_an_instance_that_return_verify() {
     verify(vec![
         method("Seven", &item("Level"), "level"),
         item("seven"),
         item("measure"),
+        item("relay"),
+        item("given"),
+        item("relays"),
     ])
     .unwrap_or_else(|report| panic!("{report}"));
 }

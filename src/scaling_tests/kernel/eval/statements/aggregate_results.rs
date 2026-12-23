@@ -257,7 +257,14 @@ fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
             &mut ExecutionBudget::for_new_execution(),
         )
         .unwrap();
-        assert!(paths.is_empty());
+        // A dropped path would leave any other path standing for the copy.
+        assert!(matches!(
+            paths.as_slice(),
+            [StatementExecutionPath {
+                outcome: StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                ..
+            }]
+        ));
     }
     assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
     assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
