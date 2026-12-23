@@ -792,7 +792,8 @@ written and timed.
 - REGRESSION from #7601 (merged), found by the reviewer: a copy into a generic
   Rust local is refused for missing ownership (`whole_object_held`,
   `eval/statements.rs:619`), so `generic-stack`, `owned-generics` and
-  `generic-container` stay refused even with #7642. Lane 5 adding it to #7642.
+  `generic-container` were refused. Lane 5's one-line repair is in #7642 (45
+  nightly Rust tests pass); all nightly Rust tests to be run by lane 24.
 - Reviewer, 09:19 UTC: no bypass in #7629, #7630, #7636, #7637, #7639, #7641.
   #7632 leaves `finite` and others open (104, lane 20); #7633 leaves part of
   170 open (lane 24).
