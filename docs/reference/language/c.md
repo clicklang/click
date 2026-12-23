@@ -1258,7 +1258,8 @@ Supported C surface includes:
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in
   replacements become whitespace; quoted text is preserved. Backslash-newline
-  continuation is processed before comments and directives. `#undef NAME`
+  continuation, with optional white space between the two as in GCC and Clang,
+  is processed before comments and directives. `#undef NAME`
   removes a macro from later expansion and conditions.
 - one- to three-parameter function-like macros in C sources and local headers,
   such as `#define ADD(left, right) ((left) + (right))`; whitespace and block
@@ -1270,6 +1271,9 @@ Supported C surface includes:
   parameter occurrences. Character and string literal encoding prefixes are
   also preserved. Substituted arguments retain token boundaries, so
   adjacent operators such as `+` and `+` do not become `++`.
+  An invocation whose `(` lies on a later line, in another file, or after the
+  end of the replacement that names the macro is refused, and so is a
+  self-referential macro in an argument.
   Macro recursion, more than three
   parameters, empty arguments, stringification, and token pasting remain
   unsupported. Expansion is limited to depth 64 and one megabyte per expanded

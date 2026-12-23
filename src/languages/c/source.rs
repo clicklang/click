@@ -483,15 +483,20 @@ fn expand_source<'a>(
     }
     stack.push(source_path.to_string());
     let mut macro_block_comment = false;
+    let mut trailing_name = None;
     let mut conditional_stack = Vec::new();
     let mut active = ConditionalTruth::True;
     for (index, line) in source.lines().enumerate() {
         let line_number = index + 1;
         let Some(directive) = analysis.directives.get(&line_number) else {
             if active != ConditionalTruth::False {
-                let expanded_line =
-                    expand_macros_in_line(line, macros, &mut macro_block_comment)
-                        .map_err(|message| CSourceError::new(source_path, line_number, message))?;
+                let expanded_line = expand_macros_in_line(
+                    line,
+                    macros,
+                    &mut macro_block_comment,
+                    &mut trailing_name,
+                )
+                .map_err(|message| CSourceError::new(source_path, line_number, message))?;
                 debug_assert!(
                     !expanded_line.contains('\n'),
                     "macro expansion must not introduce new lines"
@@ -514,6 +519,15 @@ fn expand_source<'a>(
             expanded.push('\n');
             continue;
         };
+        if active != ConditionalTruth::False
+            && matches!(
+                directive,
+                SourceDirective::Include(_) | SourceDirective::SystemInclude(_)
+            )
+            && let Some(invoked) = &trailing_name
+        {
+            return Err(split_invocation(source_path, line_number, invoked));
+        }
         match directive {
             SourceDirective::ConditionalStart(_)
             | SourceDirective::ConditionalElif(_)
@@ -653,8 +667,24 @@ fn expand_source<'a>(
         push_blank_line(expanded, line_map);
     }
     debug_assert!(conditional_stack.is_empty());
+    if include_site.is_some()
+        && let Some(invoked) = &trailing_name
+    {
+        let end = source.lines().count();
+        return Err(split_invocation(source_path, end, invoked));
+    }
     stack.pop();
     Ok(())
+}
+
+/// The name of a function-like macro ends a file's text, so an invocation
+/// could continue in another file.
+fn split_invocation(source_path: &str, line: usize, invoked: &str) -> CSourceError {
+    CSourceError::unsupported(
+        source_path,
+        line,
+        format!("an invocation of function-like macro `{invoked}` across files is not supported"),
+    )
 }
 
 fn collect_local_include_paths(
@@ -1102,6 +1132,7 @@ fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSo
             continue;
         };
         let number = index + 1;
+        in_comment = opens_block_comment(content);
         if let Some(text) = content.strip_prefix('#') {
             let directive = parse_directive(source_path, number, text.trim_start())?;
             let pragma = matches!(directive, SourceDirective::PragmaOnce);
@@ -1555,8 +1586,9 @@ fn splice_source_lines(source: &str) -> String {
         let content = line.strip_suffix('\n');
         if let Some(content) = content
             && let Some(prefix) = content
-                .strip_suffix('\r')
-                .unwrap_or(content)
+                // GCC and Clang also splice when white space separates the
+                // backslash from the end of the line.
+                .trim_end_matches([' ', '\t', '\r', '\x0b', '\x0c'])
                 .strip_suffix('\\')
         {
             result.push_str(prefix);
@@ -1870,19 +1902,41 @@ fn macro_character_literal_end(input: &str) -> Option<usize> {
     (quote == '\'').then_some(end + quote.len_utf8())
 }
 
+/// Expands one line. `trailing_name` is the function-like macro whose name
+/// ends the text before the line, and then the text after it.
 fn expand_macros_in_line(
     line: &str,
     macros: &BTreeMap<String, MacroDefinition>,
     in_block_comment: &mut bool,
+    trailing_name: &mut Option<String>,
 ) -> Result<String, String> {
+    if let Some(content) = leading_content(line, &mut in_block_comment.clone())
+        && let Some(invoked) = trailing_name.take()
+        && content.starts_with('(')
+    {
+        return Err(format!(
+            "the invocation of function-like macro `{invoked}` starts on another line than its name; this is not supported"
+        ));
+    }
     let mut state = MacroExpansionState::default();
-    expand_macro_text(line, macros, in_block_comment, &mut state)
+    let expanded = expand_macro_text(line, macros, in_block_comment, &mut state)?;
+    if state.trailing_name.is_some() {
+        *trailing_name = state.trailing_name;
+    }
+    Ok(expanded)
 }
 
 #[derive(Default)]
 struct MacroExpansionState {
     active: Vec<String>,
     scanned_bytes: usize,
+    /// The function-like macro whose name, not yet invoked, is the last token
+    /// of the text just expanded. A `(` that follows the text invokes it.
+    trailing_name: Option<String>,
+    /// Whether the text just expanded kept a name because its own macro was
+    /// being replaced. C never replaces such a name again (C11 6.10.3.4p2),
+    /// but the expanded text does not record which names those are.
+    kept_name: bool,
 }
 
 const MAX_MACRO_EXPANSION_DEPTH: usize = 64;
@@ -1904,6 +1958,7 @@ fn expand_macro_text(
     }
     let chars = text.chars().collect::<Vec<_>>();
     let mut expanded = String::with_capacity(text.len());
+    let mut trailing_name = None;
     let mut index = 0;
     while index < chars.len() {
         if expanded.len() > MAX_MACRO_EXPANSION_BYTES {
@@ -1913,7 +1968,7 @@ fn expand_macro_text(
             let start = index;
             let Some(end) = block_comment_end(&chars, index) else {
                 expanded.extend(chars[start..].iter().copied());
-                return Ok(expanded);
+                break;
             };
             index = end;
             expanded.extend(chars[start..index].iter().copied());
@@ -1935,11 +1990,18 @@ fn expand_macro_text(
         let (end, identifier) = macro_token(&chars, start);
         index = end;
         let Some(name) = identifier else {
+            if !chars[start].is_whitespace() {
+                trailing_name = None;
+            }
             expanded.extend(&chars[start..index]);
             continue;
         };
+        trailing_name = None;
         match macros.get(&name) {
-            None | Some(MacroDefinition::HeaderGuard) => {
+            Some(MacroDefinition::HeaderGuard) => {
+                append_macro_tokens(&mut expanded, " ", chars.get(index).copied());
+            }
+            None => {
                 if KERNEL_PRIMITIVE_NAMES.contains(&name.as_str())
                     && macro_invocation_open(&chars, index).is_some()
                 {
@@ -1951,12 +2013,16 @@ fn expand_macro_text(
                 }
                 expanded.push_str(&name);
             }
-            Some(MacroDefinition::ObjectLike(_)) if state.active.last() == Some(&name) => {
+            Some(MacroDefinition::ObjectLike(value)) if state.active.last() == Some(&name) => {
                 // Suppress direct self-reference in object-like replacements (C11 6.10.3.4).
+                // Replacing `#define A A` again would change nothing.
+                state.kept_name |= value.trim() != name;
                 expanded.push_str(&name);
             }
             Some(MacroDefinition::ObjectLike(value)) => {
                 let replacement = expand_macro_replacement(&name, value, macros, state)?;
+                trailing_name = state.trailing_name.take();
+                reject_invocation_past_replacement(&name, &trailing_name, &chars, index)?;
                 append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
             }
             Some(MacroDefinition::FunctionLike {
@@ -1966,6 +2032,11 @@ fn expand_macro_text(
             }) => {
                 let Some(open) = macro_invocation_open(&chars, index) else {
                     expanded.push_str(&name);
+                    if state.active.contains(&name) {
+                        state.kept_name = true;
+                    } else {
+                        trailing_name = Some(name);
+                    }
                     continue;
                 };
                 let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
@@ -1985,16 +2056,28 @@ fn expand_macro_text(
                         parameters.len()
                     ));
                 }
+                let kept_name = std::mem::take(&mut state.kept_name);
                 let arguments = arguments
                     .iter()
                     .map(|a| expand_macro_text(a.trim(), macros, &mut false, state))
                     .collect::<Result<Vec<_>, _>>()?;
+                // The replacement is scanned again with the expanded
+                // arguments in it, which would replace a kept name.
+                if state.kept_name && !modeled {
+                    return Err(format!(
+                        "a self-referential macro in an argument of macro `{name}` is not supported"
+                    ));
+                }
+                state.kept_name |= kept_name;
                 let replacement = if modeled {
                     format!("{name}({})", arguments.join(", "))
                 } else {
                     let substituted =
                         substitute_macro_parameters(replacement, parameters, &arguments);
-                    expand_macro_replacement(&name, &substituted, macros, state)?
+                    let replacement = expand_macro_replacement(&name, &substituted, macros, state)?;
+                    trailing_name = state.trailing_name.take();
+                    reject_invocation_past_replacement(&name, &trailing_name, &chars, end)?;
+                    replacement
                 };
                 append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
                 index = end;
@@ -2004,7 +2087,24 @@ fn expand_macro_text(
     if expanded.len() > MAX_MACRO_EXPANSION_BYTES {
         return Err("macro expansion exceeds the one-megabyte output limit".to_string());
     }
+    state.trailing_name = trailing_name;
     Ok(expanded)
+}
+
+/// C continues the search for an invocation's `(` past the end of a
+/// replacement. Such an invocation is refused, not left as a function call.
+fn reject_invocation_past_replacement(
+    name: &str,
+    trailing_name: &Option<String>,
+    chars: &[char],
+    index: usize,
+) -> Result<(), String> {
+    match trailing_name {
+        Some(invoked) if macro_invocation_open(chars, index).is_some() => Err(format!(
+            "macro `{name}` expands to the name of function-like macro `{invoked}`, which the following `(` invokes; this is not supported"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Substitution retains preprocessing-token boundaries: `PLUS+` with a
@@ -2268,6 +2368,32 @@ fn leading_content<'a>(mut line: &'a str, in_block_comment: &mut bool) -> Option
         }
         return (!line.is_empty() && !line.starts_with("//")).then_some(line);
     }
+}
+
+/// Whether a block comment that starts on `content` is still open at its end.
+fn opens_block_comment(content: &str) -> bool {
+    // Most lines have no comment and need no scan of their literals.
+    if !content.contains("/*") {
+        return false;
+    }
+    let chars = content.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    while let Some(&ch) = chars.get(index) {
+        match (ch, chars.get(index + 1)) {
+            ('/', Some('/')) => return false,
+            ('/', Some('*')) => match block_comment_end(&chars, index + 2) {
+                Some(end) => index = end,
+                None => return true,
+            },
+            ('"' | '\'', _) => match quoted_literal_end(&chars, index, ch) {
+                Some(end) => index = end,
+                // An unmatched quote takes the rest of its line.
+                None => return false,
+            },
+            _ => index += 1,
+        }
+    }
+    false
 }
 
 fn resolve_include_path(
@@ -2548,8 +2674,8 @@ mod tests {
         // Exercise the work boundary deterministically without spending the
         // whole production budget on empty-output expansion in every gate.
         let mut state = MacroExpansionState {
-            active: Vec::new(),
             scanned_bytes: MAX_MACRO_EXPANSION_WORK - 1024,
+            ..MacroExpansionState::default()
         };
         let error = expand_macro_text("M30", &macros, &mut false, &mut state).unwrap_err();
         assert!(error.to_string().contains("scan-work limit"));
@@ -3502,5 +3628,112 @@ int selected_if;
     fn comments_do_not_turn_text_into_preprocessor_directives() {
         let source = "/*\n#include \"missing.h\"\n*/\n// #include \"missing.h\"\n";
         assert!(local_include_paths("main.c", source).unwrap().is_empty());
+    }
+
+    /// A comment may open after other text on its line, and hides the lines up
+    /// to its end.
+    #[test]
+    fn a_comment_opened_after_text_hides_directives() {
+        for (opening, hides) in [
+            ("int x; /* text", true),
+            ("#define A 1 /* text", true),
+            ("int x; /* closed */ /* text", true),
+            ("int x; /* closed */", false),
+            ("int x; // /* text", false),
+            ("char *s = \"/* text\";", false),
+            ("char *s = \"\\\"/* text\";", false),
+        ] {
+            let source = format!("{opening}\n#include \"missing.h\"\n/* */\n");
+            // A comment that continues a replacement may itself be refused.
+            if let Ok(paths) = local_include_paths("main.c", &source) {
+                assert_eq!(paths.is_empty(), hides, "{source}");
+            }
+        }
+        let source = "int a; /*\n#if 0\n*/\nint b;\n/*\n#endif\n*/\n";
+        let sources = BTreeMap::from([("main.c", source)]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        assert!(expanded.source().contains("int b;"));
+    }
+
+    /// GCC and Clang splice a line whose backslash is followed by white space.
+    #[test]
+    fn a_line_splice_allows_white_space_after_its_backslash() {
+        for ending in ["\\", "\\ ", "\\ \t", "\\\r", "\\ \r"] {
+            let source = format!("#define A 1 {ending}\n+ 2\nA\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            assert_eq!(
+                expanded.source().split_whitespace().collect::<Vec<_>>(),
+                ["1", "+", "2"]
+            );
+        }
+    }
+
+    /// C finds an invocation's `(` after the end of a replacement, on a later
+    /// line or in another file. Leaving the name there would call a function.
+    #[test]
+    fn an_invocation_that_leaves_its_text_is_refused() {
+        for usage in [
+            "#define NAME F\nNAME(1)",
+            "#define NAME F\nNAME /* c */ (1)",
+            "#define NAME F\n#define OUTER NAME\nOUTER(1)",
+            "#define ID(x) x\nID(F)(1)",
+            "F\n(1)",
+            "F // comment\n\n/* comment */ (1)",
+            "F\n#define A 1\n(1)",
+            "F\n#include \"arguments.h\"",
+            "#include \"name.h\"\n(1)",
+        ] {
+            let source = format!("#define F(x) (x)\n{usage}\n");
+            let sources = BTreeMap::from([
+                ("main.c", source.as_str()),
+                ("arguments.h", "(1)\n"),
+                ("name.h", "F\n"),
+            ]);
+            let error = expand_includes("main.c", &sources).expect_err(&source);
+            assert!(error.to_string().contains("macro `F`"), "{error}");
+        }
+        for (usage, expected) in [
+            ("#define NAME F\nNAME + 1", "F + 1"),
+            ("#define ID(x) x(1)\nID(F)", "(1)"),
+            ("F\n+ (1)", "F + (1)"),
+            ("#define ID(x) x\nID(F(1))(2)", "(1)(2)"),
+        ] {
+            let source = format!("#define F(x) (x)\n{usage}\n");
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            let expanded = expand_includes("main.c", &sources).expect(&source);
+            let words = expanded.source().split_whitespace().collect::<Vec<_>>();
+            assert_eq!(words.join(" "), expected, "{source}");
+        }
+    }
+
+    /// A name kept because its own macro was being replaced stays kept when
+    /// the replacement it was passed to is scanned again.
+    #[test]
+    fn a_kept_macro_name_is_not_replaced_through_an_argument() {
+        let expand = |usage: &str| {
+            let source = format!(
+                "#define x x + 1\n#define SAME SAME\n#define ID(a) (a)\n#define F(a) F\n{usage}\n"
+            );
+            let sources = BTreeMap::from([("main.c", source.as_str())]);
+            expand_includes("main.c", &sources).map(|expanded| expanded.source().trim().to_owned())
+        };
+        assert_eq!(expand("(x)").unwrap(), "(x + 1)");
+        assert_eq!(expand("ID(SAME)").unwrap(), "(SAME)");
+        for usage in ["ID(x)", "ID(ID(x))", "ID(F(1))"] {
+            let error = expand(usage).expect_err(usage);
+            assert!(error.to_string().contains("self-referential"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_header_guard_expands_to_nothing() {
+        let sources = BTreeMap::from([(
+            "main.c",
+            "#ifndef GUARD\n#define GUARD\nint a GUARD = 1;\n#endif\n",
+        )]);
+        let expanded = expand_includes("main.c", &sources).unwrap();
+        let words = expanded.source().split_whitespace().collect::<Vec<_>>();
+        assert_eq!(words, ["int", "a", "=", "1;"]);
     }
 }
