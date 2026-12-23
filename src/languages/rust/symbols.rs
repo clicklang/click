@@ -121,10 +121,17 @@ fn scan(
             }
             TokenTree::Group(group) => {
                 let before = &tokens[..at];
-                if group.delimiter() == Delimiter::Bracket
-                    && before.last().is_some_and(|token| is_punct(token, '#'))
-                {
-                    scan_attribute(group.stream(), &tokens[at + 1..], in_own_macro)?;
+                if group.delimiter() == Delimiter::Bracket {
+                    let item = match before {
+                        [.., hash] if is_punct(hash, '#') => Some(&tokens[at + 1..]),
+                        // `#![...]` stands inside its item.
+                        [.., hash, bang] if is_punct(hash, '#') && is_punct(bang, '!') => None,
+                        _ => {
+                            scan(group.stream(), own_macros, in_own_macro)?;
+                            continue;
+                        }
+                    };
+                    scan_attribute(group.stream(), item, in_own_macro)?;
                     continue;
                 }
                 let of_own_macro = match before {
@@ -141,10 +148,11 @@ fn scan(
     Ok(())
 }
 
-/// `attribute` is what stands in `#[...]`, `item` what follows it.
+/// `attribute` is what stands in `#[...]`, `item` what follows it. An inner
+/// attribute has no `item`: its name stands before it.
 fn scan_attribute(
     attribute: TokenStream,
-    item: &[TokenTree],
+    item: Option<&[TokenTree]>,
     in_own_macro: bool,
 ) -> Result<(), (Span, String)> {
     let tokens: Vec<TokenTree> = attribute.into_iter().collect();
@@ -161,7 +169,7 @@ fn scan_attribute(
         let word = spelling(ident);
         let symbol = match word.as_str() {
             NO_MANGLE if in_own_macro => None,
-            NO_MANGLE => item_name(item),
+            NO_MANGLE => item.and_then(item_name),
             EXPORT_NAME => literal(&tokens[at + 1..]),
             _ => continue,
         };
@@ -177,8 +185,8 @@ fn scan_attribute(
                     ),
                 ));
             }
-            None if in_own_macro => return Err((ident.span(), unreadable(&word))),
-            _ => {}
+            Some(_) => {}
+            None => return Err((ident.span(), unreadable(&word))),
         }
     }
     Ok(())
@@ -212,14 +220,18 @@ fn literal(after: &[TokenTree]) -> Option<String> {
         return None;
     }
     let text = syn::parse_str::<syn::LitStr>(&literal.to_string()).ok()?;
-    Some(text.value())
+    // LLVM drops a leading `\x01`, and `memcpy@@V` also defines `memcpy`.
+    let symbol = text.value();
+    let symbol = symbol.trim_start_matches('\x01');
+    Some(symbol.split('@').next().unwrap_or(symbol).to_owned())
 }
 
 fn unreadable(word: &str) -> String {
     format!(
-        "`{word}` in a macro of this crate is not supported: the symbol it gives an item cannot be \
-         read here, and one the compiler or the standard library uses is refused; outside the \
-         macro, write the function with its name and `{word}`, and let its body use the macro"
+        "this `{word}` is not supported: the symbol it gives an item cannot be read here, and one \
+         the compiler or the standard library uses is refused; write `#[{word}]` before the \
+         function, outside a macro of this crate, with a symbol name in a plain string literal; \
+         the function's body may use the macro"
     )
 }
 
@@ -239,18 +251,36 @@ fn symbols_that_take_unwritten_calls_are_refused_wherever_they_are_written() {
         ("#[export_name = \"mem\\x63py\"] fn own() {}", "`memcpy`"),
         ("#[r#no_mangle] fn r#memset() {}", "`memset`"),
         ("cfg_if! { #[no_mangle] fn memcpy() {} }", "`memcpy`"),
+        ("#[export_name = \"\\x01memcpy\"] fn own() {}", "`memcpy`"),
+        ("#[export_name = r\"memcpy@@V\"] fn own() {}", "`memcpy`"),
+        (
+            "fn memcpy() { #![unsafe(no_mangle)] }",
+            "cannot be read here",
+        ),
+        (
+            "fn own() { # /* */ ! [export_name = \"memcpy\"] }",
+            "`memcpy`",
+        ),
+        (
+            "#[export_name = concat!(\"mem\", \"cpy\")] fn own() {}",
+            "cannot be read here",
+        ),
+        (
+            "#[cfg_attr(unix, export_name = include_str!(\"n\"))] fn own() {}",
+            "cannot be read here",
+        ),
         ("#!/bin/x\n#[no_mangle] fn memcpy() {}", "u.rs:2:"),
         (
             "macro_rules! m { ($n:ident) => { #[no_mangle] fn $n() {} } }",
-            "in a macro of this crate",
+            "cannot be read here",
         ),
         (
             "macro_rules! m { ($a:meta, $n:ident) => { #[$a] fn $n() {} } } m!(no_mangle, memcpy);",
-            "in a macro of this crate",
+            "cannot be read here",
         ),
         (
             "m! { #[no_mangle] fn fine() as memcpy {} } mod a { macro_rules! m { () => {} } }",
-            "in a macro of this crate",
+            "cannot be read here",
         ),
     ] {
         let error = check(source).expect_err(source);
@@ -259,6 +289,7 @@ fn symbols_that_take_unwritten_calls_are_refused_wherever_they_are_written() {
     for source in [
         "#[no_mangle] pub fn checked_step() {} fn memcpy() {}",
         "#[export_name = \"own_abs\"] pub fn abs() {}",
+        "#![allow(unused)] fn abs() { #![export_name = \"own_abs\"] }",
         "/// Not `#[no_mangle]` or `export_name`.\nfn f() { \"no_mangle\"; }",
         "#[allow(no_mangle_generic_items)] fn f() {}",
         "cfg_if! { #[no_mangle] fn checked_step() {} }",

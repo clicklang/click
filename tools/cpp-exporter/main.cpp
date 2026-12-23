@@ -443,6 +443,22 @@ public:
     return true;
   }
 
+  // `#pragma weak name = target` defines the symbol `name`. Without a target,
+  // GCC takes the name for a symbol and Clang for a declaration, so a C++
+  // function named by its symbol is weak to GCC only, and Clang drops the pragma.
+  void check_weak_pragmas() {
+    const clang::Sema &sema = compiler_.getSema();
+    const auto refuse = [&](clang::SourceLocation location) {
+      fail(location, "a `#pragma weak` that gives a symbol a target, or names no C++ declaration, "
+                     "is not modeled: a call may run another function in place of the one it names");
+    };
+    for (const clang::Decl *alias : compiler_.getSema().WeakTopLevelDecls())
+      refuse(alias->getLocation());
+    for (const auto &[name, pragmas] : sema.WeakUndeclaredIdentifiers)
+      for (const clang::WeakInfo &pragma : pragmas)
+        refuse(pragma.getLocation());
+  }
+
   bool VisitTranslationUnitDecl(clang::TranslationUnitDecl *scope) {
     return check_scope(scope);
   }
@@ -8293,6 +8309,7 @@ public:
 
   void HandleTranslationUnit(clang::ASTContext &context) override {
     exporter_.TraverseDecl(context.getTranslationUnitDecl());
+    exporter_.check_weak_pragmas();
     exporter_.finish();
   }
 
