@@ -355,7 +355,7 @@ fn release_store(
             .any(MemoryRange::is_unnamed_footprint)
             .then(|| {
                 super::functions::call_kept_ownership(
-                    &next.resources,
+                    &state.owners_kept_outside_open_members(&next.resources, assumptions),
                     &environment.modeled_mutex_definition_list,
                     assumptions,
                 )

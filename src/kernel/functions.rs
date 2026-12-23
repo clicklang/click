@@ -4131,9 +4131,11 @@ fn execute_verified_function_applications_with_suspension(
             // Stable views escrow their owned backing outside the residual.
             // The checked borrow plan protects that backing from the callee's
             // writes just as it protects the remaining caller-owned frame.
-            let caller_frame = transfer
-                .caller_resources_after_requirements
-                .clone()
+            let caller_frame = caller_state
+                .owners_kept_outside_open_members(
+                    &transfer.caller_resources_after_requirements,
+                    &effective_assumptions,
+                )
                 .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned());
             let kept = call_kept_ownership(
                 &caller_frame,
