@@ -16,7 +16,7 @@ finding has a row in the table, don't trace it again.
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
-| 139 | 20; before 132 |
+| 139, 132, 144 | 20; measuring in that order, no PR |
 | 132 (`nonnull`, `const`, `restrict`) | 20; measuring, no PR |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
 | 54, 55, 63, 111, 113 (termination) | 11; PR #7595 covers 54 and 63 |
@@ -195,7 +195,7 @@ local libc++ copy, which is not included.
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | lane 17 |
 | 107 | 12 | in a loop, `at(loop(0).entry, x)` is read as the current `x` when a resource's match arm is chosen, so a null load verifies (`kernel/loops.rs` ~5922, ~6016) | small | lane 12, with 16 and 45 |
 | 108 | 28, 12 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | lane 12, about 35 lines written |
-| 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | unknown | lane 18, measuring which payloads a refusal would break |
+| 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | small | PR #7608 |
 | 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | lane 9, after its current fix |
 | 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
 | 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | lane 5, PR after #7596 |
@@ -230,6 +230,7 @@ local libc++ copy, which is not included.
 | 141 | 10 | SEVERE: a resource with a field may state a `fact` about `count(...)` it doesn't own, which stays true after a `create`; proves `0 == 1` (`surface/proof/resources.rs` ~2866; the path without a field refuses it) | expected small | lane 10 |
 | 142 | 11 | SEVERE: a callback can call itself through an external function whose contract takes it, so a function that never returns is accepted; proves `0 == 1`, and the program recurses until it crashes (`kernel/termination/obligations.rs`) | expected small | lane 11, after 124, 113, 55 and 111 |
 | 143 | 14, 10 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | expected small | lane 10, one PR with 141 |
+| 144 | 20 | C loads and stores never check alignment, so a verified program can crash: segfault at -O2 with gcc and clang where 5 is proved | LARGE for the complete fix | needs user decision; lane 20 measuring |
 
 ## Large findings
 
