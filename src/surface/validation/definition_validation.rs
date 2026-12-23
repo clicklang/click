@@ -1748,6 +1748,10 @@ struct ResourceFactRead {
     /// What reads: a fact, or a clause's bound, base, argument, quantity or
     /// condition.
     position: &'static str,
+    /// The bounds `viewable(base[start..end])` claims, when this is that claim
+    /// and not a read. The body must hold the whole range: memory it does not
+    /// hold can be freed while the resource is folded.
+    claimed_range: Option<(ProgramExpression, ProgramExpression)>,
 }
 
 /// Close the scope of `binders` around `reads`. Outside it a binder's name
@@ -1781,7 +1785,10 @@ fn leave_binders<'a>(
         for read in &mut *reads {
             rename(&mut read.base, &from, &to);
             rename(&mut read.index, &from, &to);
-            if let Some((start, end)) = &mut read.enclosing_range {
+            for (start, end) in [&mut read.enclosing_range, &mut read.claimed_range]
+                .into_iter()
+                .flatten()
+            {
                 rename(start, &from, &to);
                 rename(end, &from, &to);
             }
@@ -2198,14 +2205,17 @@ impl<'a> ResourceReadCollector<'a> {
                 self.subject(left, reads)?;
                 self.subject(right, reads)
             }
-            SyntaxProposition::ResourceViewable { resource } => self.subject(resource, reads),
+            SyntaxProposition::ResourceViewable { resource } => {
+                self.subject(resource, reads)?;
+                self.viewable_claim(resource, reads)
+            }
             SyntaxProposition::Contains { parent, child } => {
                 self.subject(parent, reads)?;
                 self.subject(child, reads)
             }
             SyntaxProposition::Loadable { segment } => {
                 collect_resource_fact_reads_from_contract_segment(segment, reads);
-                Ok(())
+                self.range_claim(segment, reads)
             }
             SyntaxProposition::Defined { expression }
             | SyntaxProposition::IsA {
@@ -2327,6 +2337,53 @@ impl<'a> ResourceReadCollector<'a> {
                 result
             }
         }
+    }
+
+    /// The ranges `viewable(resource)` claims are live.
+    fn viewable_claim(
+        &self,
+        resource: &ResourceSubject,
+        reads: &mut Vec<ResourceFactRead>,
+    ) -> Result<(), ClickError> {
+        match resource {
+            ResourceSubject::Emp => Ok(()),
+            ResourceSubject::Star(left, right) => {
+                self.viewable_claim(left, reads)?;
+                self.viewable_claim(right, reads)
+            }
+            ResourceSubject::Memory(segment) => self.range_claim(segment, reads),
+            _ => Err(ClickError::new(format!(
+                "resource `{}` fact can claim `viewable(...)` only of a memory range",
+                self.resource_name
+            ))),
+        }
+    }
+
+    fn range_claim(
+        &self,
+        segment: &ContractSegment,
+        reads: &mut Vec<ResourceFactRead>,
+    ) -> Result<(), ClickError> {
+        if segment.state != ContractSegmentState::Current {
+            return Err(ClickError::new(format!(
+                "resource `{}` fact can claim `viewable(...)` only of memory in the current state",
+                self.resource_name
+            )));
+        }
+        let [base, start, end] =
+            [&segment.base, &segment.start, &segment.end].map(describe_program_expression);
+        reads.push(ResourceFactRead {
+            base: segment.base.clone(),
+            written_index: format!("{start}..{end}"),
+            index: segment.start.clone(),
+            expression: format!("viewable({base}[{start}..{end}])"),
+            enclosing_range: None,
+            extent: None,
+            dimension: None,
+            position: "fact",
+            claimed_range: Some((segment.start.clone(), segment.end.clone())),
+        });
+        Ok(())
     }
 
     /// `part` of the read `access` as a C expression, the form in which reads
@@ -2587,6 +2644,7 @@ impl<'a> ResourceReadCollector<'a> {
                     extent: None,
                     dimension: None,
                     position: "fact",
+                    claimed_range: None,
                 });
                 Ok(())
             }
@@ -2661,6 +2719,7 @@ impl<'a> ResourceReadCollector<'a> {
                         // A subscript past the array's rank selects nothing.
                         dimension: Some(parts.map_or(0, |(_, length)| length)),
                         position: "fact",
+                        claimed_range: None,
                     });
                 }
                 Ok(())
@@ -2885,6 +2944,7 @@ fn collect_resource_fact_reads_from_program_expression(
         extent,
         dimension: None,
         position: "fact",
+        claimed_range: None,
     });
 }
 
@@ -3134,11 +3194,36 @@ fn analyze_resource_fact_read_authority(
             ));
             continue;
         }
-        if object_segment_covers_typed_read(segment, read) {
+        if read.claimed_range.is_none() && object_segment_covers_typed_read(segment, read) {
             return ResourceFactReadAuthorityAnalysis {
                 covered: true,
                 notes,
             };
+        }
+        if let Some((start, end)) = &read.claimed_range {
+            if segment.base == read.base
+                && ((segment.start == *start && segment.end == *end)
+                    || symbolic_segment_covers(
+                        &segment.start,
+                        &segment.end,
+                        start,
+                        Some(end),
+                        assumptions,
+                        contract_environment,
+                        at,
+                        spec_definitions,
+                    ))
+            {
+                return ResourceFactReadAuthorityAnalysis {
+                    covered: true,
+                    notes,
+                };
+            }
+            notes.push(format!(
+                "`{resource_description}` does not prove coverage of `{}`",
+                read.written_index
+            ));
+            continue;
         }
         // Matching indices prove coverage only in the same units. A
         // typed load can read a pointer through a byte-addressed base.
@@ -3226,8 +3311,13 @@ fn resource_fact_read_authority_error(
     analysis: &ResourceFactReadAuthorityAnalysis,
     scalar_assumptions: &[ResourceFactScalarAssumption],
 ) -> String {
+    let claim = if read.claimed_range.is_some() {
+        "claims"
+    } else {
+        "reads"
+    };
     let mut lines = vec![format!(
-        "resource `{resource_name}` {} reads `{}` without a covering contained memory resource with current read authority",
+        "resource `{resource_name}` {} {claim} `{}` without a covering contained memory resource with current read authority",
         read.position, read.expression
     )];
     if analysis.notes.is_empty() {
@@ -3661,6 +3751,7 @@ mod read_authority_tests {
             extent: None,
             dimension: None,
             position: "fact",
+            claimed_range: None,
         }
     }
 
