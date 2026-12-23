@@ -137,7 +137,7 @@ fn aggregate_copy_forgets_padding_without_visiting_unrelated_memory() {
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             execute_program_aggregate_copy_paths(
                 &state,
-                &state.program_point(),
+                &state,
                 &target_expression,
                 &source,
                 &layout,
