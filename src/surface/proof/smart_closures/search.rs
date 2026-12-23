@@ -7477,13 +7477,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// separate substitution into the focused goal.
     pub(in crate::surface::proof) fn try_reveal_function_for_goal(
         proof: &Proof<'a>,
+        point: Option<&ProgramPointSelector>,
         application: &ClickFunctionApplication,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_reveal_function_for_goal");
-        let target = SyntaxProposition::PredicateCall {
+        let call = SyntaxProposition::PredicateCall {
             name: application.name.clone(),
             arguments: application.arguments.clone(),
+        };
+        let target = match point {
+            Some(selector) => SyntaxProposition::At {
+                selector: selector.clone(),
+                proposition: Box::new(call),
+            },
+            None => call,
         };
         let Some(revealed) =
             attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Reveal(target)))?
@@ -7493,7 +7501,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(kernel) = revealed.checked_facts().first() else {
             return Ok(None);
         };
-        if let Some((Op::Equal, [_, definition], true)) = kernel.written_integer_comparison()
+        if point.is_none()
+            && let Some((Op::Equal, [_, definition], true)) = kernel.written_integer_comparison()
             && let crate::kernel::IntegerNode::Fold(fold) = definition.node()
             && let Ok(parts) = fold.integer_parts()
         {
@@ -7610,8 +7619,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let mut unfolded_any = false;
         let mut proof = search_input.clone();
-        for application in applications {
-            let Some(unfolded) = Self::try_reveal_function_for_goal(&proof, &application)? else {
+        for (point, application) in pure_theorems::applications_to_open(surface_goal, applications)
+        {
+            let Some(unfolded) =
+                Self::try_reveal_function_for_goal(&proof, point.as_ref(), &application)?
+            else {
                 continue;
             };
             proof = unfolded;
@@ -7720,14 +7732,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // Each is evaluated at the point a fact names it, if any.
         let mut applications = Vec::new();
         for surface in &surfaces {
-            for application in pure_theorems::click_function_applications(surface, &[]) {
-                if pure_theorems::largest_constant_argument(&application) > 0
-                    && !applications
-                        .iter()
-                        .any(|(_, known): &(_, ClickFunctionApplication)| *known == application)
-                {
-                    let point = pure_theorems::application_point(surface, &application);
-                    applications.push((point, application));
+            let named = pure_theorems::click_function_applications(surface, &[])
+                .into_iter()
+                .filter(|application| pure_theorems::largest_constant_argument(application) > 0)
+                .collect();
+            for candidate in pure_theorems::application_points(surface, named) {
+                if !applications.contains(&candidate) {
+                    applications.push(candidate);
                 }
             }
         }
@@ -7953,8 +7964,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 pure_theorems::click_function_applications_deciding_constant_guards(surface_goal)
                     .into_iter()
                     .filter(|application| !outside.contains(application));
-            for application in outside.iter().cloned().chain(in_selected_arms) {
-                if let Some(unfolded) = Self::try_reveal_function_for_goal(&proof, &application)?
+            for (point, application) in
+                pure_theorems::applications_to_open(surface_goal, outside.clone())
+                    .into_iter()
+                    .chain(in_selected_arms.map(|application| (None, application)))
+            {
+                if let Some(unfolded) =
+                    Self::try_reveal_function_for_goal(&proof, point.as_ref(), &application)?
                     && unfolded.goal() != proof.goal()
                 {
                     next = Some(unfolded);

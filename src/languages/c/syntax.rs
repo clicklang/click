@@ -15286,17 +15286,22 @@ impl Parser {
                     .collect(),
                 site,
             },
+            // A label governs one statement, so it stays on an empty one
+            // and a jump to it takes the read before the call again.
             CStatement::Label {
                 name,
                 statement,
                 position,
                 direct_function_body,
-            } => CStatement::Label {
-                name,
-                statement: checked(statement),
-                position,
-                direct_function_body,
-            },
+            } => CStatement::Seq(
+                Box::new(CStatement::Label {
+                    name,
+                    statement: Box::new(CStatement::Skip),
+                    position,
+                    direct_function_body,
+                }),
+                checked(statement),
+            ),
             effect
                 if is_call_statement(&effect)
                     || matches!(

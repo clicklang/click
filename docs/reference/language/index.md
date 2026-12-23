@@ -825,8 +825,14 @@ call-graph heights, which are never written in source. A call through a
 function pointer returns when every function whose address the project takes
 returns without calling through a function pointer itself, directly or in
 anything it calls. A comparator, visitor, or augment callback can meet that
-rule. Click reports `unsupported` at the address-taking declaration when a
-callback can reach an indirect call.
+rule. An external function whose requirements state a named contract, directly
+or through a predicate or resource, may call any function whose address the
+project takes, so a callback may not reach a call to it that could reach that
+callback again
+(`mdtests/termination_external_calls_back_into_callback_rejected.md`). The same
+holds for a function whose proof belongs to an imported sidecar. Click
+reports `unsupported` at the address-taking declaration when a callback can
+reach an indirect call.
 
 To support nested callbacks, a named callback contract would carry a
 termination measure. An indirect call that can close a cycle would owe a
@@ -2235,6 +2241,12 @@ allocated for the borrow; `owns`, `consumes`, and
 `produces` supply write access with the transfer behavior described below.
 These are resource facts, not classical predicates, and are carried in the
 verifier's resource context rather than copied as pure facts.
+
+Memory a call `produces` holds what the callee left there. The caller keeps no
+earlier value of it, so a contract states each value a caller needs
+(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
+write memory a call handed it, provided its own contract hands that memory back
+(`mdtests/a_function_may_write_memory_it_produces.md`).
 
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click

@@ -2081,8 +2081,8 @@ fn viewable_requirement_supports_a_narrower_span_without_transport() {
     )
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    // With these endpoints the source spans 2^32 bytes, which wraps to zero.
-    // Prove that empty view locally so it carries no contract extent guards.
+    // A 2^32-byte span would wrap to zero. Omit the contract extent guards
+    // and check that lowering rejects the oversized theorem argument.
     let wrapped = source
         .replace(
             "requires hi >= 0 and viewable(v[lo..hi]);",
@@ -2105,11 +2105,8 @@ fn viewable_requirement_supports_a_narrower_span_without_transport() {
     let report = verify_c_sources(&wrapped, &[]).unwrap_err().report();
     assert!(
         report
-            .contains("theorem `click::separation::viewable_restrict` has an unproved obligation"),
-        "{report}"
-    );
-    assert!(
-        report.contains("goal: to_integer(hi - lo) <= 1073741823"),
+            .contains("could not lower theorem `click::separation::viewable_restrict` requirement")
+            && report.contains("a memory range is too wide to be a 32-bit byte span"),
         "{report}"
     );
 }
@@ -8115,7 +8112,9 @@ theorem unsigned_compound(n: int32) {
     )
     .expect("compound unsigned arithmetic should expand to a source certificate");
     assert!(
-        expanded.contains("apply(click::integer::le_rearrange("),
+        expanded.contains(
+            "apply(click::integer::le_trans(to_integer((n + 1)), 536870911, 1073741823))"
+        ),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -8130,11 +8129,9 @@ theorem unsigned_compound(n: int32) {
         "explicit certificate recheck must not plan: {expanded}"
     );
 
-    if expanded.contains("interval_from_affine_direct") {
-        let tampered = expanded.replacen("interval_from_affine_direct", "interval_from_affine", 1);
-        verify_c_sources(&tampered, &[])
-            .expect_err("removing the direct compound-evidence rule must invalidate the proof");
-    }
+    let tampered = expanded.replacen("536870911, 1073741823", "536870910, 1073741823", 1);
+    without_implicit_solve(|| verify_c_sources(&tampered, &[]))
+        .expect_err("the stronger intermediate bound has no supporting premise");
 }
 
 #[test]
@@ -31133,6 +31130,9 @@ fn an_unsigned_long_field_read_raises_at_its_field_after_a_call() {
             } by { step_until(function.exit); close(); }
             void caller(struct node* n) {
                 owns n->word;
+                // The null test can close directly from the address word.
+                // Keep an arithmetic claim that needs the generated field rewrite.
+                ensures n->word + 2u64 == 3u64;
                 ensures ((n->word & ~3) as (struct node *)) == 0;
             } by {
                 step_until(function.exit);

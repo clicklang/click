@@ -8791,7 +8791,8 @@ fn evaluate_spec_pure_function_argument_paths_in(
                     .as_ref()
                     .map(|source| array_ref_argument_point(source, &path.value));
                 let value = if budget.machine_result_production_disabled
-                    || !path.value.program_type().is_thin_pointer()
+                    || !(path.value.program_type().is_thin_pointer()
+                        || path.value.program_type().is_slice_pointer())
                 {
                     SpecCallArgument::Native(PureFunctionArgument::ArrayRef {
                         point: version.clone(),

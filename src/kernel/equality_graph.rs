@@ -708,7 +708,9 @@ struct EqualityGraphState {
     /// Compound query dependencies already registered at this metadata
     /// generation. Later producer definitions invalidate a miss lazily.
     logical_query_dependencies: crate::persistent::PersistentMap<Address, u64>,
-    typed_reads: crate::persistent::PersistentSet<AddressBase>,
+    /// Typed reads and pointer-valued calls whose argument dependencies
+    /// have been filed. Their uses follow this graph's subsequent merges.
+    registered_applications: crate::persistent::PersistentSet<AddressBase>,
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
@@ -2536,7 +2538,14 @@ impl EqualityGraph {
     ) -> bool {
         if value {
             return match pair {
-                WrittenPointerEquality::Address([a, b]) => self.are_equal(a, b),
+                WrittenPointerEquality::Address([a, b]) => {
+                    // A raw null test observes just the LP64 address. Its
+                    // word may have become zero via intermediate equations.
+                    // Do not merge pointer values or their provenance.
+                    self.are_equal(a, b)
+                        || ((a == &Address::null() || b == &Address::null())
+                            && self.numeric_pointer_words_equal(a, b))
+                }
                 WrittenPointerEquality::Offset([a, b]) => self.are_offsets_equal(a, b),
                 WrittenPointerEquality::Pointer([a, b]) => {
                     let mut state = self.state.lock().expect("equality graph");
@@ -3293,16 +3302,16 @@ impl EqualityGraphState {
         };
         let mut pending: Vec<_> = roots.into_iter().filter(is_application).collect();
         let mut equalities = Vec::new();
-        let mut calls_seen = std::collections::BTreeSet::new();
         while let Some(block) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            if self.loads.contains_key(&block) || self.typed_reads.contains(&block) {
+            if self.loads.contains_key(&block) || self.registered_applications.contains(&block) {
                 continue;
             }
             if let AddressBase::PureFunctionApplication(application) = &block {
-                if !calls_seen.insert(application.clone()) {
-                    continue;
-                }
+                // As for a typed read below, only the first registration
+                // visits the operands. Keep the mark within this graph.
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 for pointer in EqualityGraph::expression_pointer_operands(
                     [],
                     [],
@@ -3345,7 +3354,8 @@ impl EqualityGraphState {
                 block,
                 AddressBase::Load(_) | AddressBase::FunctionSymbolic(_)
             ) {
-                self.typed_reads = self.typed_reads.with_value(block.clone());
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 let address_term = self.register_pointer_address(&address);
                 let value_term = self.register_pointer_address(&Address::new(
                     block.clone(),

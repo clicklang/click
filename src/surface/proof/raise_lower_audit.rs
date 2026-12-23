@@ -996,12 +996,12 @@ void inspect(struct cell *slot, struct cell *replacement) {
             (
                 "a_call_result_is_spelled_by_its_call.md",
                 include_str!("../../../mdtests/a_call_result_is_spelled_by_its_call.md"),
-                "old(*statement(0).call(make, 0).result) == 7",
+                "at(statement(0).call(make, 0).effect, statement(0).call(make, 0).result[0]) == 7",
             ),
             (
                 "undeclared_aggregate_call_has_a_separate_copy.md",
                 include_str!("../../../mdtests/undeclared_aggregate_call_has_a_separate_copy.md"),
-                "old(*(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
+                "at(statement(0).call(make_pair, 0).effect, *(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
             ),
         ] {
             let lines = round_trips(name, text);

@@ -12,6 +12,17 @@ pub(super) fn clear() {
     COMPARISON_OPERANDS.with(|cache| cache.borrow_mut().clear());
 }
 
+// Bare reads have their own selection rules in matches_read_or_address_source.
+fn arithmetic_with_reads(term: &KernelTerm) -> bool {
+    term.has_machine_reads()
+        && matches!(
+            term.node(),
+            KernelTermNode::MachineBinary { .. }
+                | KernelTermNode::MachineUnary { .. }
+                | KernelTermNode::MachineCast { .. }
+        )
+}
+
 impl TermRewrite<'_> {
     /// Checking-only reconstruction shared with arithmetic comparison. The
     /// operands stay in the shared arena; syntax work uses the same memo.
@@ -150,11 +161,6 @@ impl TermRewrite<'_> {
                 })
         };
         let mut sources = HashMap::<MachineIntegerType, KernelTerm>::new();
-        let mut opaque_sources = self.bitvector.map(|(from, _)| {
-            super::super::machine_source_match::MachineSourceMatcher::new(
-                MachineOperandView::Shared(from),
-            )
-        });
         let mut replacements = HashMap::<MachineIntegerType, KernelTerm>::new();
         let mut guards = HashMap::<u64, (Option<bool>, KernelTerm, bool)>::new();
         let mut pending = vec![(root.clone(), false)];
@@ -199,18 +205,25 @@ impl TermRewrite<'_> {
                     .entry(format)
                     .or_insert_with(|| from.with_machine_observation_type(format));
                 let mut matches = *source == term;
+                let through_conversion = || {
+                    root.has_machine_conversions()
+                        && (source.has_machine_matches()
+                            || (matches!(term.node(), KernelTermNode::IntegerToMachine { .. })
+                                && source_view.integer_conversion().is_some())
+                            || (matches!(term.node(), KernelTermNode::BoolCast { .. })
+                                && source_view.boolean_conversion().is_some())
+                            || from.has_machine_conversions())
+                };
+                // Projecting an Integer equality can drop a read's written
+                // point. Match the whole expression before descending, using
+                // the read's version, address and kind at each leaf.
                 if !matches
-                    && root.has_machine_conversions()
-                    && (source.has_machine_matches()
-                        || (matches!(term.node(), KernelTermNode::IntegerToMachine { .. })
-                            && source_view.integer_conversion().is_some())
-                        || (matches!(term.node(), KernelTermNode::BoolCast { .. })
-                            && source_view.boolean_conversion().is_some())
-                        || from.has_machine_conversions())
+                    && ((arithmetic_with_reads(source) && arithmetic_with_reads(&term))
+                        || through_conversion())
                 {
-                    let Some(found) = opaque_sources
-                        .as_mut()
-                        .expect("selected source")
+                    let Some(found) = self
+                        .bitvector_matcher
+                        .get_or_insert_with(|| Box::new(MachineSourceMatcher::new(source_view)))
                         .matches(format, &term)
                     else {
                         self.integer_work_exhausted = true;
