@@ -334,6 +334,10 @@ also covers `address(p) != address(q)` in contracts and may break proofs.
 
 ### 18. Exact NaN bits
 
+Also found by lane 7. `0.0f / 0.0f` is proved to be `0x7fc00000`; gcc -O0, gcc
+-O2 and clang -O0 return `0xffc00000`, and clang -O2 returns `0x7fc00000`, so no
+one fixed pattern is right even on x86-64 (confirmed by the coordinator).
+
 `double zero_over_zero(void) { double z = 0.0; return z / z; }` verifies with
 `ensures result == float64_from_bits(0x7ff8000000000000u64)`. gcc -O0/-O2 and
 clang -O0 return `0xfff8000000000000`; clang -O2 returns the claimed bits.
