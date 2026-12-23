@@ -5841,6 +5841,32 @@ impl SymbolicMemory {
         }
     }
 
+    /// States the size of a live block as `bytes`, another form of the size
+    /// its claim recorded. No byte changes.
+    pub(in crate::kernel) fn with_restated_heap_allocation_claim(
+        mut self,
+        base: &Address,
+        bytes: AllocationSize,
+    ) -> Self {
+        if self
+            .heap
+            .live_allocations
+            .get(base)
+            .is_none_or(|existing| existing == &bytes)
+        {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .live_allocations
+            .insert(base.clone(), bytes);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
     /// Retires an input allocation at an opaque contract boundary.
     ///
     /// The contract leaves continuity undecided, so the callee may have freed
@@ -9032,83 +9058,6 @@ impl SymbolicMemory {
             vec![
                 ProgramValue::pointer(written_pointer.clone()),
                 ProgramValue::Int32(RetainedInt32::literal(u128::from(written_bytes))),
-            ],
-        );
-        memory
-    }
-
-    /// Drops every cell a field of `program_type` at `offset_bytes` from `base`
-    /// could occupy.
-    ///
-    /// Used where a copy cannot carry a field's value: leaving the
-    /// destination's own cells would read back as its previous contents,
-    /// which no execution of the copy produces.
-    pub(in crate::kernel) fn without_field_cells(
-        &self,
-        base: &Address,
-        offset_bytes: u32,
-        program_type: ProgramType,
-    ) -> Self {
-        let diagnostic_base = self.clone();
-        let Some(field_start) = base
-            .offset
-            .as_const()
-            .map(|start| start + i64::from(offset_bytes))
-        else {
-            return self.clone();
-        };
-        let field_end = field_start + i64::from(program_type.byte_width());
-        let mut memory = self.clone();
-        let source = intern_memory_ref(&memory);
-        let overlaps = |pointer: &Address| {
-            pointer.base == base.base
-                && pointer
-                    .offset
-                    .as_const()
-                    .is_some_and(|offset| offset >= field_start && offset < field_end)
-        };
-        // `overlaps` holds only in the base's own block.
-        let own = AliasCandidates::only_block(&base.base);
-        memory.forget_cached_values(
-            ForgetScope::candidates(&own),
-            |pointer, _| {
-                if overlaps(pointer) {
-                    CachedValueFate::Forgotten
-                } else {
-                    CachedValueFate::Kept
-                }
-            },
-            ask_every_slot,
-        );
-        // The field's bytes now hold something the copy cannot name, whether
-        // or not a value was cached for them, so no zero reading answers for
-        // them either.
-        memory.forget_zero_readings_under(std::iter::once(&base.base));
-        // The copy wrote the field with no value it can name, from a source
-        // whose field it could not check, so its bytes are not known
-        // initialized either.
-        memory.forget_initialized_bytes(
-            &base.with_offset(AddressOffset::constant(field_start)),
-            program_type.byte_width(),
-        );
-        // Nothing restores these cells — the copy could not carry the field —
-        // so the result knows strictly less than its source and must not be
-        // able to re-intern as a state that never knew it. See
-        // [`SymbolicMemory::mark_forgotten_from`].
-        if memory.cells.len() != self.cells.len()
-            || memory.union_cells.len() != self.union_cells.len()
-        {
-            memory.mark_forgotten_from(&source);
-        }
-        memory.record_diagnostic_transform(
-            "forget copied field contents",
-            vec![diagnostic_base],
-            vec![
-                ProgramValue::pointer(base.clone()),
-                ProgramValue::Int32(RetainedInt32::literal(u128::from(offset_bytes))),
-                ProgramValue::Int32(RetainedInt32::literal(u128::from(
-                    program_type.byte_width(),
-                ))),
             ],
         );
         memory
