@@ -1692,7 +1692,9 @@ within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
 constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
-or the address of a declared scalar object. Address constants retain the target's stable
+or the address of a declared scalar object. An array plus a nonnegative
+constant, `a + 4`, is the address of that element, `&a[4]`.
+<!-- verified-example: mdtests/a_static_pointer_to_an_array_plus_an_offset_counts_elements.md --> Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
