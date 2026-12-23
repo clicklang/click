@@ -404,6 +404,12 @@ The same control transfers work inside proof `if` and `match` arms.
 See `mdtests/loop_body_break_in_branch_arm_leaves_join.md` and
 `mdtests/loop_body_break_in_match_arm.md`.
 
+That covers a transfer to the loop being proved. When a loop, `switch` or C++
+handler that the proof has stepped into surrounds the `branch`, its `break`,
+`continue` or caught `throw` goes there instead, and the arm must write
+`finish()` first
+(`mdtests/a_finished_arm_breaks_out_of_the_inner_loop.md`).
+
 A `return` is terminal for the whole function. It owes neither the loop's
 invariant and ranking bundle nor a join with the loop's ordinary successor.
 The returning arm proves the function's contract. The other arms can
