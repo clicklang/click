@@ -7815,6 +7815,18 @@ fn raise_kernel_term_dispatch(
                         }
                         value = synthesize_observation_operand(value, *ty)?;
                     }
+                    if let Ty::Program(ty) = key
+                        && MachineIntegerType::from_program_type(*ty).is_some()
+                        && (integer_inference::contextual(&value)
+                            || matches!(
+                                value,
+                                SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                            ))
+                    {
+                        // A field has a declared type, but pack must carry the
+                        // machine domain even when a literal prints without a suffix.
+                        value = SyntaxTerm::MachineContext((*ty).into(), Box::new(value));
+                    }
                     PackageForm::Pack.apply(value)
                 }
                 PackageOperation::Tag => PackageForm::Tag.apply(recurse(operand)?),

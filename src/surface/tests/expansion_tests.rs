@@ -15,6 +15,30 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn expanding_a_package_match_preserves_unsuffixed_payload_types() {
+    let source = r#"
+        function kind(x: any) -> int32 {
+            match x {
+                pack<Integer>(_) => 1,
+                pack<int32>(_) => 2,
+                _ => 3,
+            }
+        }
+        theorem machine() {
+            ensures kind(pack((1 : int32))) == 2;
+        }
+    "#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    assert!(
+        expanded.contains("reveal(kind(pack((1 : int32))))"),
+        "{expanded}"
+    );
+    replay_expanded_theorem(source, &expanded, &claim)
+        .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+}
+
+#[test]
 fn an_exact_increment_after_a_byte_sum_replays_without_search() {
     for sum in [
         "(a + b : uint8)",

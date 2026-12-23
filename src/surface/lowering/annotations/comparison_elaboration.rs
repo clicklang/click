@@ -500,13 +500,9 @@ impl Elaborator<'_> {
             };
             return Some(ContractLetKind::Algebraic(declared));
         }
-        let declared = click_type.cloned().or_else(|| {
-            // A bare numeral remains flexible in a contract alias.
-            if integer_inference::is_bare_numeral(value) {
-                return None;
-            }
-            self.infer_value_type(value, typing).ok().flatten()
-        });
+        let declared = click_type
+            .cloned()
+            .or_else(|| self.infer_value_type(value, typing).ok().flatten());
         Some(ContractLetKind::Native(declared))
     }
 
@@ -838,7 +834,7 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // Inlines a predicate with an algebraic or slice parameter.
+                // Inline a predicate with an Integer, algebraic or slice parameter.
                 SurfaceProposition::InlinedPredicate {
                     definition,
                     arguments,
@@ -5357,11 +5353,13 @@ impl Elaborator<'_> {
         // acquire their array read points here. A deferred value-only
         // predicate would reveal those reads in an empty frame.
         if definition.parameters().iter().any(|parameter| {
-            matches!(parameter.click_type(), ClickType::Algebraic(_))
-                || parameter
-                    .click_type()
-                    .interface_type()
-                    .is_some_and(InterfaceType::is_slice_pointer)
+            matches!(
+                parameter.click_type(),
+                ClickType::Integer | ClickType::Algebraic(_)
+            ) || parameter
+                .click_type()
+                .interface_type()
+                .is_some_and(InterfaceType::is_slice_pointer)
         }) {
             return self.inlined_predicate(definition, arguments, typing);
         }
@@ -5399,11 +5397,8 @@ impl Elaborator<'_> {
         })
     }
 
-    /// A user predicate with an algebraic or slice parameter, as lowering inlines
-    /// it: each argument an algebraic value, an array reference read as
-    /// written, or a native value, and the body elaborated in the scope of
-    /// the parameters alone. A parameter lowering refuses, of any other
-    /// kind, gives `None`.
+    /// An Integer, algebraic value or slice needs the inline path. Elaborate
+    /// the arguments in the caller's scope and the body in its own scope.
     fn inlined_predicate(
         &self,
         definition: PredicateDefinition,
@@ -5415,6 +5410,9 @@ impl Elaborator<'_> {
             .iter()
             .zip(arguments)
             .map(|(parameter, argument)| match parameter.click_type() {
+                ClickType::Integer => Some(crate::surface::SurfaceArgument::Integer(
+                    self.integer_surface_term(argument.clone(), typing),
+                )),
                 ClickType::Algebraic(_) => Some(crate::surface::SurfaceArgument::Algebraic(
                     self.algebraic_surface_term(argument.clone(), typing),
                 )),
@@ -5432,9 +5430,7 @@ impl Elaborator<'_> {
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
-        let scope = predicate_scope::PredicateScope {
-            parameters: definition.parameters(),
-        };
+        let scope = predicate_scope::PredicateScope::new(definition.parameters());
         let body = self.elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
         Some(SurfaceProposition::InlinedPredicate {
             definition: Box::new(definition),

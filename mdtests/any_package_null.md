@@ -17,6 +17,8 @@ theorem typed_null() {
     ensures pointer_kind(pack(0 as (int32*))) == 1;
     ensures pointer_kind(pack(0u64 as (uint8*))) == 2;
     ensures pointer_kind(pack((0 : int32))) == 3;
+    ensures pointer_kind(pack(0)) == 3;
+    ensures pack(0) != pack((0 : int32));
     ensures pack(0 as (int32*)) != pack(0u64 as (void*));
     ensures is_int(type(int32)) == 1;
     ensures is_int(tag(pack(0 as (int32*)))) == 0;

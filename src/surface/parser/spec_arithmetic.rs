@@ -933,7 +933,6 @@ pub(in crate::surface) struct IntegerParameters {
 impl IntegerParameters {
     /// Build the same position index for already parsed imports.
     pub(in crate::surface) fn imported(
-        kind: names::DeclarationKind,
         binders: &[String],
         parameters: &[FunctionParameter],
         result: Option<&ClickType>,
@@ -956,16 +955,11 @@ impl IntegerParameters {
         if let Some(ClickType::Parameter(name)) = result {
             positions.result = indices.get(name).copied();
         }
-        positions.finish(kind, binders.len(), parameters.len())
+        positions.finish(binders.len(), parameters.len())
     }
 
-    fn finish(mut self, kind: names::DeclarationKind, types: usize, values: usize) -> Option<Self> {
+    fn finish(mut self, types: usize, values: usize) -> Option<Self> {
         self.arity = (types, values);
-        // Predicate calls had no implicit arithmetic context. Only a
-        // written argument for a direct type parameter adds one here.
-        if kind == names::DeclarationKind::Predicate {
-            self.exact.clear();
-        }
         (!self.exact.is_empty() || !self.generic.is_empty() || self.result.is_some())
             .then_some(self)
     }
@@ -976,7 +970,6 @@ impl IntegerParameters {
 pub(in crate::surface) fn written_integer_parameters(
     tokens: &[Token],
     start: usize,
-    kind: names::DeclarationKind,
 ) -> Option<IntegerParameters> {
     let open = start
         + tokens
@@ -1028,7 +1021,7 @@ pub(in crate::surface) fn written_integer_parameters(
             _ => {}
         }
     }
-    positions.finish(kind, binders.len(), index_in_list)
+    positions.finish(binders.len(), index_in_list)
 }
 
 impl Parser {
@@ -1055,9 +1048,13 @@ impl Parser {
             return Ok(arguments);
         };
         for &position in exact {
-            if let Some(argument) = arguments.get_mut(position) {
+            if let Some(argument) = arguments.get_mut(position)
+                && integer_inference::contextual(argument)
+            {
+                // Retain the domain until local names and imported calls
+                // have been resolved, just as for an explicit Integer let.
                 let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
-                *argument = self.at_integer_position(written);
+                *argument = self.integer_type_context(written, ClickType::Integer)?;
             }
         }
         // Declaration expansion reports arity before any argument can
@@ -1122,8 +1119,7 @@ mod tests {
 
     fn integer_parameters(source: &str) -> Option<Vec<usize>> {
         let (tokens, _) = tokenizer::tokenize(source, None).expect("tokenize");
-        written_integer_parameters(&tokens, 0, names::DeclarationKind::Function)
-            .map(|parameters| parameters.exact)
+        written_integer_parameters(&tokens, 0).map(|parameters| parameters.exact)
     }
 
     #[test]

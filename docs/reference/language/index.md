@@ -1243,12 +1243,12 @@ divisor.
 | --- | --- |
 | `(e : Integer)` or `(e : uint32)` | the indicated integer type within the parentheses |
 | an operand of a comparison that does `+`, `-`, `*` or negation, compares an Integer with a machine value, or has a `count(...)` operand | Integer |
-| an argument for an `Integer` parameter of a pure function or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
+| an argument for an `Integer` parameter of a pure function, predicate or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
 | the value of `let s: Integer = ...`, an `Integer` constructor field, an `Integer` resource field's value in a `fold` map, the body of a `-> Integer` function | Integer |
 | an arm of a `match` or a branch of an `if` in an Integer position (the `if`'s condition is a proposition) | Integer |
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
-| an untyped `let s = ...` | none. The initializer needs an annotation when both exact and machine arithmetic are possible |
+| an untyped `let s = ...`, `type_of(...)`, `pack(...)` or a direct generic argument with no independent type | `Integer` for unsuffixed literals and calculations on them alone. Choose a domain when both exact and machine arithmetic are possible. |
 
 A [generic call](grammar.md#generic-calls) can supply all its types explicitly.
 For `identity<T>(x: T)`, `identity<uint8>(255 + 1)` computes at byte width
@@ -1308,14 +1308,39 @@ For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
 A static `type_of` checks the type. Evaluating `pack` also requires the
 calculation to be defined.
 
-With no independent argument, `1` and `1 + 2` still give `int32` in a generic
-call, `type_of` or `pack`. The binding `let k = 1 + 2;` makes the sum exact.
-Use `let k: int32 = 1 + 2;` to keep the standalone sum's type.
+With no independent type, an unsuffixed numeral or a calculation of
+unsuffixed numerals using `+`, `-`, `*` or unary minus defaults to `Integer`.
+This includes the result positions of `if`, `match`, `let`, `old` and `at`.
+The magnitude never chooses a machine type. For example, `let k = 1;`
+binds an `Integer`, `type_of(identity(1)) == type(Integer)`, and
+`unpack<Integer>(pack(2147483647 + 1))` yields `Option<Integer>::Some(2147483648)`.
+Use `pack((1 : int32))` to select a `pack<int32>` match arm.
+
+A default applies only after checking for independent constraints. For
+`x: uint32`, `first(1, x)` takes `uint32`. In `first(1, x + 1)` neither
+argument independently selects a domain for the sum. In
+`first(identity(1), x + 1)` the inner call has already returned an
+`Integer`, so the addition is exact. The same holds for `first(k, x + 1)`
+after `let k = 1;`. Write `let k: uint32 = 1;` when extracting the first
+argument of `first(1, x)` to keep the original instance.
+
+An omitted datatype application still needs a known field type or an
+expected result type (see [constructor inference](grammar.md#constructor-type-arguments)). Write
+`Option<Integer>::Some(1)` for a standalone value. In
+`with_option<T>(value: T, other: Option<T>)`, the call
+`with_option(1, Option::None)` gets `T = Integer` from the first argument
+after constraint collection. With `a: uint8`, the second argument of
+`with_option(1, Option::Some(a))` fixes `T = uint8` before defaulting.
+
 See `mdtests/generic_arithmetic_inferred.md`,
 `mdtests/generic_arithmetic_program_names.md`,
 `mdtests/generic_arithmetic_two_sums.md`,
-`mdtests/generic_arithmetic_inferred_overflow.md` and
-`mdtests/generic_arithmetic_defaults.md`.
+`mdtests/generic_arithmetic_inferred_overflow.md`,
+`mdtests/generic_arithmetic_defaults.md`,
+`mdtests/generic_arithmetic_literal_values.md`,
+`mdtests/generic_arithmetic_literal_package_mismatch.md`,
+`mdtests/generic_arithmetic_literal_binding_conflict.md` and
+`mdtests/generic_arithmetic_literal_ambiguity.md`.
 
 <!-- verified-example: mdtests/a_typed_let_gives_machine_arithmetic_its_meaning.md -->
 ```click
@@ -1365,8 +1390,10 @@ outside the range is refused with
 (`mdtests/contract_let_type_mismatch.md`). An `Integer`
 resource field's `fold` value is exact
 (`mdtests/an_integer_resource_field_reads_fold_arithmetic_exactly.md`).
-Predicates' `Integer` parameters and `Integer` resource parameters are not
-supported yet, so neither is an Integer position. A contract `let` of a
+An `Integer` predicate parameter also supplies an exact context, including
+when a generic predicate is instantiated at `Integer`
+(`mdtests/generic_arithmetic_literal_predicates.md`). `Integer` resource
+parameters remain unsupported. A contract `let` of a
 machine value is a machine operand where it is used
 (`mdtests/a_c_valued_contract_let_in_integer_arithmetic.md`). Integer
 parameters, fields and results:
@@ -4608,7 +4635,7 @@ function eq_as_int(x: int32, y: int32) -> int32 {
 }
 
 function count3(p: int32[], x: int32) -> int32 {
-    let initial = 0;
+    let initial = (0 : int32);
     (0..3).fold(initial, |acc, k| {
         acc + if p[k] == x { 1 } else { 0 }
     })
@@ -4737,9 +4764,9 @@ so `ensures 0 <= shorter` is the goal `0 <= shorter`, and `rewrite(shorter,
 `close()` uses the definition like any other fact, `deduce(...)` cites it, and
 a `let` whose definition names another is unfolded by rewriting with that
 definition (`examples/modeled-binary-tree`, `heap_member_check_order`). A
-`Prop`, function or algebraic `let`, and an untyped literal such as
-`let k = 8;`, whose type is the type of each place that reads it, is bound by
-name and unfolded where it is read, as a predicate is. The theorem's
+`Prop`, function or algebraic `let` is bound by name and unfolded where
+it is read, as a predicate is. A literal binding such as `let k = 8;`
+introduces an `Integer` with the defining fact `k == 8`. The theorem's
 statement is unchanged: the kernel discharges each definition from the
 checked proof and generalizes its value, and applying the theorem reads each
 `let` expanded, so an application never sees the proof's values

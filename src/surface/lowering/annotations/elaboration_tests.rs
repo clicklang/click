@@ -1180,9 +1180,7 @@ fn an_element_of_a_predicate_array_parameter_is_read_from_the_bound_array() {
         c_parameters: vec![],
     }
     .run(|elaborator, _| {
-        let scope = super::predicate_scope::PredicateScope {
-            parameters: &parameters,
-        };
+        let scope = super::predicate_scope::PredicateScope::new(&parameters);
         elaborator.elaborate_comparison(
             &element,
             ComparisonOperator::Equal,
