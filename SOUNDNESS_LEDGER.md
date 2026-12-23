@@ -20,7 +20,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | lane 10 fixing |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | lane 12 fixing |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | size not settled | lane 12 trying one fix for 16 and 45 |
-| 17 | 19 | a program's own function named `iszero` is replaced by the builtin (`languages/c/syntax.rs`) | small | lane 19 fixing next |
+| 17 | 19, 4, 20 | a program's own function or function-pointer parameter named `free`, `malloc`, `calloc`, `realloc`, `isnan`, `isinf`, `isfinite`, `iszero` or `issubnormal` is replaced by the builtin (`languages/c/syntax.rs` ~11547, ~17130) | small | lane 20, all names in one PR |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | PR #7582 |
 | 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13 fixing |
@@ -44,9 +44,9 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
 | 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, fix written, one PR with 2 and 69 |
-| 41 | 18 | facts about mutex-protected (or published) memory survive the first lock/acquire; wrong result seen in a compiled run (`mutexes/assumed_protocol.rs`, `publication.rs`) | size not settled | lane 18 trying a fix |
-| 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | lane 18 trying a fix |
-| 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old destination bytes it cannot carry (`functions/globals_and_aggregates.rs`, `copy_aggregate_fields_from`) | small | lane 5 fixing |
+| 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; draft goes to `claude/soundness-18-concurrency`, no PR |
+| 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | needs user decision |
+| 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old bytes, misses aliases, and leaves a scalar local's old value readable (`copy_aggregate_fields_from`) | small | lane 5, fix written, unit tests building |
 | 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | small unless proofs break | lane 6, fix written, regression suites running |
 | 45 | 12 | SEVERE: a loop with no `owns` clause can write memory gained after function entry (e.g. `malloc`) and Click keeps the pre-loop value (`functions.rs` ~10429; back-edge write check skipped for proof-driven loops) | size not settled | lane 12 trying one fix for 16 and 45 |
 | 46 | 13 | a folded composite hides uninitialized bytes from the call's initialization check (`functions/call_initialization.rs`) | LARGE | needs user decision; lane 13 to measure option 1 |
@@ -60,7 +60,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 54 | 11 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
 | 55 | 11 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
-| 57 | 16, 8 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
+| 57 | 16, 8, 4 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
 | 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | lane 21, one PR for 58-61 |
 | 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
 | 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
@@ -76,6 +76,11 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
 | 71 | 21 | C++ locals with reduced alignment are treated as naturally aligned | small | lane 21, same PR as 58-61 |
 | 72 | 25 | SEVERE: `separate`/`contains` facts about a named resource outlive a change in what it covers; proves `0 == 1` | LARGE | needs user decision; lane 25 sending code locations |
+| 73 | 17 | the leak check at function exit skips allocations inside a resource left folded; a list destructor that frees only the head verifies (`functions.rs`, `project_exit_allocations`) | size not settled | lane 17 measuring what a refusal breaks |
+| 74 | 4 | pointers to locals whose lifetime has ended compare as distinct; the gcc program disagrees | size not settled; related to 8 and 57 | lane 16 to assess with 57 |
+| 75 | 4 | `i = i++;` and `i = i++ + 1;` verify, though C leaves them undefined | small, with 6 | lane 3, PR B |
+| 76 | 5 | plain struct assignment keeps the destination's old padding bytes readable (`languages/c/syntax.rs`, `aggregate_copy_statement_raw`) | LARGE | needs user decision |
+| 77 | 5 | struct assignment between partly overlapping objects is accepted with a wrong value (same function) | LARGE | needs user decision |
 
 ## Large findings
 
@@ -345,6 +350,40 @@ containments; `resource_algebra.rs:5437` answers from an ownership partition;
 (not exploited). A version would be minted at each fold and each call that
 borrows the resource, and needs a Surface form. Retiring facts would also need
 an index by resource. Resources whose bodies read no memory are unaffected.
+
+### 41. Facts about memory a mutex or publication protects
+
+A contract may state facts about protected memory the function does not own,
+and Click keeps them when someone else may have changed it. With no threads:
+`set7(counter)` locks, stores 7 and unlocks; `outer` has
+`owns access: mutex_use(&counter->mu, counter_state(counter)); requires
+counter->value == 100; ensures counter->value == 100;` and only calls `set7`.
+It verifies; the compiled program returns 7. Causes: `acquire_payload`
+(`mutexes/assumed_protocol.rs`), `havoc_protected_for_call` (`mutexes.rs`),
+`prepare_loop_top_state` (`loops.rs`), `acquire_load` (`publication.rs`).
+Lane 18's draft forgets the footprint at all four, and of 304 pthread mdtests
+none changed verdict. Not done: unit tests, scaling tests, gate, performance.
+
+### 76 and 77. Plain struct assignment
+
+`d = e` is expanded into one load and store per field, so the old padding
+bytes of `d` stay readable (76), and a copy between partly overlapping structs
+is accepted with a wrong value although C leaves it undefined (77):
+
+```c
+struct s { int x; int y; };
+int f(int *m) {
+    struct s *a = (struct s *)(void *)m;
+    struct s *b = (struct s *)(void *)(m + 1);
+    m[0] = 1; m[1] = 2; m[2] = 3;
+    *b = *a;
+    return m[2];
+}
+```
+
+`owns m[0..3]; ensures result == 1;` verifies; gcc returns 2. One whole-struct
+copy step, lowered to `CopyAggregate`, could fix both (not tried). It would
+shift statement selectors in existing proofs.
 
 ## Other notes
 
