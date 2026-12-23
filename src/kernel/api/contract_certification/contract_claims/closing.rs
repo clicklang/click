@@ -505,10 +505,7 @@ impl ContractExitObligations {
                     )
                     .map_err(ContractClosingRefusal::Runtime)?;
                 }
-                if !outcome.is_exceptional
-                    && self.context.complete_boundary
-                    && self.checked_transition.is_none()
-                {
+                if self.context.complete_boundary && self.checked_transition.is_none() {
                     self.prove_allocation_lifetime(outcome, claims, facts)?;
                 }
             }
@@ -804,6 +801,8 @@ impl ContractExitObligations {
                 _ => all_checked = false,
             }
         }
+        // A throw leaves a value, but `result` does not name it.
+        let returned_value = (!outcome.is_exceptional).then_some(&outcome.result);
         let mut budget = ExecutionBudget::beside_live_state();
         // Returned resource claims have already accounted for the borrowed
         // and produced units. Allocation checking consumes those descriptions
@@ -811,7 +810,7 @@ impl ContractExitObligations {
         let result = if all_checked {
             crate::kernel::functions::unreturned_allocation_with_checked_returned_resources(
                 &outcome.state,
-                &outcome.result,
+                returned_value,
                 &context.function,
                 &context.arguments,
                 &returned,
@@ -821,7 +820,7 @@ impl ContractExitObligations {
             crate::kernel::functions::unreturned_allocation_at_function_exit(
                 &context.caller,
                 &outcome.state,
-                &outcome.result,
+                returned_value,
                 &context.function,
                 &context.arguments,
                 assumptions,
