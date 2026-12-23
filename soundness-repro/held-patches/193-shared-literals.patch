@@ -1,0 +1,124 @@
+diff --git a/docs/reference/language/c.md b/docs/reference/language/c.md
+index 354881f9..b4570792 100644
+--- a/docs/reference/language/c.md
++++ b/docs/reference/language/c.md
+@@ -2047,9 +2047,12 @@ occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
+ Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
+ The storage is stable across calls and remains
+ read-only even after the pointer is copied to another local; an indirect store
+-through that pointer is undefined behavior. A literal is an object of its own,
+-never a declared object, so a store to a local or static object does not
+-change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
++through that pointer is undefined behavior. A literal is never a local or
++`static` object, so a store to one does not change it
++(`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). Clang can store
++a literal and a `const` object with external linkage once, so Click leaves
++undecided whether a literal and an object with external linkage share storage
++(`mdtests/a_string_literal_may_be_an_external_constant_array.md`). The
+ existing `viewable` byte-range interface can describe reads from the literal.
+ 
+ A literal may also initialize an element of a `static`
+diff --git a/mdtests/a_string_literal_is_not_a_static_constant_array.md b/mdtests/a_string_literal_is_not_a_static_constant_array.md
+new file mode 100644
+index 00000000..d85c676c
+--- /dev/null
++++ b/mdtests/a_string_literal_is_not_a_static_constant_array.md
+@@ -0,0 +1,22 @@
++# A string literal is not a static constant array
++
++The control: only an object with external linkage can share a literal's
++storage.
++
++```c filename=a_string_literal_is_not_a_static_constant_array.c
++static const char text[3] = {97, 98, 0};
++int same_text(void) {
++    const char *literal = "ab";
++    return text == literal;
++}
++```
++
++```click
++verifying "a_string_literal_is_not_a_static_constant_array.c";
++
++int32 same_text() { ensures result == 0; }
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_string_literal_is_not_separate_from_an_external_constant_array.md b/mdtests/a_string_literal_is_not_separate_from_an_external_constant_array.md
+new file mode 100644
+index 00000000..2abb55b9
+--- /dev/null
++++ b/mdtests/a_string_literal_is_not_separate_from_an_external_constant_array.md
+@@ -0,0 +1,25 @@
++# A string literal is not separate from an external constant array
++
++clang at -O1 and above stores the literal and `text` once, so `both` returns 1
++there.
++
++```c filename=a_string_literal_is_not_separate_from_an_external_constant_array.c
++const char text[3] = {97, 98, 0};
++int same(const char *a, const char *b) { return a == b; }
++int both(void) { return same(text, "ab"); }
++```
++
++```click
++verifying "a_string_literal_is_not_separate_from_an_external_constant_array.c";
++
++int32 same(const char *a, const char *b) {
++    requires separate(memory(a[0..3]), memory(b[0..3]));
++    ensures result == 0;
++}
++
++int32 both() { ensures result == 0; }
++```
++
++```expect
++fail: separate(memory(
++```
+diff --git a/mdtests/a_string_literal_may_be_an_external_constant_array.md b/mdtests/a_string_literal_may_be_an_external_constant_array.md
+new file mode 100644
+index 00000000..3233d3e2
+--- /dev/null
++++ b/mdtests/a_string_literal_may_be_an_external_constant_array.md
+@@ -0,0 +1,22 @@
++# A string literal may be an external constant array
++
++clang at -O1 and above stores the literal and `text` once, so `same_text` returns
++1 there. gcc 13 returns 0. The comparison stays undecided.
++
++```c filename=a_string_literal_may_be_an_external_constant_array.c
++const char text[3] = {97, 98, 0};
++int same_text(void) {
++    const char *literal = "ab";
++    return text == literal;
++}
++```
++
++```click
++verifying "a_string_literal_may_be_an_external_constant_array.c";
++
++int32 same_text() { ensures result == 0; }
++```
++
++```expect
++fail: `ensures result == 0` failed
++```
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 33a09510..133c6b6c 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -2916,9 +2916,11 @@ impl AddressBase {
+                 && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
+         };
+         // A literal can overlap another literal (including a suffix)
+-        // but is never a declared object or a function.
++        // but is never a function or a declared object, except that clang
++        // merges one into a constant object with external linkage.
+         let literal_versus_declared = |left: &Self, right: &Self| {
+             matches!(left, Self::StringLiteral { .. })
++                && !matches!(right, Self::Concrete(name) if Self::is_global_name(name))
+                 && matches!(
+                     right,
+                     Self::AggregateReturn { .. }
