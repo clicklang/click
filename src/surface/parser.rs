@@ -15241,6 +15241,25 @@ impl Parser {
         }))
     }
 
+    /// The struct a member place `s->t` holds by value, at any point.
+    fn embedded_struct_member(&self, expression: &SyntaxTerm) -> Option<&'static str> {
+        let place = match expression {
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => inner.as_ref(),
+            other => other,
+        };
+        if !matches!(place, SyntaxTerm::Field { .. }) {
+            return None;
+        }
+        match self.contract_place_type(place)? {
+            InterfaceType::Struct(name) => InterfaceType::Struct(name).struct_name(),
+            _ => None,
+        }
+    }
+
     /// A by-value struct parameter or result compared whole denotes the
     /// constructor applied to each field. A local object's nominal type
     /// supports field selection but gives it no such contract value.
@@ -15262,6 +15281,11 @@ impl Parser {
             } => inner.as_ref(),
             other => other,
         };
+        // An embedded struct written whole is its value, as `*p` is.
+        if let Some(struct_name) = self.embedded_struct_member(place) {
+            let value = self.struct_value_expression(place.clone(), struct_name)?;
+            return Ok(wrapped(value, &operand));
+        }
         let (SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
@@ -15415,6 +15439,9 @@ impl Parser {
                 }
             }
             _ => self.machine_operand_type(expression).or_else(|| {
+                if let SyntaxTerm::ArrayIndex { array_type, .. } = expression {
+                    return array_type.indexed_leaf_type().map(InterfaceType::from);
+                }
                 let tag = match expression {
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) => {
                         self.binding_struct_name(binding)
@@ -15957,6 +15984,11 @@ impl Parser {
         pointee_volatile: bool,
         operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
+        if self.embedded_struct_member(&operand).is_some() {
+            return Err(self.error(
+                "a struct member is a value, which has no cast; write `&` before it for its address",
+            ));
+        }
         let recorded_pointer_source = Self::is_recorded_pointer_source(&operand);
         let historical = cast_operand_reads_another_point(&operand);
         // Numeric casts consume the value observed by their operand.
@@ -18088,7 +18120,10 @@ impl Parser {
                     let boundary =
                         std::mem::replace(&mut self.certificate_operand_boundary, false);
                     let components =
-                        self.parse_tuple_components(|parser| parser.parse_contract_expression());
+                        self.parse_tuple_components(|parser| {
+                            let component = parser.parse_contract_expression()?;
+                            parser.by_value_struct_value(component)
+                        });
                     self.certificate_operand_boundary = boundary;
                     return Ok(crate::surface::tuples::constructor(components?));
                 }
@@ -18147,6 +18182,7 @@ impl Parser {
             }
 
             let element = self.parse_contract_expression()?;
+            let element = self.by_value_struct_value(element)?;
             let Some(frame) = frames.last_mut() else {
                 unreachable!("sequence literal parser always has a frame")
             };
