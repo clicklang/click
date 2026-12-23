@@ -821,6 +821,11 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 5, 11:32 UTC: its earlier "76/77 breaks nothing" held only for checked-in
+  tests; true struct copies were refused, now restored except
+  `*(d + i) = *(s + i)` from a viewed array. A second generic-struct crash in
+  `loops.rs` (`loop_written_automatic_objects`), fixes written. Older lost true
+  claim: `&mut c` of a generic struct local to a function that `owns *w`.
 - PR #7662 merged (lane 12): `loop ensuring` was never checked on `do` loops and
   loops whose guard has a side effect. Not a row: the unchecked fact wasn't
   usable after the loop, so no false contract came from it.
