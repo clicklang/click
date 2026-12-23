@@ -1,7 +1,7 @@
 # A match binding that reuses a parameter's name does not read in its state
 
 The arm's `a` is `b`, the array as it is now, not the entry array the
-theorem's parameter `a` is applied to.
+theorem's parameter `a` is applied to, so the application is refused.
 
 ```c filename=p.c
 void f(int *p) { p[0] = 2; }
@@ -32,5 +32,5 @@ void f(int32* p) {
 ```
 
 ```expect
-fail:could not establish `old(p)[0] == 2`
+fail:the arguments of theorem `second_is_two` name arrays at different states
 ```
