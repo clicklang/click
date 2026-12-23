@@ -2559,19 +2559,10 @@ fn retained_have_body(certificate: &ProofCertificate) -> Result<ProofCertificate
 /// Requirements up to the comparison used by written obligation proofs, in
 /// the order first met. In particular, different closed true comparisons
 /// must not produce entries that replay matches to the same obligation.
-fn distinct_requirements(recorded: Vec<UnresolvedRequirement>) -> Vec<UnresolvedRequirement> {
-    let mut distinct: Vec<UnresolvedRequirement> = Vec::new();
-    for requirement in recorded {
-        if !distinct.iter().any(|seen| {
-            super::super::smart_closures::propositions_match_after_canonical_loads(
-                &seen.proposition,
-                &requirement.proposition,
-            )
-        }) {
-            distinct.push(requirement);
-        }
-    }
-    distinct
+fn distinct_requirements<'a>(
+    recorded: impl IntoIterator<Item = &'a UnresolvedRequirement>,
+) -> Vec<&'a UnresolvedRequirement> {
+    super::super::smart_closures::OpenRequirements::new(recorded).into_entries()
 }
 
 #[test]
@@ -2596,9 +2587,9 @@ fn requirement_deduplication_uses_replay_truth_and_polarity() {
     };
     let first = requirement(0, 0);
     let false_bound = requirement(2, 1);
-    let distinct =
-        distinct_requirements(vec![first.clone(), requirement(0, 1), false_bound.clone()]);
-    assert_eq!(distinct, vec![first, false_bound]);
+    let other = requirement(0, 1);
+    let distinct = distinct_requirements([&first, &other, &false_bound]);
+    assert_eq!(distinct, vec![&first, &false_bound]);
 }
 
 thread_local! {

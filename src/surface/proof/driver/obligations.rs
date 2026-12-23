@@ -277,7 +277,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         probe.as_ref().map_err(Clone::clone)?;
         let refusals = recorded.refusals;
         let recorded_requirements = recorded.recorded;
-        let open = distinct_requirements(recorded_requirements.clone());
+        let requirements =
+            crate::surface::proof::smart_closures::OpenRequirements::new(&recorded_requirements);
+        let open = requirements.as_slice();
         let spelling = |requirement: &UnresolvedRequirement| -> Result<String, ClickError> {
             Ok(
                 match driver_proof.requirement_surface(requirement, &step)? {
@@ -309,7 +311,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let mut current = driver_proof.clone();
         let proof = match entries {
             None => {
-                let [requirement] = open.as_slice() else {
+                let [requirement] = open else {
                     if open.is_empty() {
                         return Err(driver_proof.step_error(format!(
                             "{this}'s `by` is superfluous: it generates no obligation; write it without `by`",
@@ -355,9 +357,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let lowered = scope
                         .goal()
                         .expect("a written requirement opens a proposition");
-                    let Some(slot) = open.iter().position(|requirement| {
-                        driver_proof.written_states_requirement(lowered, requirement)
-                    }) else {
+                    let Some(slot) = requirements.written_slot(driver_proof, lowered) else {
                         let written =
                             crate::surface::printing::source_click_proposition(proposition);
                         let open_now = if open.is_empty() {
@@ -393,7 +393,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .iter()
                     .zip(&claimed)
                     .filter(|(_, claimed)| claimed.is_none())
-                    .map(|(requirement, _)| requirement)
+                    .map(|(requirement, _)| *requirement)
                     .filter(|requirement| !current.facts().contains(&requirement.proposition))
                     .collect::<Vec<_>>();
                 if !unwritten.is_empty() {
@@ -594,7 +594,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if recorded.is_empty() {
             return probe;
         }
-        let open = distinct_requirements(recorded.clone());
+        let open = distinct_requirements(&recorded);
         if retain_order_bounds && matches!(step, ProofStep::Step) {
             let timing = crate::surface::proof::timing::TacticTiming::implicit_solve();
             let origin = crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve");
@@ -647,10 +647,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 ) {
                     let (candidate, requirements) = frontier.prepare_written_step(&step);
                     if candidate.is_ok() && !requirements.recorded.is_empty() {
-                        let open = distinct_requirements(requirements.recorded.clone());
-                        let refs = open.iter().collect::<Vec<_>>();
+                        let open = distinct_requirements(&requirements.recorded);
                         if let Ok((proved, entries)) = driver
-                            .prove_obligations_by_solve_or_name_the_first_missed(&step, &refs)?
+                            .prove_obligations_by_solve_or_name_the_first_missed(&step, &open)?
                         {
                             return finish_implicit_step(
                                 &frontier,
@@ -666,7 +665,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return driver.plan_bare_statement_step(step, false);
             }
         }
-        let open = open.iter().collect::<Vec<_>>();
         let (proved, entries) = match driver_proof
             .driver()
             .prove_obligations_by_solve_or_name_the_first_missed(&step, &open)?
@@ -677,27 +675,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // obligation it did prove is not what is wrong.
             Err(missed) => {
                 if reprepare {
-                    let bare_open = distinct_requirements(bare_recorded.clone());
-                    let bare_open_refs = bare_open.iter().collect::<Vec<_>>();
-                    if let Err(bare_missed) = self
-                        .prove_obligations_by_solve_or_name_the_first_missed(
-                            &step,
-                            &bare_open_refs,
-                        )?
+                    let bare_open = distinct_requirements(&bare_recorded);
+                    if let Err(bare_missed) =
+                        self.prove_obligations_by_solve_or_name_the_first_missed(&step, &bare_open)?
                     {
                         let position = bare_recorded
                             .iter()
                             .position(|requirement| {
                                 crate::kernel::proof::propositions_are_alpha_equal(
                                     &requirement.proposition,
-                                    &bare_open_refs[bare_missed.index].proposition,
+                                    &bare_open[bare_missed.index].proposition,
                                 )
                             })
                             .expect("a missed obligation came from preparation");
                         return Err(bare_missed.classify(unproved_step_requirement(
                             driver_proof,
                             &step,
-                            bare_open_refs[bare_missed.index],
+                            bare_open[bare_missed.index],
                             bare_refusals[position].clone(),
                         )?));
                     }
@@ -1386,21 +1380,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if named && let Err(error) = &probe {
             return Err(error.clone());
         }
-        let open = distinct_requirements(
-            recorded
-                .recorded
-                .iter()
-                .filter(|requirement| {
-                    emit_named_fold
-                        || !named
-                        || !driver_proof
-                            .facts()
-                            .assumptions()
-                            .states_required_goal(&requirement.proposition)
-                })
-                .cloned()
-                .collect(),
-        );
+        let open = distinct_requirements(recorded.recorded.iter().filter(|requirement| {
+            emit_named_fold
+                || !named
+                || !driver_proof
+                    .facts()
+                    .assumptions()
+                    .states_required_goal(&requirement.proposition)
+        }));
         if open.is_empty() {
             let closed = if named
                 && probe.as_ref().is_ok_and(|candidate| {
@@ -1414,7 +1401,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
             return Ok((closed, None));
         }
-        let open = open.iter().collect::<Vec<_>>();
         let step = ProofStep::FoldResource(resource.clone());
         let (proved, entries) = match driver_proof
             .driver()
@@ -1531,11 +1517,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if recorded.recorded.is_empty() {
             return probe;
         }
-        let open = distinct_requirements(recorded.recorded.clone());
-        let references = open.iter().collect::<Vec<_>>();
+        let open = distinct_requirements(&recorded.recorded);
         match driver_proof
             .driver()
-            .prove_obligations_by_solve_or_name_the_first_missed(step, &references)?
+            .prove_obligations_by_solve_or_name_the_first_missed(step, &open)?
         {
             Ok((proved, _)) => without_implicit_solve(|| operation(&proved)),
             Err(missed) => {
