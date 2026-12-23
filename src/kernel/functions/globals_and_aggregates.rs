@@ -1220,7 +1220,7 @@ pub(super) fn copy_aggregate_fields_from(
                 .as_ref()
                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
             if let Some(value) = known.filter(|_| !holds_other_width) {
-                let value = copied_cell_value(value, element_type, source_point, &source_field);
+                let value = copied_cell_value(value, source_point, &source_field);
                 memory = memory.store_retained_invalidating_with_context(
                     destination_field,
                     value,
@@ -1379,21 +1379,23 @@ pub(super) fn copy_aggregate_fields_from(
 }
 
 /// The cell a copy writes for a field whose source cell holds `value`. A
-/// 64-bit word keeps the pointer its bytes represent, as reading the field
-/// and storing it does.
+/// 64-bit word that is itself a read keeps the pointer its bytes represent, as
+/// reading the field and storing it does.
 fn copied_cell_value(
     value: ExecutionValue,
-    element_type: ProgramType,
     source_point: &ProgramPoint,
     source_field: &Address,
 ) -> ExecutionValue {
-    if !matches!(element_type, ProgramType::Int64 | ProgramType::UInt64)
-        || value.is_pointer_integer()
-    {
-        return value;
-    }
-    let native = value.native().into_owned();
-    crate::kernel::eval::complete_loaded_word(native, source_point, source_field)
+    let word = match value.native().as_ref() {
+        ProgramValue::Int64(bits) if bits.written_read().is_some() => {
+            ProgramValue::Int64(bits.clone())
+        }
+        ProgramValue::UInt64(bits) if bits.written_read().is_some() => {
+            ProgramValue::UInt64(bits.clone())
+        }
+        _ => return value,
+    };
+    crate::kernel::eval::complete_loaded_word(word, source_point, source_field)
         .map_or(value, ExecutionValue::Native)
 }
 
