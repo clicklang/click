@@ -816,6 +816,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer on #7658 (2455f158): no bypass; of 330 false claims master accepts 73
+  and the PR none; 51 true claims kept. Not reached: struct pointers at
+  `old(p)`, theorems that read a global, `defined`. 212 seems limited to `let`
+  and match arms inside a predicate; binders and `forall` are right.
 - With 202's fix, a function that creates a member in only one `if` arm has no
   way to declare it (`fold` refuses a member held under a condition). To tell
   the user; a conditional `produces` would be a new feature.
