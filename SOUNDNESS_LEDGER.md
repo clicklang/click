@@ -272,6 +272,8 @@ local libc++ copy, which is not included.
 | 167 | 5 | SEVERE: unwritten locals and `malloc` memory may be read through any pointer a function returned (`int *q = id(&a); *q`), with no special contract; clang returns 0 where 1 is proved | being sized, one fix with 93 | lane 5 |
 | 168 | 26 | low: a pointer may cross from one row of a two-dimensional array to the next, undefined by C11 6.5.6p8; gcc and clang still give the proved value | gap in `design/pointer-subobject-bounds.md`, which doesn't mention rows | needs user decision: refuse, or say in the docs that rows aren't checked |
 | 169 | 5 | SEVERE: a callee's write to `calloc` memory is ignored when the pointer came back from another function, so the old zero is still provable; defined C, returns 5 where 0 is proved (`primitives/memory_state.rs` ~5500, `forget_zeroed_allocations_written_by`) | expected small | lane 5, first after #7621 |
+| 170 | 24 | Rust: a crate named `Box`, `mem` or similar whose generic function shares a library method's name gets the library's contract, so a function that always panics verifies (`rust/charon.rs`) | small, 3 lines | lane 24, with 122 |
+| 171 | 12 | SEVERE: a loop's last pass can write a global that the function doesn't own, and the caller still proves the old value (`surface/proof/execution_planning/loop_planning.rs` ~1655) | small, about 10 lines | lane 12, one PR with 125, 153 and 154 after #7609 |
 
 ## Large findings
 
