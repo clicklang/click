@@ -1,6 +1,6 @@
 # Soundness hunt: what is left to decide
 
-Written 11:25am Pacific, December 23. Numbers are rows in `SOUNDNESS_LEDGER.md`. "Severe" means a false result was proved
+Updated 11:32am Pacific, December 23. Numbers are rows in `SOUNDNESS_LEDGER.md`. "Severe" means a false result was proved
 for an ordinary program. Each group is in the order I'd take it. The full nightly suite has not run on any of these fixes unless noted.
 
 ## A. Ready, severe, I recommend yes
@@ -9,7 +9,7 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 | --- | --- | --- | --- | --- |
 | forget returned memory | 178, 214 | memory a call hands back keeps its old value | 309 lines, two manual rules; two kinds of proof need one more `have` line | #7746 |
 | refuse mixed moments | 103, 137, 140, 212 | a theorem or predicate over two pointers can mix two moments | about 630 lines | #7654, GitHub tests pass |
-| name the moment | 72 | "these don't overlap" outlives a change in what is covered | 546 lines, one manual paragraph, 11 proofs edited; a fact is lost if memory changes and changes back | `claude/soundness-17-resource-moments` |
+| name the moment | 72 | "these don't overlap" outlives a change in what is covered | 546 lines, one manual paragraph, 11 proofs edited; a fact must be proved again if memory changes and changes back, and at the start of some loops | `claude/soundness-17-resource-moments` |
 | check callbacks | 142, 211 | a callback can recurse forever and still be proved to return | about 300 lines; no existing file breaks | patch sent to you, branch `claude/soundness-11-hp` not pushed |
 | fix slices | 156 | a function reading through a slice keeps its value after a store | 307 lines; needs a Rust rerun on the merged head | `claude/soundness-10-slice-points` |
 | mixed comparisons | 256 | a guard mixing signed and unsigned lets a resource speak about memory it doesn't own | 165 lines; C++ and Rust not run | `claude/soundness-13-guard-bounds` |
@@ -67,3 +67,22 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 - Limit GitHub's build step to two compiles at once: it ran out of memory six times today.
 - #7737 made proving loops automatically about 2.5 times more expensive per invariant.
 - Crashes and valid programs refused are in `soundness-repro/final-reports/` and the ledger's "Other notes".
+
+## F. Things that accept nothing false
+
+**True programs our own fixes made harder**
+- #7746 and #7762: one more `have` line in a few proofs. #7766: some loops calling an inlined setter through a pointer from a
+  contract are refused. #7713: structs with padding copied one member at a time are refused.
+- #7737: the Adler proof ran out of budget; #7775 repairs that proof, not the higher cost.
+- #7688: a label before a call inside a statement expression is refused; an 11-line repair is on `claude/soundness-03-label-checks`.
+
+**Speed**
+- #7767 repairs a slowdown from #7668. #7705 (275 lines, draft, GitHub tests pass) makes allocation facts cheaper.
+
+**Crashes and internal errors worth fixing first**
+- a declared function returning a struct by value; a Rust contract reading a slice field
+- Rust: an empty struct as `T` with `&mut T` divides by zero; two `Vec`s with one name; two `?` in one function
+- ranges over 2^32 bytes; `s.c += (~s.c)` on a bit-field; a `let` in an arm of a generic `match`
+- valid C refused: `(_Bool)p`, `switch (p ? p : q)`, `x = --s.b` on a bit-field
+
+**One suspicion never confirmed:** `p < p + 1` seems to be proved for every pointer.
