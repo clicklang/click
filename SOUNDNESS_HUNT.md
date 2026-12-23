@@ -110,3 +110,92 @@ findings with their status and PR numbers, suspicions you could not confirm,
 the rules and files you examined, and what you did not get to. State plainly
 what was not verified. If you found nothing, say so; that is a valid result
 and better than a weak finding.
+
+## Lanes
+
+Paths are starting points. Follow the rule wherever it leads. Lanes overlap
+on purpose around the kernel's core.
+
+1. **integer-model**: machine integer semantics. Widths, signedness, casts,
+   promotions, wraparound, comparison across formats, `to_integer` and
+   `to_T`. `src/kernel/machine_integer`, `src/kernel/primitives/{machine_integer,term_width,integer,remainder_rules,wide_order_guards}*`.
+2. **arithmetic-tactics**: every arithmetic proof rule and its side
+   conditions. `src/kernel/proof/{arithmetic_special,signed_arithmetic,integer_*}*`,
+   `src/kernel/difference_graph*`, `src/kernel/integer_*`.
+3. **c-expressions**: C expression meaning and undefined behavior. Promotions,
+   usual conversions, shifts, division, unsequenced effects, bit-fields,
+   conditional and comma expressions, compound assignment, `sizeof`,
+   constants and literals. `src/languages/c`, `src/kernel/eval/{expression,operators,retained_expression}*`.
+4. **c-statements**: statement and declaration meaning. `switch` and
+   fallthrough, loop forms, `break`, `continue`, `goto` if supported, scopes
+   and shadowing, static locals, globals, initializers, volatile, macros and
+   the include expander. `src/languages/c`, `src/kernel/eval/statements*`.
+5. **memory-model**: loads and stores. Byte views, overlapping widths, unions,
+   padding, struct copies, uninitialized memory, effective types, endianness.
+   `src/kernel/eval/{memory_loads,byte_view,typed_reads}*`, `src/kernel/primitives/{memory_state,cell_store,memory_blocks,heap_effective_types,initialized_bytes}*`, `src/kernel/effective_type.rs`.
+6. **pointers**: provenance, null, one past the end, comparison and
+   subtraction across objects, integer round trips, subobject bounds, tags.
+   `src/kernel/pointer_provenance.rs`, `src/kernel/eval/pointer_tags.rs`,
+   `src/kernel/spec/pointer_*`, `src/kernel/assumptions/pointer_*`.
+7. **equality-and-rewriting**: the equality graph, congruence, fact keys,
+   interning, caches, term and equality rewriting.
+   `src/kernel/equality_graph*`, `src/kernel/proof/{term_rewrite,equality_rewrite,fact_keys,fact_reasoning,facts}*`.
+8. **assumption-reasoning**: how the kernel decides propositions from facts.
+   Contradictions, order bounds, exact propagation, conditions, separation
+   classes, alias candidates. `src/kernel/assumptions*`, `src/kernel/reasoning*`, `src/kernel/search*`.
+9. **logic-and-binders**: quantifiers, implication, existential witnesses,
+   `obtain`, instantiation, cases, enumeration, substitution, capture,
+   shadowing, polarity, `at`, `shadowed` and `exact`.
+   `src/kernel/{quantifiers.rs,spec*,reasoning/substitution.rs,reasoning/variable_collection*}`.
+10. **pure-definitions**: pure functions, datatypes, `match`, generics, type
+    values, methods, predicates, `reveal`. Well-founded recursion, positivity,
+    empty types, exhaustiveness. `src/kernel/pure_functions*`, `src/surface/parser.rs`, `src/surface/lowering`.
+11. **termination-and-induction**: scalar and algebraic induction, induction
+    hypothesis scope, program termination, ranks, mutual recursion, resource
+    descent, functions that may not return. `src/kernel/termination*`, `src/kernel/proof/termination.rs`.
+12. **loops**: invariants, havoc, loop footprints, early exits, exit joins,
+    nested loops, head locals, facts wrongly carried across a back edge.
+    `src/kernel/loops*`.
+13. **calls-and-contracts**: call checking, framing, `old`, write footprints,
+    aliasing arguments, aggregate returns, mixed results, contract refinement,
+    named contracts, callbacks, recursion through contracts. `src/kernel/functions*`, `src/kernel/primitives/contracts.rs`.
+14. **resource-algebra**: owned and viewed memory. Split and rejoin, quantities,
+    duplicated authority, zero-size and overlapping regions, fold and unfold,
+    composites, abstract tokens. `src/kernel/primitives/{resource_algebra,resource_cells,resource_fields}*`, `src/kernel/resource_*`, `src/kernel/owned_footprint_reach.rs`.
+15. **recursive-and-iterated-resources**: recursive composites, modeled
+    bodies, arm refutation, iterated guarded ownership, populations and
+    authority. `src/kernel/{iterated.rs,population_*,named_authority.rs,model_fields.rs}`.
+16. **borrows-and-views**: borrows, stable views, viewability, separation
+    laws, return backing, views that outlive a write or a free.
+    `src/kernel/borrows*`, `src/kernel/separation_laws.rs`, `src/kernel/fold_read_summary*`.
+17. **allocation**: `malloc`, `calloc`, `realloc`, `free`, size overflow, null
+    results, use after free, double free, freshness, leaks where claimed absent,
+    objects whose lifetime has ended. `src/kernel/functions/{heap_retirement,pending_allocation}.rs`.
+18. **concurrency**: mutexes, pthread create and join, publication, atomics,
+    thread confinement, data races, deadlock if claimed absent.
+    `src/kernel/{mutexes*,threads.rs,pthread.rs,publication.rs,thread_confinement.rs,thread_runtime.rs}`.
+19. **floating-point**: evaluation, conversions, NaN, signed zero, infinities,
+    subnormals, float to integer, double rounding, and every axiom in
+    `library/float_order.click`. Test the axioms against real IEEE arithmetic.
+20. **axioms-and-interfaces**: every other `axiom`, kernel standard theorem and
+    C library interface. Is each true of the real operation, are its guards
+    enough, and are they consistent together? `library/`, `src/kernel/api.rs`, `docs/concepts/trust.md`.
+21. **cpp-core**: C++ scalars, references, constructors, destructors, object
+    lifetimes, record returns, initialization order, overloads, conversions.
+    `src/languages/cpp`, `tools/cpp-exporter`.
+22. **cpp-library-and-dispatch**: C++ exceptions and unwinding, inheritance,
+    virtual calls, templates, layout, the standard library contracts.
+    `src/languages/cpp`, `library/cpp`.
+23. **rust-core**: Rust integers, panics, overflow checks, casts, indexing,
+    `match`, enums, loops, ranges. `src/languages/rust`, `docs/reference/rust.md`.
+24. **rust-ownership-and-library**: Rust borrows, moves, drops, `Box`, `Vec`,
+    slices, `str`, iterators, traits, trait objects and core contracts.
+    `src/languages/rust`, `library/rust`.
+25. **execution-proofs**: joins, branches, program points, snapshots, fact
+    transport, memory history, user-defined tactics, grouped proofs,
+    interface files, incremental baselines and `--changed-since`, stale or
+    under-keyed caches. `src/kernel/{memory_history*,execution_facts.rs,execution_value*}`, `src/kernel/proof/{execution,branches,preservation,object}*`.
+26. **differential-fuzz**: write a random generator of small C programs in the
+    supported subset, with contracts stating a concrete result or a nearby
+    wrong one. Compare Click's verdict with the compiled, sanitized program.
+    Send every accepted wrong claim through the finding procedure.
