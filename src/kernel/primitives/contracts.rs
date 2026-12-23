@@ -831,7 +831,8 @@ impl FunctionContractInterface {
 
     /// Whether the allocation an `allocates(result, n)` contract returns may
     /// be zero bytes: its size `n` is not a positive constant or a layout
-    /// size its fields make positive. `sizeof(T)` may be 0, and a Rust box
+    /// size its fields make positive, and no clause of the contract says it
+    /// is not zero. `sizeof(T)` may be 0, and a Rust box
     /// of a zero-sized type is a dangling pointer that other such boxes
     /// share, so such a result is a new block whose address is not known to
     /// differ from others' (`AddressBase::possibly_empty_heap`). Read from
@@ -842,16 +843,133 @@ impl FunctionContractInterface {
             .is_some()
     }
 
-    /// The sizes `n` of `allocates(result, n)` whose text allows zero.
+    /// The sizes `n` of `allocates(result, n)` that the contract allows to be
+    /// zero.
     pub(crate) fn fresh_result_sizes_not_shown_positive(
         &self,
     ) -> impl Iterator<Item = &SpecExpression> {
         self.result_allocations()
             .filter(|_| self.fresh_result_allocation)
-            .filter_map(|(_, arguments)| arguments.get(1))
-            .filter(|bytes| Self::allocation_size_may_be_zero(bytes))
+            .filter_map(|(resource, arguments)| Some((resource, arguments.get(1)?)))
+            .filter(|(_, bytes)| Self::allocation_size_may_be_zero(bytes))
+            .filter(|(resource, bytes)| !self.states_size_nonzero(resource, bytes))
+            .map(|(_, bytes)| bytes)
     }
 
+    /// Whether an unconditional clause of the contract says the size `bytes`
+    /// of `allocation` is not zero. An `ensures` holds after the call, so it
+    /// speaks of a size read there, `ensures n[0] == 8; allocates(result,
+    /// n[0]);`. A `requires` holds at the call, so it speaks only of a size
+    /// that reads no memory.
+    fn states_size_nonzero(&self, allocation: &ResourceSpec, bytes: &SpecExpression) -> bool {
+        let state_independent =
+            crate::kernel::functions::spec_expression_is_state_independent(bytes);
+        let ensures = (state_independent || allocation.state_source() == ResourceStateSource::Post)
+            .then(|| self.contract_ensures());
+        let requires = state_independent.then(|| self.contract_requires());
+        ensures
+            .into_iter()
+            .chain(requires)
+            .flatten()
+            .any(|clause| self.clause_makes_nonzero(clause, bytes))
+    }
+
+    fn clause_makes_nonzero(&self, clause: &SpecProposition, bytes: &SpecExpression) -> bool {
+        use crate::kernel::ComparisonOperator::{
+            Equal, GreaterEqual, GreaterThan, LessEqual, LessThan, NotEqual,
+        };
+        match clause {
+            SpecProposition::And(left, right) => {
+                self.clause_makes_nonzero(left, bytes) || self.clause_makes_nonzero(right, bytes)
+            }
+            SpecProposition::Comparison {
+                left,
+                operator,
+                right,
+            } => {
+                let (bound, operator) = if self.reads_size(left, bytes) {
+                    (right, *operator)
+                } else if self.reads_size(right, bytes) {
+                    let mirrored = match operator {
+                        LessThan => GreaterThan,
+                        LessEqual => GreaterEqual,
+                        GreaterThan => LessThan,
+                        GreaterEqual => LessEqual,
+                        Equal | NotEqual => *operator,
+                    };
+                    (left, mirrored)
+                } else {
+                    return false;
+                };
+                // Zero stays zero and a nonnegative bound keeps its value in
+                // either operand's type, so C's conversions change nothing.
+                match (operator, Self::nonnegative_literal(bound)) {
+                    (Equal | GreaterEqual, Some(bound)) => bound > 0,
+                    (GreaterThan, Some(_)) => true,
+                    (NotEqual, Some(bound)) => bound == 0,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a clause's operand is the size `bytes`. A resource writes a
+    /// parameter's element `n[0]` as an index expression, and a proposition
+    /// as a load of the element at its declared type.
+    fn reads_size(&self, operand: &SpecExpression, bytes: &SpecExpression) -> bool {
+        if operand == bytes {
+            return true;
+        }
+        let SpecExpression::ProgramExpression(ProgramExpression::Index(base, index)) = bytes else {
+            return false;
+        };
+        let (ProgramExpression::Variable(base), ProgramExpression::Value(index)) =
+            (base.as_ref(), index.as_ref())
+        else {
+            return false;
+        };
+        let SpecExpression::MemoryLoad {
+            point: SpecPoint::Current,
+            pointer,
+            value_type,
+            ..
+        } = operand
+        else {
+            return false;
+        };
+        let SpecExpression::PointerOffset {
+            pointer, elements, ..
+        } = pointer.as_ref()
+        else {
+            return false;
+        };
+        matches!(pointer.as_ref(),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) if name == base)
+            && matches!(elements.as_ref(), SpecExpression::Value(element) if element == index)
+            && self.parameters.iter().any(|parameter| {
+                parameter.binding_name() == base
+                    && parameter.program_type().pointee_type() == Some(*value_type)
+            })
+    }
+
+    fn nonnegative_literal(expression: &SpecExpression) -> Option<u64> {
+        let (SpecExpression::Value(value)
+        | SpecExpression::ProgramExpression(ProgramExpression::Value(value))) = expression
+        else {
+            return None;
+        };
+        let numeric = value.retained().numeric_value();
+        let (format, word) = numeric.value().written_machine()?;
+        let word = word.written_input_view();
+        match format {
+            MachineIntegerType::Int32 => u64::try_from(word.word32_constant()? as i32).ok(),
+            MachineIntegerType::UInt64 => word.uint64_constant(),
+            _ => None,
+        }
+    }
+
+    /// Whether the size `bytes`, read by itself, is not known to be nonzero.
     pub(crate) fn allocation_size_may_be_zero(bytes: &SpecExpression) -> bool {
         let crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value)) =
             bytes
