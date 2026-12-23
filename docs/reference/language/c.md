@@ -2832,7 +2832,9 @@ saying where it came from: an arena's `take(p)` may return the pointer it was
 given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
 It is `produces allocation(result, n)` of a block the call creates, which no
 pointer that existed before the call reaches. Its bytes are whatever the
-contract's other clauses say; `allocates` says nothing about them. An
+contract's other clauses say; `allocates` says nothing about them, nor about
+the block's alignment, which `ensures aligned(result, n)` states
+(`mdtests/an_allocates_contract_states_its_alignment.md`). An
 unconditional `allocates` gives a nonnull result. That result takes a heap
 identity distinct from every other block, so it differs from any pointer the
 caller held, owned or not, and no earlier store, local or parameter reaches it:

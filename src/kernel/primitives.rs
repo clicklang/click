@@ -2548,6 +2548,10 @@ impl std::fmt::Display for StringLiteralId {
 /// ([`AddressBase::possibly_empty_heap_identity`]).
 const POSSIBLY_EMPTY_HEAP: u64 = 1 << 62;
 
+/// The bit of a heap identity that marks a block a function contract
+/// allocated ([`AddressBase::contract_heap_identity`]).
+const CONTRACT_HEAP: u64 = 1 << 61;
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum AddressBase {
     Concrete(String),
@@ -2839,6 +2843,26 @@ impl AddressBase {
         identity | POSSIBLY_EMPTY_HEAP
     }
 
+    /// The heap identity of a block that a contract's `allocates(result, n)`
+    /// creates. One reserved bit marks it, because the allocator it came from
+    /// promises only what the contract states, not `malloc`'s alignment.
+    pub(in crate::kernel) fn contract_heap_identity(identity: u64) -> u64 {
+        debug_assert_eq!(identity & CONTRACT_HEAP, 0);
+        identity | CONTRACT_HEAP
+    }
+
+    /// The alignment of this block's first byte, from how the block was made:
+    /// `malloc`'s for a block the C allocator made, and the alignment recorded
+    /// when the compiler placed it for a local, static, or global.
+    pub(in crate::kernel) fn intrinsic_alignment(&self) -> Option<u64> {
+        match self {
+            Self::Heap(identity) => {
+                (identity & CONTRACT_HEAP == 0).then_some(HEAP_ALLOCATION_ALIGNMENT)
+            }
+            block => registered_block_alignment(block),
+        }
+    }
+
     /// Whether this is a heap block that may be zero bytes
     /// ([`Self::possibly_empty_heap_identity`]).
     pub(in crate::kernel) fn is_possibly_empty_heap(&self) -> bool {
@@ -2850,7 +2874,7 @@ impl AddressBase {
     /// identity, not a block that existed before the call.
     pub(in crate::kernel) fn is_object_created_as(&self, identity: Variable) -> bool {
         match self {
-            Self::Heap(block) => block & !POSSIBLY_EMPTY_HEAP == identity.0,
+            Self::Heap(block) => block & !(POSSIBLY_EMPTY_HEAP | CONTRACT_HEAP) == identity.0,
             Self::Temporary(block) => *block == identity.0,
             _ => false,
         }
