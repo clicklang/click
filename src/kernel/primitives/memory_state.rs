@@ -1858,6 +1858,35 @@ impl LocalEnvironment {
         );
         self.visible_names.insert(source.to_owned(), entries);
     }
+    /// The declaration of `name` is running, so every scope nested in its own
+    /// has ended. A bare block runs no statement at its end, so a local it
+    /// declared under the same source name can still be visible; it is not
+    /// from here on.
+    pub(in crate::kernel) fn hide_ended_scopes_at_declaration(&mut self, name: &BindingName) {
+        let BindingName::Local(id) = name else {
+            return;
+        };
+        let Some(source) = id.spelling() else {
+            return;
+        };
+        let Some(entries) = self.visible_names.get(source) else {
+            return;
+        };
+        let ended = entries
+            .iter()
+            .rev()
+            .map(|(_, binding)| binding)
+            .take_while(|binding| {
+                binding
+                    .local_id()
+                    .is_some_and(|local| local.scope_depth() > id.scope_depth())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for binding in &ended {
+            self.unindex_source_binding(binding);
+        }
+    }
     fn unindex_source_binding(&mut self, name: &BindingName) {
         let BindingName::Local(id) = name else {
             return;
@@ -2480,7 +2509,21 @@ impl LocalEnvironment {
     }
 
     pub(in crate::kernel) fn automatic_slots(&self) -> impl Iterator<Item = &Address> {
-        self.automatic_slots.keys()
+        self.automatic_slots.keys().map(|(_, slot)| slot)
+    }
+
+    /// The slots of the locals whose address the program takes, which are the
+    /// only ones a pointer value can designate. Costs the slots returned.
+    pub(in crate::kernel) fn pointer_reachable_slots(&self) -> impl Iterator<Item = &Address> {
+        self.automatic_slots
+            .keys()
+            .take_while(|(never_taken, _)| !never_taken)
+            .map(|(_, slot)| slot)
+    }
+
+    /// Whether `slot` is a local that no pointer value can designate.
+    pub(in crate::kernel) fn address_is_never_taken(&self, slot: &Address) -> bool {
+        self.automatic_slots.contains_key(&(true, slot.clone()))
     }
 
     pub(in crate::kernel) fn has_slot_in_block(&self, block: &AddressBase) -> bool {
@@ -3293,6 +3336,14 @@ fn can_designate_automatic_storage(slot: &Address) -> bool {
     slot.base.is_local_block() && !slot.base.starts_with("local:value-parameter:")
 }
 
+/// Where an automatic slot is filed in [`LocalEnvironment::automatic_slots`]:
+/// under whether the program never takes its local's address. Those
+/// declarations are recorded before any local is bound.
+fn automatic_slot_key(slot: &Address) -> Option<(bool, Address)> {
+    can_designate_automatic_storage(slot)
+        .then(|| (block_is_never_address_taken_local(&slot.base), slot.clone()))
+}
+
 impl LocalEnvironment {
     /// An environment of these bindings and slots, with its held-term index
     /// built from the bindings.
@@ -3322,8 +3373,7 @@ impl LocalEnvironment {
         }
         let automatic_slots = slots
             .keys()
-            .filter(|slot| can_designate_automatic_storage(slot))
-            .map(|slot| (slot.clone(), ()))
+            .filter_map(|slot| Some((automatic_slot_key(slot)?, ())))
             .collect();
         let mut result = Self {
             bindings,
@@ -3373,12 +3423,14 @@ impl LocalEnvironment {
             && old_slot != slot
         {
             self.slots.remove(&old_slot);
-            if can_designate_automatic_storage(&old_slot) {
-                self.automatic_slots.remove(&old_slot);
+            if let Some(key) = automatic_slot_key(&old_slot) {
+                self.automatic_slots.remove(&key);
             }
         }
-        if can_designate_automatic_storage(&slot) && !self.slots.contains_key(&slot) {
-            self.automatic_slots.insert(slot.clone(), ());
+        if let Some(key) = automatic_slot_key(&slot)
+            && !self.slots.contains_key(&slot)
+        {
+            self.automatic_slots.insert(key, ());
         }
         self.slots.insert(slot, name);
     }
@@ -3760,8 +3812,8 @@ impl LocalEnvironment {
         self.bindings.remove(&name);
         self.unindex_source_binding(&name);
         self.slots.remove(binding.slot());
-        if can_designate_automatic_storage(binding.slot()) {
-            self.automatic_slots.remove(binding.slot());
+        if let Some(key) = automatic_slot_key(binding.slot()) {
+            self.automatic_slots.remove(&key);
         }
     }
 }
@@ -3935,6 +3987,9 @@ pub(in crate::kernel) struct CallKeptOwnership {
     residual: ResourceContext,
     opened: CallKeptRanges,
     placement: Option<PureFactContext>,
+    /// Whether a cell a member holds stays cached, not only readable across
+    /// the call's edge.
+    keeps_cells: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -4429,6 +4484,13 @@ impl CallKeptRanges {
 }
 
 impl CallKeptOwnership {
+    /// Keep the cells these members hold cached. For memory a call hands
+    /// back, whose separation from them no fact states yet.
+    pub(in crate::kernel) fn keeping_cells(mut self) -> Self {
+        self.keeps_cells = true;
+        self
+    }
+
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -4456,6 +4518,7 @@ impl CallKeptOwnership {
             residual,
             opened,
             placement,
+            keeps_cells: false,
         }
     }
 
@@ -5578,11 +5641,13 @@ impl SymbolicMemory {
     /// contents, so a write the caller cannot see invalidates it exactly as
     /// it invalidates a stored cell. The blanket status is dropped for the
     /// whole allocation rather than narrowed to a prefix: the write set bounds
-    /// where a callee or loop body may store, not where it did.
+    /// where a callee or loop body may store, not where it did. An allocation
+    /// `kept` owns whole is out of the write set's reach.
     fn forget_zeroed_allocations_written_by(
         &mut self,
         mutable_ranges: &[MemoryRange],
         assumptions: &PureFactContext,
+        kept: Option<&CallKeptOwnership>,
     ) {
         if mutable_ranges.is_empty() {
             return;
@@ -5614,14 +5679,29 @@ impl SymbolicMemory {
                         .any(|(_, left, right)| covers(left, right) || covers(right, left))
                 })
         };
+        let owned_whole = |base: &Address| {
+            kept.zip(self.block_allocation_size(&base.base))
+                .is_some_and(|(kept, size)| {
+                    let allocation = size.local_storage_range(base.clone());
+                    kept.residual
+                        .owned_memory_members_with_base(base)
+                        .any(|(_, owned)| {
+                            crate::kernel::assumptions::memory_range_shallowly_contained(
+                                &allocation,
+                                owned,
+                            )
+                        })
+                })
+        };
         let written = |base: &Address| {
-            mutable_ranges.iter().any(|range| {
-                if base.base == range.base().base {
-                    heap_allocation_may_contain_pointer(base, range.base(), assumptions)
-                } else {
-                    !apart(base, range)
-                }
-            })
+            !owned_whole(base)
+                && mutable_ranges.iter().any(|range| {
+                    if base.base == range.base().base {
+                        heap_allocation_may_contain_pointer(base, range.base(), assumptions)
+                    } else {
+                        !apart(base, range)
+                    }
+                })
         };
         // An allocation based in a block proven distinct from every range
         // base contains none of them.
@@ -6509,7 +6589,7 @@ impl SymbolicMemory {
     /// Drops every zero reading, for a transition that may have written any
     /// allocation.
     fn forget_every_zero_reading(&mut self) {
-        if self.heap.zeroed_allocations.len() == 0 && self.heap.zeroed_prefix_allocations.is_empty()
+        if self.heap.zeroed_allocations.is_empty() && self.heap.zeroed_prefix_allocations.is_empty()
         {
             return;
         }
@@ -6795,7 +6875,7 @@ impl SymbolicMemory {
         // the join forgets, which is also what keeps every arm's abstraction
         // the same one.
         let forgotten_value_blocks = |memory: &SymbolicMemory| {
-            if zeroed_allocations.len() == 0 && zeroed_prefix_allocations.is_empty() {
+            if zeroed_allocations.is_empty() && zeroed_prefix_allocations.is_empty() {
                 return BTreeSet::new();
             }
             let mut blocks = BTreeSet::new();
@@ -7025,6 +7105,9 @@ impl SymbolicMemory {
                 // The cached value is dropped as before; the edge records
                 // the member that holds it, and a load after the call is
                 // named across the edge at its pre-call value.
+                CallHavocCellRule::KeptByCaller if kept.is_some_and(|kept| kept.keeps_cells) => {
+                    CachedValueFate::Kept
+                }
                 CallHavocCellRule::KeptByCaller => CachedValueFate::Forgotten,
                 CallHavocCellRule::Dropped => CachedValueFate::Forgotten,
             },
@@ -7037,7 +7120,11 @@ impl SymbolicMemory {
             self.replace_initialization_for_representation_copy(before, copy);
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
-        self.forget_zeroed_allocations_written_by(mutable_ranges, assumptions);
+        self.forget_zeroed_allocations_written_by(
+            mutable_ranges,
+            assumptions,
+            kept.filter(|kept| kept.keeps_cells),
+        );
         std::sync::Arc::make_mut(&mut self.blocks).insert(
             format!("call-havoc:{}", variable.0).into(),
             MemoryBlock::new(memory_havoc_write_set_fingerprint(mutable_ranges)),
@@ -7162,6 +7249,44 @@ impl SymbolicMemory {
                 base,
                 pointer,
                 bytes: 1,
+            },
+        );
+        self
+    }
+
+    /// Writes unspecified values over an object, as a struct assignment does
+    /// to its padding (C11 6.2.6.1p6) before its fields are stored. The write
+    /// is recorded, so a later read of other storage still sees past it.
+    pub(in crate::kernel) fn forget_object_values(
+        mut self,
+        destination: &Address,
+        bytes: u32,
+        context: &PureFactContext,
+    ) -> Self {
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(destination, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        // An unspecified value is still a value: bytes that were initialized
+        // stay so. Only the known bits of a partly written byte are lost.
+        if !self.heap.initialized.partial_map().is_empty() {
+            Arc::make_mut(&mut self.heap)
+                .initialized
+                .forget_masks(destination, bytes);
+        }
+        // The copy may leave any value there, so `calloc`'s zeros end.
+        self.forget_zero_readings_under(std::iter::once(&destination.base));
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer: destination.clone(),
+                bytes,
             },
         );
         self
@@ -7404,7 +7529,11 @@ impl SymbolicMemory {
         expected.forget_zero_readings_under(
             dropped_initialized.iter().map(|(pointer, _)| &pointer.base),
         );
-        expected.forget_zeroed_allocations_written_by(mutable_ranges, assumptions);
+        expected.forget_zeroed_allocations_written_by(
+            mutable_ranges,
+            assumptions,
+            kept.filter(|kept| kept.keeps_cells),
+        );
         if !self.heap.eq_relative_to(&expected.heap, &before.heap) {
             return false;
         }
@@ -8693,7 +8822,7 @@ impl SymbolicMemory {
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         if !self.heap.deallocated_allocations.is_empty()
-            || self.heap.uninitialized_allocations.len() != 0
+            || !self.heap.uninitialized_allocations.is_empty()
             || !self.heap.zeroed_prefix_allocations.is_empty()
             || self.is_ended_local_address(pointer)
         {
@@ -9280,7 +9409,7 @@ impl SymbolicMemory {
     /// Costs nothing when no allocation reads as zero, and otherwise the
     /// distinct blocks plus the readings dropped.
     fn forget_zero_readings_under<'a>(&mut self, blocks: impl Iterator<Item = &'a AddressBase>) {
-        if self.heap.zeroed_allocations.len() == 0 && self.heap.zeroed_prefix_allocations.is_empty()
+        if self.heap.zeroed_allocations.is_empty() && self.heap.zeroed_prefix_allocations.is_empty()
         {
             return;
         }
@@ -10061,6 +10190,14 @@ impl SymbolicMemory {
             .is_some_and(MemoryBlock::is_read_only)
     }
 
+    /// Whether nothing in the program can write or end `block`: a constant of
+    /// static storage or a string literal. A read-only automatic object is
+    /// not one, since its storage ends with its scope.
+    pub(in crate::kernel) fn is_permanent_constant_block(&self, block: &AddressBase) -> bool {
+        (block.is_static_storage_block() || matches!(block, AddressBase::StringLiteral { .. }))
+            && self.is_read_only_block(block)
+    }
+
     /// The block's byte count with its format; see [`MemoryBlock::allocation_size`].
     pub(in crate::kernel) fn block_allocation_size(
         &self,
@@ -10400,7 +10537,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts: [(&str, bool); 23] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10426,10 +10563,6 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
-            ),
-            (
-                "the loops withholding resources",
-                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",
@@ -12582,6 +12715,8 @@ impl ExecutionState {
         // The path goes on from the producer's, so it carries the mints that
         // path made (the call's own among them).
         self.mint_log = from.mint_log.clone();
+        // The resources come from that path too, with the views it opened.
+        self.opened_resource_views = from.opened_resource_views.clone();
         self.with_resource_context(resources)
     }
 
@@ -12728,14 +12863,20 @@ impl ExecutionState {
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
     /// it staged none, so each contract call has one. `created` is the block of
-    /// the object the call returns, when the call created it.
-    pub(crate) fn complete_staged_memory_as_call_effect(&mut self, created: Option<&AddressBase>) {
+    /// the object the call returns, when the call created it, and
+    /// `received` the unnamed temporaries of earlier calls' returned objects
+    /// that its arguments point into.
+    pub(crate) fn complete_staged_memory_as_call_effect(
+        &mut self,
+        created: Option<&AddressBase>,
+        received: &[&AddressBase],
+    ) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = self
             .state_at()
             .point
-            .after_call_effect(shared, steps, created);
+            .after_call_effect(shared, steps, created, received);
     }
 
     /// The state at the effect point this state's call reached its exit
@@ -13136,7 +13277,14 @@ impl ExecutionState {
     /// The cell delta selects exact local slots. A changed run selects the
     /// slots indexed under its block without enumerating the run's elements.
     /// Certified stores also refresh a slot invalidated by a partial write.
-    pub(in crate::kernel) fn sync_changed_scalar_locals(&mut self, before: &SymbolicMemory) {
+    ///
+    /// Returns the changed locals whose cell holds no value for their type,
+    /// as after a store that may reach one through another address. Their
+    /// bindings still say what they said before and must be read again.
+    pub(in crate::kernel) fn sync_changed_scalar_locals(
+        &mut self,
+        before: &SymbolicMemory,
+    ) -> Vec<Address> {
         let cells = &self.state_at().memory.cells;
         let mut names = cells
             .concrete()
@@ -13147,6 +13295,7 @@ impl ExecutionState {
             let run = old.or(new).expect("changed run");
             names.extend(self.locals.names_with_slot_in(&run.base().base));
         }
+        let mut unread = Vec::new();
         let updates = names
             .into_iter()
             .filter_map(|name| {
@@ -13185,25 +13334,27 @@ impl ExecutionState {
                 // A store through a pointer to the other signedness of the
                 // object's width wrote the same bits; the local reads them in
                 // its own type (`ProgramType::read_cell`).
-                let value = cells.get(&slot)?;
-                program_type
-                    .read_cell(&value)
-                    .or_else(|| {
+                let value = cells.get(&slot).and_then(|value| {
+                    program_type.read_cell(&value).or_else(|| {
                         (!matches!(binding, LocalBinding::UninitializedObject { .. }))
                             .then_some(value)
                     })
-                    .map(|value| {
-                        (
-                            name.clone(),
-                            value,
-                            program_type,
-                            slot,
-                            volatile,
-                            pointee_volatile,
-                            constant,
-                            pointee_constant,
-                        )
-                    })
+                });
+                if value.is_none() {
+                    unread.push(slot.clone());
+                }
+                value.map(|value| {
+                    (
+                        name.clone(),
+                        value,
+                        program_type,
+                        slot,
+                        volatile,
+                        pointee_volatile,
+                        constant,
+                        pointee_constant,
+                    )
+                })
             })
             .collect::<Vec<_>>();
         for (
@@ -13228,6 +13379,7 @@ impl ExecutionState {
                 pointee_constant,
             );
         }
+        unread
     }
 
     pub fn resources(&self) -> &ResourceContext {

@@ -7,7 +7,8 @@
 //! anything undecided counts as meeting.
 
 use super::*;
-use crate::kernel::assumptions::{index_binary, index_comparison, wide_index_comparison};
+use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+use crate::kernel::primitives::exact_shifted_range;
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -159,14 +160,17 @@ fn proven_apart(
     let (Some(base), Some(start)) = (index(base), index(object)) else {
         return false;
     };
-    let add = |index: &SharedMachineIntegerTerm, offset: MachineOperandView<'_>| {
-        index_binary(MachineBinaryOp::Add, index.operand_view(), offset)
+    let shifted = |index: &SharedMachineIntegerTerm, bounds: [MachineOperandView<'_>; 2]| {
+        exact_shifted_range(index.operand_view(), bounds, assumptions)
     };
     let at_most = |left: &SharedMachineIntegerTerm, right: &SharedMachineIntegerTerm| {
         let (left, right) = (left.operand_view(), right.operand_view());
         holds(index_comparison(CompareRelation::LessEqual, left, right))
     };
-    if at_most(&add(&base, range.end_operand()), &start) {
+    let Some([first, end]) = shifted(&base, [range.start_operand(), range.end_operand()]) else {
+        return false;
+    };
+    if at_most(&end, &start) {
         return true;
     }
     // An object of unknown length runs to the end of its block.
@@ -174,9 +178,8 @@ fn proven_apart(
         return false;
     }
     let length = u128::from(size.div_ceil(width));
-    let length = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, length);
-    at_most(
-        &add(&start, length.operand_view()),
-        &add(&base, range.start_operand()),
-    )
+    let [zero, length] = [0, length]
+        .map(|value| SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, value));
+    shifted(&start, [zero.operand_view(), length.operand_view()])
+        .is_some_and(|[_, end]| at_most(&end, &first))
 }

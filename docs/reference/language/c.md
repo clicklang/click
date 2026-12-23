@@ -233,17 +233,35 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
+A global with external linkage may not be named after one of these functions, one
+that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
+would bind another file's use of the library's symbol to the object
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted, but
+Click does not check that the compiler's own calls to a function such as
+`memcpy` miss it.
 The same refusal covers an external definition with the name and type of
-another library function that GCC or Clang builds in, such as `abs`, `isdigit`,
-`isnan`, `floor` or `atoi`; the list is in
-`src/languages/c/syntax/compiler_builtins.rs`. It includes `putchar` and `puts`,
-which compilers call in place of some `printf` calls. A function of the same name at
-another type, such as `long remainder(long, long)`, is the program's own. There
-is no setting for a unit built with `-fno-builtin`, so C code that implements
-these functions, as a C library does, verifies only under other names
+another library function that GCC or Clang knows, such as `abs`, `isdigit`,
+`isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
+some calls with its own code. For others it assumes the library function's
+behavior: a call to `int remove(struct node *)` in another file is compiled as
+one that changes nothing through its pointer. The type is the machine type, so
+`struct node *` counts as `const char *`, and a struct passed or returned by
+value counts as anything it could be passed as. The list is in
+`src/languages/c/syntax/compiler_builtins.rs`
+([how it was measured](../../internals/compiler-library-names.md)).
+A function of the same name at another type, such as `long remainder(long, long)`
+or `int remove(struct node *, int)`, is the program's own. The exceptions,
+refused at any type, are `exit`, `_exit`, `_Exit` and `abort`, and the functions
+compilers call themselves: `puts` and `putchar` in place of some `printf` calls,
+`fputc`, `fputs`, `fwrite`, `strcpy`, `bcmp`, `calloc` and `strlen`. There is no
+setting for a unit built with `-fno-builtin`, so C code that implements these
+functions, as a C library does, verifies only under other names
 (`mdtests/an_external_definition_of_abs_is_refused.md`,
 `mdtests/an_external_definition_of_isinf_is_refused.md`,
-`mdtests/an_external_definition_of_isnan_is_refused.md`).
+`mdtests/an_external_definition_of_isnan_is_refused.md`,
+`mdtests/a_function_named_remove_at_the_library_type_is_refused.md`,
+`mdtests/a_function_named_remove_at_another_type_verifies.md`,
+`mdtests/an_abs_of_a_struct_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
@@ -1118,9 +1136,17 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  When the operand makes several calls, each must leave the value unchanged,
+  because the read may fall between two of them
+  (`mdtests/a_global_restored_by_a_second_call_may_be_read_between_them.md`).
   An automatic local whose address a loop or `goto` cycle takes only later
-  gets the same check
-  (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`).
+  gets the same check, by exact representation if it is a float. The operand
+  may compute anything from such a local, as long as nothing else it reads can
+  change (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`,
+  `mdtests/an_operand_may_compute_from_a_local_a_loop_addresses_later.md`,
+  `mdtests/a_float_an_earlier_call_may_reach_must_keep_its_sign.md`).
+  A float that only the callee's contract keeps is still refused
+  (`mdtests/a_float_kept_only_by_a_contract_is_not_read_beside_its_call.md`).
   The same limits apply between a called function pointer and its arguments
   (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
@@ -1195,7 +1221,8 @@ Supported C surface includes:
   remain unsupported; `<stdarg.h>` supplies only the `va_list` type.
   See `mdtests/c_variadic_prototype_declared.md`.
 - project-local quoted `#include "header.h"` declarations supplied in the
-  verifying source bundle; headers may contain supported type declarations,
+  verifying source bundle; a path that steps back over a symbolic link, as
+  `link/../header.h` does, is refused; headers may contain supported type declarations,
   prototypes, and `static inline` or `static __always_inline` function bodies.
   Those helpers may carry the allowlisted declaration-only GNU forms
   `__attribute__((always_inline))` or `__attribute__((__always_inline__))`
@@ -1259,8 +1286,11 @@ Supported C surface includes:
   rejected. Canonical whole-header guards
   using `#ifndef NAME`/`#define NAME`/`#endif` and `#pragma once` are supported,
   so a shared header may be reached through multiple include paths without
-  being expanded twice; other function definitions in headers remain
+  being expanded twice; a second name for a `#pragma once` header, or a copy of
+  it, is refused, because compilers may skip it; other function definitions in headers remain
   unsupported
+- no trigraphs: `??/` and the other eight are refused wherever they appear,
+  because standard and GNU modes read them differently
 - object-like macros in C sources and local headers, including integer and
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in
@@ -1385,7 +1415,9 @@ Supported C surface includes:
   their offsets
   (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
   distance must be a whole number of elements, which such a subtraction owes
-  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`).
+  Subtracting two struct pointers is not modeled and is refused
+  (`mdtests/a_struct_pointer_difference_is_not_an_integer_offset.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -1680,7 +1712,9 @@ within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
 constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
-or the address of a declared scalar object. Address constants retain the target's stable
+or the address of a declared scalar object. An array plus a nonnegative
+constant, `a + 4`, is the address of that element, `&a[4]`.
+<!-- verified-example: mdtests/a_static_pointer_to_an_array_plus_an_offset_counts_elements.md --> Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
@@ -2801,7 +2835,9 @@ saying where it came from: an arena's `take(p)` may return the pointer it was
 given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
 It is `produces allocation(result, n)` of a block the call creates, which no
 pointer that existed before the call reaches. Its bytes are whatever the
-contract's other clauses say; `allocates` says nothing about them. An
+contract's other clauses say; `allocates` says nothing about them, nor about
+the block's alignment, which `ensures aligned(result, n)` states
+(`mdtests/an_allocates_contract_states_its_alignment.md`). An
 unconditional `allocates` gives a nonnull result. That result takes a heap
 identity distinct from every other block, so it differs from any pointer the
 caller held, owned or not, and no earlier store, local or parameter reaches it:
@@ -3182,8 +3218,15 @@ access and are flattened row-major into typed leaf fields for copies. Changing
 a callee's ordinary fields therefore cannot mutate the caller's object, while
 writes through a copied data pointer can. Direct whole-struct lvalue loads and
 copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
-embedded aggregate assignments such as `dst->inner = src->inner` expand into
-typed leaf copies. The same address-backed form supports aggregate arguments
+embedded aggregate assignments such as `dst->inner = src->inner` run as one
+step that copies every typed leaf and leaves the destination's padding
+unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+It may write the padding, so the writer must own it with the fields:
+`owns *p` does, and an array field's clause leaves out the padding after it
+(`mdtests/a_struct_assignment_needs_its_targets_padding.md`).
+The two objects must be the same or separate, as C11 6.5.16.1p3 requires; the
+step owes that when their addresses do not settle it
+(`mdtests/a_struct_assignment_between_overlapping_objects_is_refused.md`). The same address-backed form supports aggregate arguments
 and returns without introducing a runtime aggregate value. Positional
 aggregate initializers for copyable struct-valued locals and fixed-dimensional
 local arrays of those structs use recursive typed leaf stores, preserve nested

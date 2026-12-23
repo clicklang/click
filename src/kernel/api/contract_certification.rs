@@ -1029,6 +1029,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::IndeterminatePointeeType => {
             "a pointer operation has no known pointee type".to_string()
         }
+        RuntimeError::ElementAddressDefinedness => {
+            RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
+        }
         RuntimeError::ThinPointerRequired { operation } => {
             RuntimeError::thin_pointer_required_message(operation)
         }
@@ -3162,8 +3165,11 @@ fn pointer_offsets_equal_with_resolved_atoms(
             if let OffsetView::Int32Scaled { index, byte_width } = atom.view()
                 && let Some(known) =
                     assumptions.known_signed_constant_after_normalization_view(index.operand_view())
+                && let Some(sum) = known
+                    .checked_mul(byte_width)
+                    .and_then(|bytes| constant.checked_add(bytes))
             {
-                constant += known * byte_width;
+                constant = sum;
                 continue;
             }
             unresolved.push(atom);

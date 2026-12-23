@@ -25,12 +25,12 @@ theorem separate_from_sized_callback_reads<T>(table: T*, input: Resource) {
         apply(click::separation::separate_symm(input, memory(table[1..2])));
         apply(click::separation::separate_symm(input, memory(table[2..3])));
         apply(click::separation::contains_refl(input));
-        apply(click::separation::contains_joined_ranges(table, 0, 1, 2));
+        apply(click::separation::contains_joined_ranges(table, (0 : int32), 1, 2));
         apply(click::separation::separate_star(memory(table[0..1]), memory(table[1..2]), input));
         apply(click::separation::separate_restrict(
             memory(table[0..1]) * memory(table[1..2]), input,
             memory(table[0..2]), input));
-        apply(click::separation::contains_joined_ranges(table, 0, 2, 3));
+        apply(click::separation::contains_joined_ranges(table, (0 : int32), 2, 3));
         apply(click::separation::separate_star(
             memory(table[0..2]), memory(table[2..3]), input));
         apply(click::separation::separate_restrict(

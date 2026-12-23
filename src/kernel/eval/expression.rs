@@ -4662,7 +4662,32 @@ pub(in crate::kernel) fn resolve_local_pointer_alias(
                 || pointers_proven_equal_for_memory_resolution(pointer, slot, assumptions)
         })
         .cloned()
+        .or_else(|| resolve_outer_local_alias(state, pointer, assumptions))
         .unwrap_or_else(|| pointer.clone())
+}
+
+/// The address, in a live local object, that `pointer` is known to equal.
+/// An inlined body's frame does not list its callers' locals, so they are
+/// found through the equality graph's index of the pointer's class. Without
+/// this a store through such a pointer would leave the local without a cell,
+/// and the caller could not see a later store to it.
+fn resolve_outer_local_alias(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    if pointer.base.is_local_block() {
+        return None;
+    }
+    let graph = &assumptions.equality_graph;
+    graph
+        .local_slot_alias_blocks(pointer)
+        .into_iter()
+        .map(|block| Address::new(block, AddressOffset::constant(0)))
+        .filter(|object| {
+            state.memory().has_block(&object.base) && !state.memory().is_ended_local_address(object)
+        })
+        .find_map(|object| graph.pointer_at_base(pointer, &object))
 }
 
 pub(in crate::kernel) fn program_expression_pointee_type(
@@ -4909,34 +4934,25 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
         }],
         None => {
             let condition = reading.unwrap_or(condition);
-            let mut true_facts = facts.clone();
-            add_path_fact(
-                &mut true_facts,
-                assumptions,
-                Proposition::condition_is(condition.clone(), true),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            let mut false_facts = facts;
-            add_path_fact(
-                &mut false_facts,
-                assumptions,
-                Proposition::condition_is(condition, false),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            vec![
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(true)),
-                    facts: true_facts,
-                    obligations: obligations.clone(),
-                },
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(false)),
-                    facts: false_facts,
-                    obligations,
-                },
-            ]
+            // `add_path_fact` refuses an outcome only when its opposite is
+            // proved, from the operands' types alone or from the held facts.
+            // That outcome is not reachable.
+            [true, false]
+                .into_iter()
+                .filter_map(|holds| {
+                    let mut facts = facts.clone();
+                    add_path_fact(
+                        &mut facts,
+                        assumptions,
+                        Proposition::condition_is(condition.clone(), holds),
+                    )?;
+                    Some(ExpressionPath {
+                        outcome: ExpressionOutcome::Value(value(holds)),
+                        facts,
+                        obligations: obligations.clone(),
+                    })
+                })
+                .collect()
         }
     }
 }
