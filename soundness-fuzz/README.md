@@ -18,3 +18,7 @@ of the program refutes. They never compile or run the generated C.
 
 `operations.py` found known holes 178 and 177 from random programs. An earlier
 version of it also found 188 and 194, with weights raised for them.
+- `resources.py`: one to three layers of declared resources over one cell, each
+  `owns` or `views`, moved by helper functions with real bodies. Helpers are
+  verified alone first; callers are built from the accepted ones. It found known
+  hole 182. `HIDE=1` drops helpers of that shape, `G=0` drops guards.
