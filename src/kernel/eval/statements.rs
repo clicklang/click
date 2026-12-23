@@ -677,14 +677,7 @@ fn write_program_lvalue_paths_for_initialization(
     } else {
         // The store is separated by what the writer owns now, not by every
         // composition stated earlier on the path.
-        let owner = state
-            .resources()
-            .observable_facts_assuming_valid(&effective_assumptions)
-            .into_iter()
-            .find_map(|fact| match fact {
-                Proposition::ResourceComposition(owner) => Some(owner),
-                _ => None,
-            });
+        let owner = current_store_owner(state, &effective_assumptions);
         effective_assumptions.with_store_owner(owner)
     };
     let mut facts = facts;
@@ -1738,6 +1731,10 @@ fn execute_program_aggregate_copy_paths(
             };
             let source_pointer = &source_value;
             let copy_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
+            // A copy writes only memory its writer owns now, so it is separated
+            // by the current ownership, attached as a scalar store's is.
+            let owner = current_store_owner(state, &copy_assumptions);
+            let copy_assumptions = copy_assumptions.with_store_owner(owner);
             if let Some(refusal) = subobject_access_refusal(
                 source_pointer.address(),
                 source_pointer,
@@ -1872,6 +1869,22 @@ fn execute_program_aggregate_copy_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// The composition of what the writer owns at `state`, if it has one to
+/// state: the ownership a write at `state` is separated by.
+fn current_store_owner(
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
+    state
+        .resources()
+        .observable_facts_assuming_valid(assumptions)
+        .into_iter()
+        .find_map(|fact| match fact {
+            Proposition::ResourceComposition(owner) => Some(owner),
+            _ => None,
+        })
 }
 
 fn missing_aggregate_copy_write_resource(

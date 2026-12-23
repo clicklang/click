@@ -4045,7 +4045,8 @@ impl parser::FunctionLocals {
                 .local_references()
                 .iter()
                 .filter_map(|name| name.source_spelling().map(str::to_owned))
-                .collect(),
+                .collect::<BTreeSet<_>>()
+                .into(),
             loop_iterators: function.loop_iterators().to_vec(),
         }
     }
