@@ -2815,9 +2815,11 @@ pub enum CExpression {
     StatementExpression {
         /// True for the place produced by a block-scope compound literal.
         aggregate_lvalue: bool,
-        /// Effects of a literal initializer, retained for enclosing C order checks.
+        /// Effects of a literal initializer or a body, retained for enclosing C order checks.
         initializer_call: Option<SourcePosition>,
         initializer_assignment: Option<SourcePosition>,
+        /// The outer names a GNU statement expression's body assigns.
+        assigned: Vec<BindingName>,
         /// Objects owned by a GNU expression's inner block, retired after its value.
         scope_lifetimes: Vec<BindingName>,
         body: Box<CStatement>,
@@ -14955,7 +14957,16 @@ impl Parser {
         let Some(position) = first_assignment_position(expression) else {
             return Ok(());
         };
-        if Self::compound_literal_storage_address(expression) {
+        if Self::compound_literal_storage_address(expression)
+            // Its body and value are full expressions, complete before the read.
+            || matches!(
+                expression,
+                CExpression::StatementExpression {
+                    aggregate_lvalue: false,
+                    ..
+                }
+            )
+        {
             return Ok(());
         }
         let Some(targets) = assignment_chain_targets(expression) else {
@@ -18499,6 +18510,7 @@ impl Parser {
     /// expression is kept separate from the compound body until the ordinary
     /// expression-lowering pass can materialize its value in a temporary.
     fn parse_statement_expression(&mut self) -> Result<CExpression, CSyntaxError> {
+        let start = self.here();
         self.expect(Token::LParen)?;
         self.expect(Token::LBrace)?;
         self.push_scope();
@@ -18552,12 +18564,14 @@ impl Parser {
                     ));
                 }
                 let body = self.lower_call_expressions(body)?;
+                let (calls, assigned) = statement_outer_effects(&body);
                 let (body, scope_lifetimes) = self.compound_literal_block_storage(body);
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
-                    initializer_call: None,
-                    initializer_assignment: None,
+                    initializer_call: start.clone().filter(|_| calls),
+                    initializer_assignment: start.filter(|_| !assigned.is_empty()),
+                    assigned,
                     scope_lifetimes,
                     body: Box::new(body),
                     value: Box::new(value),
@@ -19665,6 +19679,9 @@ fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool
                 ..
             } => names.push(name.clone()),
             CExpression::Assignment { .. } => only_names = false,
+            CExpression::StatementExpression { assigned, .. } => {
+                names.extend(assigned.iter().cloned());
+            }
             _ => {}
         }
         super::address_taken::child_expressions(expression, &mut expressions, &mut statements);
@@ -19676,6 +19693,68 @@ fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool
     only_names
 }
 
+/// Whether a statement expression's lowered body can change memory, and the
+/// names declared outside it that it assigns.
+fn statement_outer_effects(body: &CStatement) -> (bool, Vec<BindingName>) {
+    fn stored_object(mut place: &CExpression) -> Option<&BindingName> {
+        loop {
+            place = match place {
+                CExpression::Variable(name) => return Some(name),
+                CExpression::AddressOf(place)
+                | CExpression::Cast {
+                    expression: place, ..
+                }
+                | CExpression::PointerOffsetBytes { pointer: place, .. }
+                | CExpression::Subobject { pointer: place, .. }
+                | CExpression::AggregateAddress { pointer: place, .. }
+                | CExpression::UnionAddress { pointer: place, .. }
+                | CExpression::Add(place, _) => place,
+                _ => return None,
+            };
+        }
+    }
+    let mut declared = BTreeMap::new();
+    let mut assigned = Vec::new();
+    let mut stored = Vec::new();
+    let mut memory = false;
+    let mut pending = vec![body];
+    while let Some(statement) = pending.pop() {
+        match statement {
+            CStatement::Declare {
+                name,
+                interface_type,
+                ..
+            } => {
+                declared.insert(name.binding(), interface_type.is_pointer());
+            }
+            CStatement::DeclareStructValue { name, .. } => {
+                declared.insert(name.binding(), false);
+            }
+            CStatement::Assign { name, .. } => assigned.push(name),
+            CStatement::HeapAllocate { target, .. } => {
+                assigned.push(target);
+                memory = true;
+            }
+            CStatement::Store { pointer, .. } => stored.push(stored_object(pointer)),
+            CStatement::AggregateCopy { target, .. } => stored.push(stored_object(target)),
+            CStatement::Call { .. }
+            | CStatement::CallResult { .. }
+            | CStatement::IndirectCall { .. }
+            | CStatement::HeapFree { .. }
+            | CStatement::SequentialStore { .. }
+            | CStatement::Update { .. } => memory = true,
+            _ => {}
+        }
+        super::address_taken::child_statements(statement, &mut Vec::new(), &mut pending);
+    }
+    // A store through a declared pointer leaves the body's own objects.
+    memory |= stored
+        .into_iter()
+        .any(|object| object.and_then(|name| declared.get(name)) != Some(&false));
+    assigned.retain(|name| !declared.contains_key(name));
+    (memory, assigned.into_iter().cloned().collect())
+}
+
 /// The names a chain of simple assignments `a = b = value` assigns, when
 /// `expression` is such a chain and `value` holds no further assignment.
 fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>> {
@@ -19683,6 +19762,15 @@ fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>
     // cell. This permits unrelated scalar accumulators in `sum += *p++`.
     match expression {
         CExpression::ScalarUpdate { name, .. } => return Some(vec![name.clone()]),
+        CExpression::StatementExpression {
+            aggregate_lvalue: false,
+            assigned,
+            value,
+            ..
+        } => {
+            return (!assigned.is_empty() && first_assignment_position(value).is_none())
+                .then(|| assigned.clone());
+        }
         CExpression::Load(pointer, _)
         | CExpression::Cast {
             expression: pointer,
