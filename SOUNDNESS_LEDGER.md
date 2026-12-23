@@ -11,7 +11,7 @@ finding has a row in the table, don't trace it again.
 
 | Rows | Only this lane works on it |
 | --- | --- |
-| 8, 34, 74, 86 (which addresses may be equal) | 8; one design, no PR |
+| 8, 34, 74, 86, 130 (which addresses may be equal) | 8; one design, no PR. Lane 5 measures 130 |
 | 51, 35 (distances and wraparound) | 1 |
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
@@ -206,8 +206,9 @@ local libc++ copy, which is not included.
 | 125 | 12 | a loop can join the same thread on every pass, because the loop check never compares thread rights (`kernel/loops.rs` ~1023); undefined behavior, ThreadSanitizer aborts | expected small | lane 12, own PR after 16, 45, 107 and 108 |
 | 126 | 9 | SEVERE: opening a quantifier over any type leaves its variable inside a pointer read or conditional pointer, so `exists i, pp[i] == 0` proves `forall i, pp[i] == 0` (`term_rewrite.rs`, `pointer_with_read_point`); still open with #7586 applied | expected small | lane 9, first, with 110 if one fix covers both |
 | 127 | 7 | in an `ensures`, a bound variable named `result` is read as the function's return value, so `forall (result: int32) { result == k }` verifies (`surface/lowering/annotations.rs` ~7695) | small if local | lane 7, after 120 |
-| 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | refusal is a few lines but breaks 4 fixtures | needs user decision; lane 10 checking whether the count's version can be part of the term |
+| 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | a few lines; five mdtests to rewrite | needs user decision; refusal recommended, lane 10 preparing it |
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
+| 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
 
 ## Large findings
 
@@ -648,6 +649,15 @@ goes from about 199 to 547 seconds in a debug build, summed (one loaded run).
 Lane 25 estimates that proving each contract once per source file saves about
 125 of the extra 350. Undecided: what `click verify one.click` does alone, and
 `docs/concepts/sidecars.md` would change.
+
+### 128. Functions that read a resource count (lane 10)
+
+Refusing them, as predicates already do, touches five mdtests, all with a
+function named `population`; no example, library file, integration or doc has
+one. The caller passes `count(...)` as an argument instead, and lane 10 checked
+that all five behave the same after that rewrite. Carrying the population in the
+call instead is estimated at well over 150 lines, is not constant time, and
+leaves some terms with no form a user could write.
 
 ## Other notes
 
