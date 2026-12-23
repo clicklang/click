@@ -5349,7 +5349,8 @@ private:
       return lower_expression(substitution->getReplacement(), function);
     }
     // A defaulted integral argument, as in `s.subspan(1)`, is the constant
-    // Clang evaluates for it, spanned at the call that uses it.
+    // Clang evaluates for it, spanned at the call that uses it. Evaluate the
+    // argument, not the written default: `__builtin_LINE()` is the call's line.
     if (const auto *defaulted =
             llvm::dyn_cast<clang::CXXDefaultArgExpr>(expression)) {
       const clang::Expr *value = defaulted->getExpr();
@@ -5357,8 +5358,8 @@ private:
       if (!value->getType()->isIntegerType() ||
           !supported_integer_type(value->getType()) ||
           !value->isCXX11ConstantExpr(context_) ||
-          !value->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/true)) {
+          !defaulted->EvaluateAsInt(evaluated, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/true)) {
         fail(defaulted->getUsedLocation(),
              "C++ default arguments require an integral constant expression");
         return std::nullopt;
@@ -5366,8 +5367,8 @@ private:
       // The call evaluates its default argument at run time, where
       // `__builtin_is_constant_evaluated()` is false.
       clang::Expr::EvalResult runtime;
-      if (!value->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
-                                /*InConstantContext=*/false) ||
+      if (!defaulted->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
+                                    /*InConstantContext=*/false) ||
           runtime.Val.getInt() != evaluated.Val.getInt()) {
         fail(defaulted->getUsedLocation(),
              "a C++ default argument cannot depend on constant-evaluation context");

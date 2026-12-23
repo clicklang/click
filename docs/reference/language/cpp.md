@@ -522,7 +522,8 @@ non-`constexpr`, `noexcept` helper with no arguments, such as `limit()` for
 nested-call sequencing checks and runs once before `limit` is entered.
 The import tracks the source supplying the default and records the nested
 call at the omission site. An explicit argument uses the ordinary call path.
-Integral constant defaults continue to use Clang's evaluated value, and are
+Integral constant defaults continue to use Clang's evaluated value at the
+omission site, so `__builtin_LINE()` is the line of the call. They are
 refused when that value depends on constant-evaluation context: the call
 evaluates its default at run time.
 

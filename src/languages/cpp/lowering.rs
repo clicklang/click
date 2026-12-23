@@ -1731,7 +1731,6 @@ impl LoweringContext<'_> {
                 let mark = state.mark();
                 let try_body = self.lower_sequence_with_lifetimes(try_body, plan, state, mark)?;
                 state.restore(mark);
-                state.stored(&binding.name);
                 let handler =
                     self.lower_sequence_with_lifetimes(handler, plan, state, unwind_base)?;
                 state.restore(mark);

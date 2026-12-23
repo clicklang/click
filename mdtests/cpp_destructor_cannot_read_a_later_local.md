@@ -1,8 +1,8 @@
 # A C++ destructor cannot read a local declared after its object
 
 Automatic objects end in reverse order of construction ([stmt.dcl]), so `x`
-is gone when `guard`'s destructor runs and reads it. Clang at `-O2` gives `x`'s
-stack slot to another object by then.
+is gone when `guard`'s destructor runs and reads it. Clang may give `x`'s stack
+slot to a local of the destructor.
 
 ```cpp filename=order.cpp function=probe profile=normal_only
 struct Guard {
