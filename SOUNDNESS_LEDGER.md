@@ -820,6 +820,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 11:14 UTC: no bypass in #7656 or in #7643's new head; the `malloc`
+  wrapper #7643 used to lose verifies again.
 - Counts for 83 ("no test breaks") and for 182's `2 of` form are UNCONFIRMED:
   their logs don't show that the kernel was rebuilt or the must-fail tests ran.
   Lane 16 is counting again on top of #205, with lane 14's single rule first.
