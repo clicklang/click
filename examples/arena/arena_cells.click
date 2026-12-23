@@ -3345,6 +3345,21 @@ void arena_write(struct region* region, int32 index, int32 value) {
         rewrite(region->arena->data, old(region->arena->data));
         close();
     }
+    have arena == region->arena by {
+        close();
+    }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data[0..arena->capacity])) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    have separate(memory(*arena), memory(arena->data[0..arena->capacity])) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    have separate(memory(*arena), memory(arena->occupied[0..arena->capacity])) by {
+        rewrite(arena, region->arena);
+        close();
+    }
     let st = fold(arena_state(arena), { live: n, capacity: c });
     let r = fold(arena_region(region), { start: s, end: e, data: region->arena->data });
     step_until(function.exit);
@@ -4177,7 +4192,10 @@ int32 arena_pipeline(
         close();
     }
     let { live: w2_live, capacity: w2_capacity } = unfold(s0);
-    let { start: w2_start, end: w2_end } = unfold(r1);
+    let { start: w2_start, end: w2_end, data: w2_data } = unfold(r1);
+    have first->arena->data == w2_data by {
+        close();
+    }
     have first->arena->data == at(statement(12).entry, arena->data) by {
         rewrite(first->arena, arena);
         close();
@@ -4190,10 +4208,12 @@ int32 arena_pipeline(
     }
     have separate(r2, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
         rewrite(at(statement(12).entry, arena->data), first->arena->data);
+        rewrite(first->arena->data, w2_data);
         close();
     }
     have separate(s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
         rewrite(at(statement(12).entry, arena->data), first->arena->data);
+        rewrite(first->arena->data, w2_data);
         close();
     }
     have separate(r2 * s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
