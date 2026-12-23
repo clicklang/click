@@ -63,6 +63,28 @@ fn cast_pure_function_array_pointer(
     SpecExpression::Cast(Box::new(pointer), destination)
 }
 
+/// The elements a pointer step of `count` moves by: `backward` is the count's
+/// type in `p - k`. C moves back by the value of `k`, but `0 - k` of an
+/// unsigned `k` wraps in its width, so an unsigned count is negated as an
+/// `int64`. A `uint64` count owes that it fits one, as no object is larger.
+fn step_elements(count: SpecExpression, backward: Option<ProgramType>) -> SpecExpression {
+    let cast = |value, ty| SpecExpression::Cast(Box::new(value), ty);
+    let count = match backward {
+        None => return count,
+        Some(ProgramType::UInt32) => cast(cast(count, ProgramType::UInt64), ProgramType::Int64),
+        Some(ProgramType::UInt64) => SpecExpression::Requires {
+            requirement: Box::new(SpecProposition::Comparison {
+                left: count.clone(),
+                operator: crate::kernel::ComparisonOperator::LessEqual,
+                right: SpecExpression::value(ProgramValue::uint64_literal(i64::MAX as u64)),
+            }),
+            value: Box::new(cast(count, ProgramType::Int64)),
+        },
+        Some(_) => count,
+    };
+    SpecExpression::Subtract(Box::new(SpecExpression::int32_literal(0)), Box::new(count))
+}
+
 // Each lowering context binds its quantifier, fold and `match` variables as
 // its own producer, counting from zero, so they are separate from every other
 // identity and from another context's, whatever their numbers.
@@ -7779,12 +7801,13 @@ impl AnnotationLowerer<'_> {
                         )
                         .is_none()
                 {
+                    let count = SyntaxTerm::ProgramExpression((**right).clone());
+                    let count_type = self
+                        .elaborator()
+                        .step_count_type(&count, &TypingEnvironment::of(environment))?;
                     return Ok(SpecExpression::PointerOffset {
                         pointer: boxed(left)?,
-                        elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::int32_literal(0)),
-                            boxed(right)?,
-                        )),
+                        elements: Box::new(step_elements(*boxed(right)?, Some(count_type))),
                         byte_width: element_width,
                     });
                 }
@@ -8075,14 +8098,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 let (point, pointer) = self.lower_surface_array(array, element, environment)?;
                 let elements = self.lower_surface_native(elements, environment)?;
-                let elements = if *backward {
-                    SpecExpression::Subtract(
-                        Box::new(SpecExpression::int32_literal(0)),
-                        Box::new(elements),
-                    )
-                } else {
-                    elements
-                };
+                let elements = step_elements(elements, *backward);
                 Ok((
                     point,
                     SpecExpression::PointerOffset {

@@ -4251,9 +4251,16 @@ fn execute_verified_function_applications_with_suspension(
                         budget,
                     ) == Some(true)
                 });
+            let may_be_empty =
+                fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = stated
                 .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(interface, result_identity, fresh)
+                    symbolic_contract_result_with_freshness(
+                        interface,
+                        result_identity,
+                        fresh,
+                        may_be_empty,
+                    )
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
@@ -5744,6 +5751,7 @@ fn execute_verified_function_applications_with_suspension(
         refresh_call_written_locals(
             &mut return_state,
             &transfer.memory_effects,
+            &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
         return_state.borrow_ledger = return_ledger;
@@ -6180,23 +6188,24 @@ pub(super) fn record_writes_through_local_aliases(
 fn refresh_call_written_locals(
     state: &mut ExecutionState,
     effects: &[MemoryRange],
+    kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only blocks named by this effect or its checked alias
-    // class, never the caller's unrelated local environment.
-    let mut refreshed_blocks = BTreeSet::new();
+    // memory. Visit only the local this effect names, or those its pointer
+    // may reach, never the caller's unrelated local environment. The callee
+    // writes only what it was given, so a local whose cell the caller `kept`
+    // is not one of them.
+    let mut refreshed = BTreeSet::new();
     for range in effects {
-        for block in std::iter::once(range.base().base.clone()).chain(
-            assumptions
-                .equality_graph
-                .local_slot_alias_blocks(range.base()),
-        ) {
-            if !refreshed_blocks.insert(block.clone()) {
-                continue;
+        let base = range.base();
+        if base.base.is_local_block() {
+            if refreshed.insert(base.base.clone()) {
+                let slot = Address::new(base.base.clone(), AddressOffset::constant(0));
+                crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
-            let slot = Address::new(block, AddressOffset::constant(0));
-            crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
+        } else if refreshed.insert(base.base.clone()) {
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, kept, assumptions);
         }
     }
 }
@@ -6324,6 +6333,7 @@ fn exceptional_direct_function_path(
     refresh_call_written_locals(
         &mut throw_state,
         &transfer.memory_effects,
+        &transfer.caller_resources_after_requirements,
         &post_assumptions,
     );
     throw_state.borrow_ledger = ledger;
@@ -19361,18 +19371,26 @@ pub(super) fn resource_context_definitionally_contains(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
+    resource_context_after_supplying(available, required, definitions, at, assumptions).is_some()
+}
+
+/// What `available` still holds once it has supplied `required`, or `None`
+/// when it does not contain it.
+fn resource_context_after_supplying(
+    available: &ResourceContext,
+    required: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
     let mut remaining = available.clone();
     let mut required = required.facts().to_vec();
     required.sort_by_key(resource_fact_transfer_priority);
     for fact in &required {
-        let Some(next) =
-            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)
-        else {
-            return false;
-        };
-        remaining = next;
+        remaining =
+            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)?;
     }
-    true
+    Some(remaining)
 }
 
 pub(super) fn resource_contexts_definitionally_equivalent_by_consumption(
@@ -23610,6 +23628,10 @@ fn function_outcome_from_body_with_resource_transfer(
         && reestablish_population_invariants
         && function.return_aggregate_layout().is_some()
     {
+        if let Some(refusal) = aggregate_return_read_refusal(&state, function, &value, assumptions)
+        {
+            return Ok((refusal, obligations, None));
+        }
         match complete_aggregate_return(&mut state, function, value.into_native()) {
             Ok(value) => value.into(),
             Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -24913,6 +24935,11 @@ pub(super) fn function_outcome_from_body(
                 );
             };
             let value = if function.return_aggregate_layout().is_some() {
+                if let Some(refusal) =
+                    aggregate_return_read_refusal(&state, function, &value, assumptions)
+                {
+                    return (refusal, obligations);
+                }
                 match complete_aggregate_return(&mut state, function, value.into_native()) {
                     Ok(value) => value.into(),
                     Err(AggregateReturnRefusal::UninitializedRead) => {

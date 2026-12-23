@@ -11451,7 +11451,10 @@ fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
 /// A stored quantity is zero. A constant quantity is decided from its stored
 /// constant; any other quantity is compared with `0` through its retained
 /// root, so no old-format word is exported for it.
-fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn stored_quantity_is_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
     let zero = KernelTerm::int32_literal(0);
     quantity.as_const() == Some(0)
         || assumptions.proves_exact(&Proposition::condition_is(
