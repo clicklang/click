@@ -123,7 +123,7 @@ local libc++ copy, which is not included.
 | 17 | 19, 4, 20 | a program's own function or function-pointer parameter named `free`, `malloc`, `calloc`, `realloc`, `isnan`, `isinf`, `isfinite`, `iszero` or `issubnormal` is replaced by the builtin (`languages/c/syntax.rs` ~11547, ~17130) | small | FIXED, PR #7600 merged |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
-| 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | PR #7643 |
+| 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13, PR #7643, taken out of the queue to restore a true program; back when its checks pass |
 | 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | FIXED, PR #7603 merged |
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | FIXED, PR #7626 merged |
 | 23 | 4 | a local that shadows a typedef name is still read as a type | small | FIXED, PR #7626 merged |
