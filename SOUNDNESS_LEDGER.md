@@ -830,6 +830,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Nightly import tests on c7ac498d (lane 19): Rust without Adler 341 of 341; Adler
+  134 of 136, both failures from #7657 at one step of the small-batch proof; C++
+  601 of 603, both environment-only. Nine `rejects` tests of that proof pass but
+  stop at the broken step, so they must be rerun with lane 8's repair.
 - PR #7696 (lane 5) is open: restores true `calloc` programs #7660 refused
   (`aaa9` and others), fixes the generic-struct crashes and a wrong comment.
 - "check callbacks" follow-up (lane 11, estimate from reading): a clause "calls only
