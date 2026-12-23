@@ -10054,3 +10054,47 @@ fn rust_slice_value_refusals(
         );
     }
 }
+
+/// A reference to a struct with a slice or string field is a parameter like
+/// any other: its contract covers the fields beside the slice. Storing the
+/// slice itself is refused when the program is captured.
+#[test]
+fn a_struct_with_a_slice_field_verifies_beside_the_slice() {
+    let source = "pub struct Head<'a> { pub rest: &'a [u32], pub name: &'a str, pub count: u32 }
+pub fn count(head: &Head) -> u32 { head.count }
+pub fn reset(head: &mut Head) { head.count = 4; }
+";
+    let p = Project::new(source);
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let sidecar = |count: &str, reset: &str| {
+        format!(
+            "verifying \"borrow.rs\";
+fn count(head: &Head) -> u32 {{ ensures {count}; }}
+fn reset(head: &mut Head) {{ ensures {reset}; }}
+"
+        )
+    };
+    let verify =
+        |sidecar: String| ProgramVerificationSession::new_program_prepared(&sidecar, &prepared);
+    verify(sidecar("result == head.count", "head.count == 4")).unwrap();
+    assert!(verify(sidecar("result == 4", "head.count == 4")).is_err());
+    assert!(
+        verify(sidecar(
+            "result == head.count",
+            "head.count == old(head.count)"
+        ))
+        .is_err()
+    );
+
+    let p = Project::new(
+        "pub struct Head<'a> { pub rest: &'a [u32] }
+pub fn put<'a>(head: &mut Head<'a>, rest: &'a [u32]) { head.rest = rest; }
+",
+    );
+    let error = p.refresh().unwrap_err();
+    assert!(
+        error.contains("storing a slice or string reference in memory is unsupported"),
+        "{error}"
+    );
+}
