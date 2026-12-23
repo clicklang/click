@@ -457,7 +457,13 @@ impl ResourceFieldValues {
         }))
     }
 
-    fn moment_memory(&self) -> Option<&SharedMemory> {
+    /// Whether both descriptions name the same memory state, or neither names
+    /// one. Equal arguments alone do not make two descriptions equal.
+    pub(in crate::kernel) fn same_moment(&self, other: &Self) -> bool {
+        self.moment_memory() == other.moment_memory()
+    }
+
+    pub(in crate::kernel) fn moment_memory(&self) -> Option<&SharedMemory> {
         self.0.moment.as_ref().map(|moment| &moment.memory)
     }
 

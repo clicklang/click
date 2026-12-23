@@ -11166,6 +11166,7 @@ fn exact_resources_proven_equal(
         ) => {
             left_name == right_name
                 && left_arguments.len() == right_arguments.len()
+                && left_arguments.same_moment(right_arguments)
                 && left_arguments
                     .roots()
                     .zip(right_arguments.roots())

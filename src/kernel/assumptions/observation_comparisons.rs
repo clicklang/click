@@ -36,7 +36,12 @@ pub(in crate::kernel) enum ResourceArgumentKey {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(in crate::kernel) enum ResourceKey {
-    Composite(String, Vec<ResourceArgumentKey>),
+    Composite(
+        String,
+        Vec<ResourceArgumentKey>,
+        /// The state the resource is described in.
+        Option<crate::kernel::SharedMemory>,
+    ),
     Token(String, Vec<ResourceArgumentKey>),
     Exact(Resource),
 }
@@ -64,7 +69,10 @@ impl ResourceKey {
             })
             .collect();
         match resource {
-            Resource::Composite { .. } => Self::Composite(name.clone(), arguments),
+            Resource::Composite {
+                arguments: described,
+                ..
+            } => Self::Composite(name.clone(), arguments, described.moment_memory().cloned()),
             _ => Self::Token(name.clone(), arguments),
         }
     }

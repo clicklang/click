@@ -13751,6 +13751,7 @@ impl Resource {
             _ => return false,
         };
         left.len() == right.len()
+            && left.same_moment(right)
             && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
                 (ResourceFieldValue::Program(a), ResourceFieldValue::Program(b)) => {
                     program_matches(a, b)

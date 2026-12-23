@@ -22,9 +22,9 @@ void caller(struct node* child, int32* slot) {
 } by {
     have separate(list(child), memory(*slot)) by { close(); }
     step();
-    have contains(list(child), statement(0).footprint) by { close(); }
+    have contains(at(statement(0).entry, list(child)), statement(0).footprint) by { close(); }
     apply(separation::contains_refl(memory(*slot)));
-    apply(separation::separate_restrict(list(child), memory(*slot), statement(0).footprint, memory(*slot)));
+    apply(separation::separate_restrict(at(statement(0).entry, list(child)), memory(*slot), statement(0).footprint, memory(*slot)));
     have *slot == at(statement(0).entry, *slot) by {
         close();
     }

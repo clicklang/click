@@ -314,10 +314,10 @@ int32 input_cursor_shared_pipeline(
     have left->data == data by { close(); }
     have left->len == length by { close(); }
     step();
-    have contains(input_cursor(left), statement(5).call(input_cursor_take, 0).footprint) by close();
+    have contains(at(statement(5).call(input_cursor_take, 0).entry, input_cursor(left)), statement(5).call(input_cursor_take, 0).footprint) by close();
     have contains(memory(*right), memory(right->pos)) by close();
     have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->pos)) by {
-        apply(separation::separate_restrict(input_cursor(left), memory(*right),
+        apply(separation::separate_restrict(at(statement(5).call(input_cursor_take, 0).entry, input_cursor(left)), memory(*right),
             statement(5).call(input_cursor_take, 0).footprint, memory(right->pos)));
     }
     have right->pos == at(statement(5).entry, right->pos) by {
@@ -325,7 +325,7 @@ int32 input_cursor_shared_pipeline(
     }
     have contains(memory(*right), memory(right->len)) by close();
     have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->len)) by {
-        apply(separation::separate_restrict(input_cursor(left), memory(*right),
+        apply(separation::separate_restrict(at(statement(5).call(input_cursor_take, 0).entry, input_cursor(left)), memory(*right),
             statement(5).call(input_cursor_take, 0).footprint, memory(right->len)));
     }
     have right->len == at(statement(5).entry, right->len) by {
@@ -333,7 +333,7 @@ int32 input_cursor_shared_pipeline(
     }
     have contains(memory(*right), memory(right->data)) by close();
     have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->data)) by {
-        apply(separation::separate_restrict(input_cursor(left), memory(*right),
+        apply(separation::separate_restrict(at(statement(5).call(input_cursor_take, 0).entry, input_cursor(left)), memory(*right),
             statement(5).call(input_cursor_take, 0).footprint, memory(right->data)));
     }
     have right->data == at(statement(5).entry, right->data) by {

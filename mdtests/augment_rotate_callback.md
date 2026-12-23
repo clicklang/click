@@ -117,6 +117,7 @@ void reset(struct node* old, struct node* new) {
     apply(click::separation::separate_star(memory((new as (struct node**))[0..2]) * memory(new->left), memory(new->right), memory(old->augmented)));
     apply(click::separation::separate_symm(memory((new as (struct node**))[0..2]) * memory(new->left) * memory(new->right), memory(old->augmented)));
     step();
+    observe(shape(new));
     have separate(memory(new->augmented), shape(new)) by { close(); }
     apply(click::separation::contains_refl(memory(new->augmented)));
     apply(click::separation::separate_restrict(memory(new->augmented), shape(new), memory(new->augmented), memory(new->left)));
