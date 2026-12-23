@@ -6238,19 +6238,21 @@ fn loop_declared_and_withheld_resources(
             ))));
         }
     };
-    let mut withheld = entry_state.resources().clone();
-    for fact in declared.facts() {
-        let Some(remaining) = withheld
-            .clone()
-            .without_fact_incrementally(fact, assumptions)
-        else {
+    // A view must be supplied by something the loop does not own, or the body
+    // would write the memory it also holds a stable view of.
+    let withheld = match entry_state
+        .resources()
+        .clone()
+        .without_facts_owners_first(declared.facts(), assumptions)
+    {
+        Ok(withheld) => withheld,
+        Err((index, _)) => {
             return Ok(Err(LoopResourceFailure::Unheld {
-                fact: fact.clone(),
+                fact: declared.facts()[index].clone(),
                 state: entry_state.clone(),
             }));
-        };
-        withheld = remaining;
-    }
+        }
+    };
     Ok(Ok((declared, withheld)))
 }
 

@@ -5149,9 +5149,13 @@ A declared resource must be one the enclosing function already holds; a loop
 cannot own what its function does not. The loop then has the shape of a callee:
 its body executes owning exactly what the loop declared, with everything else
 the function owns viewed rather than owned, so a body store outside the loop's
-owned memory is rejected at the store. The loop's write footprint is the memory
-it owns, so the function's other owned memory keeps its pre-loop value with no
-invariant naming it. A loop that declares only `views` owns nothing and so
+owned memory is rejected at the store. As at a call, a `views` clause must be
+supplied by something the loop does not itself own: `views *p; owns *q;` is
+refused when one owned cell would have to supply both
+(`mdtests/a_loop_may_not_view_a_cell_it_owns_under_another_name.md`). The loop's
+write footprint is the memory it owns, so the function's other owned memory
+keeps its pre-loop value with no invariant naming it. A loop that declares only
+`views` owns nothing and so
 writes nothing. With no declaration, a loop inherits everything the function
 owns, which is the default footprint an omitted clause already means.
 

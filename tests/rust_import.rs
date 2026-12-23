@@ -2535,7 +2535,9 @@ fn rust_items_linked_under_library_symbols_are_refused() {
         .unwrap();
         match (p.refresh(), expected) {
             (Err(error), Some(expected)) => assert!(error.contains(expected), "{error}"),
-            (result, None) => drop(result.unwrap()),
+            (result, None) => {
+                result.unwrap();
+            }
             (Ok(_), Some(_)) => panic!("accepted: {unreached}"),
         }
     }
