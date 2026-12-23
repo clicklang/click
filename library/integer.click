@@ -112,52 +112,6 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires k <= 9223372036854775807u64;
     ensures to_integer(q - p) == to_integer(k);
 }
-theorem uint64_large_is_negative(d: uint64) {
-    requires d > 9223372036854775807u64;
-    ensures (d as int64) < 0i64 by { close(); }
-}
-theorem uint64_nonnegative_signed_bound(d: uint64) {
-    requires 0i64 <= (d as int64);
-    ensures d <= 9223372036854775807u64 by {
-        if d <= 9223372036854775807u64 {
-            close();
-        } else {
-            have d > 9223372036854775807u64 by { close(); }
-            apply(integer::uint64_large_is_negative(d));
-            have false by { deduce((d as int64) < 0i64, 0i64 <= (d as int64)); }
-            close();
-        }
-    }
-}
-theorem uint64_signed_step(d: uint64, k: uint64) {
-    requires k <= d;
-    requires d <= 9223372036854775807u64;
-    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by {
-        have to_integer((d - k) as uint64) == to_integer(d) - to_integer(k) by { close(); }
-        have to_integer(((d - k) as uint64) as int64) == to_integer((d - k) as uint64) by { close(); }
-        have to_integer(d as int64) == to_integer(d) by { close(); }
-        close();
-    }
-}
-theorem uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
-    requires c == ((b + k) as uint64);
-    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { close(); }
-}
-// Moving the lower pointer up by `k` bytes shortens the distance by `k`.
-theorem uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
-    requires defined(e - p);
-    requires defined(e - (p + k));
-    requires to_integer(k) <= to_integer(e - p);
-    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by {
-        apply(integer::uint8_pointer_add_address_uint64(p, k));
-        apply(integer::uint64_nonnegative_signed_bound((address(e) - address(p)) as uint64));
-        have to_integer(((address(e) - address(p)) as uint64) as int64)
-            == to_integer((address(e) - address(p)) as uint64) by { close(); }
-        apply(integer::uint64_signed_step((address(e) - address(p)) as uint64, k));
-        apply(integer::uint64_subtract_sum(address(e), address(p), address(p + k), k));
-        close();
-    }
-}
 axiom int8_pointer_add_address_int32(p: int8*, index: int32) {
     ensures address(p + index) == ((address(p) + (index as uint64) * 1u64) as uint64);
 }
@@ -4043,6 +3997,53 @@ theorem uint64_shift_left_exact(x: uint64, k: int32) {
         apply(integer::power_of_two_positive(k));
         apply(integer::multiply_order_nonnegative(0, to_integer(x), integer::power_of_two(k)));
         apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x) * integer::power_of_two(k), 18446744073709551616, 0, to_integer(x) * integer::power_of_two(k)));
+        close();
+    }
+}
+
+theorem uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { close(); }
+}
+theorem uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by {
+        if d <= 9223372036854775807u64 {
+            close();
+        } else {
+            have d > 9223372036854775807u64 by { close(); }
+            apply(integer::uint64_large_is_negative(d));
+            have false by { deduce((d as int64) < 0i64, 0i64 <= (d as int64)); }
+            close();
+        }
+    }
+}
+theorem uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by {
+        have to_integer((d - k) as uint64) == to_integer(d) - to_integer(k) by { close(); }
+        have to_integer(((d - k) as uint64) as int64) == to_integer((d - k) as uint64) by { close(); }
+        have to_integer(d as int64) == to_integer(d) by { close(); }
+        close();
+    }
+}
+theorem uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { close(); }
+}
+// Moving the lower pointer up by `k` bytes shortens the distance by `k`.
+theorem uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by {
+        apply(integer::uint8_pointer_add_address_uint64(p, k));
+        apply(integer::uint64_nonnegative_signed_bound((address(e) - address(p)) as uint64));
+        have to_integer(((address(e) - address(p)) as uint64) as int64)
+            == to_integer((address(e) - address(p)) as uint64) by { close(); }
+        apply(integer::uint64_signed_step((address(e) - address(p)) as uint64, k));
+        apply(integer::uint64_subtract_sum(address(e), address(p), address(p + k), k));
         close();
     }
 }

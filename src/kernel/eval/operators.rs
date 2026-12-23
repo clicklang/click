@@ -2937,8 +2937,8 @@ pub(in crate::kernel) fn pointer_object_is_null_condition(
 }
 
 /// Whether `defined(left - right)` is stated for equal pointers or follows
-/// from what is stated: the pair shares an allocation, and either has one
-/// origin and explicit offsets whose difference is in range, or displaces two
+/// from what is stated: the pair shares an allocation, and either has equal
+/// origins and explicit offsets whose difference is in range, or displaces two
 /// origins whose distance is stated in the same direction. The opposite
 /// direction is a different claim, since the opposite of a distance of
 /// `PTRDIFF_MIN` does not fit.
@@ -2968,7 +2968,16 @@ pub(in crate::kernel) fn pointer_distance_follows(
     let follows = |a: &Address, b: &Address| {
         let (from, to) = (a.object_base(), b.object_base());
         if from == to {
-            return common_origin_distance_guards(a, b).is_some_and(holds);
+            return pointer_difference_offsets(a, b)
+                .and_then(|(a, b)| common_origin_distance_guards(a, b))
+                .is_some_and(holds);
+        }
+        if graph.numeric_pointer_words_equal(&from, &to) {
+            return a
+                .offset_from_base(&from)
+                .zip(b.offset_from_base(&to))
+                .and_then(|(a, b)| common_origin_distance_guards([&a], [&b]))
+                .is_some_and(holds);
         }
         (&from, &to) != (a, b)
             && graph.states_pointer_distance(&from, &to)
@@ -2986,15 +2995,14 @@ pub(in crate::kernel) fn pointer_distance_follows(
 }
 
 /// The bounds that keep the byte distance of two addresses of one origin in
-/// `ptrdiff_t`: each offset is an exact signed index, and so is every partial
+/// `ptrdiff_t`, given their offsets from it: each offset is an exact signed index, and so is every partial
 /// sum of `left`'s offsets less `right`'s. Offsets that fit separately can be
 /// farther apart than `ptrdiff_t` holds.
-fn common_origin_distance_guards(
-    left: &Address,
-    right: &Address,
+fn common_origin_distance_guards<'a>(
+    left: impl IntoIterator<Item = &'a AddressOffset>,
+    right: impl IntoIterator<Item = &'a AddressOffset>,
 ) -> Option<Vec<PointerFormationGuard>> {
     use crate::kernel::machine_integer::Operation;
-    let (left, right) = pointer_difference_offsets(left, right)?;
     let mut guards = Vec::new();
     let mut distance: Option<SharedMachineIntegerTerm> = None;
     let signed = left
