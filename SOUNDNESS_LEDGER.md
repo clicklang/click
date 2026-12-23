@@ -869,6 +869,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- The two nightly fixtures of #7604 pass again on master 08fb4ecd with their files unchanged (lane 19), so "fix 7604 tests" is no longer a decision
 - Clippy with `-D warnings` reports `len_zero` at four places in `src/kernel/primitives/memory_state.rs` on c93806a2 (lane 25; nightly runs Clippy)
 - `click expand` on `have a + n[0] - n[0] == address(c) by close();` with `a == address(c)` writes `rewrite(a, (address(c) as int64))`, which doesn't verify (lane 14, not a hole)
 - Speed, not a hole, for after the hunt (lanes 11, 17): opening one element of an
