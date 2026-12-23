@@ -820,6 +820,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Crash caused by our merged #7610 (lane 9): `close()` panics with "integer
+  substitution refused" when the work budget runs out while a small finite
+  quantifier is expanded; 2 of 200 random programs. Fixed locally, PR after
+  #7666. About 13,000 random quantified claims: nothing false accepted.
 - Reviewer, 11:24 UTC: no bypass and nothing lost in #7666 (115 claims, floats
   not tried), #7665 (23) and #7670 (22). #7662: no bypass (51); at a `do` loop's
   exit `ensuring` refuses true facts a later `have` proves, follow-up lane 12.
