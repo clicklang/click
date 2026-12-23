@@ -193,7 +193,7 @@ fn a_call_over_a_constant_range_does_not_visit_the_elements_of_a_run() {
     // caller read before, or all of it; the other elements keep their values.
     let facts = PureFactContext::new();
     let mut samples = Vec::new();
-    for count in [16i64, 256, 4_096, 65_536, 1 << 24] {
+    for count in [16i64, 256, 4_096, 65_536, 1 << 29] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(944_030));
         let other = Address::symbolic(Variable(944_031));

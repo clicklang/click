@@ -3921,7 +3921,7 @@ fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option
     use crate::kernel::reasoning::memory_resolution::{
         RunAccess, cell_access_byte_width, run_access, run_elements_meeting,
     };
-    use crate::kernel::reasoning::store_gap::{CONSTANT_LIMIT, store_gap_skip_disabled};
+    use crate::kernel::reasoning::store_gap::store_gap_skip_disabled;
 
     if store_gap_skip_disabled()
         || matches!(run.base().base, AddressBase::StringLiteral { .. })
@@ -3933,7 +3933,10 @@ fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option
     {
         return None;
     }
-    let exact = -CONSTANT_LIMIT..=CONSTANT_LIMIT;
+    // Positions are compared as 64-bit byte offsets, not through 32-bit
+    // terms. Within these bounds no sum below wraps, and two different
+    // positions are different addresses.
+    let exact = -(1i64 << 48)..=(1i64 << 48);
     let run_bytes = i64::from(run.count()).checked_mul(i64::from(run.element_width()))?;
     let mut keeps_the_rest = exact.contains(&run_bytes);
     let mut written = cell_store::IndexIntervals::default();
