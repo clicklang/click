@@ -753,6 +753,9 @@ written and timed.
 
 ## Other notes
 
+- 07:56 UTC check: 23 sessions running, 6 waiting on merges or builds, none
+  failed. Lanes 30 to 35, 38 and 39 are still waiting for a machine.
+- #7604 (the user's) was repaired at 07:35, passes, and is in the merge queue.
 - Crash (lane 26, sent to lane 2): `&s->a[1][1]` on a two-dimensional array
   field panics at `eval/memory_loads.rs:6350`.
 - Injected C errors (lane 26): 2,971 changed mdtests, 426 still verify; about
