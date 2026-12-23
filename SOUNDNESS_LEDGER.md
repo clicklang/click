@@ -94,6 +94,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 88 | 6 | same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`) | LARGE for now | lane 6 tracing |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | size not settled | lane 22 |
+| 91 | 26 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | lane 26 |
 
 ## Large findings
 
