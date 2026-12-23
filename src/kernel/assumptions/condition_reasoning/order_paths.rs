@@ -2477,7 +2477,7 @@ impl PureFactContext {
     /// imply equal offsets only when every rebuilt addition (and, on the byte
     /// path, every scaling by a width) is proved not to overflow under the
     /// current facts. Constants and single index terms are always exact.
-    fn rebuilt_offset_operation_is_exact(
+    pub(in crate::kernel) fn rebuilt_offset_operation_is_exact(
         &self,
         operation: crate::kernel::machine_integer::Operation,
         operands: [MachineOperandView<'_>; 2],
@@ -2488,6 +2488,52 @@ impl PureFactContext {
             operands,
         )
         .is_some_and(|query| self.decide_overflow_query(&query) == Some(false))
+    }
+
+    /// [`crate::kernel::reasoning::shared_pointer_byte_offset_from_base`]
+    /// where the rebuilt 32-bit term is proved to be the exact distance.
+    ///
+    /// The rebuilt term scales and adds in 32-bit words, so on its own it is
+    /// only the distance's residue: at `i == 2^29` the bytes of `p + i` over
+    /// an eight-byte element rebuild to zero. Every rule that concludes an
+    /// address lies inside a range reads the distance here; only a rule that
+    /// concludes two addresses differ may read the residue.
+    pub(in crate::kernel) fn exact_byte_offset_from_base(
+        &self,
+        pointer: &crate::kernel::Address,
+        base: &crate::kernel::Address,
+    ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        let distance =
+            crate::kernel::reasoning::shared_pointer_byte_offset_from_base(pointer, base)?;
+        // The spelling the distance was rebuilt in does not matter: a word
+        // congruent to an exact word is that word. An offset that rebuilds to
+        // no term is not a 32-bit distance.
+        let exact = |offset: &crate::kernel::AddressOffset| {
+            crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
+                .filter(|_| self.rebuilt_offset_is_exact(offset, 1, true))
+        };
+        let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+        let difference_is_exact = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            self.rebuilt_offset_operation_is_exact(
+                crate::kernel::machine_integer::Operation::Subtract,
+                [left, right],
+            )
+        };
+        let proved = if let Some(delta) = pointer.offset_from_base(base) {
+            exact(&delta).is_some()
+        } else if let Some(behind) = base.offset_from_base(pointer) {
+            // The base is written past the pointer: the distance is the
+            // negation of the one the two spellings share.
+            exact(&behind).is_some_and(|behind| {
+                difference_is_exact(MachineOperandView::Shared(&zero), behind.operand_view())
+            })
+        } else {
+            difference_is_exact(
+                exact(&pointer.offset)?.operand_view(),
+                exact(&base.offset)?.operand_view(),
+            )
+        };
+        proved.then_some(distance)
     }
 
     fn rebuilt_offset_is_exact(

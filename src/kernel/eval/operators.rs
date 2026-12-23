@@ -4781,7 +4781,12 @@ fn held_range_membership(
             false,
             false,
             false,
-        ) {
+        )
+        // Only the exact distance places the pointer inside.
+        && assumptions
+            .exact_byte_offset_from_base(pointer, base)
+            .is_some()
+        {
             return HeldRangeMembership::Inside;
         }
     }
@@ -6756,15 +6761,23 @@ pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredCo
 /// Whether the `bytes` bytes at `pointer` stay inside `bounds`; zero bytes
 /// asks for a position, the one-past end included
 /// (`design/pointer-subobject-bounds.md`). Each returned guard must hold.
-/// `None` when the address has no byte offset from the bounds' start in
-/// the address's own spelling; [`subobject_bounds_proven`] then decides it
+/// `None` when the address has no exact byte offset from the bounds' start
+/// in the address's own spelling; [`subobject_bounds_proven`] then decides it
 /// through the fact context.
 fn subobject_bounds_guards(
     pointer: &Address,
     bounds: &SubobjectBounds,
     bytes: u32,
+    facts: &ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
 ) -> Option<Vec<PointerFormationGuard>> {
-    let offset = shared_pointer_byte_offset_from_base(pointer, bounds.start())?;
+    let offset = assumptions
+        .exact_byte_offset_from_base(pointer, bounds.start())
+        .or_else(|| {
+            assumptions_with_path_context(assumptions, facts, obligations)
+                .exact_byte_offset_from_base(pointer, bounds.start())
+        })?;
     Some(vec![
         PointerFormationGuard {
             condition: crate::kernel::assumptions::index_comparison(
@@ -6801,7 +6814,8 @@ fn subobject_bounds_proven(
     obligations: &[ProofObligation],
     assumptions: &PureFactContext,
 ) -> bool {
-    if let Some(guards) = subobject_bounds_guards(pointer, bounds, bytes)
+    if let Some(guards) =
+        subobject_bounds_guards(pointer, bounds, bytes, facts, obligations, assumptions)
         && guards.iter().all(|guard| {
             decide_stored_with_facts(assumptions, facts, &guard.condition) == Some(guard.value)
         })
@@ -7008,7 +7022,7 @@ fn subobject_formation_guards(
     if subobject_bounds_proven(result, &bounds, 0, facts, obligations, assumptions) {
         return Ok(Vec::new());
     }
-    match subobject_bounds_guards(result, &bounds, 0) {
+    match subobject_bounds_guards(result, &bounds, 0, facts, obligations, assumptions) {
         Some(guards) => Ok(guards),
         None => Err(()),
     }
