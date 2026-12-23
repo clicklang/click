@@ -179,3 +179,50 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
         "{samples:?}"
     );
 }
+
+/// A union copy forgets the destination's cells through the block index:
+/// cells of other blocks cost it nothing.
+#[test]
+fn union_copy_work_ignores_unrelated_blocks() {
+    let mut samples = Vec::new();
+    for unrelated in [1u32, 32, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = SymbolicMemory::local_pointer("union-source");
+        let destination = SymbolicMemory::local_pointer("union-destination");
+        let layout = AggregateLayout::with_unions(
+            8,
+            8,
+            vec![],
+            vec![AggregateUnion::new(
+                "u",
+                0,
+                8,
+                vec![AggregateUnionField::new("number", 0, ProgramType::Int32)],
+            )],
+        );
+        let mut memory = SymbolicMemory::new()
+            .with_block(source.base.clone(), 8)
+            .with_block(destination.base.clone(), 8)
+            .store_union(source.clone(), ProgramType::Int32, int32(1))
+            .store_union(destination.clone(), ProgramType::Int32, int32(2));
+        for index in 0..unrelated {
+            let other = SymbolicMemory::local_pointer(format!("other{index}"));
+            memory = memory
+                .with_block(other.base.clone(), 4)
+                .store(other, int32(index));
+        }
+        let site = crate::kernel::ProgramPoint::starting_at(&memory);
+        let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
+            copy_aggregate_fields_checked(&site, &source, &destination, &layout).unwrap()
+        });
+        assert_eq!(
+            copied.known_union_value(&destination, ProgramType::Int32),
+            Some(int32(1))
+        );
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}

@@ -651,14 +651,14 @@ processor selects. An `asm` label and `#pragma redefine_extname`, which make a
 call run the function another symbol names, are refused on any function outside
 a system header's own declarations, and so is assembly, at file scope or in any
 function, selected or not. A file found in a system include directory may
-contain assembly that only runs instructions, with no directive but `.globl` and
-no `=`; a line marker or `#pragma GCC system_header` does not make another file
-one. No function or variable the unit defines may have an `asm` label, except a
-`register` variable, and a label or section name may hold only a name. Nor is a
-`static` function accepted in an `extern "C"` block inside a namespace: GCC gives
-it the symbol of any other function of its name. Any other kind of
-namespace-scope declaration the exporter does not know, such as `#pragma
-comment`, is refused by name
+contain assembly that only runs instructions, with no directive but `.globl`, no
+`=` and no named label; a line marker or `#pragma GCC system_header` does not
+make another file one. No function or variable the unit defines may have an
+`asm` label, except a `register` variable, and a label or section name may hold
+only a name. Nor is a `static` function accepted in an `extern "C"` block inside
+a namespace: GCC gives it the symbol of any other function of its name. Any
+other kind of namespace-scope declaration the exporter does not know, such as
+`#pragma comment`, is refused by name
 (`source_meaning_the_artifact_cannot_record_is_refused`). A function declared in
 a system header is an axiom whose contract Click supplies, so the attributes
 that header gives it are not refused; those a project declaration adds are

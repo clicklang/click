@@ -567,6 +567,10 @@ pub struct CppFunction {
     /// interface is exported, and a call is checked against its contract.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub external: bool,
+    /// The function named here only by its interface may give another result
+    /// when evaluated during translation than when called at run time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub observes_constant_evaluation: bool,
     /// Present for a virtual method: a call through it is checked against
     /// its contract, which each of its overrides must refine.
     #[serde(default, rename = "virtual", skip_serializing_if = "Option::is_none")]
@@ -5975,7 +5979,8 @@ fn validate_reachable_calls(
     let mut calls = Vec::new();
     collect_calls(&function.body, &mut calls);
     let mut depth = 1usize;
-    let mut observes_constant_context = false;
+    // An interface has no body to show the observation, so its export states it.
+    let mut observes_constant_context = function.observes_constant_evaluation;
     for call in calls {
         if let CollectedCall::ConstantEvaluationObservation {
             scalar_initialization,
@@ -8431,6 +8436,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -8594,6 +8600,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "static_function".into(),
@@ -8925,6 +8932,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -9008,6 +9016,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -9124,6 +9133,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: name.into(),
@@ -9280,6 +9290,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "method".into(),
@@ -9419,6 +9430,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
@@ -9808,6 +9820,7 @@ mod tests {
             link_symbol: None,
             axiom: None,
             external: false,
+            observes_constant_evaluation: false,
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),

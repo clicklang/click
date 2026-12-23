@@ -1377,7 +1377,7 @@ impl ImportedFunction {
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
-    pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name);
         self.structs.insert(name, layout);
         self
@@ -2029,11 +2029,13 @@ impl RecordLayout {
     }
 
     /// Each scalar leaf of the struct with its byte offset, embedded struct
-    /// fields flattened to qualified paths such as `inner.count`.
+    /// fields flattened to qualified paths such as `inner.count`. A field of
+    /// a layout that depends on a type parameter has no byte offset and is
+    /// left out.
     pub fn leaf_field_offsets(&self) -> impl Iterator<Item = (&str, u32)> {
         self.aggregate_fields
             .iter()
-            .map(|field| (field.name.as_str(), field.offset_bytes()))
+            .filter_map(|field| Some((field.name.as_str(), field.offset.bytes()?)))
     }
 }
 

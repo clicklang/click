@@ -2940,8 +2940,8 @@
         "start_line": 6
       },
       "virtual_methods": [
-        "virtual void put(int value) noexcept = 0",
-        "virtual bool take(int &out) noexcept = 0"
+        "virtual void put(int value) noexcept = 0 // 87983fd33f8395caf60e9c17c26b9c4d506103c5ca18bdd1c07f98147b50b2c5",
+        "virtual bool take(int &out) noexcept = 0 // b488875535b4c443b113a76765a2152f6418af1aa2adb5994758d3cce07a1aa1"
       ]
     },
     {
@@ -3096,8 +3096,8 @@
         "start_line": 11
       },
       "virtual_methods": [
-        "void put(int value) noexcept override",
-        "bool take(int &out) noexcept override"
+        "void put(int value) noexcept override // def4d184087021ded99472e9fe2362ac7e3484441dc963c5e7fc26677147bb1e",
+        "bool take(int &out) noexcept override // b96898d2b42c0c7b25023f96fcf3e26f14f309221b37457245e4454a3d192809"
       ]
     },
     {
@@ -3120,8 +3120,8 @@
         "start_line": 6
       },
       "virtual_methods": [
-        "virtual void put(T value) noexcept = 0",
-        "virtual bool take(T &out) noexcept = 0"
+        "virtual void put(T value) noexcept = 0 // 11b51b7e62178437db1abd8dd687eb53e4ff2751d3c7f0b24198c1c6ed93b78b",
+        "virtual bool take(T &out) noexcept = 0 // 4772ea58a697a612e0a2e603332cc409bdb4642556809f181aa4089b2c77e25b"
       ]
     },
     {
@@ -3274,8 +3274,8 @@
         "start_line": 11
       },
       "virtual_methods": [
-        "void put(T value) noexcept override",
-        "bool take(T &out) noexcept override"
+        "void put(T value) noexcept override // e340f63e22cabe72601cb4130d8029701fd657c1347a70a2ebbb8845d7c8057b",
+        "bool take(T &out) noexcept override // 0d96ec4b7057259b9f9aa5058311576ed8ef5a8afed84f52771b25547fb01ff1"
       ]
     }
   ],

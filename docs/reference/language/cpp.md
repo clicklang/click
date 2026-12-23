@@ -1247,8 +1247,9 @@ In selected runtime function bodies, `__builtin_is_constant_evaluated()`
 returns false. Clang still selects manifestly constant `if constexpr` branches;
 this operation does not replace compile-time evaluation. Supported read-only
 scalar locals retain initialized storage, but their initializers cannot observe
-constant-evaluation context directly or through reachable callees. This checked
-boundary prevents a runtime `false` from standing in for a constant evaluation;
+constant-evaluation context directly or through reachable callees, including
+those of a project function trusted by its interface. `if consteval` is refused.
+This checked boundary prevents a runtime `false` from standing in for a constant evaluation;
 unrelated runtime observers remain supported.
 `__builtin_unreachable()` becomes a checked false assertion: its execution
 path must be proved unreachable.
@@ -1878,12 +1879,16 @@ declaration and its linker symbol must match too: a source's `static` function
 does not define one another source declares, nor `f(long)` a declared
 `f(long long)`, nor an instance of `template<class T> int f(T)` a declared
 instance of `template<class T> T f(T)`, and the two are refused together. So
-are two functions of different names with one symbol. The one-definition rule
-is checked: two sources whose definitions of a function differ, whose
-declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. So are two sources that give a polymorphic class
+are two functions of different names with one symbol. Click checks the
+one-definition rule only on what the linked captures contain: two sources whose
+definitions of a function differ, whose declarations of it differ, or whose
+layouts of a record differ are refused, naming both sources. It does not notice
+another definition in a function no capture reaches, or in a file the sidecar
+does not verify. Also refused are two sources that give a polymorphic class
 different virtual methods: their names, order, signatures, `override` and
-pure markers, and the bodies written in the class must match
+pure markers and inline bodies must match, and so must what those bodies name:
+constants' values, inline and `static` functions, overloads, default arguments
+and classes
 (`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
 `tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.
