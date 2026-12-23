@@ -9045,6 +9045,8 @@ mod panics;
 mod parameterized_contracts;
 #[path = "rust_import/ranges.rs"]
 mod ranges;
+#[path = "rust_import/recursive_dispatch.rs"]
+mod recursive_dispatch;
 #[path = "rust_import/refusals.rs"]
 mod refusals;
 #[path = "rust_import/scalar_slices.rs"]
