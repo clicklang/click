@@ -17,7 +17,7 @@ finding has a row in the table, don't trace it again.
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
-| 54, 55, 63 (termination) | 11 |
+| 54, 55, 63 (termination) | 11; PR #7595 covers 54 and 63 |
 | 40 (stale guard cells after a call) | done, PR #7589 |
 | 44 | 6: byte distance PR, then element index PR; 88 no PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
@@ -30,7 +30,9 @@ finding has a row in the table, don't trace it again.
 | 92, 93 (range checked by first byte; address spelled another way) | 13 |
 | 94 (grown `calloc`), 106 | 17; leave the general range check to 13 |
 | 16, 45 | 12 |
-| 105 | 28 |
+| 67 (C++ linking) | 22 |
+| 107 | 12 |
+| 105, 108 | 28 |
 | 98 | 27 |
 | 101 | 24 |
 | 102 | 4, after its PRs |
@@ -94,7 +96,7 @@ small: each PR must be a complete fix on its own.
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | needs user decision; lane 1 may land the axiom bound alone and will measure option 1 |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
-| 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
+| 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | small | PR #7595 |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
 | 57 | 16, 8, 4, 5, 6 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
@@ -103,11 +105,11 @@ small: each PR must be a complete fix on its own.
 | 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
 | 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | lane 21 |
 | 62 | 14, 18 | SEVERE: a resource body may read memory it does not own in a bound, base, argument or quantity; change that cell while folded and ownership appears from nothing | LARGE | needs user decision; lane 14 |
-| 63 | 11, 24 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | expected small | lane 11, one PR with 54 |
+| 63 | 11, 24 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | small | PR #7595 |
 | 64 | 14, 18 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | lane 14, one PR with 62 if the corpus allows |
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
-| 67 | 22 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, fixed locally |
+| 67 | 22, 21 | C++ linking ignores linkage, so a `static` function in one file satisfies another file's external declaration (`languages/cpp/link.rs`); not run natively | small | lane 22, fixed locally |
 | 68 | 22 | a C++ override in another translation unit of the same sidecar is never checked against the base contract | design question; `cpp.md` documents trusting overrides in other translation units | needs user decision |
 | 69 | 15 | publishing with a release store keeps the publisher's open iterated-ownership fact; writes unowned memory natively (`publication.rs`, `release_store`) | small | PR #7589 |
 | 70 | 21 | C++ scalar locals outlive the destructors of objects declared before them, so a destructor reads dead storage (`languages/cpp/lifetime.rs`, `lowering.rs:1598`) | small | lane 21, second PR |
@@ -147,6 +149,8 @@ small: each PR must be a complete fix on its own.
 | 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | needs user decision |
 | 105 | 28 | `memcpy` from unwritten bytes over an initialized scalar local leaves it readable as initialized; clang gives a different result (`eval/statements.rs` ~7178, `refresh_scalar_local_binding`) | small if ordinary locals keep verifying | lane 28, after 99 |
 | 106 | 17 | when every produced clause depends on the result, the exit leak check is skipped and other blocks leak (`proof_object/outcomes_and_focus.rs`, `outcome_resource_guard`) | small | lane 17 |
+| 107 | 12 | in a loop, `at(loop(0).entry, x)` is read as the current `x` when a resource's match arm is chosen, so a null load verifies (`kernel/loops.rs` ~5922, ~6016) | small | lane 12, with 16 and 45 |
+| 108 | 28 | a loop body can copy unwritten bytes over an initialized local, and the loop head still treats it as initialized (`primitives/memory_state.rs` ~6180) | small | lane 28, with 105 |
 
 ## Large findings
 
