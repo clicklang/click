@@ -24,12 +24,40 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let bases = base_spellings(range.base(), assumptions);
-    objects.any(|(object, size)| {
-        bases.iter().any(|base| {
-            object.base == base.base
-                && object.object_base() == base.object_base()
-                && !proven_apart(base, range, object, size, assumptions)
-        })
+    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, assumptions))
+}
+
+fn object_may_meet(
+    bases: &[Address],
+    range: &MemoryRange,
+    object: &Address,
+    size: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    bases.iter().any(|base| {
+        object.base == base.base
+            && object.object_base() == base.object_base()
+            && !proven_apart(base, range, object, size, assumptions)
+    })
+}
+
+/// Whether a read of `width` bytes at `pointer` may meet an unwritten object,
+/// by the address's own spelling or by what the facts say about it. One walk
+/// of the objects; the facts are asked once, when an object needs them.
+pub(in crate::kernel) fn read_may_meet_unwritten_object(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut read = None;
+    memory.any_unwritten_object_meets(pointer, width, |object, size| {
+        let (bases, range) = read.get_or_insert_with(|| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
+            (base_spellings(pointer, assumptions), range)
+        });
+        object_may_meet(bases, range, object, size, assumptions)
     })
 }
 

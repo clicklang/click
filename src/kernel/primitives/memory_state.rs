@@ -5086,6 +5086,17 @@ impl SymbolicMemory {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
+        self.any_unwritten_object_meets(pointer, bytes, |_, _| false)
+    }
+
+    /// The same query, in the same walk, where `argument_meets` may also place
+    /// a pointer parameter's read in an object its own spelling does not.
+    pub(in crate::kernel) fn any_unwritten_object_meets(
+        &self,
+        pointer: &Address,
+        bytes: u32,
+        mut argument_meets: impl FnMut(&Address, u32) -> bool,
+    ) -> bool {
         if bytes == 0 {
             return false;
         }
@@ -5114,7 +5125,8 @@ impl SymbolicMemory {
                 if base.base == AddressBase::ExternalArgument
                     && pointer.base == AddressBase::ExternalArgument
                 {
-                    return external_argument_offset_derives_from(base, pointer);
+                    return external_argument_offset_derives_from(base, pointer)
+                        || argument_meets(base, *size);
                 }
                 true
             },

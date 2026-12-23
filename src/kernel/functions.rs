@@ -24524,6 +24524,7 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;
+pub(in crate::kernel) use unwritten_overlap::read_may_meet_unwritten_object;
 
 #[cfg(test)]
 mod integer_parameter_read_tests;
