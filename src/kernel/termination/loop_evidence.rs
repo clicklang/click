@@ -144,6 +144,8 @@ impl LoopSourceIndex {
 pub struct StatementProofInput {
     pub(in crate::kernel) statement: ProgramStatement,
     pub(in crate::kernel) loop_evidence: Option<LoopEvidence>,
+    /// The contract root whose proof opened the loop.
+    pub(in crate::kernel) root: Option<crate::kernel::WholeContractRoot>,
 }
 impl StatementProofInput {
     pub fn statement(&self) -> &ProgramStatement {
@@ -155,6 +157,7 @@ impl From<ProgramStatement> for StatementProofInput {
         Self {
             statement,
             loop_evidence: None,
+            root: None,
         }
     }
 }
@@ -179,6 +182,19 @@ impl LoopEvidence {
     pub(in crate::kernel) fn executed_under(mut self, mode: LoopSemantics) -> Self {
         self.mode = mode;
         self
+    }
+
+    /// Withdraw concrete-exit authority from the loops this summary covers.
+    fn withdraw_summarized(&self, concrete: &mut BTreeSet<usize>) {
+        for index in self.index..self.end {
+            charge_termination_work(1);
+            let nested_concrete = self.bare_descendants.contains(&index)
+                || (self.mode == LoopSemantics::ApplyVerifiedRules
+                    && self.framed_descendants.contains(&index));
+            if index == self.index || !nested_concrete {
+                concrete.remove(&index);
+            }
+        }
     }
 }
 
@@ -346,6 +362,7 @@ impl ProgramFunction {
                 framed_descendants,
                 mode: LoopSemantics::Verify,
             }),
+            root: None,
         })
     }
 }
@@ -385,6 +402,17 @@ impl ConcreteLoopExits {
             count: self.count,
             concrete,
         })
+    }
+
+    pub fn without_summarized(self: Arc<Self>, summarized: &[LoopEvidence]) -> Arc<Self> {
+        if summarized.is_empty() {
+            return self;
+        }
+        let mut exits = Arc::unwrap_or_clone(self);
+        for evidence in summarized {
+            evidence.withdraw_summarized(&mut exits.concrete);
+        }
+        Arc::new(exits)
     }
 
     pub(super) fn independent(count: usize, concrete: BTreeSet<usize>) -> Arc<Self> {
@@ -470,17 +498,7 @@ impl PreparedLoopExits {
         for rule in rules {
             charge_termination_work(1);
             match &rule.borrow().loop_evidence {
-                Some(evidence) => {
-                    for index in evidence.index..evidence.end {
-                        charge_termination_work(1);
-                        let nested_concrete = evidence.bare_descendants.contains(&index)
-                            || (evidence.mode == LoopSemantics::ApplyVerifiedRules
-                                && evidence.framed_descendants.contains(&index));
-                        if index == evidence.index || !nested_concrete {
-                            concrete.remove(&index);
-                        }
-                    }
-                }
+                Some(evidence) => evidence.withdraw_summarized(&mut concrete),
                 // An independent summary names no source loop. It grants no
                 // concrete-execution authority for this body.
                 None => concrete.clear(),
@@ -894,6 +912,37 @@ pub(super) mod tests {
             assert_eq!(
                 verdicts.refusals["concrete_body"],
                 TerminationRefusal::UnrankedLoop { index: 0 }
+            );
+        }
+    }
+
+    /// A path refuted after its loop publishes no execution and so no rule,
+    /// but the loop was summarized and is not known to have run to its exit.
+    #[test]
+    fn a_summary_on_an_unpublished_path_withdraws_concrete_exit_authority() {
+        for abandoned in [false, true] {
+            let (root, execution) = concrete_body(0);
+            let summarized = root.begin_attempt();
+            prove(
+                summarized
+                    .root()
+                    .open_loop_proof(0, loop_statement())
+                    .unwrap(),
+            );
+            let published = if abandoned {
+                drop(summarized);
+                root.begin_attempt()
+            } else {
+                summarized
+            };
+            completed_body(published.root(), execution, vec![]).publish(false);
+            published.commit();
+            let body = root.finish().unwrap();
+            assert!(body.loop_rules().is_empty());
+            let rule = body.to_reusable_rule().unwrap();
+            assert_eq!(
+                rule.concrete_loop_exits.as_ref().unwrap().contains(&0),
+                abandoned
             );
         }
     }
