@@ -232,6 +232,40 @@ pub(crate) fn project_dependency_closure_with_options(
         }
     }
 
+    // The omitted items the compiler still emits: functions that are not
+    // inline, and what those and object initializers mention.
+    let mut emitted = vec![false; items.len()];
+    for (index, item) in items.iter().enumerate() {
+        work += item.tokens.len();
+        emitted[index] = !kept[index]
+            && match item.function_header {
+                Some(header) => !is_unemitted_inline(&item.tokens[..header]),
+                None => {
+                    !is_file_scope_asm(&item.tokens) && item.tokens.contains(&Token::Punct(b'='))
+                }
+            };
+        if emitted[index] {
+            worklist.push(index);
+        }
+    }
+    let mut reached = HashSet::new();
+    while let Some(index) = worklist.pop() {
+        for key in referenced_names(&items[index].tokens) {
+            work += 1;
+            if !reached.insert(key) {
+                continue;
+            }
+            for &definer in definers.get(&key).map(Vec::as_slice).unwrap_or(&[]) {
+                if !kept[definer] && !emitted[definer] {
+                    emitted[definer] = true;
+                    worklist.push(definer);
+                }
+            }
+        }
+    }
+    let is_used =
+        |name: &str| followed.contains(&(false, name)) && definers.contains_key(&(false, name));
+
     let mut text = String::with_capacity(source.len());
     let mut cursor = 0;
     let mut omitted = 0;
@@ -292,6 +326,18 @@ pub(crate) fn project_dependency_closure_with_options(
                 map.lookup(SourcePosition::new(item.line, 1))
             ));
         }
+        let runs = emitted[index] || is_file_scope_asm(&item.tokens);
+        if let Some(cause) = item
+            .tokens
+            .iter()
+            .enumerate()
+            .find_map(|(at, _)| rebinds_symbol(&item.tokens[at..], runs, &is_used))
+        {
+            return Err(format!(
+                "{}: a declaration outside the dependency closure may change a symbol the closure uses, by `{cause}`; the projection cannot omit it",
+                map.lookup(SourcePosition::new(item.line, 1))
+            ));
+        }
         omitted += 1;
         text.push_str(&source[cursor..item.start]);
         text.extend(
@@ -340,6 +386,122 @@ fn unused_asm_label(header: &[Token<'_>], asm: usize, followed: &BTreeSet<(bool,
         }
     }
     false
+}
+
+fn is_file_scope_asm(tokens: &[Token<'_>]) -> bool {
+    tokens
+        .iter()
+        .find(|token| **token != Token::Ident("__extension__"))
+        .is_some_and(|token| matches!(token, Token::Ident("asm" | "__asm__" | "__asm")))
+}
+
+/// Whether the compiler emits a function with this header only for a call.
+fn is_unemitted_inline(header: &[Token<'_>]) -> bool {
+    let has = |names: &[&str]| {
+        header
+            .iter()
+            .any(|token| matches!(token, Token::Ident(name) if names.contains(name)))
+    };
+    has(&["inline", "__inline", "__inline__"])
+        && has(&["static", "gnu_inline", "__gnu_inline__"])
+        && !has(&["used", "__used__"])
+}
+
+/// What the assembly, asm label or section name at the start of `tokens` does
+/// that could rebind a symbol the closure uses, `is_used`. Assembly the
+/// compiler emits (`runs`) may hold instructions, and directives that place
+/// data in another section and come back. Every other directive is refused.
+fn rebinds_symbol(
+    tokens: &[Token<'_>],
+    runs: bool,
+    is_used: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let [Token::Ident(word), rest @ ..] = tokens else {
+        return None;
+    };
+    let text = rest
+        .iter()
+        .skip_while(|token| matches!(token, Token::Ident(_) | Token::Punct(b'(')))
+        .map_while(|token| match token {
+            Token::String(piece) => Some(unescaped(piece)),
+            _ => None,
+        })
+        .collect::<String>();
+    let is_plain = |name: &str| {
+        name.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.$-".contains(&b))
+    };
+    match *word {
+        "section" | "__section__" => return (!is_plain(&text)).then_some(text),
+        "asm" | "__asm__" | "__asm" if is_used(&text) => return Some(text),
+        "asm" | "__asm__" | "__asm" if runs => {}
+        _ => return None,
+    }
+    let mut sections = 0_i32;
+    for statement in text.split(['\n', ';']) {
+        let mut statement = statement.trim();
+        while let Some((label, after)) = statement.split_once(':')
+            && is_plain(label)
+        {
+            if is_used(label) {
+                return Some(statement.to_owned());
+            }
+            statement = after.trim();
+        }
+        match statement.split_whitespace().next().unwrap_or("") {
+            ".section" | ".pushsection" => sections += 1,
+            ".previous" | ".popsection" => sections -= 1,
+            "" | ".align" | ".balign" | ".asciz" | ".string" | ".byte" | ".long" | ".quad"
+            | ".globl" | ".type" | ".size" => {}
+            first
+                if first.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && !statement.contains('=') => {}
+            _ => return Some(statement.to_owned()),
+        }
+        if !(0..=1).contains(&sections) {
+            return Some(statement.to_owned());
+        }
+    }
+    (sections != 0).then_some(text)
+}
+
+/// A C string literal's characters, without their escapes.
+fn unescaped(literal: &str) -> String {
+    let mut text = String::with_capacity(literal.len());
+    let mut chars = literal.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        let (radix, limit) = match chars.peek() {
+            Some('x') => (16, usize::MAX),
+            Some('0'..='7') => (8, 3),
+            _ => {
+                text.push(match chars.next() {
+                    Some('n' | 'r' | 'f' | 'v') => '\n',
+                    Some('t') => ' ',
+                    Some(other) => other,
+                    None => break,
+                });
+                continue;
+            }
+        };
+        if radix == 16 {
+            chars.next();
+        }
+        let mut code = 0_u32;
+        let mut digits = 0;
+        while digits < limit
+            && let Some(digit) = chars.peek().and_then(|c| c.to_digit(radix))
+        {
+            code = code.wrapping_mul(radix).wrapping_add(digit);
+            digits += 1;
+            chars.next();
+        }
+        text.push(char::from_u32(code & 0xff).unwrap_or('\u{fffd}'));
+    }
+    text
 }
 
 fn origin_file(map: &CSourceMap, line: usize) -> Option<String> {
