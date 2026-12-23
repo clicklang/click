@@ -717,7 +717,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int shade() const noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -795,7 +798,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "int shade() const noexcept override {\n    return this->color;\n}\n"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -853,7 +859,8 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": []
     }
   ],
   "schema": 62
