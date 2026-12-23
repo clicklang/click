@@ -363,7 +363,17 @@ pub(super) fn collect_resource_counts<'a>(
                 | SyntaxProposition::Exists { name, .. }
                 | SyntaxProposition::RangeAll { item: name, .. }
                 | SyntaxProposition::RangeAny { item: name, .. },
-            ) => shadowed |= is_outer(name),
+            )
+            | AnalysisInput::Term(SyntaxTerm::Let { name, .. }) => shadowed |= is_outer(name),
+            AnalysisInput::Term(SyntaxTerm::RangeFold {
+                accumulator, item, ..
+            }) => shadowed |= is_outer(accumulator) || is_outer(item),
+            AnalysisInput::Term(SyntaxTerm::Lambda { parameters, .. }) => {
+                shadowed |= parameters.iter().any(|(name, _)| is_outer(name));
+            }
+            AnalysisInput::Term(SyntaxTerm::AlgebraicMatch { arms, .. }) => {
+                shadowed |= arms.iter().flat_map(|arm| &arm.bindings).any(is_outer);
+            }
             _ => {}
         }
         input.for_each_child(|child| collect(child, shadowed, is_outer, counts));
