@@ -829,6 +829,13 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- "check callbacks" follow-up (lane 11, estimate from reading): a clause "calls only
+  the callbacks it is given" would take 150 to 200 source lines plus docs and tests, new
+  syntax; not needed for the fix. The fix is local commit 54a23f7c in lane 11's
+  session, which may not push a second branch.
+- setjmp/longjmp: accepted only as user-written externs, and nothing warns that
+  setjmp can return twice; a false assumption, not a hole (lane 11). `decreases
+  4294967295u32 - x` prints internal text when refused.
 - Sweep of values that lose their moment (lane 10): done, no new hole on master +
   #7658 + 103's branch. Untested for lack of a working control: 9 of 42 forms, 7
   of the first 20 refinement pairs, nested loops past one pass. 156's branch is merged with
