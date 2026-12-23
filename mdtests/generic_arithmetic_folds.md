@@ -16,6 +16,11 @@ function unbounded(lo: int32, hi: int32) -> Integer {
     (lo..hi).fold(0, |a, k| { first(k + 1, a) })
 }
 
+function callback(lo: int32, hi: int32) -> Integer {
+    let step = |a: Integer, k: int32| -> Integer { first(k + 1, a) };
+    (lo..hi).fold(0, step)
+}
+
 function wide(lo: uint64, hi: uint64) -> Integer {
     (lo..hi).fold(0, |a, k| { first(a + 1, a) + to_integer(first(k + 1u64, k)) })
 }
@@ -52,6 +57,10 @@ theorem empty(n: int32, w: uint64, m: Integer) {
     }
     ensures unbounded(n, n) == 0 by {
         reveal(unbounded(n, n));
+        close();
+    }
+    ensures callback(n, n) == 0 by {
+        reveal(callback(n, n));
         close();
     }
     ensures wide(w, w) == 0 by {

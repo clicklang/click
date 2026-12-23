@@ -3440,13 +3440,7 @@ impl GenericValidator<'_> {
                         "application expects a specification lambda value",
                     ));
                 };
-                if parameters.len() != arguments.len() {
-                    return Err(ClickError::new(format!(
-                        "lambda expects {} arguments, got {}",
-                        parameters.len(),
-                        arguments.len()
-                    )));
-                }
+                lambdas::check_arity(parameters.len(), arguments.len()).map_err(ClickError::new)?;
                 for (expected, argument) in parameters.iter().zip(arguments) {
                     self.return_value(argument, expected, variables)?;
                 }

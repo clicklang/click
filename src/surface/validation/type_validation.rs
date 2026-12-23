@@ -1503,16 +1503,8 @@ impl ScopedSpecTypes<'_> {
                             "application expects a specification lambda value",
                         ));
                     };
-                    let SyntaxTerm::Apply { arguments, .. } = expression else {
-                        unreachable!()
-                    };
-                    if parameters.len() != arguments.len() {
-                        return Err(ClickError::new(format!(
-                            "lambda expects {} arguments, got {}",
-                            parameters.len(),
-                            arguments.len()
-                        )));
-                    }
+                    lambdas::check_arity(parameters.len(), arguments.len())
+                        .map_err(ClickError::new)?;
                     for (expected, argument) in parameters.iter().zip(arguments) {
                         let actual = self.infer(argument, *expected == ClickType::Integer)?;
                         if !spec_value_matches_click_type(&actual, expected) {
@@ -2100,11 +2092,23 @@ impl ScopedSpecTypes<'_> {
             _ => false,
         };
 
-        let step_integer = if let Some(step) = lambdas::range_fold_step(expression) {
-            matches!(self.infer(step, false)?, SpecValueType::Function(ClickType::Function { result, .. }) if *result == ClickType::Integer)
+        // Fold bindings are needed before the body is expanded. Keep the
+        // application errors that expanding a written lambda would give,
+        // then use the same signature for inference and the fold check.
+        let step_type = if let Some(step) = lambdas::range_fold_step(expression) {
+            if let SyntaxTerm::Lambda { parameters, .. } = step {
+                lambdas::check_arity(parameters.len(), 2).map_err(ClickError::new)?;
+            }
+            let SpecValueType::Function(ty) = self.infer(step, false)? else {
+                return Err(ClickError::new(
+                    "application expects a specification lambda value",
+                ));
+            };
+            Some(ty)
         } else {
-            false
+            None
         };
+        let step_integer = matches!(&step_type, Some(ClickType::Function { result, .. }) if **result == ClickType::Integer);
         let initial_type =
             self.infer(initial, expected_integer || integer_index || step_integer)?;
         // Fold binders are represented as ordinary parser variables until this
@@ -2147,17 +2151,16 @@ impl ScopedSpecTypes<'_> {
             scalar_inference_argument(end_type),
             integer_accumulator,
         );
-        if let Some(step) = lambdas::range_fold_step(expression) {
-            let actual = self.infer(step, false)?;
+        if let Some(actual) = step_type {
             let expected = ClickType::Function {
                 parameters: vec![accumulator_type.clone(), item_type.clone()],
                 result: Box::new(accumulator_type.clone()),
             };
-            if actual != SpecValueType::Function(expected.clone()) {
+            if actual != expected {
                 return Err(ClickError::new(format!(
                     "range fold step expects {}, got {} in {context}",
                     describe_click_type(&expected),
-                    describe_spec_value_type(&actual),
+                    describe_click_type(&actual),
                 )));
             }
             let initial_type = self.infer(initial, accumulator_type == ClickType::Integer)?;
