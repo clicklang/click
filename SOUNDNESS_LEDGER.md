@@ -125,8 +125,8 @@ local libc++ copy, which is not included.
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
 | 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | PR #7643 |
 | 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | FIXED, PR #7603 merged |
-| 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | PR #7626 |
-| 23 | 4 | a local that shadows a typedef name is still read as a type | small | PR #7626 |
+| 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | FIXED, PR #7626 merged |
+| 23 | 4 | a local that shadows a typedef name is still read as a type | small | FIXED, PR #7626 merged |
 | 24 | 4 | a function-pointer local that shadows a function calls the function | small | lane 4, done, waiting for #7626 |
 | 25 | 4 | preprocessor obeys directives inside some block comments | small | lane 4, done, waiting for #7626 |
 | 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4, done, waiting for #7626 |
