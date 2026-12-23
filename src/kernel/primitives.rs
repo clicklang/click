@@ -2853,6 +2853,24 @@ impl AddressBase {
             && !other.is_possibly_empty_heap()
     }
 
+    /// Whether the two blocks never share an address: distinct nonempty
+    /// objects, one of which has static storage and so is alive whenever the
+    /// other is. Two objects of bounded lifetime can occupy one address in
+    /// turn, as `free` and a later `malloc`, or two turns of a loop body, do.
+    /// An address is a number that outlives its object, so nothing here may
+    /// assume both are alive.
+    pub(in crate::kernel) fn addresses_never_shared(&self, other: &Self) -> bool {
+        self.objects_proven_distinct(other)
+            && (self.is_always_allocated() || other.is_always_allocated())
+    }
+
+    /// Whether the block is storage for the whole program run, or null.
+    fn is_always_allocated(&self) -> bool {
+        self == &crate::kernel::Address::null().base
+            || self.is_static_storage_block()
+            || matches!(self, Self::StringLiteral { .. } | Self::Function(_))
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer

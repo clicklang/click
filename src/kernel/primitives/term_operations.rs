@@ -2635,8 +2635,9 @@ impl Address {
     /// Whether the two addresses are proven to differ because their objects
     /// do. An address carries no bound on its displacement, and one past the
     /// end or a wrapped index can reach another object or zero, so only two
-    /// objects' starts are known to differ. That holds for objects alive
-    /// together; block identities do not say whether these two are.
+    /// objects' starts are known to differ. This compares pointers, whose
+    /// objects are both alive; two numbers need
+    /// [`AddressBase::addresses_never_shared`].
     pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
         self.objects_proven_distinct(other)
             && self.offset.as_const() == Some(0)

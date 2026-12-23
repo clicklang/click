@@ -2049,10 +2049,11 @@ impl PureFactContext {
         match (left_form, right_form) {
             (Some(left), Some(right)) => {
                 if crate::kernel::eval::pointer_tags::same_tag_syntax(&left.tag, &right.tag) {
-                    return self.decide_citing(
-                        &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
-                        used,
-                    );
+                    let same = numeric_addresses_as_pointer_equality([
+                        left.pointer.shared(),
+                        right.pointer.shared(),
+                    ])?;
+                    return self.decide_citing(&same, used);
                 }
                 if left.pointer == right.pointer {
                     return self.decide_citing(
@@ -2075,10 +2076,11 @@ impl PureFactContext {
                     used,
                 ) == Some(false);
                 let distinct = tags_differ
-                    || self.decide_citing(
-                        &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
-                        used,
-                    ) == Some(false);
+                    || numeric_addresses_as_pointer_equality([
+                        left.pointer.shared(),
+                        right.pointer.shared(),
+                    ])
+                    .is_some_and(|same| self.decide_citing(&same, used) == Some(false));
                 let both_aligned = self.decide_citing(
                     &StoredConditionTerm::pointer_aligned(left.pointer, alignment),
                     used,
@@ -2293,16 +2295,26 @@ fn signed_uint32_reading(operand: MachineOperandView<'_>) -> SignedUint32Reading
     }
 }
 
+/// The pointer comparison that decides whether two numeric addresses are
+/// equal. A number outlives its object, so distinct blocks decide it only when
+/// they never share an address (`AddressBase::addresses_never_shared`); the
+/// pointer comparison goes by block identity and would call a freed block's
+/// address different from its successor's.
+fn numeric_addresses_as_pointer_equality(
+    addresses: [&crate::kernel::SharedAddress; 2],
+) -> Option<StoredConditionTerm> {
+    let [left, right] = addresses.map(|address| address.atom());
+    (!left.proven_distinct(right) || left.addresses_never_shared(right))
+        .then(|| StoredConditionTerm::shared_address_equal(addresses.map(Clone::clone)))
+}
+
 /// Numeric address words compare as their pointers; a numeric address
 /// compares with the literal zero as its pointer with null.
 pub(super) fn address_equality_as_pointer_equality(
     [left, right]: [MachineOperandView<'_>; 2],
 ) -> Option<StoredConditionTerm> {
     match (left.integer_address(), right.integer_address()) {
-        (Some(left), Some(right)) => Some(StoredConditionTerm::shared_address_equal([
-            left.clone(),
-            right.clone(),
-        ])),
+        (Some(left), Some(right)) => numeric_addresses_as_pointer_equality([left, right]),
         (Some(pointer), None) if right.uint64_constant() == Some(0) => {
             Some(StoredConditionTerm::shared_address_equal([
                 pointer.clone(),

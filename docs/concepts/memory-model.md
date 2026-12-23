@@ -341,11 +341,16 @@ its end.
 This holds for C pointer values, which stay in their objects. An integer
 address or a pointer term in a specification carries no such bound: `bytes + k`
 for any `k` can name another object's address, or zero. There, distinct objects
-decide only that their starts differ from each other and from null. This
-decision goes by block identity and does not check that both objects are alive
-at once
+decide only that their starts differ from each other and from null
 (`mdtests/an_address_displaced_from_its_object_may_be_zero.md`,
 `mdtests/a_one_past_address_may_be_another_objects_address.md`).
+
+An integer address also outlives its object: `malloc` may return an address
+`free` released, and each turn of a loop body may place its locals at one
+address. Two integer addresses of distinct objects are therefore decided
+unequal only when one of the objects has static storage
+(`mdtests/a_freed_blocks_address_may_be_reused.md`,
+`mdtests/a_loop_body_locals_address_may_repeat.md`).
 
 ## Byte view of integer cells
 
