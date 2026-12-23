@@ -4241,9 +4241,8 @@ fn execute_verified_function_applications_with_suspension(
             )?;
             // An entry-guarded `allocates` makes the result a new block only
             // where the caller's facts decide the guard.
-            let fresh = match interface.fresh_result_allocation_guard() {
-                None => interface.fresh_result_allocation(),
-                Some(guard) => {
+            let fresh = interface.fresh_result_allocation()
+                && interface.fresh_result_allocation_guards().all(|guard| {
                     evaluate_guarded_contract_condition_with_loop_entry(
                         guard,
                         &entry_state,
@@ -4251,8 +4250,7 @@ fn execute_verified_function_applications_with_suspension(
                         &effective_assumptions,
                         budget,
                     ) == Some(true)
-                }
-            };
+                });
             let result = stated
                 .unwrap_or_else(|| {
                     symbolic_contract_result_with_freshness(interface, result_identity, fresh)
@@ -23257,7 +23255,11 @@ pub(crate) fn check_fresh_result(
         }
     }
     // Under a condition, `allocates` claims nothing where it is false.
-    if let Some(guard) = function.contract_interface.fresh_result_allocation_guard()
+    let mut guards = function
+        .contract_interface
+        .fresh_result_allocation_guards()
+        .peekable();
+    if guards.peek().is_some()
         && let Some(argument_values) = arguments
             .iter()
             .map(|argument| match argument {
@@ -23270,14 +23272,15 @@ pub(crate) fn check_fresh_result(
     {
         let mut output_state = with_contract_argument_views(state, function, &argument_values);
         set_function_result(&mut output_state, function, value.clone());
-        if evaluate_guarded_contract_condition_with_loop_entry(
-            guard,
-            &output_state,
-            Some(&entry_state),
-            assumptions,
-            budget,
-        ) == Some(false)
-        {
+        if guards.any(|guard| {
+            evaluate_guarded_contract_condition_with_loop_entry(
+                guard,
+                &output_state,
+                Some(&entry_state),
+                assumptions,
+                budget,
+            ) == Some(false)
+        }) {
             return Ok(());
         }
     }
