@@ -404,6 +404,40 @@ pub(super) fn freed_pointer_argument_conversion(
         .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
 }
 
+/// The undefined behavior of passing a pointer whose object is gone, itself or
+/// in a field of a struct passed by value, to a function applied by its
+/// contract. The callee was proved for arguments with a value, so its contract
+/// may say something about the pointer that no compiled program keeps; see
+/// [`freed_pointer_use`]. An executed body checks its own uses instead.
+pub(super) fn stale_pointer_contract_argument(
+    state: &ExecutionState,
+    parameters: &[ProgramParameter],
+    values: &[ProgramValue],
+    assumptions: &PureFactContext,
+) -> Option<UndefinedBehavior> {
+    if state.memory().has_no_stale_pointers() {
+        return None;
+    }
+    parameters
+        .iter()
+        .zip(values)
+        .find_map(|(parameter, value)| {
+            let (Some(layout), ProgramValue::Pointer(source)) =
+                (parameter.aggregate_layout(), value)
+            else {
+                return freed_pointer_use(state, value, assumptions);
+            };
+            layout
+                .fields()
+                .iter()
+                .filter(|field| field.program_type().is_thin_pointer())
+                .find_map(|field| {
+                    let cell = source.address().offset_by_layout(field.offset());
+                    freed_pointer_use(state, &state.memory().known_value(&cell)?, assumptions)
+                })
+        })
+}
+
 /// The refusal of a call that passes a pointer to an object whose known
 /// type the parameter's pointee type cannot designate
 /// (`design/effective-types.md`). The callee is verified accessing the
@@ -653,8 +687,9 @@ pub(super) fn symbolic_contract_result_with_freshness(
         } else {
             variable.0
         };
+        let block = AddressBase::Heap(AddressBase::contract_heap_identity(identity));
         return ProgramValue::typed_pointer(
-            Address::new(AddressBase::Heap(identity), AddressOffset::constant(0)),
+            Address::new(block, AddressOffset::constant(0)),
             interface.return_type(),
         )
         .with_pointer_declared_object_class(interface.return_pointee_class());
@@ -1098,6 +1133,7 @@ fn callee_entry_state(
     // The frame goes on from the caller's path, with the mints it made and
     // the origins of the model fields they drew.
     callee_state.mint_log = caller_state.mint_log.clone();
+    callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
     callee_state.population_access = caller_state.population_access.clone();

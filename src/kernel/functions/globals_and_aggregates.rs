@@ -1243,6 +1243,7 @@ pub(super) fn copy_aggregate_fields_from(
                 .as_ref()
                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
             if let Some(value) = known.filter(|_| !holds_other_width) {
+                let value = copied_cell_value(value, source_point, &source_field);
                 memory = memory.store_retained_invalidating_with_context(
                     destination_field,
                     value,
@@ -1303,7 +1304,13 @@ pub(super) fn copy_aggregate_fields_from(
                             &source_field,
                             element_type,
                         )?;
-                        Some(crate::kernel::cell_run_value(element_type, read))
+                        // A copied word still represents the pointer it holds.
+                        crate::kernel::eval::complete_loaded_word(
+                            crate::kernel::cell_run_value(element_type, read),
+                            source_point,
+                            &source_field,
+                        )
+                        .ok()
                     }
                     ty if ty.is_object_pointer() => {
                         // Keep the caller's entry version or the complete
@@ -1392,6 +1399,27 @@ pub(super) fn copy_aggregate_fields_from(
         );
     }
     memory
+}
+
+/// The cell a copy writes for a field whose source cell holds `value`. A
+/// 64-bit word that is itself a read keeps the pointer its bytes represent, as
+/// reading the field and storing it does.
+fn copied_cell_value(
+    value: ExecutionValue,
+    source_point: &ProgramPoint,
+    source_field: &Address,
+) -> ExecutionValue {
+    let word = match value.native().as_ref() {
+        ProgramValue::Int64(bits) if bits.written_read().is_some() => {
+            ProgramValue::Int64(bits.clone())
+        }
+        ProgramValue::UInt64(bits) if bits.written_read().is_some() => {
+            ProgramValue::UInt64(bits.clone())
+        }
+        _ => return value,
+    };
+    crate::kernel::eval::complete_loaded_word(word, source_point, source_field)
+        .map_or(value, ExecutionValue::Native)
 }
 
 fn aggregate_field_load(

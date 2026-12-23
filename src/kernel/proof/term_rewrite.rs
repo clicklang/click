@@ -1,6 +1,7 @@
 //! Sort-preserving congruence and explicitly directed conditional reduction.
 //! SymbolicMemory states are opaque: this walks the selected logical expression,
 //! never a heap or an ambient proof state.
+use super::machine_source_match::MachineSourceMatcher;
 use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
 use crate::kernel::primitives::{AlgebraicOperand, ApplicationSlot, WrittenWordSlot};
@@ -2981,6 +2982,9 @@ pub struct TermRewrite<'a> {
     algebraic: Option<(AlgebraicOperand<'a>, AlgebraicOperand<'a>)>,
     algebraic_source: Option<KernelTerm>,
     bitvector: Option<(&'a KernelTerm, &'a KernelTerm)>,
+    // The selected source is fixed for this rewrite. Its structural keys
+    // depend only on the input syntax, even across offsets sharing a prefix.
+    bitvector_matcher: Option<Box<MachineSourceMatcher<'a>>>,
     substitute_float_bits: bool,
     written_bit_replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
@@ -3429,6 +3433,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             algebraic_source: None,
             bitvector: None,
+            bitvector_matcher: None,
             substitute_float_bits: false,
             integer_exact: None,
             float_exact: None,

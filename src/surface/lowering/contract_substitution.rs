@@ -2360,25 +2360,18 @@ pub(in crate::surface) fn collect_contract_expression_referenced_names(
     expression: &SyntaxTerm,
     names: &mut BTreeSet<String>,
 ) {
-    let bindings = contract_expression_referenced_bindings(expression);
-    names.extend(
-        bindings
-            .iter()
-            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
-    );
+    let mut references = BTreeSet::<ReadName>::new();
+    collect_contract_expression_referenced_bindings(expression, &mut references);
+    names.extend(references.into_iter().filter_map(ReadName::spelling));
 }
 
 pub(in crate::surface) fn collect_click_proposition_referenced_names(
     proposition: &SyntaxProposition,
     names: &mut BTreeSet<String>,
 ) {
-    let mut bindings = BTreeSet::<crate::kernel::BindingName>::new();
-    collect_click_proposition_referenced_bindings(proposition, &mut bindings);
-    names.extend(
-        bindings
-            .iter()
-            .filter_map(|binding| binding.metadata_name().map(str::to_owned)),
-    );
+    let mut references = BTreeSet::<ReadName>::new();
+    collect_click_proposition_referenced_bindings(proposition, &mut references);
+    names.extend(references.into_iter().filter_map(ReadName::spelling));
 }
 
 /// Select lexical dependencies or exact program bindings with the same walk.
@@ -2411,6 +2404,59 @@ impl ReferencedBinding for String {
 impl ReferencedBinding for crate::kernel::BindingName {
     fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
         Some(binding.clone())
+    }
+}
+
+/// The bindings whose values `expression` reads from its context.
+pub(in crate::surface) fn contract_expression_read_bindings(
+    expression: &SyntaxTerm,
+) -> BTreeSet<crate::kernel::BindingName> {
+    let mut reads = BTreeSet::<ReadName>::new();
+    collect_contract_expression_referenced_bindings(expression, &mut reads);
+    reads.into_iter().map(ReadName::binding).collect()
+}
+
+/// The bindings whose values `proposition` reads from its context.
+pub(in crate::surface) fn click_proposition_read_bindings(
+    proposition: &SyntaxProposition,
+) -> BTreeSet<crate::kernel::BindingName> {
+    let mut reads = BTreeSet::<ReadName>::new();
+    collect_click_proposition_referenced_bindings(proposition, &mut reads);
+    reads.into_iter().map(ReadName::binding).collect()
+}
+
+/// A name a term reads from its context. `program::x` reads the program's
+/// `x` under every binder, so a binder named `x` does not hide it.
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum ReadName {
+    Lexical(crate::kernel::BindingName),
+    Program(String),
+}
+impl ReadName {
+    fn binding(self) -> crate::kernel::BindingName {
+        match self {
+            Self::Lexical(binding) => binding,
+            Self::Program(name) => name.into(),
+        }
+    }
+    fn spelling(self) -> Option<String> {
+        match self {
+            Self::Lexical(binding) => binding.metadata_name().map(str::to_owned),
+            Self::Program(name) => Some(name),
+        }
+    }
+}
+impl From<String> for ReadName {
+    fn from(name: String) -> Self {
+        Self::Lexical(name.into())
+    }
+}
+impl ReferencedBinding for ReadName {
+    fn qualified(name: &str) -> Option<Self> {
+        Some(Self::Program(name.to_owned()))
+    }
+    fn program(binding: &crate::kernel::BindingName) -> Option<Self> {
+        Some(Self::Lexical(binding.clone()))
     }
 }
 

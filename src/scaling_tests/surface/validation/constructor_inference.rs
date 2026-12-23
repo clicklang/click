@@ -7,6 +7,7 @@ fn inferred_sums_and_aliases_validate_in_source_order() {
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let sum = format!("x{}", " + 1".repeat(size));
+        let literals = format!("0{}", " + 1".repeat(size));
         let mut aliases = String::from("let v0 = x; ");
         for i in 1..size / 2 {
             aliases.push_str(&format!("let v{i} = v{}; ", i - 1));
@@ -16,6 +17,7 @@ fn inferred_sums_and_aliases_validate_in_source_order() {
             "function first<T>(x: T, y: T) -> T {{ x }}
              theorem observe(x: uint32, n: Integer) {{
                  ensures type_of(first(n, {sum})) == type(Integer);
+                 ensures type_of(first(1, {literals})) == tag(pack({literals}));
                  ensures type_of(first({aliases}v{last} + 1, x)) == type(uint32);
              }}"
         );
@@ -246,6 +248,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             }
             work
         };
+        let literal = || T::IntegerLiteral("1".into());
+        let literals = || T::Add(Box::new(literal()), Box::new(literal()));
         let mut many = vec![sum(1); size];
         many[size - 1] = name("x");
         let last = measure(many.clone(), None);
@@ -271,6 +275,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         samples.push((
             [
                 fold_work(4),
+                measure(vec![literal(), literal()], None),
+                measure(vec![literals(), literal()], None),
                 measure(vec![sum(4), name("x")], None),
                 measure(vec![sum(4), name("local")], None),
                 measure(vec![sum(4), T::ProgramBinding("y".into())], None),
@@ -278,6 +284,8 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
             ],
             [
                 fold_work(size),
+                measure(vec![literal(); size], None),
+                measure(vec![literals(); size], None),
                 measure(vec![sum(size), name("x")], None),
                 measure(vec![sum(size), name("n")], None),
                 last,

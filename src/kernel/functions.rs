@@ -1567,22 +1567,18 @@ fn candidate_memory_ranges_proven_separate(
     }
     let separate_in_frame = |anchor: &MemoryRange, other: &MemoryRange| {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(base_delta) = other
-            .base()
-            .shared_element_index_from_base_with_width(anchor.base(), anchor.element_width())
+        let Some([other_start, other_end]) = assumptions
+            .exact_element_index_from_base(other.base(), anchor.base(), anchor.element_width())
+            .and_then(|delta| {
+                crate::kernel::primitives::exact_shifted_range(
+                    delta.operand_view(),
+                    [other.start_operand(), other.end_operand()],
+                    assumptions,
+                )
+            })
         else {
             return false;
         };
-        let other_start = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.start_operand(),
-        );
-        let other_end = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.end_operand(),
-        );
         assumptions.decide_boolean_operand(
             crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
@@ -4484,6 +4480,27 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
+        // Binding a reference runs no program code: it only moves ownership
+        // between the object's forms.
+        let (memory, produced_effects) = if reference_binding.is_some() {
+            (post_state.memory().clone(), Vec::new())
+        } else {
+            forget_produced_memory(
+                &post_state,
+                caller_state,
+                &entry_contract_state,
+                interface,
+                &transfer,
+                result_identity,
+                &effective_assumptions,
+                &mut variables,
+                budget,
+            )?
+        };
+        if !produced_effects.is_empty() {
+            post_state.stage_memory(memory);
+            worker_effects.extend(produced_effects.iter().cloned());
+        }
         // Every value the call writes is in place: the call's effect point,
         // at which everything it reads before its exit is read.
         if application.statement_free {
@@ -5767,9 +5784,12 @@ fn execute_verified_function_applications_with_suspension(
             return_resources,
             &effective_assumptions,
         );
-        refresh_call_written_locals(
+        // The caller's locals, unlike the memory, have not been through the
+        // steps of the call's mutex uses: `worker_effects` adds what those
+        // forgot to the callee's own writes.
+        refresh_locals_after_forgetting(
             &mut return_state,
-            &transfer.memory_effects,
+            &worker_effects,
             &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
@@ -6161,17 +6181,10 @@ fn call_borrow_requirement(
         .with_context(context)
 }
 
-/// Records a call's or loop's writes to automatic objects under the objects'
-/// own addresses, where its write set names them by a pointer that only a fact
-/// equates with them. The fact may hold on this path alone, and a reader of the
-/// history has no facts. Work is one index lookup per effect, and the
-/// pointer's equality class where it holds a local.
-pub(super) fn record_writes_through_local_aliases(
-    state: &mut ExecutionState,
-    effects: &[MemoryRange],
-    assumptions: &PureFactContext,
-) {
-    let aliased = effects
+/// Each of `effects` whose pointer a fact equates with an automatic object's
+/// address, under that address.
+fn local_alias_ranges(effects: &[MemoryRange], assumptions: &PureFactContext) -> Vec<MemoryRange> {
+    effects
         .iter()
         .filter(|range| {
             !range.base().base.is_local_block()
@@ -6188,7 +6201,20 @@ pub(super) fn record_writes_through_local_aliases(
                 .filter(|alias| alias.base.is_local_block())
                 .map(|alias| range.with_base(alias.clone()))
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// Records a call's or loop's writes to automatic objects under the objects'
+/// own addresses, where its write set names them by a pointer that only a fact
+/// equates with them. The fact may hold on this path alone, and a reader of the
+/// history has no facts. Work is one index lookup per effect, and the
+/// pointer's equality class where it holds a local.
+pub(super) fn record_writes_through_local_aliases(
+    state: &mut ExecutionState,
+    effects: &[MemoryRange],
+    assumptions: &PureFactContext,
+) {
+    let aliased = local_alias_ranges(effects, assumptions);
     if aliased.is_empty() {
         return;
     }
@@ -6204,19 +6230,23 @@ pub(super) fn record_writes_through_local_aliases(
     ));
 }
 
-fn refresh_call_written_locals(
+/// Brings the locals `ranges` may hold back in step with `state`'s memory,
+/// after a step that forgot those ranges: a call's writes, or memory another
+/// thread may change. A scalar local's binding repeats what its cell held, so
+/// every step that forgets memory by range must run this on the state it
+/// leaves.
+///
+/// `kept` is what the writer was not given: a local whose cell is in it keeps
+/// its value. Visits only the local a range names, or those its pointer may
+/// reach, never the unrelated local environment.
+pub(in crate::kernel) fn refresh_locals_after_forgetting(
     state: &mut ExecutionState,
-    effects: &[MemoryRange],
+    ranges: &[MemoryRange],
     kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
-    // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only the local this effect names, or those its pointer
-    // may reach, never the caller's unrelated local environment. The callee
-    // writes only what it was given, so a local whose cell the caller `kept`
-    // is not one of them.
     let mut refreshed = BTreeSet::new();
-    for range in effects {
+    for range in ranges {
         let base = range.base();
         if base.base.is_local_block() {
             if refreshed.insert(base.base.clone()) {
@@ -6349,7 +6379,7 @@ fn exceptional_direct_function_path(
         caller_state
             .clone()
             .with_call_return(&post_state, resources, effective_assumptions);
-    refresh_call_written_locals(
+    refresh_locals_after_forgetting(
         &mut throw_state,
         &transfer.memory_effects,
         &transfer.caller_resources_after_requirements,
@@ -7046,6 +7076,20 @@ fn prepare_verified_function_call<'a>(
             )));
         }
     };
+    if let Some(undefined_behavior) = argument_values.native_values().and_then(|values| {
+        stale_pointer_contract_argument(
+            caller_state,
+            contract_interface.parameters(),
+            values,
+            &path_assumptions,
+        )
+    }) {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::UndefinedBehavior(undefined_behavior),
+            facts,
+            argument_obligations,
+        )));
+    }
     let callee_identity_state = entry_state.clone();
     // A locked call from a proof that holds only a typed `mutex_use` share
     // enters the escrowed population there first, as a lock would: a fresh
@@ -9404,6 +9448,190 @@ pub(super) fn assumed_mutex_input_reservations(
 
 /// Retain the checked residual and share the definition table. An access
 /// chooses a folded owner by address before its argument-direct body opens.
+/// The memory of `post_state`, a call's state whose writes are staged, with
+/// nothing known of what the callee hands back, and the ranges forgotten.
+/// The memory still stages the call's own writes, so its effect point
+/// records them and the forgetting together. The callee chose the contents of memory it did not take
+/// from the caller, so no earlier value of it stands. Consumed memory is
+/// forgotten already, and a block the call created has no earlier value.
+#[allow(clippy::too_many_arguments)]
+fn forget_produced_memory(
+    post_state: &ExecutionState,
+    caller_state: &ExecutionState,
+    entry: &ExecutionState,
+    interface: &FunctionContractInterface,
+    transfer: &FunctionResourceTransfer,
+    result_identity: Variable,
+    assumptions: &PureFactContext,
+    variables: &mut KernelVariableGenerator,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<(SymbolicMemory, Vec<MemoryRange>)> {
+    let memory = post_state.memory().clone();
+    if transfer
+        .memory_effects
+        .iter()
+        .any(MemoryRange::is_unnamed_footprint)
+    {
+        return Ok((memory, Vec::new()));
+    }
+    let mut at_effect = post_state.clone();
+    at_effect.complete_staged_memory();
+    let clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
+    // A loaded pointer is a fixed value only when the caller had it before
+    // the call: any other was read from memory the call may have changed.
+    let loaded = |range: &MemoryRange| {
+        matches!(
+            range.base().base,
+            AddressBase::Load(_) | AddressBase::SliceData(_)
+        )
+    };
+    let known = if clauses.iter().flat_map(|(_, ranges)| ranges).any(loaded) {
+        produced_memory_ranges(entry, entry, interface, assumptions, budget)?
+    } else {
+        Vec::new()
+    };
+    let known = known
+        .iter()
+        .flat_map(|(_, ranges)| ranges)
+        .collect::<BTreeSet<_>>();
+    let anywhere = || vec![MemoryRange::unnamed_footprint()];
+    let mut produced = BTreeSet::new();
+    for (plain, ranges) in &clauses {
+        if ranges
+            .iter()
+            .all(|range| !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range)))
+        {
+            produced.extend(ranges.iter().cloned());
+        } else if *plain {
+            produced = anywhere().into_iter().collect();
+            break;
+        }
+        // A named resource whose memory hangs off pointers the call may have
+        // changed is not forgotten: the call's footprint bound says every
+        // write lies in its inputs, and does not yet cover such an output.
+    }
+    let mut produced = produced.into_iter().collect::<Vec<_>>();
+    produced.retain(|range| {
+        !range.base().base.is_object_created_as(result_identity)
+            && !transfer
+                .memory_effects
+                .iter()
+                .any(|consumed| memory_range_covers(consumed, range, assumptions))
+    });
+    if produced.is_empty() {
+        return Ok((memory, produced));
+    }
+    // A reader of the history has no facts, so a local handed back through a
+    // pointer is forgotten under its own address too.
+    produced.extend(local_alias_ranges(&produced, assumptions));
+    let caller_frame = transfer
+        .caller_resources_after_requirements
+        .clone()
+        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+    let kept = call_kept_ownership(
+        &caller_frame,
+        &interface.composite_resource_definitions,
+        assumptions,
+    )
+    .with_caller_before_transfer(caller_state.resources())
+    .keeping_cells();
+    let identity = variables.next_in(budget)?;
+    let forget = |ranges: &[MemoryRange]| {
+        memory.clone().with_bounded_call_memory_havoc(
+            identity,
+            ranges,
+            assumptions,
+            Some(&kept),
+            None,
+            None,
+        )
+    };
+    let forgotten = forget(&produced);
+    // A plain range whose place is read from memory the call hands back is
+    // another range than the one read before that memory was forgotten.
+    if clauses.iter().any(|(plain, _)| *plain)
+        && !produced.iter().any(MemoryRange::is_unnamed_footprint)
+    {
+        let mut after = post_state.clone();
+        after.stage_memory(forgotten.clone());
+        after.complete_staged_memory();
+        let reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
+        if clauses
+            .iter()
+            .zip(&reread)
+            .any(|((plain, before), (_, after))| *plain && before != after)
+        {
+            return Ok((forget(&anywhere()), anywhere()));
+        }
+    }
+    Ok((forgotten, produced))
+}
+
+/// The memory `interface` hands its caller through `produces` clauses, with
+/// the clauses' current arguments read at `state`, clause by clause: whether
+/// the clause is a plain range, and the ranges it names. A clause with no
+/// footprint here gives the unnamed one. Null and string literals are left
+/// out, since nothing ever changes there.
+pub(in crate::kernel) fn produced_memory_ranges(
+    entry: &ExecutionState,
+    state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
+    let mut clauses = Vec::new();
+    for clause in interface.resource_ensures() {
+        crate::instrumentation::record_deterministic_work(1);
+        if clause.role() != ResourceTransferRole::Produce
+            || !matches!(
+                clause.term(),
+                ResourceTerm::Memory(_)
+                    | ResourceTerm::Composite { .. }
+                    | ResourceTerm::Instance { .. }
+                    | ResourceTerm::Iterated(_)
+            )
+        {
+            continue;
+        }
+        let instance = clause
+            .instance_resource_spec()
+            .map(|spec| spec.with_resource_arguments(Vec::new()));
+        let footprint = evaluate_function_resource_spec_with_entry(
+            entry,
+            state,
+            instance.as_ref().unwrap_or(clause),
+            assumptions,
+            budget,
+        )?
+        .ok()
+        .and_then(|fact| {
+            let derivation = OwnedFootprintDerivation::new(
+                interface.composite_resource_definitions(),
+                state,
+                assumptions,
+            );
+            match fact.resource() {
+                Resource::Composite { name, arguments } if instance.is_some() => {
+                    derivation.derive_undecided_instance(name, arguments.native_values().to_vec())
+                }
+                _ => derivation.derive(&fact),
+            }
+        });
+        let footprint = footprint.unwrap_or_else(|| vec![MemoryRange::unnamed_footprint()]);
+        clauses.push((
+            matches!(clause.term(), ResourceTerm::Memory(_)),
+            footprint
+                .into_iter()
+                .filter(|range| {
+                    !range.base().is_in_null_block()
+                        && !matches!(range.base().base, AddressBase::StringLiteral { .. })
+                })
+                .collect(),
+        ));
+    }
+    Ok(clauses)
+}
+
 pub(super) fn call_kept_ownership(
     residual: &ResourceContext,
     definitions: &Arc<[CompositeResourceDefinition]>,
@@ -9880,6 +10108,26 @@ impl<'a> OwnedFootprintDerivation<'a> {
     /// and the transition that needs the footprint is refused.
     fn derive(mut self, fact: &ResourceFact) -> Option<Vec<MemoryRange>> {
         self.pending.push(OwnedFootprintTask::Fact(fact.clone()));
+        self.finish()
+    }
+
+    /// The footprint of an instance of `name` whose fields are not known.
+    fn derive_undecided_instance(
+        mut self,
+        name: &str,
+        arguments: Vec<AlgebraicValue>,
+    ) -> Option<Vec<MemoryRange>> {
+        let definition = self.definition(name)?;
+        let fields = definition.instance_schema.as_ref()?.fields().len();
+        self.pending.push(OwnedFootprintTask::Instance {
+            definition,
+            arguments,
+            fields: vec![None; fields],
+        });
+        self.finish()
+    }
+
+    fn finish(mut self) -> Option<Vec<MemoryRange>> {
         while let Some(task) = self.pending.pop() {
             // Past the bound the footprint is unnamed memory, which covers
             // everything the rest could have named.
@@ -24826,6 +25074,66 @@ pub(super) fn apply_verified_contract_resource_transition(
     }
 }
 
+/// Reads again each caller local that an inline body may have written and that
+/// has no cell to take its value from.
+///
+/// `unread` holds the locals whose cell the body removed. A local without a
+/// cell on entry shows no change, so the others come from the writes the
+/// memory history records for the body: work is the body's own steps and the
+/// locals its written addresses may reach.
+///
+/// A local whose address the program never takes was not written, even when a
+/// store through an unknown pointer dropped its cell. It keeps its value.
+fn reread_locals_an_inline_body_wrote(
+    caller_state: &mut ExecutionState,
+    entry: &crate::kernel::program_point::PathLink,
+    returned: &ExecutionState,
+    unread: Vec<Address>,
+    assumptions: &PureFactContext,
+) {
+    let mut slots = unread.into_iter().collect::<BTreeSet<_>>();
+    let mut returned = returned.clone();
+    returned.complete_staged_memory();
+    let writes = crate::kernel::RecordedWrites::between(entry, returned.path_link())
+        .filter(|writes| !writes.unbounded_loop);
+    match &writes {
+        Some(writes) => {
+            let written = writes
+                .accesses
+                .iter()
+                .map(|(pointer, _)| pointer)
+                .chain(writes.ranges.iter().map(|(range, _)| range.base()))
+                .collect::<BTreeSet<_>>();
+            for pointer in written {
+                crate::instrumentation::record_deterministic_work(1);
+                if pointer.base.is_local_block() {
+                    slots.insert(pointer.with_offset(AddressOffset::constant(0)));
+                } else {
+                    crate::kernel::eval::refresh_locals_a_pointer_may_reach(
+                        caller_state,
+                        pointer,
+                        // An inline body runs with everything its caller holds.
+                        &crate::kernel::ResourceContext::default(),
+                        assumptions,
+                    );
+                }
+            }
+        }
+        // The history does not say what the body wrote, so any local may have
+        // changed. No program is known to reach this: an inline body's path
+        // starts at its caller's, and a loop in it that cannot be bounded is
+        // refused at the call.
+        None => slots.extend(caller_state.locals().automatic_slots().cloned()),
+    }
+    for slot in slots {
+        if !caller_state.locals().address_is_never_taken(&slot)
+            && caller_state.memory().known_value(&slot).is_none()
+        {
+            crate::kernel::eval::refresh_scalar_local_from_memory(caller_state, &slot, assumptions);
+        }
+    }
+}
+
 pub(super) fn function_outcome_from_body(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -24839,6 +25147,7 @@ pub(super) fn function_outcome_from_body(
      -> Result<ExecutionState, RuntimeError> {
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
+        let incoming_state = caller_state;
         let retirement = if function.has_inline_body() {
             end_inline_frame_automatic_lifetimes(&state, incoming_memory)
         } else {
@@ -24878,7 +25187,14 @@ pub(super) fn function_outcome_from_body(
             // synchronize their named bindings during body execution.
             // Reconcile those bindings from the shared caller memory
             // before the caller resumes evaluating its next statement.
-            caller_state.sync_changed_scalar_locals(incoming_memory);
+            let unread = caller_state.sync_changed_scalar_locals(incoming_memory);
+            reread_locals_an_inline_body_wrote(
+                &mut caller_state,
+                incoming_state.path_link(),
+                &state,
+                unread,
+                assumptions,
+            );
         }
         // The body ran on its entry ledger and may have projected viewed
         // composite children into it (or, for an inline body, made calls
@@ -25110,6 +25426,9 @@ mod retained_aggregate_resource_values_tests;
 
 #[cfg(test)]
 mod resource_reference_tests;
+
+#[cfg(test)]
+mod inline_body_written_locals_tests;
 
 #[cfg(test)]
 mod inline_loop_boundary_tests;

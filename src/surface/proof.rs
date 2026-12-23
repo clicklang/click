@@ -50,6 +50,7 @@ pub(in crate::surface) use proof_object::{
     join_arm_effect_facts,
 };
 mod checked_drivers;
+mod element_size_use;
 mod execution_state;
 mod guarded_consequents;
 mod planned_steps;

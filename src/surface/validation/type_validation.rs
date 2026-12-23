@@ -148,6 +148,7 @@ pub(super) fn validate_proposition_expression_types(
         validate_proposition_expression_types_one(
             proposition,
             variables,
+            None,
             click_functions,
             context,
         )?;
@@ -211,6 +212,7 @@ pub(super) fn validate_builtin_predicate(
 fn validate_proposition_expression_types_one(
     proposition: &SyntaxProposition,
     variables: &BinderMap<InterfaceType>,
+    integer_bindings: Option<&BinderSet>,
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
@@ -383,7 +385,20 @@ fn validate_proposition_expression_types_one(
                 );
             }
             for argument in arguments {
-                let _ = infer_spec_value_type(argument, variables, click_functions, context)?;
+                // A predicate instance can carry an exact calculation.
+                // Keep its caller's Integer names in scope inside it.
+                if let Some(bindings) = integer_bindings {
+                    infer_scoped_spec_value_type(
+                        argument,
+                        variables,
+                        bindings,
+                        click_functions,
+                        context,
+                        false,
+                    )?;
+                } else {
+                    infer_spec_value_type(argument, variables, click_functions, context)?;
+                }
             }
             Ok(())
         }
@@ -772,9 +787,13 @@ fn validate_scoped_integer_proposition_one(
             }
             result
         }
-        _ => {
-            validate_proposition_expression_types(proposition, variables, click_functions, context)
-        }
+        _ => validate_proposition_expression_types_one(
+            proposition,
+            variables,
+            Some(integer_bindings),
+            click_functions,
+            context,
+        ),
     }
 }
 

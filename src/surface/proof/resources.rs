@@ -4101,6 +4101,18 @@ fn fold_composite_resources_on_outcome_with_facts(
         // execution's store effect facts alongside the pure facts.
         let assumptions = pure_facts.assumptions().clone();
         let _assumptions_id_scope = crate::kernel::PureFactContextIdScope::enter(&assumptions);
+        let closing_action = || {
+            let target = describe_resource_clause(resource);
+            match closure {
+                ResourceBodyClosure::Initialize => {
+                    (format!("`fold({target})`"), ProofRefusal::Tactic)
+                }
+                ResourceBodyClosure::CloseOpen { .. } => (
+                    format!("closing `with({target})`"),
+                    ProofRefusal::IncompleteProof,
+                ),
+            }
+        };
         let mut lowered_contained = Vec::new();
         let mut witness_fold_children = Vec::new();
         let mut body_has_unbound_view = false;
@@ -4246,29 +4258,31 @@ fn fold_composite_resources_on_outcome_with_facts(
                                 .directly_supporting_owned_entry(&lowered, assumptions)
                                 .is_some()
                         {
+                            let (action, refusal) = closing_action();
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
-                                describe_resource_clause(resource),
+                                "`{claim_label}` path {path_index}: {action} body views memory this context owns: `{}` is backed by an owner that can still write it, so the folded facts would not be stable; own it in the body or borrow it through a call",
                                 render_resource_fact_diagnostic(&lowered, parameter_binding)
-                            )));
+                            ))
+                            .with_proof_refusal(refusal));
                         }
-                        // A loop body reads what the function kept through
-                        // views no borrow backs, however deep the owner is
-                        // folded. It may store only a view it owns the memory
-                        // of, or one a resource it opened already held.
-                        let assumptions = pure_facts.assumptions();
-                        let resources = post_state.resources();
-                        if post_state.is_inside_withholding_loop()
-                            && resources
-                                .owner_supplying_view(&lowered, assumptions)
-                                .is_none()
-                            && !post_state.opened_resource_held_view(&lowered, assumptions)
+                        // Nothing keeps any other view with no borrow stable
+                        // either: its owner is somewhere in this function,
+                        // however deep it is folded or whichever loop keeps
+                        // it, and can write or free the memory after the
+                        // fold. A view may be stored without a borrow only if
+                        // an owned resource this path opened already held it,
+                        // if its memory is a static constant or a literal,
+                        // which nothing can write or free, or if its range is
+                        // proved empty.
+                        if !post_state.unborrowed_view_is_stable(&lowered, assumptions)
+                            && post_state.resources().satisfies_fact(&lowered, assumptions)
                         {
                             let view = render_resource_fact_diagnostic(&lowered, parameter_binding);
+                            let (action, refusal) = closing_action();
                             return Err(ClickError::new(format!(
-                                "`{claim_label}` path {path_index}: `fold({})` body views memory this loop only reads: no borrow keeps `{view}` live, so the function around the loop could write or free that memory while the resource still views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
-                                describe_resource_clause(resource),
-                            )));
+                                "`{claim_label}` path {path_index}: {action} body views memory no borrow holds: no borrow keeps `{view}` live, so this function could still write or free that memory while the resource views it; write `owns` for it in the resource body, or take `{view}` as an input of this function",
+                            ))
+                            .with_proof_refusal(refusal));
                         }
                         body_has_unbound_view = true;
                     }
@@ -4306,27 +4320,19 @@ fn fold_composite_resources_on_outcome_with_facts(
             .resources()
             .prepare_structural_witness_fold(&witness_fold_children, &assumptions);
         let pre_fold_resources = post_state.resources().clone();
-        let mut resources = post_state.resources().clone();
-        for (lowered, written) in lowered_contained.iter().zip(&written_contained) {
-            let next = {
-                // The kernel checks the selected exchange, with its frame intact.
-                resources
-                    .clone()
-                    .without_fact_incrementally(lowered, &assumptions)
-            };
-            let Some(next) = next else {
+        // The kernel checks the selected exchange, with its frame intact.
+        let resources = match post_state
+            .resources()
+            .clone()
+            .without_facts_owners_first(&lowered_contained, &assumptions)
+        {
+            Ok(resources) => resources,
+            Err((missing, resources)) => {
+                let lowered = &lowered_contained[missing];
+                let written = &written_contained[missing];
                 let diagnostic_facts = resources.facts().to_vec();
                 let available_pure_facts = pure_facts.materialize();
-                let target = describe_resource_clause(resource);
-                let (action, refusal) = match closure {
-                    ResourceBodyClosure::Initialize => {
-                        (format!("`fold({target})`"), ProofRefusal::Tactic)
-                    }
-                    ResourceBodyClosure::CloseOpen { .. } => (
-                        format!("closing `with({target})`"),
-                        ProofRefusal::IncompleteProof,
-                    ),
-                };
+                let (action, refusal) = closing_action();
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: {action} failed: {}",
                     describe_missing_written_resource_fact(
@@ -4339,9 +4345,8 @@ fn fold_composite_resources_on_outcome_with_facts(
                     )
                 ))
                 .with_proof_refusal(refusal));
-            };
-            resources = next;
-        }
+            }
+        };
         post_state = Box::new(post_state.with_resource_context(resources));
 
         if closure == ResourceBodyClosure::Initialize && !folded_representation_already_present {

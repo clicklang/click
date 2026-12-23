@@ -3783,7 +3783,12 @@ fn expand_declared_resource_binary_expression(
             SyntaxTerm::RustShiftRight(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
         }
         SyntaxTerm::BitwiseAnd(left, right) => {
-            SyntaxTerm::BitwiseAnd(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            let operand = |term| {
+                recurse(term)
+                    .map(Box::new)
+                    .map_err(|error| error.with_context("`&` requires integer operands"))
+            };
+            SyntaxTerm::BitwiseAnd(operand(*left)?, operand(*right)?)
         }
         SyntaxTerm::BitwiseOr(left, right) => {
             SyntaxTerm::BitwiseOr(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
@@ -3945,6 +3950,9 @@ fn expand_declared_resource_expression_children(
             lowered,
             offset_bytes,
         },
+        SyntaxTerm::Exact(place) => SyntaxTerm::Exact(Box::new(
+            recurse(*place).map_err(|error| error.with_context("`exact` takes a memory read"))?,
+        )),
         SyntaxTerm::Old(body) => SyntaxTerm::Old(Box::new(result(*body)?)),
         SyntaxTerm::At {
             selector,
