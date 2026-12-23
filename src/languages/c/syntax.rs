@@ -7627,31 +7627,34 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that a pointer can
-    /// designate: aggregates, whose names convert to their address, and
-    /// scalars whose address was taken. Other scalars are left out because no
-    /// pointer can reach them. Their bindings outlive the scope, so this does
-    /// not stop a later read of the same source name from finding one.
-    fn scope_objects_with_reachable_storage(&self) -> Vec<BindingName> {
+    /// The automatic objects the innermost scope declared that something can
+    /// still reach after it: aggregates, whose names convert to their address,
+    /// scalars whose address was taken, and any object whose name hides a
+    /// global or an outer local. Left bound, that object would answer for the
+    /// one its name hid.
+    fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
             .last()
             .into_iter()
             .flatten()
             .rev()
-            .map(|binding| {
+            .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
-                &binding.kernel_name
-            })
-            .filter(|name| {
+                let name = &binding.kernel_name;
                 name.local_id().is_some()
-                    && (self.address_taken_variables.contains(name)
+                    && (binding.previous_visible.is_some()
+                        || binding
+                            .source_name
+                            .as_deref()
+                            .is_some_and(|source| self.is_file_scope_object(source))
+                        || self.address_taken_variables.contains(name)
                         || self.local_bit_fields.contains_key(name)
                         || self
                             .variable_types
                             .get(name)
                             .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
-            .cloned()
+            .map(|binding| binding.kernel_name.clone())
             .collect()
     }
 
@@ -7663,7 +7666,7 @@ impl Parser {
         if ends_with_control_transfer(&body) {
             return body;
         }
-        let names = self.scope_objects_with_reachable_storage();
+        let names = self.scope_objects_reachable_after_it();
         if names.is_empty() {
             return body;
         }
@@ -9777,7 +9780,8 @@ impl Parser {
         if definition && !header.internal_linkage && compiler_builtins::substituted(header) {
             let name = &header.source_name;
             return Err(self.error_at_position(header.name_position.clone(), format!(
-                "definition of `{name}` with external linkage is not supported: it has the name of a library function that GCC or Clang builds in, and the compiler may treat a call to it as a call to the library's function rather than to this body, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function"
+                "definition of `{name}` with external linkage is not supported: it has the name and type of a library function that GCC or Clang knows, and the compiler may replace a call to it with the library function's effect or assume that function's promises, such as `remove` changing nothing through its pointer, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function{}",
+                if compiler_builtins::safe_when_static(name) { ", or give it internal linkage with `static`" } else { "" }
             )));
         }
         if let Some(previous_source) = self.function_source_names.get(header.linkage_name())
@@ -12693,22 +12697,18 @@ impl Parser {
         expression: CExpression,
     ) -> Result<CStatement, CSyntaxError> {
         let layout = self.scalar_struct_value_layout(target_struct)?;
-        let is_step_result = matches!(expression, CExpression::StepResult { .. });
         let (source_pointer, source_struct) = self.aggregate_copy_source(expression)?;
         if target_struct != source_struct {
             return Err(self.error_here(format!(
                 "cannot copy `struct {source_struct}` into `struct {target_struct}`"
             )));
         }
-        if is_step_result || !layout.aggregate_unions.is_empty() {
-            return Ok(CStatement::AggregateCopy {
-                target: target_pointer,
-                source: source_pointer,
-                layout: layout.clone(),
-                site: CSite::NONE,
-            });
-        }
-        self.aggregate_field_stores(target_pointer, source_pointer, layout)
+        Ok(CStatement::AggregateCopy {
+            target: target_pointer,
+            source: source_pointer,
+            layout: layout.clone(),
+            site: CSite::NONE,
+        })
     }
 
     /// The pointer an aggregate copy reads from, and the struct it holds.
@@ -12745,66 +12745,6 @@ impl Parser {
                 ));
             }
         })
-    }
-
-    fn aggregate_field_stores(
-        &self,
-        target_pointer: CExpression,
-        source_pointer: CExpression,
-        layout: &RecordLayout,
-    ) -> Result<CStatement, CSyntaxError> {
-        let mut stores = Vec::new();
-        for field in layout.aggregate_fields() {
-            let (element_type, element_count) = match field.interface_type {
-                InterfaceType::Int8 => (field.interface_type, 1),
-                InterfaceType::Bool
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::Char(_)
-                | InterfaceType::UInt8
-                | InterfaceType::UInt16
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_)
-                | InterfaceType::Float32
-                | InterfaceType::Float64 => (field.interface_type, 1),
-                InterfaceType::Array(..) => field
-                    .interface_type
-                    .flat_array_parts()
-                    .expect("validated array extent"),
-                InterfaceType::Pointer(_) => (field.interface_type, 1),
-                _ => unreachable!("validated struct value field shape"),
-            };
-            let element_width = element_type.abi_size_bytes();
-            for index in 0..element_count {
-                let element_offset = field
-                    .offset_bytes()
-                    .checked_add(
-                        index
-                            .checked_mul(element_width)
-                            .expect("validated struct value field offset"),
-                    )
-                    .expect("validated struct value field offset");
-                let target_pointer = offset_field_pointer(target_pointer.clone(), element_offset);
-                let source_pointer = offset_field_pointer(source_pointer.clone(), element_offset);
-                stores.push(CStatement::Store {
-                    pointer: target_pointer,
-                    value: CExpression::Field {
-                        pointer: Box::new(source_pointer),
-                        field_type: element_type,
-                        pointee_constant: field.pointee_constant,
-                        source: None,
-                        access_class: None,
-                    },
-                    value_type: Some(element_type),
-                    lvalue_class: None,
-                    volatile: false,
-                    pointee_constant: field.pointee_constant,
-                    site: CSite::NONE,
-                });
-            }
-        }
-        Ok(statement_sequence(stores))
     }
 
     fn parse_for_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -18792,7 +18732,7 @@ impl Parser {
                 let body = self.lower_call_expressions(body)?;
                 let (calls, assigned) = statement_outer_effects(&body);
                 let (body, mut scope_lifetimes) = self.compound_literal_block_storage(body);
-                scope_lifetimes.extend(self.scope_objects_with_reachable_storage());
+                scope_lifetimes.extend(self.scope_objects_reachable_after_it());
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
