@@ -547,9 +547,9 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                         crate::surface::diagnostics::value_naming_tables(context.values);
                     format!(
                         "theorem `{}` requirement {} `{}` states a memory range, so applying it \
-                         needs that range to be a valid 32-bit byte span here: `{}` is not an \
-                         available fact. A range's span is `(end - start) * width` in 32-bit \
-                         arithmetic, and without that bound it can wrap to fewer bytes than its \
+                         needs that range to be a valid byte span here: `{}` is not an \
+                         available fact. A range's span is `(end - start) * width` in its index \
+                         type's arithmetic, and without that bound it can wrap to fewer bytes than its \
                          element count names",
                         theorem.name(),
                         requirement_index + 1,

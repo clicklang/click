@@ -2725,6 +2725,13 @@ fn analyze_resource_fact_read_authority(
         };
         let covered = constant_segment_covers_index(&start, &end, &read.index)
             || within(&read.index, None)
+            || evaluated_index_is_inside_dimension(
+                &read.index,
+                length,
+                assumptions,
+                contract_environment,
+                at,
+            )
             || read
                 .enclosing_range
                 .as_ref()
@@ -2874,6 +2881,51 @@ fn resource_fact_read_authority_error(
         ));
     }
     lines.join("\n")
+}
+
+/// Whether the body's facts put `index`, evaluated under those facts, inside
+/// `0..length`. They can be what shows that computing it does not overflow.
+fn evaluated_index_is_inside_dimension(
+    index: &ProgramExpression,
+    length: u32,
+    assumptions: &PureFactContext,
+    contract_environment: ContractEnvironment<'_>,
+    at: &crate::kernel::ProgramPoint,
+) -> bool {
+    let state = ExecutionState::at_point(at);
+    let evaluate = |expression: &ProgramExpression| {
+        crate::surface::proof::evaluate_program_expression_through_kernel(
+            expression,
+            assumptions,
+            contract_environment,
+            &state,
+            None,
+        )
+        .ok()
+    };
+    let [start, end] = [0, length].map(crate::kernel::program_expression::int32_literal);
+    let (Some(start), Some(end), Some(index)) = (evaluate(&start), evaluate(&end), evaluate(index))
+    else {
+        return false;
+    };
+    let word = |value| match crate::kernel::ExecutionValue::written_machine(value)? {
+        (crate::kernel::MachineIntegerType::Int32, word) => Some(word),
+        _ => None,
+    };
+    let (Some(start), Some(end), Some(index)) = (word(&start), word(&end), word(&index)) else {
+        return false;
+    };
+    [
+        (crate::kernel::CompareRelation::LessEqual, start, index),
+        (crate::kernel::CompareRelation::LessThan, index, end),
+    ]
+    .into_iter()
+    .all(|(relation, left, right)| {
+        let bound = crate::kernel::StoredConditionTerm::signed_word32_comparison_views(
+            relation, left, right,
+        );
+        assumptions.decide_boolean_operand(bound.producer_view()) == Some(true)
+    })
 }
 
 fn evaluated_segment_covers_resource_fact_read(

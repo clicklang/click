@@ -421,64 +421,85 @@ impl<'a> ProgramSourceContext<'a> {
     }
 }
 
-fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String>) {
+/// The theorems and user tactics a proof script names, each an earlier proof
+/// this one rests on.
+#[derive(Default)]
+pub(in crate::surface) struct AppliedProofs {
+    pub(in crate::surface) theorems: BTreeSet<String>,
+    pub(in crate::surface) tactics: BTreeSet<String>,
+}
+
+fn collect_applied_theorems(tactics: &[ProofTactic], applied: &mut AppliedProofs) {
     for tactic in tactics {
         match tactic {
             ProofTactic::ApplyTheorem(application) => {
-                names.insert(application.name.clone());
+                applied.theorems.insert(application.name.clone());
+            }
+            ProofTactic::UserTactic(application) => {
+                applied.tactics.insert(application.callee().to_string());
+            }
+            ProofTactic::Synthetic(tactic) => {
+                collect_applied_theorems(std::slice::from_ref(tactic), applied);
+            }
+            ProofTactic::CallOutcomes(outcomes) => {
+                collect_applied_theorems(&outcomes.returned_tactics, applied);
+                collect_applied_theorems(&outcomes.threw_tactics, applied);
             }
             ProofTactic::Have(proof_have) => {
                 if let SourceProof::Script(tactics) = &proof_have.proof {
-                    collect_applied_theorems(tactics, names);
+                    collect_applied_theorems(tactics, applied);
                 }
             }
             ProofTactic::Open(proof_open) => {
-                collect_applied_theorems(&proof_open.tactics, names);
+                collect_applied_theorems(&proof_open.tactics, applied);
             }
             ProofTactic::If(proof_if) => {
-                collect_applied_theorems(&proof_if.then_tactics, names);
-                collect_applied_theorems(&proof_if.else_tactics, names);
+                collect_applied_theorems(&proof_if.then_tactics, applied);
+                collect_applied_theorems(&proof_if.else_tactics, applied);
             }
             ProofTactic::IntroBlock { body, .. } | ProofTactic::CloseInvariantsBy(body) => {
-                collect_applied_theorems(body, names);
+                collect_applied_theorems(body, applied);
             }
-            ProofTactic::StepProved { proof, .. } => match proof {
-                StepProof::By(body) => collect_applied_theorems(body, names),
-                StepProof::Requires(entries) => {
-                    for entry in entries {
-                        if let SourceProof::Script(tactics) = &entry.have.proof {
-                            collect_applied_theorems(tactics, names);
+            ProofTactic::StepProved { step, proof } => {
+                collect_applied_theorems(std::slice::from_ref(step), applied);
+                match proof {
+                    StepProof::By(body) => collect_applied_theorems(body, applied),
+                    StepProof::Requires(entries) => {
+                        for entry in entries {
+                            if let SourceProof::Script(tactics) = &entry.have.proof {
+                                collect_applied_theorems(tactics, applied);
+                            }
                         }
                     }
                 }
-            },
+            }
             ProofTactic::All(all) => {
                 for arm in &all.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::Both(both) => {
-                collect_applied_theorems(&both.left_tactics, names);
-                collect_applied_theorems(&both.right_tactics, names);
+                collect_applied_theorems(&both.left_tactics, applied);
+                collect_applied_theorems(&both.right_tactics, applied);
             }
             ProofTactic::Cases(proof_cases) => {
                 for arm in proof_cases.arms() {
-                    collect_applied_theorems(arm.tactics(), names);
+                    collect_applied_theorems(arm.tactics(), applied);
                 }
             }
             ProofTactic::Match(proof_match) => {
                 for arm in &proof_match.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::SwitchBranch(branch) => {
                 for arm in &branch.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::Branch(proof_branch) => {
-                collect_applied_theorems(&proof_branch.then_tactics, names);
-                collect_applied_theorems(&proof_branch.else_tactics, names);
+                collect_applied_theorems(&proof_branch.then_tactics, applied);
+                collect_applied_theorems(&proof_branch.else_tactics, applied);
             }
             ProofTactic::Loop(clause) => {
                 for proof in [
@@ -490,7 +511,7 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
                 .flatten()
                 {
                     if let SourceProof::Script(tactics) = proof {
-                        collect_applied_theorems(tactics, names);
+                        collect_applied_theorems(tactics, applied);
                     }
                 }
             }
@@ -501,19 +522,22 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
 
 pub(in crate::surface) fn collect_applied_theorems_from_proof(
     proof: &SourceProof,
-    names: &mut BTreeSet<String>,
+    applied: &mut AppliedProofs,
 ) {
     if let SourceProof::Script(tactics) = proof {
-        collect_applied_theorems(tactics, names);
+        collect_applied_theorems(tactics, applied);
     }
 }
 
-fn collect_function_theorem_dependencies(function: &FunctionBlock, names: &mut BTreeSet<String>) {
+pub(in crate::surface) fn collect_function_applied_proofs(
+    function: &FunctionBlock,
+    applied: &mut AppliedProofs,
+) {
     if let Some(proof) = function.grouped_proof() {
-        collect_applied_theorems_from_proof(proof, names);
+        collect_applied_theorems_from_proof(proof, applied);
     }
     for clause in function.ensures() {
-        collect_applied_theorems_from_proof(&clause.proof, names);
+        collect_applied_theorems_from_proof(&clause.proof, applied);
     }
 }
 
@@ -2908,8 +2932,8 @@ fn verify_program_in_context(
         }
         // Discharge the proof's imported theorem dependencies before closing
         // its parent root. Registration receives no pending dependency checks.
-        let mut dependencies = BTreeSet::new();
-        collect_function_theorem_dependencies(&function_block, &mut dependencies);
+        let mut dependencies = AppliedProofs::default();
+        collect_function_applied_proofs(&function_block, &mut dependencies);
         let mut read_proof_texts = BTreeSet::new();
         for theorem in &function_verified {
             if let Some(tactics) = &theorem.proof_tactics
@@ -2918,7 +2942,7 @@ fn verify_program_in_context(
                 collect_applied_theorems(tactics, &mut dependencies);
             }
         }
-        for name in dependencies {
+        for name in dependencies.theorems {
             if checked_standard_library_theorems.insert(name.clone())
                 && let Some(index) = standard_library_theorem_index(&name)
                 && theorem_has_certification_binders(&standard_library_theorems[index])
@@ -5052,6 +5076,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
                 import.language()
             )));
         }
+        crate::languages::cpp::names::print_records_of(&execution.cpp_record_paths);
         let mut layouts = parser::ProgramLayouts::of_execution(
             execution,
             import.language() == crate::languages::SourceLanguage::Cpp,
@@ -5059,6 +5084,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
         layouts.language = Some(import.language());
         return Ok(layouts);
     }
+    crate::languages::cpp::names::print_records_of(&Default::default());
     c_frontend::c_layouts(verifying_paths, c_sources, target)
 }
 
@@ -7258,7 +7284,7 @@ pub(in crate::surface) fn composite_resource_definitions(
             sources.insert(definition.name().to_owned(), source);
         }
     }
-    crate::kernel::propagate_population_reach(&mut definitions);
+    crate::kernel::propagate_body_reach(&mut definitions);
     if let Some(sources) = fold_sources {
         let _ = resource_environment.fold_sources.set(sources);
     }
@@ -9699,12 +9725,15 @@ mod induction_dependency_tests {
             (source.replace("apply(ih());", ""), vec!["helper"]),
         ] {
             let file = crate::surface::parse(&text).unwrap();
-            let mut names = BTreeSet::new();
+            let mut applied = AppliedProofs::default();
             collect_applied_theorems_from_proof(
                 file.theorem_definitions()[0].ensures()[0].proof(),
-                &mut names,
+                &mut applied,
             );
-            assert_eq!(names, expected.into_iter().map(String::from).collect());
+            assert_eq!(
+                applied.theorems,
+                expected.into_iter().map(String::from).collect()
+            );
         }
     }
 }
