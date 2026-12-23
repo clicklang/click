@@ -26,5 +26,5 @@ int32 f(double x) {
 ```
 
 ```expect
-fail: definition of `int isinf(double)` with external linkage is not supported
+fail: definition of `isinf` with external linkage is not supported
 ```

@@ -4262,7 +4262,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         Ok(proof.driver().close_with_unsigned_lemma(
             "click::separation::distinct_elements",
-            arguments,
+            separation_index_arguments(arguments),
             indices_differ,
         ))
     }
@@ -10951,6 +10951,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut proof = search_input.clone();
         for (values, instance) in instances {
             check_verification_deadline()?;
+            let Some(instance) = instance else {
+                return Ok(None);
+            };
             if values.len() != binder_names.len() {
                 return Ok(None);
             }
@@ -14513,7 +14516,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                         application: TheoremApplication {
                             name: law.into(),
-                            arguments: arguments.into_iter().cloned().collect::<Vec<_>>().into(),
+                            arguments: separation_index_arguments(
+                                arguments.into_iter().cloned().collect(),
+                            )
+                            .into(),
                         },
                         premises: bounds,
                     })
@@ -14649,8 +14655,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                             application: TheoremApplication {
                                 name: "click::separation::contains_joined_ranges".into(),
-                                arguments: vec![base.clone(), lo.clone(), mid.clone(), hi.clone()]
-                                    .into(),
+                                arguments: separation_index_arguments(vec![
+                                    base.clone(),
+                                    lo.clone(),
+                                    mid.clone(),
+                                    hi.clone(),
+                                ])
+                                .into(),
                             },
                             premises: bounds,
                         })
@@ -15894,16 +15905,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Some(mut requirement) = error.unresolved_requirement().cloned() else {
                     return Err(error);
                 };
-                let Some(identity) = proposition_identity_key(&requirement.proposition) else {
-                    return Err(if requirement.statement_safety {
-                        error.with_safety_preparation_error(
-                            "Click could not identify the generated statement safety obligation",
-                        )
-                    } else {
-                        error
-                    });
+                // A float predicate has no key. Its one attempt ends below: a
+                // second requirement without a key is not retried.
+                let fresh = match proposition_identity_key(&requirement.proposition) {
+                    Some(identity) => retried_requirements.insert(identity),
+                    None => requirement.statement_safety,
                 };
-                if !retried_requirements.insert(identity) {
+                if !fresh {
                     return Err(error);
                 }
                 let mut proof = search_input.clone();

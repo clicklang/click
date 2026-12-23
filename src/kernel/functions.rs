@@ -1567,22 +1567,18 @@ fn candidate_memory_ranges_proven_separate(
     }
     let separate_in_frame = |anchor: &MemoryRange, other: &MemoryRange| {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(base_delta) = other
-            .base()
-            .shared_element_index_from_base_with_width(anchor.base(), anchor.element_width())
+        let Some([other_start, other_end]) = assumptions
+            .exact_element_index_from_base(other.base(), anchor.base(), anchor.element_width())
+            .and_then(|delta| {
+                crate::kernel::primitives::exact_shifted_range(
+                    delta.operand_view(),
+                    [other.start_operand(), other.end_operand()],
+                    assumptions,
+                )
+            })
         else {
             return false;
         };
-        let other_start = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.start_operand(),
-        );
-        let other_end = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.end_operand(),
-        );
         assumptions.decide_boolean_operand(
             crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
@@ -4241,9 +4237,8 @@ fn execute_verified_function_applications_with_suspension(
             )?;
             // An entry-guarded `allocates` makes the result a new block only
             // where the caller's facts decide the guard.
-            let fresh = match interface.fresh_result_allocation_guard() {
-                None => interface.fresh_result_allocation(),
-                Some(guard) => {
+            let fresh = interface.fresh_result_allocation()
+                && interface.fresh_result_allocation_guards().all(|guard| {
                     evaluate_guarded_contract_condition_with_loop_entry(
                         guard,
                         &entry_state,
@@ -4251,11 +4246,17 @@ fn execute_verified_function_applications_with_suspension(
                         &effective_assumptions,
                         budget,
                     ) == Some(true)
-                }
-            };
+                });
+            let may_be_empty =
+                fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = stated
                 .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(interface, result_identity, fresh)
+                    symbolic_contract_result_with_freshness(
+                        interface,
+                        result_identity,
+                        fresh,
+                        may_be_empty,
+                    )
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
@@ -4469,7 +4470,16 @@ fn execute_verified_function_applications_with_suspension(
                 .pointer()
                 .map(|pointer| &pointer.address().base)
                 .filter(|block| block.is_object_created_as(result_identity));
-            post_state.complete_staged_memory_as_call_effect(created);
+            // The callee can hand back an address it was given.
+            let received = interface
+                .parameters()
+                .iter()
+                .zip(argument_values.native_values().unwrap_or_default())
+                .filter(|(parameter, _)| parameter.aggregate_layout().is_none())
+                .filter_map(|(_, value)| Some(&value.pointer()?.address().base))
+                .filter(|block| matches!(block, AddressBase::Temporary(_)))
+                .collect::<Vec<_>>();
+            post_state.complete_staged_memory_as_call_effect(created, &received);
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5734,9 +5744,13 @@ fn execute_verified_function_applications_with_suspension(
             return_resources,
             &effective_assumptions,
         );
-        refresh_call_written_locals(
+        // The caller's locals, unlike the memory, have not been through the
+        // steps of the call's mutex uses: `worker_effects` adds what those
+        // forgot to the callee's own writes.
+        refresh_locals_after_forgetting(
             &mut return_state,
-            &transfer.memory_effects,
+            &worker_effects,
+            &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
         return_state.borrow_ledger = return_ledger;
@@ -6170,26 +6184,31 @@ pub(super) fn record_writes_through_local_aliases(
     ));
 }
 
-fn refresh_call_written_locals(
+/// Brings the locals `ranges` may hold back in step with `state`'s memory,
+/// after a step that forgot those ranges: a call's writes, or memory another
+/// thread may change. A scalar local's binding repeats what its cell held, so
+/// every step that forgets memory by range must run this on the state it
+/// leaves.
+///
+/// `kept` is what the writer was not given: a local whose cell is in it keeps
+/// its value. Visits only the local a range names, or those its pointer may
+/// reach, never the unrelated local environment.
+pub(in crate::kernel) fn refresh_locals_after_forgetting(
     state: &mut ExecutionState,
-    effects: &[MemoryRange],
+    ranges: &[MemoryRange],
+    kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
-    // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only blocks named by this effect or its checked alias
-    // class, never the caller's unrelated local environment.
-    let mut refreshed_blocks = BTreeSet::new();
-    for range in effects {
-        for block in std::iter::once(range.base().base.clone()).chain(
-            assumptions
-                .equality_graph
-                .local_slot_alias_blocks(range.base()),
-        ) {
-            if !refreshed_blocks.insert(block.clone()) {
-                continue;
+    let mut refreshed = BTreeSet::new();
+    for range in ranges {
+        let base = range.base();
+        if base.base.is_local_block() {
+            if refreshed.insert(base.base.clone()) {
+                let slot = Address::new(base.base.clone(), AddressOffset::constant(0));
+                crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
-            let slot = Address::new(block, AddressOffset::constant(0));
-            crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
+        } else if refreshed.insert(base.base.clone()) {
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, kept, assumptions);
         }
     }
 }
@@ -6314,9 +6333,10 @@ fn exceptional_direct_function_path(
         caller_state
             .clone()
             .with_call_return(&post_state, resources, effective_assumptions);
-    refresh_call_written_locals(
+    refresh_locals_after_forgetting(
         &mut throw_state,
         &transfer.memory_effects,
+        &transfer.caller_resources_after_requirements,
         &post_assumptions,
     );
     throw_state.borrow_ledger = ledger;
@@ -7010,6 +7030,20 @@ fn prepare_verified_function_call<'a>(
             )));
         }
     };
+    if let Some(undefined_behavior) = argument_values.native_values().and_then(|values| {
+        stale_pointer_contract_argument(
+            caller_state,
+            contract_interface.parameters(),
+            values,
+            &path_assumptions,
+        )
+    }) {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::UndefinedBehavior(undefined_behavior),
+            facts,
+            argument_obligations,
+        )));
+    }
     let callee_identity_state = entry_state.clone();
     // A locked call from a proof that holds only a typed `mutex_use` share
     // enters the escrowed population there first, as a lock would: a fresh
@@ -11474,9 +11508,18 @@ fn apply_verified_heap_allocation_delta(
             continue;
         };
         let base = pointer.address();
-        if input.satisfies_fact(fact, &allocation_assumptions)
-            || memory.live_heap_block_size(base).is_some()
-        {
+        if input.satisfies_fact(fact, &allocation_assumptions) {
+            continue;
+        }
+        if memory.live_heap_block_size(base).is_some() {
+            // The block this call claimed with its value effects
+            // (`fresh_result_claim`) states its size at that point. The
+            // caller holds the returned token, so the block takes its form.
+            if matches!(base.base, AddressBase::Heap(identity)
+                if !entry_state.memory().heap_identity_allocated(identity))
+            {
+                memory = memory.with_restated_heap_allocation_claim(base, bytes);
+            }
             continue;
         }
         memory = memory
@@ -18816,6 +18859,7 @@ pub(super) fn function_return_resources_definitionally_established(
         check_acquired_control_member_effects(
             &entry.resource_view,
             &post_state,
+            None,
             function.contract_interface(),
             &assumptions,
             &mut budget,
@@ -19344,18 +19388,26 @@ pub(super) fn resource_context_definitionally_contains(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
+    resource_context_after_supplying(available, required, definitions, at, assumptions).is_some()
+}
+
+/// What `available` still holds once it has supplied `required`, or `None`
+/// when it does not contain it.
+fn resource_context_after_supplying(
+    available: &ResourceContext,
+    required: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
     let mut remaining = available.clone();
     let mut required = required.facts().to_vec();
     required.sort_by_key(resource_fact_transfer_priority);
     for fact in &required {
-        let Some(next) =
-            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)
-        else {
-            return false;
-        };
-        remaining = next;
+        remaining =
+            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)?;
     }
-    true
+    Some(remaining)
 }
 
 pub(super) fn resource_contexts_definitionally_equivalent_by_consumption(
@@ -21994,6 +22046,26 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    // The segment above spans the clause's indices. The pointer has to
+    // designate the cells those indices scale to, and only the pointer value
+    // itself keeps the subobject it designates.
+    let element_base = match evaluate_loop_effect_segment_value(
+        state,
+        &spec.element.base,
+        assumptions,
+        "iterated element base",
+        budget,
+    )? {
+        Ok(ProgramValue::Pointer(pointer)) => pointer,
+        _ => return failure("element base"),
+    };
+    if let Some(refusal) = crate::kernel::memory_range_bounds_refusal(
+        &element_base,
+        &iterated.spanning_range(),
+        assumptions,
+    ) {
+        return failure(&format!("element range ({refusal})"));
+    }
     let resource = Resource::iterated(iterated);
     Ok(Ok(if view {
         ResourceFact::View(resource)
@@ -22976,15 +23048,19 @@ fn retire_automatic_lifetime_blocks(
     after
 }
 
+/// An inline body's own automatic objects end with its frame. A block the
+/// caller's memory lacks is one of them even under the plain `local:<name>`
+/// identity, which a frame called from one without locals hands out.
 fn end_inline_frame_automatic_lifetimes(
     state: &ExecutionState,
+    caller: &SymbolicMemory,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
     let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
         crate::instrumentation::record_deterministic_work(1);
-        if !block_is_frame_scoped_automatic_object(&slot.base) {
+        if !block_is_frame_scoped_automatic_object(&slot.base) && caller.has_block(&slot.base) {
             continue;
         }
         if !memory.has_block(&slot.base) {
@@ -23100,8 +23176,9 @@ fn end_function_body_automatic_lifetimes(
     })
 }
 
-/// Whether this block is an automatic object a call frame minted for itself,
-/// rather than the outermost frame's `local:<name>` or a pseudo-slot.
+/// Whether this block's identity alone shows that a call frame minted it for
+/// itself. A plain `local:<name>` belongs to the outermost frame, or to one
+/// called while no frame above it held locals.
 fn block_is_frame_scoped_automatic_object(block: &AddressBase) -> bool {
     block.starts_with("local:lifetime:") || block.starts_with("local:frame:")
 }
@@ -23137,9 +23214,10 @@ pub(in crate::kernel) fn function_exit_memory(
 /// Checks allocation support using a resource context that a caller has
 /// already lowered and checked. Both produced resources and returned borrows
 /// come from those claims, preserving the entry values the borrow used.
+/// `value` is the returned value, or `None` when a throw leaves the function.
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
@@ -23158,7 +23236,9 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
         ));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     if output_state
@@ -23218,6 +23298,13 @@ fn fresh_result_claim(
     }) else {
         return Ok(None);
     };
+    // The size may be one the call writes, `allocates(result, *n)`. Read it
+    // where those writes are complete: the claim itself is still to come, and
+    // changes no content. A new heap block dates every read through a pointer
+    // of unknown provenance here, so a temporary the call received, which is
+    // older, would add nothing.
+    let mut written = effect.clone();
+    written.complete_staged_memory_as_call_effect(Some(&base.base), &[]);
     for resource in interface.resource_ensures() {
         if resource.role() != ResourceTransferRole::Produce
             || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
@@ -23226,7 +23313,7 @@ fn fresh_result_claim(
         }
         if let Ok(allocation) = evaluate_function_resource_spec_with_entry(
             entry,
-            effect,
+            &written,
             resource,
             assumptions,
             budget,
@@ -23268,7 +23355,11 @@ pub(crate) fn check_fresh_result(
         }
     }
     // Under a condition, `allocates` claims nothing where it is false.
-    if let Some(guard) = function.contract_interface.fresh_result_allocation_guard()
+    let mut guards = function
+        .contract_interface
+        .fresh_result_allocation_guards()
+        .peekable();
+    if guards.peek().is_some()
         && let Some(argument_values) = arguments
             .iter()
             .map(|argument| match argument {
@@ -23281,14 +23372,15 @@ pub(crate) fn check_fresh_result(
     {
         let mut output_state = with_contract_argument_views(state, function, &argument_values);
         set_function_result(&mut output_state, function, value.clone());
-        if evaluate_guarded_contract_condition_with_loop_entry(
-            guard,
-            &output_state,
-            Some(&entry_state),
-            assumptions,
-            budget,
-        ) == Some(false)
-        {
+        if guards.any(|guard| {
+            evaluate_guarded_contract_condition_with_loop_entry(
+                guard,
+                &output_state,
+                Some(&entry_state),
+                assumptions,
+                budget,
+            ) == Some(false)
+        }) {
             return Ok(());
         }
     }
@@ -23300,10 +23392,12 @@ pub(crate) fn check_fresh_result(
     ))
 }
 
+/// Checks allocation support at an exit whose resource claims are not all
+/// checked. `value` is the returned value, or `None` when a throw leaves.
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -23336,7 +23430,9 @@ pub(crate) fn unreturned_allocation_at_function_exit(
         return Ok(Err(RuntimeError::TypeMismatch));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     let (partition, entry_clauses) = match evaluate_function_resource_context_with_metadata(
@@ -23549,6 +23645,10 @@ fn function_outcome_from_body_with_resource_transfer(
         && reestablish_population_invariants
         && function.return_aggregate_layout().is_some()
     {
+        if let Some(refusal) = aggregate_return_read_refusal(&state, function, &value, assumptions)
+        {
+            return Ok((refusal, obligations, None));
+        }
         match complete_aggregate_return(&mut state, function, value.into_native()) {
             Ok(value) => value.into(),
             Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -23640,6 +23740,7 @@ fn function_outcome_from_body_with_resource_transfer(
         && let Err(error) = check_acquired_control_member_effects(
             check.entry,
             &output_resource_state,
+            Some(&transfer.consumed_inputs),
             function.contract_interface(),
             assumptions,
             budget,
@@ -23877,15 +23978,30 @@ pub(super) fn contract_exit_outcome(
     )
 }
 
-/// A helper body that acquires an authority-bearing control changes that
-/// population only under the acquired authority. Its contract must declare
-/// exactly that change: at most one produced or consumed member of the
-/// population, matched by one checked birth or death. The caller applies the
-/// declared change to the population held by the mutex, so a declared
-/// consumption that was not spent, or an undeclared birth, is refused here.
-pub(crate) fn check_acquired_control_member_effects(
+/// A caller reads a contract that names no member of a population as leaving
+/// that population unchanged. A body that created or destroyed members of a
+/// population it held at entry must therefore declare a member of it with
+/// `produces` or `consumes`. The exchange rules check the declared quantity of
+/// unnamed members; named ones are counted here against their recorded births
+/// and deaths.
+/// The exchange rules skip a contract with a guarded member clause, so its guard
+/// is decided and its quantity checked here.
+///
+/// One kind of contract has no caller to mislead: it takes the control and
+/// returns only memory. A direct call or tactic application refuses it, by the
+/// same `authority_supports_resource_contract` test as here, so a contract that
+/// becomes callable is checked from then on. A call through a named contract
+/// reads that contract instead, but gets no authority back from this body, so
+/// no later count can be read. The body must still hold the authority: one
+/// deposited in a mutex can be acquired again.
+///
+/// `inputs` are the contract's requirements as the call evaluated them. A
+/// clause may read a cell that only another clause supplies, so a consumed
+/// member is taken from there rather than evaluated by itself.
+fn check_entry_population_changes(
     entry: &ExecutionState,
     exit: &ExecutionState,
+    inputs: Option<&[CheckedResourceFact]>,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -23896,6 +24012,158 @@ pub(crate) fn check_acquired_control_member_effects(
     ) else {
         return Ok(Ok(()));
     };
+    let swallows_control = contract_reaches_population(interface)
+        && !authority_supports_resource_contract(interface)
+        && interface
+            .resource_ensures()
+            .iter()
+            .all(|spec| matches!(spec.term(), ResourceTerm::Memory(_)));
+    let mut undeclared = after.imports_changed_since(before, swallows_control);
+    // Unnamed members that came and went need no clause. Named ones may still
+    // differ from a declared change that the body cancelled.
+    undeclared
+        .retain(|(population, change)| change.is_some() || !population.schema().is_fieldless());
+    let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
+    let consumed = interface
+        .resource_requires()
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| spec.role() == ResourceTransferRole::Consume)
+        .map(|(index, spec)| {
+            let checked = inputs
+                .into_iter()
+                .flatten()
+                .find(|checked| checked.section_index == Some(index));
+            (entry, spec, checked)
+        });
+    let produced = interface
+        .resource_ensures()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Produce)
+        .map(|spec| (exit, spec, None));
+    for (state, spec, checked) in consumed.chain(produced) {
+        if undeclared.is_empty() {
+            break;
+        }
+        let term = match spec.term() {
+            ResourceTerm::Instance { resource, .. } => resource.as_ref(),
+            term => term,
+        };
+        let ResourceTerm::Composite { name, .. } = term else {
+            continue;
+        };
+        if !undeclared
+            .iter()
+            .any(|(population, _)| population.family() == name)
+        {
+            continue;
+        }
+        match resource_spec_guard_is_active(entry, state, spec, assumptions, budget)? {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => return Ok(Err(error)),
+        }
+        let fact = match checked {
+            Some(checked) => checked.fact.clone(),
+            None => match evaluate_function_resource_spec_with_entry(
+                entry,
+                state,
+                spec,
+                assumptions,
+                budget,
+            )? {
+                Ok(fact) => fact,
+                Err(error) => return Ok(Err(error)),
+            },
+        };
+        let member = match fact.resource() {
+            Resource::Instance(instance) => ResourceDescription::from_instance(instance),
+            Resource::Composite { name, arguments } => ResourceDescription::new(
+                name.clone(),
+                arguments.clone(),
+                ResourceFieldSchema::new(vec![]).expect("empty schema"),
+            ),
+            _ => continue,
+        };
+        if let Some(population) = after.governing_authority(&member) {
+            if spec.guard().is_some() {
+                let produce = spec.role() == ResourceTransferRole::Produce;
+                if member.schema().is_fieldless()
+                    && !matches_member_exchange(entry, exit, &fact, produce, false, assumptions)
+                {
+                    continue;
+                }
+            }
+            if member.schema().is_fieldless() {
+                undeclared.retain(|(changed, _)| *changed != population);
+            } else {
+                let change = if spec.role() == ResourceTransferRole::Produce {
+                    1
+                } else {
+                    -1
+                };
+                named.entry(population).or_default().push((member, change));
+            }
+        }
+    }
+    undeclared.retain_mut(|(population, created)| {
+        let Some(declared) = named.get(population) else {
+            return created.is_some();
+        };
+        match after.undeclared_named_change(population, declared) {
+            Some(more) => {
+                *created = Some(more);
+                true
+            }
+            None => false,
+        }
+    });
+    Ok(match undeclared.first() {
+        None => Ok(()),
+        Some((population, created)) => {
+            let family = population.family();
+            let binder = if population.schema().is_fieldless() {
+                ""
+            } else {
+                "name: "
+            };
+            let (verb, clause) = if *created == Some(true) {
+                ("creates", "produces")
+            } else {
+                ("destroys", "consumes")
+            };
+            Err(RuntimeError::FunctionContract(format!(
+                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {binder}{family}(...)`"
+            )))
+        }
+    })
+}
+
+/// A helper body that acquires an authority-bearing control changes that
+/// population only under the acquired authority. Its contract must declare
+/// exactly that change: at most one produced or consumed member of the
+/// population, matched by one checked birth or death. The caller applies the
+/// declared change to the population held by the mutex, so a declared
+/// consumption that was not spent, or an undeclared birth, is refused here.
+pub(crate) fn check_acquired_control_member_effects(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    inputs: Option<&[CheckedResourceFact]>,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<(), RuntimeError>> {
+    let (Some(before), Some(after)) = (
+        entry.population_effects.creation.as_ref(),
+        exit.population_effects.creation.as_ref(),
+    ) else {
+        return Ok(Ok(()));
+    };
+    if let Err(error) =
+        check_entry_population_changes(entry, exit, inputs, interface, assumptions, budget)?
+    {
+        return Ok(Err(error));
+    }
     let acquired = after.opaque_imports_since(before);
     // Check each declared occurrence against the same contract views as
     // ordinary return resources. In particular, only outputs can use result.
@@ -24287,6 +24555,7 @@ fn contract_exit_outcome_with_boundary_transfer(
         && let Err(error) = check_acquired_control_member_effects(
             &callee_state,
             state,
+            checked_transfer.map(|receipt| receipt.transfer.consumed_inputs.as_slice()),
             function.contract_interface(),
             assumptions,
             budget,
@@ -24555,6 +24824,66 @@ pub(super) fn apply_verified_contract_resource_transition(
     }
 }
 
+/// Reads again each caller local that an inline body may have written and that
+/// has no cell to take its value from.
+///
+/// `unread` holds the locals whose cell the body removed. A local without a
+/// cell on entry shows no change, so the others come from the writes the
+/// memory history records for the body: work is the body's own steps and the
+/// locals its written addresses may reach.
+///
+/// A local whose address the program never takes was not written, even when a
+/// store through an unknown pointer dropped its cell. It keeps its value.
+fn reread_locals_an_inline_body_wrote(
+    caller_state: &mut ExecutionState,
+    entry: &crate::kernel::program_point::PathLink,
+    returned: &ExecutionState,
+    unread: Vec<Address>,
+    assumptions: &PureFactContext,
+) {
+    let mut slots = unread.into_iter().collect::<BTreeSet<_>>();
+    let mut returned = returned.clone();
+    returned.complete_staged_memory();
+    let writes = crate::kernel::RecordedWrites::between(entry, returned.path_link())
+        .filter(|writes| !writes.unbounded_loop);
+    match &writes {
+        Some(writes) => {
+            let written = writes
+                .accesses
+                .iter()
+                .map(|(pointer, _)| pointer)
+                .chain(writes.ranges.iter().map(|(range, _)| range.base()))
+                .collect::<BTreeSet<_>>();
+            for pointer in written {
+                crate::instrumentation::record_deterministic_work(1);
+                if pointer.base.is_local_block() {
+                    slots.insert(pointer.with_offset(AddressOffset::constant(0)));
+                } else {
+                    crate::kernel::eval::refresh_locals_a_pointer_may_reach(
+                        caller_state,
+                        pointer,
+                        // An inline body runs with everything its caller holds.
+                        &crate::kernel::ResourceContext::default(),
+                        assumptions,
+                    );
+                }
+            }
+        }
+        // The history does not say what the body wrote, so any local may have
+        // changed. No program is known to reach this: an inline body's path
+        // starts at its caller's, and a loop in it that cannot be bounded is
+        // refused at the call.
+        None => slots.extend(caller_state.locals().automatic_slots().cloned()),
+    }
+    for slot in slots {
+        if !caller_state.locals().address_is_never_taken(&slot)
+            && caller_state.memory().known_value(&slot).is_none()
+        {
+            crate::kernel::eval::refresh_scalar_local_from_memory(caller_state, &slot, assumptions);
+        }
+    }
+}
+
 pub(super) fn function_outcome_from_body(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -24568,8 +24897,9 @@ pub(super) fn function_outcome_from_body(
      -> Result<ExecutionState, RuntimeError> {
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
+        let incoming_state = caller_state;
         let retirement = if function.has_inline_body() {
-            end_inline_frame_automatic_lifetimes(&state)
+            end_inline_frame_automatic_lifetimes(&state, incoming_memory)
         } else {
             end_function_body_automatic_lifetimes(
                 &state,
@@ -24607,7 +24937,14 @@ pub(super) fn function_outcome_from_body(
             // synchronize their named bindings during body execution.
             // Reconcile those bindings from the shared caller memory
             // before the caller resumes evaluating its next statement.
-            caller_state.sync_changed_scalar_locals(incoming_memory);
+            let unread = caller_state.sync_changed_scalar_locals(incoming_memory);
+            reread_locals_an_inline_body_wrote(
+                &mut caller_state,
+                incoming_state.path_link(),
+                &state,
+                unread,
+                assumptions,
+            );
         }
         // The body ran on its entry ledger and may have projected viewed
         // composite children into it (or, for an inline body, made calls
@@ -24683,6 +25020,11 @@ pub(super) fn function_outcome_from_body(
                 );
             };
             let value = if function.return_aggregate_layout().is_some() {
+                if let Some(refusal) =
+                    aggregate_return_read_refusal(&state, function, &value, assumptions)
+                {
+                    return (refusal, obligations);
+                }
                 match complete_aggregate_return(&mut state, function, value.into_native()) {
                     Ok(value) => value.into(),
                     Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -24834,6 +25176,9 @@ mod retained_aggregate_resource_values_tests;
 
 #[cfg(test)]
 mod resource_reference_tests;
+
+#[cfg(test)]
+mod inline_body_written_locals_tests;
 
 #[cfg(test)]
 mod inline_loop_boundary_tests;

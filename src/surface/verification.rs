@@ -1475,6 +1475,7 @@ fn c_imported_headers(
                     &path,
                     source,
                     file.selected_c_target(),
+                    &|_| false,
                 )
                 .map_err(|error| {
                     ClickError::new(format!(
@@ -4079,7 +4080,8 @@ impl parser::FunctionLocals {
                 .local_references()
                 .iter()
                 .filter_map(|name| name.source_spelling().map(str::to_owned))
-                .collect(),
+                .collect::<BTreeSet<_>>()
+                .into(),
             loop_iterators: function.loop_iterators().to_vec(),
         }
     }
@@ -5731,15 +5733,16 @@ pub(in crate::surface) fn external_c_function(
     external_c_function_with_layouts(function_block, &BTreeMap::new())
 }
 
-/// The C interface of a bodiless function block. A struct passed by value
-/// carries its layout, as a parsed C declaration's parameter does: the
-/// call copies the argument into an object of that layout.
+/// The C interface of a bodiless function block. A struct passed or returned
+/// by value carries its layout, as a parsed C declaration's does: the call
+/// copies the argument, and its result, into an object of that layout.
 pub(in crate::surface) fn external_c_function_with_layouts(
     function_block: &FunctionBlock,
     struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> crate::languages::interface::ImportedFunction {
-    crate::languages::interface::ImportedFunction::external(
-        function_block.signature().return_type(),
+    let return_type = function_block.signature().return_type();
+    let function = crate::languages::interface::ImportedFunction::external(
+        return_type,
         function_block.signature().name().to_string(),
         function_block
             .signature()
@@ -5785,7 +5788,14 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     // A struct pointer's declared pointee is its element: `p[a..b]` counts
     // whole structs in the contract's clauses, and raising reads the same
     // layout back.
-    .with_parameter_pointee_layouts(struct_layouts)
+    .with_parameter_pointee_layouts(struct_layouts);
+    match return_type
+        .struct_name()
+        .and_then(|name| struct_layouts.get_key_value(name))
+    {
+        Some((name, layout)) => function.with_struct_return(name.clone(), layout.clone()),
+        None => function,
+    }
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at
@@ -6056,6 +6066,7 @@ pub(in crate::surface) fn build_function_environment(
                         function.with_recursion_peers(function_block.recursion_peers().to_vec());
                 }
                 function = function
+                    .with_divergence(function_block.signature().diverges())
                     .with_recursion_binder(recursion_binder)
                     .with_recursion_resource(recursion_resource);
                 function = function.with_recursion_measure(recursion_measure);
@@ -6669,6 +6680,7 @@ fn check_trait_method_implementations(
                     function.source_name()
                 )
             })
+            .with_kind(ClickErrorKind::Type)
             .at_declaration(function.name()));
         }
         let Some(implementation) = environment.get_function(function.name()) else {
@@ -6727,6 +6739,10 @@ fn check_trait_method_implementations(
                             index + 1
                         ),
                     }
+                }
+                crate::kernel::OverrideRefusal::Diverges => {
+                    "\n  it is declared `diverges`, and the interface promises that a call returns"
+                        .to_string()
                 }
                 crate::kernel::OverrideRefusal::Incompatible => String::new(),
             };

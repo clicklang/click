@@ -70,6 +70,9 @@ pub struct RegionFootprint {
     pub complete: bool,
     pub(crate) resource_bound: Option<Resource>,
     pub preserves_separate_viewability: bool,
+    /// Every recorded write is one of the region's own stores: no call and no
+    /// summarized loop contributed a write.
+    pub writes_only_own_stores: bool,
     is_sequence: bool,
     ends_with_return: bool,
 }
@@ -325,6 +328,7 @@ impl RegionFootprint {
             members,
             complete,
             preserves_separate_viewability,
+            writes_only_own_stores: recorded && effect_count == 0,
             is_sequence: false,
             ends_with_return,
         })
@@ -350,6 +354,8 @@ impl RegionFootprint {
             resource_bound: None,
             preserves_separate_viewability: statement.preserves_separate_viewability
                 && cleanup.preserves_separate_viewability,
+            writes_only_own_stores: statement.writes_only_own_stores
+                && cleanup.writes_only_own_stores,
             is_sequence: false,
             ends_with_return: statement.ends_with_return,
         })
@@ -406,6 +412,7 @@ impl RegionFootprint {
             members,
             complete,
             preserves_separate_viewability: false,
+            writes_only_own_stores: false,
             is_sequence: true,
             ends_with_return: false,
         })

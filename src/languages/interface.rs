@@ -123,6 +123,9 @@ pub struct ImportedFunction {
     pub(super) prepared_record_layouts: std::sync::Arc<BTreeMap<String, RecordLayout>>,
     /// Source paths shared by overloaded C++ declarations.
     pub(super) cpp_overload_paths: Option<std::sync::Arc<BTreeMap<String, String>>>,
+    /// Clang's identity for the C++ function, which names the source file of
+    /// one with internal linkage.
+    pub(super) cpp_declaration: Option<std::sync::Arc<str>>,
     pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
@@ -1118,6 +1121,7 @@ impl ImportedFunction {
             structs: DeclarationMap::new(),
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
+            cpp_declaration: None,
             cpp_source_signature: None,
             enums: DeclarationMap::new(),
             unions: DeclarationMap::new(),
@@ -1219,8 +1223,16 @@ impl ImportedFunction {
         other.requires_read_only_contract = self.requires_read_only_contract;
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
+        other.cpp_declaration = self.cpp_declaration.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
         *self == other
+    }
+
+    /// Whether `self` and `other` are one C++ function of a linked program: a
+    /// function with internal linkage is its own source's, whatever another
+    /// source declares under its name.
+    pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+        self.cpp_declaration == other.cpp_declaration
     }
 
     /// Whether `self` and `other` declare the same interface: what a call
@@ -1348,7 +1360,7 @@ impl ImportedFunction {
     }
 
     /// Preserve a foreign adapter's by-value return identity for sidecar checks.
-    pub(crate) fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_struct_return(mut self, name: String, layout: RecordLayout) -> Self {
         self.return_type = InterfaceType::struct_type(&name);
         self.structs.insert(name, layout);
         self
@@ -2000,11 +2012,13 @@ impl RecordLayout {
     }
 
     /// Each scalar leaf of the struct with its byte offset, embedded struct
-    /// fields flattened to qualified paths such as `inner.count`.
+    /// fields flattened to qualified paths such as `inner.count`. A field of
+    /// a layout that depends on a type parameter has no byte offset and is
+    /// left out.
     pub fn leaf_field_offsets(&self) -> impl Iterator<Item = (&str, u32)> {
         self.aggregate_fields
             .iter()
-            .map(|field| (field.name.as_str(), field.offset_bytes()))
+            .filter_map(|field| Some((field.name.as_str(), field.offset.bytes()?)))
     }
 }
 

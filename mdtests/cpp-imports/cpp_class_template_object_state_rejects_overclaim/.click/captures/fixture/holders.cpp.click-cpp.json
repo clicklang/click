@@ -510,7 +510,10 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(int x) noexcept = 0 // 73d0368d4151a087bb8c198e99d16b37ad29f4590c4ebaa3334f37d222ef47a2"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -530,7 +533,10 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(T x) noexcept = 0 // 89523c623ac4d5cfc5e893f62f628633b2c3ce599470ff21bbd842e579d5ab8b"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -604,7 +610,10 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "void put(T x) noexcept override // b057eb3aed6fa7b785d8acc02ed69c6c1f4afcab6fba6d3362f994c24b13ca60"
+      ]
     }
   ],
   "schema": 62

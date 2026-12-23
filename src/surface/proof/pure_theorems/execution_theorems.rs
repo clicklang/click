@@ -555,6 +555,7 @@ fn interface_part_label(difference: crate::kernel::InterfaceDifference) -> Strin
         MutableFrame => ("write frame", false),
         ResourceDefinitions => ("resource definitions", false),
         Recursion => ("`decreases` measure", false),
+        Divergence => ("`diverges` marker", false),
     };
     match difference.clause {
         Some(clause) if numbered => format!("{part} {}", clause + 1),

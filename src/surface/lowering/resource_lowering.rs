@@ -815,9 +815,10 @@ fn visit_typed_cells(
 /// Whether a field cell of `element_type` has a symbolic seeded value. A
 /// `void *` cell has none: its pointee has no width to scale the loaded
 /// value by, and the kernel's symbolic loads do not model one, so the cell
-/// stays unseeded, as static-storage seeding leaves it.
+/// stays unseeded, as static-storage seeding leaves it. A slice is a data
+/// pointer and a count, not one scalar cell, so it stays unseeded too.
 fn seeds_symbolic_field_cell(element_type: ProgramType) -> bool {
-    element_type != ProgramType::Void.ptr()
+    element_type != ProgramType::Void.ptr() && !element_type.is_slice_pointer()
 }
 
 fn materialize_symbolic_access_resource_cells(
@@ -3377,6 +3378,13 @@ fn untyped_segment(segment: &ContractSegment) -> ClickError {
 /// Why a range whose base points to no scalar or pointer cell names no
 /// cells, and what to write instead.
 pub(in crate::surface) fn untyped_range_message(segment: &ContractSegment) -> String {
+    if let Some(ProgramType::Parameter(parameter)) = segment.cell_type() {
+        return format!(
+            "`{}` steps over the type parameter `{}`, whose size differs between its instances",
+            crate::surface::diagnostics::describe_contract_segment(segment),
+            parameter.name()
+        );
+    }
     format!(
         "`{}` has no element type: its base does not point to an integer, float or pointer, \
          so the range names no cells (a function pointer points to code); name the pointer's \
@@ -3395,7 +3403,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .typed_leaf_fields()
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
-            let (ty, count) = ty.array_parts().unwrap_or((ty, 1));
+            let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
             (offset, ty, count)
         })
         .collect();
