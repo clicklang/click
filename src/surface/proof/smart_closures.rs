@@ -3558,19 +3558,20 @@ impl<'a> Proof<'a> {
         let entry = spelling_view
             .as_ref()
             .map(|view| view.fixed_state.pre_state);
+        let entered = context.entered_state(execution);
         let synthesized = match entry {
             Some(entry) => {
                 super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
                     &requirement.proposition,
                     context.parameter_binding(),
                     entry,
-                    &execution.core.state,
+                    &entered,
                 )
             }
             None => synthesize_surface_proposition(
                 &requirement.proposition,
                 context.parameter_binding(),
-                &execution.core.state,
+                &entered,
             ),
         };
         Ok(synthesized.and_then(|surface| {
@@ -4296,9 +4297,8 @@ fn source_backed_call_requirement_surface(
     let source_ordinal = source.source_requirement_ordinal;
     let site = source.site.as_ref();
 
-    if crate::kernel::MemoryStateIdentity::of(execution.core.state.memory())
-        != site.source_memory_state
-    {
+    let entered = context.entered_state(execution);
+    if crate::kernel::MemoryStateIdentity::of(entered.memory()) != site.source_memory_state {
         return None;
     }
 
@@ -4568,7 +4568,7 @@ fn source_backed_call_requirement_surface(
                 match caller_parameter_through_identity_cast(
                     argument,
                     context.parsed_function.parameters(),
-                    &execution.core.state,
+                    &entered,
                 ) {
                     Some(slot) => caller_parameter_as_argument(
                         &context.parsed_function.parameters()[slot],
@@ -4641,7 +4641,7 @@ fn source_backed_call_requirement_surface(
             ) {
                 return None;
             }
-            let locals = execution.core.state.locals();
+            let locals = entered.locals();
             let same_carrier = |name: &&crate::kernel::BindingName| {
                 locals
                     .get((*name).clone())
