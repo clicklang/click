@@ -5748,6 +5748,20 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn raised_calls_preserve_exact_arithmetic_on_literals() {
+        let rows = round_trip_records(
+            "generic_arithmetic_literal_values.md",
+            include_str!("../../../mdtests/generic_arithmetic_literal_values.md"),
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row[7].contains("first<Integer>") && row[7].contains("2147483647 + 1")),
+            "{rows:#?}"
+        );
+        assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
+    }
+
+    #[test]
     fn raised_calls_preserve_narrow_arithmetic_selected_by_intro() {
         let rows = round_trip_records(
             "generic_arithmetic_step.md",

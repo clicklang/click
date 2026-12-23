@@ -5849,6 +5849,14 @@ fn raise_call_argument(
     let argument = unsuffixed_int32_literal(&argument).unwrap_or(argument);
     Some(match term.ty() {
         crate::kernel::KernelType::Program(ty) => typed_call_argument(argument, *ty),
+        // A raised call bypasses the parser's parameter contexts. Keep
+        // the exact domain of a calculation such as first<Integer>(1 + 2, 0).
+        crate::kernel::KernelType::Integer
+            if !integer_inference::is_bare_numeral(&argument)
+                && integer_inference::contextual(&argument) =>
+        {
+            integer_typed_expression(argument)
+        }
         _ => argument,
     })
 }
