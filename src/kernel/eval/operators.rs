@@ -2301,19 +2301,14 @@ fn pointer_difference_refusal(
 /// `ptrdiff_t`, given that their origins' distance fits. Empty when neither
 /// is displaced; `None` when a displacement has no exact signed index.
 fn displaced_distance_guards(
-    left: &Address,
-    right: &Address,
+    origins: [&Address; 2],
+    displacements: [&AddressOffset; 2],
     width: u32,
 ) -> Option<Vec<PointerFormationGuard>> {
     use crate::kernel::machine_integer::Operation;
-    let origins = [left, right].map(Address::object_base);
-    let displacements = [
-        left.offset_from_base(&origins[0])?,
-        right.offset_from_base(&origins[1])?,
-    ];
     let mut guards = Vec::new();
     let mut distance: Option<SharedMachineIntegerTerm> = None;
-    for (displacement, sign) in displacements.iter().zip([1, -1]) {
+    for (displacement, sign) in displacements.into_iter().zip([1, -1]) {
         if displacement.as_const() == Some(0) {
             continue;
         }
@@ -2331,9 +2326,7 @@ fn displaced_distance_guards(
         let from = match distance {
             Some(distance) => distance,
             None => MachineOperandView::Shared(&symbolic_pointer_difference(
-                &origins[0],
-                &origins[1],
-                width,
+                origins[0], origins[1], width,
             ))
             .retain(MachineIntegerType::Int64),
         };
@@ -2955,7 +2948,10 @@ pub(in crate::kernel) fn pointer_distance_follows(
         return false;
     }
     let graph = &assumptions.equality_graph;
-    if graph.states_pointer_distance(left.address(), right.address()) {
+    if graph
+        .stated_pointer_distance(left.address(), right.address())
+        .is_some()
+    {
         return true;
     }
     let holds = |guards: Vec<PointerFormationGuard>| {
@@ -2970,18 +2966,31 @@ pub(in crate::kernel) fn pointer_distance_follows(
         if from == to {
             return pointer_difference_offsets(a, b)
                 .and_then(|(a, b)| common_origin_distance_guards(a, b))
-                .is_some_and(holds);
+                .is_some_and(&holds);
         }
         if graph.numeric_pointer_words_equal(&from, &to) {
             return a
                 .offset_from_base(&from)
                 .zip(b.offset_from_base(&to))
                 .and_then(|(a, b)| common_origin_distance_guards([&a], [&b]))
-                .is_some_and(holds);
+                .is_some_and(&holds);
         }
-        (&from, &to) != (a, b)
-            && graph.states_pointer_distance(&from, &to)
-            && width.is_some_and(|width| displaced_distance_guards(a, b, width).is_some_and(holds))
+        if (&from, &to) == (a, b) {
+            return false;
+        }
+        // Bounds on the origins' distance may be written over these origins or
+        // over the pointers the statement names.
+        let Some(stated) = graph.stated_pointer_distance(&from, &to) else {
+            return false;
+        };
+        let offsets = a.offset_from_base(&from).zip(b.offset_from_base(&to));
+        let Some((width, (a, b))) = width.zip(offsets) else {
+            return false;
+        };
+        let fits = |from: &Address, to: &Address| {
+            displaced_distance_guards([from, to], [&a, &b], width).is_some_and(&holds)
+        };
+        fits(&from, &to) || (stated != (from, to) && fits(&stated.0, &stated.1))
     };
     let (a, b) = (left.address(), right.address());
     if follows(a, b) {
@@ -2995,8 +3004,8 @@ pub(in crate::kernel) fn pointer_distance_follows(
 }
 
 /// The bounds that keep the byte distance of two addresses of one origin in
-/// `ptrdiff_t`, given their offsets from it: each offset is an exact signed index, and so is every partial
-/// sum of `left`'s offsets less `right`'s. Offsets that fit separately can be
+/// `ptrdiff_t`, given their offsets from it: each offset is an exact signed
+/// index, and so is every partial sum of `left`'s offsets less `right`'s. Offsets that fit separately can be
 /// farther apart than `ptrdiff_t` holds.
 fn common_origin_distance_guards<'a>(
     left: impl IntoIterator<Item = &'a AddressOffset>,

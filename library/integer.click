@@ -110,6 +110,7 @@ axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires same_allocation(p, q);
     requires q == p + k;
     requires k <= 9223372036854775807u64;
+    ensures defined(q - p);
     ensures to_integer(q - p) == to_integer(k);
 }
 axiom int8_pointer_add_address_int32(p: int8*, index: int32) {

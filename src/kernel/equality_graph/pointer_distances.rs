@@ -57,25 +57,26 @@ impl EqualityGraph {
         true
     }
 
-    /// Whether `defined(left - right)` is stated for pointers equal to these,
-    /// in this order.
-    pub(in crate::kernel) fn states_pointer_distance(
+    /// The first statement `defined(p - q)` whose pointers equal these, in
+    /// this order, with the spellings it was stated in.
+    pub(in crate::kernel) fn stated_pointer_distance(
         &self,
         left: &Address,
         right: &Address,
-    ) -> bool {
+    ) -> Option<(Address, Address)> {
         let key = pair_key(left, right);
-        let Some((format, relation, operands)) = key.producer_view().comparison() else {
-            return false;
-        };
+        let (format, relation, operands) = key.producer_view().comparison()?;
         let mut state = self.state.lock().expect("equality graph");
         self.register_expression_operands(&mut state, operands, [], []);
         let node = state
             .terms
             .machine_comparison_node(format, relation, operands);
-        !state
+        let bucket = state
             .terms
-            .pointer_facts(node, &terms::PointerFactKey::PointerDistance)
-            .is_empty()
+            .pointer_facts(node, &terms::PointerFactKey::PointerDistance);
+        let (_, source) = bucket.get(&String::new())?.iter().next()?;
+        let (left, right) =
+            crate::kernel::assumptions::pointer_distance_pointers(source.proposition())?;
+        Some((left.address().clone(), right.address().clone()))
     }
 }
