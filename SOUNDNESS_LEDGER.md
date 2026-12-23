@@ -35,6 +35,7 @@ finding has a row in the table, don't trace it again.
 | 68 | 22; sizing, no PR |
 | 112 | 5; first thing after #7596 |
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
+| 115, 70 | 21 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -168,6 +169,7 @@ until it merges.
 | 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | lane 5, PR after #7596 |
 | 113 | 24, 11 | Rust recursion through a function pointer plus a generic instance or trait call is not checked, so `1 == 0` verifies; still open with #7595 applied | unknown | lane 11 |
 | 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 16, one rule with 56 |
+| 115 | 21 | C++: a local passed next to a call that changes it through its address is read after the change; clang gives 2 where 7 is proved (`languages/cpp/schema.rs` ~4721, `tools/cpp-exporter/main.cpp` ~3299) | small if no example relies on it | lane 21, PR after 70 |
 
 ## Large findings
 
