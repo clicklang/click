@@ -311,11 +311,12 @@ impl CAccessClass {
                 let container = &access.0;
                 container == object || object.may_embed(container) || container.may_embed(object)
             }
-            // An unclassed member is a function pointer, so it is no access to
-            // a scalar object; `CStructClass::may_contain` reads it the same way.
+            // An unclassed member is a function pointer or a pointer to a
+            // union. No classed object has such a type, and `void *` stands
+            // for any pointer.
             (Self::Member(access), _) => match &access.1 {
                 Some(member) => member.may_access(object),
-                None => !matches!(object, Self::Scalar(_)),
+                None => *object == Self::VOID_POINTER,
             },
             (_, Self::Struct(object)) => object.may_contain(self),
             (Self::Pointer { .. }, Self::Pointer { .. }) => {
@@ -498,7 +499,8 @@ mod tests {
         };
         let callback = CAccessClass::member(ops, None);
         assert!(callback.may_access(&callbacks));
-        assert!(callback.may_access(&pointer(CScalarClass::Int, true, 1)));
+        assert!(callback.may_access(&CAccessClass::VOID_POINTER));
+        assert!(!callback.may_access(&pointer(CScalarClass::Int, true, 1)));
         assert!(!callback.may_access(&LONG));
     }
 }
