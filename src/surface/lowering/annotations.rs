@@ -2335,6 +2335,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
+    context.arrays_at_different_states = declarations.arrays_at_different_states;
     context.resource_values = declarations.resource_values;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
@@ -5818,16 +5819,22 @@ impl AnnotationLowerer<'_> {
                     }
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
+                    let conversion = pure_function_parameter_conversion(parameter);
+                    // An untyped pointer carries no state its callee reads in.
+                    if matches!(
+                        conversion,
+                        Some((_, crate::kernel::IntegerCastMode::PointerCoercion))
+                    ) {
+                        environment.refuse_unplaced_read(Some(parameter.name()))?;
+                    }
                     let value = self.lower_surface_native(term, environment)?;
-                    SpecPredicateArgument::Value(
-                        match pure_function_parameter_conversion(parameter) {
-                            Some((target, crate::kernel::IntegerCastMode::PointerCoercion)) => {
-                                SpecExpression::PointerCoercion(Box::new(value), target)
-                            }
-                            Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
-                            None => value,
-                        },
-                    )
+                    SpecPredicateArgument::Value(match conversion {
+                        Some((target, crate::kernel::IntegerCastMode::PointerCoercion)) => {
+                            SpecExpression::PointerCoercion(Box::new(value), target)
+                        }
+                        Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
+                        None => value,
+                    })
                 }
                 _ => unreachable!("a user predicate elaborates only array and native arguments"),
             });
@@ -5857,6 +5864,7 @@ impl AnnotationLowerer<'_> {
             SpecElaborationContext::with_current_point(environment.current_point.clone())
         };
         predicate_environment.hides_declarations = true;
+        predicate_environment.arrays_at_different_states = environment.arrays_at_different_states;
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             let name = parameter.name().to_string();
             match argument {
@@ -7858,7 +7866,7 @@ impl AnnotationLowerer<'_> {
                     byte_width: element_type.byte_width(),
                 };
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.program_read_point(base),
+                    point: environment.program_read_point(base)?,
                     pointer: Box::new(pointer),
                     value_type: element_type,
                     exact: false,
@@ -7913,14 +7921,14 @@ impl AnnotationLowerer<'_> {
                     });
                 }
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.program_read_point(pointer),
+                    point: environment.program_read_point(pointer)?,
                     pointer: boxed(pointer)?,
                     value_type: *value_type,
                     exact: false,
                 })
             }
             ProgramExpression::Load(pointer) => Ok(SpecExpression::MemoryLoad {
-                point: environment.program_read_point(pointer),
+                point: environment.program_read_point(pointer)?,
                 pointer: boxed(pointer)?,
                 value_type: self.known_pointee_type(pointer, environment)?,
                 exact: false,
@@ -8056,7 +8064,7 @@ impl AnnotationLowerer<'_> {
             // Reads a pointer-valued base: the
             // pointer, where the name it starts from is read.
             SurfaceArray::Pointer(pointer) => Ok((
-                environment.term_read_point(pointer),
+                environment.term_read_point(pointer)?,
                 self.lower_surface_native(pointer, environment)?,
             )),
             // Steps an array: `a - k` moves by
@@ -8099,11 +8107,7 @@ impl AnnotationLowerer<'_> {
             return Ok((array_ref.point.clone(), array_ref.pointer.clone()));
         }
         Ok((
-            environment
-                .array_points
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| environment.current_point.clone()),
+            environment.name_read_point(name)?,
             self.lower_program_expression_to_spec(
                 &ProgramExpression::Variable((name.to_owned()).into()),
                 environment,
@@ -8736,6 +8740,8 @@ pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) resource_values: PersistentBinderMap<crate::kernel::Resource>,
     /// Proof-local machine values bound by name, shadowing the program's.
     pub(in crate::surface) local_values: PersistentBinderMap<SpecExpression>,
+    /// See [`SpecElaborationContext::arrays_at_different_states`].
+    pub(in crate::surface) arrays_at_different_states: bool,
 }
 
 /// A lowered argument as its parameter takes it: an object pointer's with
@@ -9212,6 +9218,7 @@ fn point_environment(
         // The state's own memory is the memory here; an outer
         // binding's state does not reach into it.
         array_points: PersistentBinderMap::default(),
+        arrays_at_different_states: environment.arrays_at_different_states,
         current_point: SpecPoint::At(state.program_point()),
         current_loop_entry: None,
         function_contract: false,

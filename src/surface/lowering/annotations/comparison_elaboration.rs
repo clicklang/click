@@ -866,7 +866,7 @@ impl AnnotationLowerer<'_> {
                     let end =
                         self.lower_program_expression_to_spec(&segment.end, &segment_environment)?;
                     lowered.push(SpecProposition::MemoryLoadable {
-                        point: segment_environment.current_point.clone(),
+                        point: segment_environment.program_read_point(&segment.base)?,
                         base,
                         start,
                         end,
@@ -927,6 +927,7 @@ impl AnnotationLowerer<'_> {
                     })
                 }
                 SurfaceProposition::ResourceViewable { resource } => {
+                    environment.refuse_unplaced_read(None)?;
                     lowered.push(SpecProposition::ResourceViewable {
                         point: environment.current_point.clone(),
                         resource: self.lower_surface_resource(resource, environment)?,
@@ -1059,7 +1060,7 @@ impl AnnotationLowerer<'_> {
                     pointer,
                     read,
                     *offset_bytes,
-                    environment.term_read_point(base),
+                    environment.term_read_point(base)?,
                     environment,
                 )
             }
@@ -1094,7 +1095,7 @@ impl AnnotationLowerer<'_> {
                 let index = self.lower_surface_native(index, environment)?;
                 Ok(super::indexed_array_read(
                     projection,
-                    environment.term_read_point(base),
+                    environment.term_read_point(base)?,
                     pointer,
                     index,
                     *element,
@@ -1132,7 +1133,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let offset = offset.ok_or_else(|| "array access requires an index".to_string())?;
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.term_read_point(base),
+                    point: environment.term_read_point(base)?,
                     pointer: Box::new(SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
                         elements: Box::new(offset),
@@ -1241,7 +1242,7 @@ impl AnnotationLowerer<'_> {
                 value_type,
                 ..
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.term_read_point(pointer),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1251,7 +1252,7 @@ impl AnnotationLowerer<'_> {
                 pointer,
                 value_type,
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.term_read_point(pointer),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -2418,7 +2419,7 @@ impl AnnotationLowerer<'_> {
                 })
             }
             Form::Pointer(pointer) => Ok(SpecArrayRef {
-                point: environment.term_read_point(pointer),
+                point: environment.term_read_point(pointer)?,
                 pointer: self.lower_surface_native(pointer, environment)?,
                 element_type,
             }),

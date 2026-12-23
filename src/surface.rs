@@ -7302,6 +7302,12 @@ struct SpecElaborationContext {
     /// binding that names another state appears here, so an ordinary array
     /// name keeps reading at `current_point` and carries no state.
     array_points: PersistentBinderMap<SpecPoint>,
+    /// This is the body of a predicate opened from its recorded arguments,
+    /// whose arrays are at different states, or a predicate such a body
+    /// applies. Every array parameter then names its
+    /// state, and a read through a pointer that starts from none of them is
+    /// refused: the state its pointer belongs to is not known.
+    arrays_at_different_states: bool,
     current_point: SpecPoint,
     current_loop_entry: Option<usize>,
     function_contract: bool,
@@ -7344,6 +7350,7 @@ impl Default for SpecElaborationContext {
             array_refs: PersistentBinderMap::default(),
             resource_values: PersistentBinderMap::default(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: false,
             current_point: SpecPoint::Current,
             current_loop_entry: None,
             at_function_entry: false,
@@ -7383,6 +7390,7 @@ impl SpecElaborationContext {
     /// context reads, as the predicate applied here would.
     fn state_only(&self) -> Self {
         Self {
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: self.current_point.clone(),
             current_loop_entry: self.current_loop_entry,
             function_contract: self.function_contract,
@@ -7428,6 +7436,7 @@ impl SpecElaborationContext {
             // reference still reads them, so a binder does not end them.
             program_values: _,
             // Not keyed by name. A new map must be named here to compile.
+            arrays_at_different_states: _,
             current_point: _,
             current_loop_entry: _,
             function_contract: _,
@@ -7471,6 +7480,7 @@ impl SpecElaborationContext {
                 array_refs: PersistentBinderMap::default(),
                 resource_values: self.resource_values.clone(),
                 array_points: PersistentBinderMap::default(),
+                arrays_at_different_states: self.arrays_at_different_states,
                 current_point: SpecPoint::FunctionEntry,
                 current_loop_entry: None,
                 function_contract: true,
@@ -7523,6 +7533,7 @@ impl SpecElaborationContext {
             array_refs: PersistentBinderMap::default(),
             resource_values: self.resource_values.clone(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: SpecPoint::At(entry.clone()),
             current_loop_entry: None,
             function_contract: false,
