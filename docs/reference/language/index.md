@@ -4893,6 +4893,9 @@ predicate sorted_range(p: int32[], lo: int32, hi: int32) {
 }
 ```
 
+A predicate body may apply other predicates, but not its own, directly or
+through them. A recursive property is a `Bool` function with `decreases`.
+
 Predicate calls are opaque by default. Requirements and loop invariants can
 reuse predicate facts with exact non-pointer arguments and pointer arguments
 matched through checked equality closure at compatible types. State arguments
