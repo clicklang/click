@@ -330,7 +330,7 @@ local libc++ copy, which is not included.
 | 224 | 4 | a C global declared `const` in one file and not in another links without complaint; the compiler may keep the old value across a call, so 0 is proved where gcc -O2 returns 1 (`224`, reproduced); same for arrays, and `volatile` isn't compared either (`surface/verification/c_frontend.rs` ~110-310) | small | lane 4, with or after 181(b) and 102 |
 | 225 | 26 | SEVERE: after one call that takes a recursive resource, a later call that writes a local through a pointer doesn't update that local, so 2 is proved where gcc returns 5 (`225`, reproduced); no `extern`; also with #7680, #7681, #7682 and lane 8's branch applied | about 80 lines | lane 26, cause found (`kernel/functions.rs`, `refresh_call_written_locals`: a local whose address is taken keeps its cached value unless a fact ties the written pointer to it); also through out-parameters, returned pointers, `int **`, and `static inline` callees; fix written, not tested; may close 214 too |
 | 226 | 29 | SEVERE: clang assumes how a C library function treats its pointer argument from the name alone, so a program's own `remove(struct node *)` in another file is miscompiled; 7 is proved and clang -O1 and -O2 return 1, gcc returns 7 (`226`); an ordinary name for a list function; about 40 more names (`unlink`, `rename`, `access`, `system`, ...) | a table: 290 names whose assumed behavior can change a result (measured over 4,838), matched at exact types | lane 20, next PR with the rest of 104; also a struct passed or returned by value (`226/struct_arg`: 7 proved, clang -O2 returns 3) |
-| 227 | 17 | low severity: a block from C++ `new` may be released by a C function that calls `free` (and the reverse), because `allocation(p, n)` doesn't say which allocator made it; undefined in C++, no false value (`227`; lane 17 ran it with AddressSanitizer, not rerun here) | LARGE to track the allocator; one sentence in the C++ reference and the trust table to document it | needs user decision ("document allocators", recommended) |
+| 227 | 17 | low severity: a block from C++ `new` may be released by a C function that calls `free` (and the reverse), because `allocation(p, n)` doesn't say which allocator made it; undefined in C++, no false value (`227`; lane 17 ran it with AddressSanitizer, not rerun here) | LARGE to track the allocator; one sentence in the C++ reference and the trust table to document it | needs user decision (\"document allocators\", recommended). Also `new T[n]` released by `delete`, and `delete` doesn't check that the block has the size of the object (a 32- or 8-byte block passes for a 16-byte one, only through a trusted contract or a C allocator); that check looks small and could be added |
 
 ## Large findings
 
@@ -831,6 +831,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Termination across files (lane 11): no new hole. Two subdirectories without a
+  project file above them count as two projects, each trusting the other's
+  `extern`s; intended, `verify.md` to say so. Measures with different constants
+  shared one identity; fix ready, lane 11 trying to exploit it on master.
 - Allocation (lane 17): 988 attack files on b4c01e49, no change. Not supported:
   `aligned_alloc`, flexible array members (`int d[];`, a parse error), the
   `d[1]` trailing-array idiom.
