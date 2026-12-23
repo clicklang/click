@@ -90,7 +90,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
 }
 
 fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
-    use super::ResourceTerm;
+    use super::{ResourceQuantity, ResourceTerm};
     definition.is_recursive()
         || definition.matched.is_some()
         || !definition.witnesses.is_empty()
@@ -98,6 +98,9 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
             .condition
             .as_ref()
             .is_some_and(|condition| !state_free_condition(condition))
+        || definition.contains.iter().any(|spec| {
+            matches!(spec.quantity(), ResourceQuantity::Count(count) if !state_free_program(count))
+        })
         || definition.contains.iter().any(|spec| match spec.term() {
             ResourceTerm::Memory(segment) => {
                 segment.guard.is_some()
