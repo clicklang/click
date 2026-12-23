@@ -2489,9 +2489,26 @@ fn evaluate_retained_memory_load_case(
     // decided without the facts; the case past them, whose memory no longer
     // holds such a cell, is the one this asks about.
     if purpose != LoadPurpose::Logical
-        && memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
-        && !written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
-        && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
+        && ((memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
+            && !written.has_initialized_bytes_under(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
+            && !assumptions.has_memory_read_defined_evidence(
+                written,
+                &read_point,
+                &pointer,
+                value_type,
+            ))
+            || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
+                memory,
+                written,
+                &read_point,
+                &pointer,
+                value_type,
+                assumptions,
+            ))
         && !(branches_on_unresolved_aliases
             && memory
                 .cells

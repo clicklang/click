@@ -61,6 +61,31 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     })
 }
 
+/// Whether the facts place a read at `pointer` in a local or heap block that
+/// never had those bytes written. A pointer a call returned has a block of
+/// its own, so the storage it names is found only through its other spellings.
+pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
+    memory: &SymbolicMemory,
+    written: &SymbolicMemory,
+    read_point: &crate::kernel::program_point::PathLink,
+    pointer: &Address,
+    value_type: ProgramType,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = value_type.byte_width();
+    base_spellings(pointer, assumptions)
+        .iter()
+        .skip(1)
+        .any(|alias| {
+            // An exact lookup: proving a containment here could evaluate a
+            // read, which would ask this question again.
+            memory.written_storage_may_be_uninitialized(alias, width)
+                && !written.has_initialized_bytes_under(alias, width, assumptions)
+                && !assumptions
+                    .has_memory_read_defined_evidence(written, read_point, alias, value_type)
+        })
+}
+
 /// Every spelling of `base` that a chain of exact equalities reaches, about
 /// the pointer itself or the one it was computed from. Each link is one
 /// indexed lookup, and each root pointer is visited once, so facts that

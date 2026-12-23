@@ -161,7 +161,11 @@ fn check_range_initialization(
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || memory.may_read_uninitialized_object(&start, tracked_width)
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
-        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions);
+        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
+        || super::unwritten_overlap::base_spellings(&start, assumptions)
+            .iter()
+            .skip(1)
+            .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
     if !tracked {
         return true;
     }
