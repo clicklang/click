@@ -24994,7 +24994,7 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
             Some(DIFFERENT),
         ),
         (
-            "another overload",
+            "another default argument",
             format!(
                 "inline int h(long k = 1) noexcept {{ return 1; }}\n{}",
                 class(calls_h)
