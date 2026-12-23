@@ -841,6 +841,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Fuzzers, 13:45 UTC (lane 2; master plus four pending fixes): 13,638 programs,
+  20,043 false claims refused, none accepted; the resource generator still loses
+  two thirds of its true programs, so its refusals say less. New shapes (globals,
+  `int **`, shadowing) found #203 on an older build unaided.
 - #7654 (137, 140, 212) and lane 10's rule (103) are both needed: each leaves
   `0 == 1` provable where the other refuses it (lane 28, 13:34 UTC); the merged
   branches are being run. Offer them to the user as a pair.
