@@ -9044,6 +9044,7 @@ impl ResourceContext {
             };
             let combined_range = combined.memory_own_range()?;
             // Do not continue a chain outside the footprint the query names.
+            // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
                 return None;
             }
@@ -15110,10 +15111,12 @@ fn merge_abutting_memory_ranges(
 /// Joins the next piece of a chain onto the part already joined, without
 /// requiring the result to fit one range's 32-bit span.
 ///
-/// Every held piece runs forward, so pieces that meet end to end cover the
-/// interval from the first start to the last end. The result can still be too
-/// long for a holder to read the span bound from it, so it must not enter a
-/// context.
+/// Pieces that run forward and meet end to end cover the interval from the
+/// first start to the last end. The caller still has to check that the result
+/// lies inside a range that fits: a cell restated at another base can wrap
+/// past the largest `int32`, and nothing here refuses it. The result can also
+/// be too long for a holder to read the span bound from it, so it must not
+/// enter a context.
 fn join_chain_prefix(
     prefix: &MemoryRange,
     piece: &MemoryRange,
