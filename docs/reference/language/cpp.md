@@ -1597,6 +1597,12 @@ int Square::area(int scale) const {
 }
 ```
 
+A definition reads only the object's memory, and the resource its block names
+(below): `this->slot[0]` is refused, since other code could change it while the
+object is lent
+(`mdtests/cpp_class_object_state_reads_only_its_memory.md`,
+`mdtests/cpp_class_object_state_beside_a_pointee.md`).
+
 The object is the sealed abstract resource `Shape::object`, with a field for
 each function. A method of `Shape`, and a function's `Shape&` parameter,
 hold it with no clause written and read `size(this)` or `size(shape)` as its
