@@ -25412,7 +25412,7 @@ fn linked_cpp_sources_refuse_recursion_through_an_override() {
 /// enough to prove a true claim, and a call back to the caller is recursion.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: runs click on five linked C++ projects"]
+#[ignore = "nightly: runs click on four linked C++ projects"]
 fn an_inherited_method_calls_an_override_of_another_source() {
     let exporter = built_exporter();
     let header = "struct Shape {
@@ -25446,14 +25446,6 @@ fn an_inherited_method_calls_an_override_of_another_source() {
             Some("2 == 1"),
         ),
         (
-            "recursion through a function",
-            "return use(*this);",
-            "use(q)",
-            "result == 1",
-            "result == 1",
-            Some("recurs"),
-        ),
-        (
             "recursion through the method",
             "return run();",
             "q.run()",
@@ -25485,6 +25477,45 @@ fn an_inherited_method_calls_an_override_of_another_source() {
                  int Shape::run() const {{ ensures {claim}; }}
                  int use(const Shape& s) {{ ensures {claim}; }}
                  int caller(const Square& q) {{ ensures {claim}; }}"
+            ),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}
+
+/// The same recursion through a free function: `b.cpp`'s override hands the
+/// object to `a.cpp`'s function, which calls the override again.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on three linked C++ projects"]
+fn linked_cpp_sources_refuse_recursion_through_a_function_of_another_source() {
+    let exporter = built_exporter();
+    let stated = "int Square::area(const Shape& s) const { ensures result == 1; }";
+    for (name, body, contract, refusal) in [
+        ("true", "return 1;", stated, None),
+        ("recursion", "return use(s);", stated, Some("terminat")),
+        ("unstated", "return use(s);", "", Some("has no contract")),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            "struct Shape { virtual int area(const Shape& s) const noexcept { return 1; } };
+             int use(const Shape& s) noexcept;",
+            (
+                "int use(const Shape& s) noexcept { return s.area(s); }",
+                &["use"],
+            ),
+            &format!(
+                "struct Square : Shape {{ int area(const Shape& s) const noexcept override {{ {body} }} }};
+                 int caller(const Square& q) noexcept {{ return use(q); }}"
+            ),
+            &format!(
+                "int Shape::area(const Shape& s) const {{ ensures result == 1; }}
+                 {contract}
+                 int use(const Shape& s) {{ ensures result == 1; }}
+                 int caller(const Square& q) {{ ensures result == 1; }}"
             ),
         );
         assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
