@@ -1795,6 +1795,7 @@ fn execute_program_aggregate_copy_paths(
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
+                &copy_assumptions,
             ) {
                 Ok(memory) => memory,
                 Err(undefined_behavior) => {
@@ -1808,6 +1809,13 @@ fn execute_program_aggregate_copy_paths(
             };
             // The copy is a step of the region in progress, which completes it.
             state.stage_memory(next_memory);
+            // The object may be a scalar local reached through its address.
+            refresh_scalar_local_after_memory_store(
+                &mut state,
+                target_pointer.address(),
+                layout.size_bytes(),
+                &copy_assumptions,
+            );
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),
                 facts,

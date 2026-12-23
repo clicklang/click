@@ -8217,6 +8217,17 @@ impl SymbolicMemory {
         )
     }
 
+    /// [`Self::store_invalidating_with_context`] for a value that keeps its
+    /// retained execution form.
+    pub(in crate::kernel) fn store_retained_invalidating_with_context(
+        self,
+        pointer: Address,
+        value: ExecutionValue,
+        context: &PureFactContext,
+    ) -> Self {
+        self.store_with_effective_type(pointer, value.into(), context, None, true, None)
+    }
+
     pub(in crate::kernel) fn store_retained_with_context(
         self,
         pointer: Address,
