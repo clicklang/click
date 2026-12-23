@@ -876,6 +876,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- For the user: `overflow-checks = true` in the release profile ("check overflows", recommended): 0.0% on 7,518 mdtest inputs (1015.6 s and 1015.9 s), somewhere between nothing and a few percent on five heavy examples (noise 15 to 20%), binary 118.1 to 120.1 MB, no panic on the corpus; row 252 would have crashed instead of proving a false claim; doesn't cover `as` casts (lane 27)
 - True but refused, older than #7707: after `set(p, m)` returns `p[m]`, a second call asking for `p[a..b]` directly is refused (lanes 15, 29); #7707's own lost programs are restored by PR #7736
 - REGRESSION on master (3b01adf8): the library's generic `Box<T>` resource is refused, so generic Rust Box programs can't be verified (nightly test `charon_owned_generics_move_what_a_value_owns`); very likely caused by #7694: `Box<T>` has `owns T(*self)` next to `owns *self` (lane 14, reproducing)
 - True programs that fold a resource over `&x` stop on master with the internal error "could not project folded resource facts" (`surface/proof/resources.rs:1122`); caused by #7719 (a resource still folded over a local when it ends); unfolding first verifies; row 56's fix (lane 16) decides the message
