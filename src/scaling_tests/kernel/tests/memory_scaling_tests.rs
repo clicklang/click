@@ -2344,6 +2344,63 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
     );
 }
 
+/// A store through an owned parameter asks each cached cell outside the
+/// parameter block, here one per symbolic pointer, once: ownership keeps the
+/// separate ones, and a cell whose pointer is stated equal to the parameter
+/// is dropped. The work is a constant per such cell.
+#[test]
+fn a_parameter_store_asks_each_cell_of_another_block_once() {
+    let mut samples = Vec::new();
+    for count in [4usize, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let written = Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_root(int32_var(Variable(985_000)), 4),
+        );
+        let pointers: Vec<_> = (0..count)
+            .map(|index| Address::symbolic(Variable(986_000 + index as u64)))
+            .collect();
+        let equal = Address::symbolic(Variable(985_001));
+        let composition = std::iter::once(&written).chain(&pointers).fold(
+            ResourceContext::new(),
+            |resources, base| {
+                resources.unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
+                ))
+            },
+        );
+        let assumptions = PureFactContext::new()
+            .assume_proposition(Proposition::ResourceComposition(composition))
+            .assume_condition_field(StoredConditionTerm::address_equal(&equal, &written), true);
+        let memory = std::iter::once(&equal)
+            .chain(&pointers)
+            .fold(SymbolicMemory::new(), |memory, pointer| {
+                memory.store(pointer.clone(), scaling_value(1))
+            });
+        let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.without_possible_aliasing_cells(&written, 4, &assumptions)
+        });
+        assert!(
+            !after.has_known_cell_at(&equal),
+            "the store reaches the equal pointer's cell"
+        );
+        for pointer in &pointers {
+            assert!(
+                after.has_known_cell_at(pointer),
+                "ownership separates {pointer:?} from the store"
+            );
+        }
+        samples.push((count, work));
+    }
+    eprintln!("cells of other blocks, store work: {samples:?}");
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
+        assert!(
+            large_work * small <= small_work * large * 3 / 2,
+            "store work grew faster than the cells it asks: {samples:?}"
+        );
+    }
+}
+
 /// A store through a pointer value never visits the slot of a local whose
 /// address is never taken: no pointer value designates one
 /// (`never_address_taken_local_versus_pointer_value`). Each slot keeps its

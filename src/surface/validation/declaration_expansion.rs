@@ -1,4 +1,4 @@
-use super::constructor_inference::{CallKind, ConstructorTypes};
+use super::constructor_inference::{CallKind, ConstructorTypes, Site};
 use super::*;
 
 #[cfg(test)]
@@ -954,16 +954,17 @@ pub(in crate::surface) fn standard_library_function_block(
 /// the library itself, so it applies neither; every verification unit's
 /// expansion below applies both.
 fn expand_declared_resource_clauses(file: ClickFile) -> Result<ClickFile, ClickError> {
-    expand_declarations(file, None, None)
+    expand_declarations(file, None, None, &BTreeMap::new())
 }
 
 /// Expand a single file against its selected library. Project modules
 /// additionally inherit declarations from their checked imports.
 pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
     file: ClickFile,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(&file)?;
-    expand_declarations(file, Some(&library.file), None)
+    expand_declarations(file, Some(&library.file), None, locals)
 }
 
 /// An imported declaration has already been expanded where it was defined.
@@ -972,9 +973,10 @@ pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
 pub(in crate::surface) fn expand_module_declarations(
     local: ClickFile,
     imports: &ClickFile,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     let library = file_library(imports)?;
-    expand_declarations(local, Some(&library.file), Some(imports))
+    expand_declarations(local, Some(&library.file), Some(imports), locals)
 }
 
 /// Resolve ghost parameters after imports and forward declarations are
@@ -1036,6 +1038,7 @@ fn expand_declarations(
     mut file: ClickFile,
     library: Option<&ClickFile>,
     imports: Option<&ClickFile>,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     crate::surface::clear_ambient_proof_source();
     // The library itself has neither a parent library nor family rules.
@@ -1177,11 +1180,11 @@ fn expand_declarations(
         if let Some(mut body) = function.body.clone() {
             resource_definitions
                 .constructors
-                .push_expected(&mut body, &function.return_type);
+                .push_expected(&mut body, &function.return_type)?;
             let mut body = expand_declared_resource_expression(body, &resource_definitions)?;
             resource_definitions
                 .constructors
-                .push_expected(&mut body, &function.return_type);
+                .push_expected(&mut body, &function.return_type)?;
             function.body = Some(body);
         }
         function.decreases = function
@@ -1208,6 +1211,7 @@ fn expand_declarations(
         expand_declared_resources_in_function_block(
             &mut contract.function_block,
             &resource_definitions,
+            locals,
         )?;
     }
 
@@ -1218,13 +1222,14 @@ fn expand_declarations(
         .chain(file.binding_contracts.written.values_mut())
     {
         resource_definitions.begin_declaration();
-        expand_declared_resources_in_function_block(function, &resource_definitions)?;
+        expand_declared_resources_in_function_block(function, &resource_definitions, locals)?;
     }
     for tactic in &mut file.tactic_definitions {
         resource_definitions.begin_declaration();
         expand_declared_resources_in_function_block(
             tactic.function_block_mut(),
             &resource_definitions,
+            locals,
         )?;
     }
 
@@ -1265,16 +1270,11 @@ fn declaration_parameter_types(
 fn expand_declared_resources_in_function_block(
     function: &mut FunctionBlock,
     resource_definitions: &DeclaredResourceScope,
+    locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<(), ClickError> {
-    resource_definitions.constructors.enter_declaration(
-        declaration_parameter_types(function.signature().parameters()).chain(
-            (function.signature().return_type() != InterfaceType::Void).then(|| {
-                (
-                    "result".to_string(),
-                    ClickType::Program(function.signature().return_type()),
-                )
-            }),
-        ),
+    resource_definitions.constructors.enter_program(
+        function.signature(),
+        locals.get(function.signature().name()),
     );
     crate::surface::enter_ambient_declaration(function.signature().name());
     *resource_definitions.character_parameters.borrow_mut() = function
@@ -3130,7 +3130,7 @@ fn expand_declared_resource_proposition_one(
             let mut right = expand_declared_resource_expression(right, resource_definitions)?;
             resource_definitions
                 .constructors
-                .resolve_comparison(&mut left, &mut right);
+                .resolve_comparison(&mut left, &mut right)?;
             if operator != ComparisonOperator::In {
                 resource_definitions
                     .constructors
@@ -3394,11 +3394,13 @@ fn expand_let_value(
     let constructors = &resource_definitions.constructors;
     let mut value = value;
     if let Some(click_type) = click_type {
-        constructors.push_expected(&mut value, click_type);
+        constructors.push_expected(&mut value, click_type)?;
     }
     let mut value = expand_declared_resource_expression(value, resource_definitions)?;
     if let Some(click_type) = click_type {
-        constructors.push_expected(&mut value, click_type);
+        constructors.push_expected(&mut value, click_type)?;
+    } else {
+        value = constructors.standalone(value, Site::Let(&name))?;
     }
     let bound = click_type
         .cloned()
@@ -3696,12 +3698,34 @@ fn expand_declared_resource_expression_children(
                 .collect::<Result<_, _>>()?,
         },
 
-        SyntaxTerm::Package { form, operand } => form.apply(recurse(*operand)?),
-        SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(recurse(*value)?)),
+        SyntaxTerm::Package { form, operand } => {
+            let operand = recurse(*operand)?;
+            let operand = if matches!(form, PackageForm::Pack) {
+                resource_definitions
+                    .constructors
+                    .standalone(operand, Site::Pack)?
+            } else {
+                operand
+            };
+            form.apply(operand)
+        }
+        SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(
+            resource_definitions
+                .constructors
+                .standalone(recurse(*value)?, Site::TypeOf)?,
+        )),
         SyntaxTerm::MachineContext(ty, value) => {
             SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
         }
-        SyntaxTerm::IntegerContext(value) => SyntaxTerm::IntegerContext(Box::new(recurse(*value)?)),
+        SyntaxTerm::IntegerContext(value) => {
+            // Explicit and inferred domains observe the same result positions
+            // after resolving imported calls and instantiated match fields.
+            let mut value = recurse(*value)?;
+            resource_definitions
+                .constructors
+                .check_calculation(&mut value, &ClickType::Integer)?;
+            value
+        }
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -3717,17 +3741,18 @@ fn expand_declared_resource_expression_children(
             };
             resource_definitions
                 .constructors
-                .resolve_constructor(&mut constructor);
+                .resolve_constructor(&mut constructor)?;
             constructor
         }
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             let scrutinee = recurse(*scrutinee)?;
             let constructors = &resource_definitions.constructors;
+            let scrutinee_type = constructors.scrutinee_type(&scrutinee);
             SyntaxTerm::AlgebraicMatch {
                 arms: arms
                     .into_iter()
                     .map(|mut arm| {
-                        let types = constructors.arm_binding_types(&scrutinee, &arm);
+                        let types = constructors.arm_binding_types(scrutinee_type.as_ref(), &arm);
                         let body = std::mem::replace(&mut arm.body, SyntaxTerm::ResourceWildcard);
                         arm.body =
                             constructors.with_bindings(&arm.bindings, types, || recurse(body))?;
@@ -3859,9 +3884,12 @@ fn expand_declared_resource_expression_children(
                 .into_iter()
                 .map(recurse)
                 .collect::<Result<Vec<_>, _>>()?;
-            resource_definitions
-                .constructors
-                .resolve_method(receiver, &method, arguments)?
+            let constructors = &resource_definitions.constructors;
+            let mut resolved = constructors.resolve_method(receiver, &method, arguments)?;
+            if let SyntaxTerm::Call { name, arguments } = &mut resolved {
+                constructors.resolve_call(CallKind::Function, name, arguments)?;
+            }
+            resolved
         }
         expression => expression,
     })

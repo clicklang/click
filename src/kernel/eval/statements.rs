@@ -1660,6 +1660,28 @@ fn memory_region_write_obligation_outcome(
     None
 }
 
+/// The object an aggregate copy's operand designates, or the outcome the copy
+/// ends in when evaluating the operand designates none. Every operand path
+/// yields one of the two: a dropped path would leave the others, and their
+/// facts, standing for the whole statement.
+fn aggregate_copy_operand(
+    outcome: ExpressionOutcome<ExecutionValue>,
+) -> Result<Pointer, StatementOutcome> {
+    match outcome {
+        ExpressionOutcome::Value(value) => match value.pointer() {
+            Some(pointer) if pointer.is_null() => Err(StatementOutcome::UndefinedBehavior(
+                UndefinedBehavior::InvalidMemory,
+            )),
+            Some(pointer) => Ok(pointer.clone()),
+            None => Err(StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)),
+        },
+        ExpressionOutcome::UndefinedBehavior(error) => {
+            Err(StatementOutcome::UndefinedBehavior(error))
+        }
+        ExpressionOutcome::RuntimeError(error) => Err(StatementOutcome::RuntimeError(error)),
+    }
+}
+
 /// `site` is the point the copy reads at: the point the atomic region it
 /// belongs to began at. `state` may have staged steps of that region.
 fn execute_program_aggregate_copy_paths(
@@ -1679,15 +1701,18 @@ fn execute_program_aggregate_copy_paths(
             facts: target_facts,
             obligations: target_obligations,
         } = target_path;
-        let ExpressionOutcome::Value(target_value) = target_outcome else {
-            continue;
+        let target_value = match aggregate_copy_operand(target_outcome) {
+            Ok(value) => value,
+            Err(refusal) => {
+                paths.push(StatementExecutionPath::new(
+                    refusal,
+                    target_facts,
+                    target_obligations,
+                ));
+                continue;
+            }
         };
-        let Some(target_pointer) = target_value.pointer() else {
-            continue;
-        };
-        if target_pointer.is_null() {
-            continue;
-        }
+        let target_pointer = &target_value;
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
         for source_path in
@@ -1707,15 +1732,14 @@ fn execute_program_aggregate_copy_paths(
             ) else {
                 continue;
             };
-            let ExpressionOutcome::Value(source_value) = source_outcome else {
-                continue;
+            let source_value = match aggregate_copy_operand(source_outcome) {
+                Ok(value) => value,
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(refusal, facts, obligations));
+                    continue;
+                }
             };
-            let Some(source_pointer) = source_value.pointer() else {
-                continue;
-            };
-            if source_pointer.is_null() {
-                continue;
-            }
+            let source_pointer = &source_value;
             let copy_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
             if let Some(refusal) = subobject_access_refusal(
                 source_pointer.address(),
@@ -1737,6 +1761,18 @@ fn execute_program_aggregate_copy_paths(
             }) {
                 paths.push(StatementExecutionPath::new(
                     StatementOutcome::UndefinedBehavior(refusal),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
+            // C11 6.7.3p6: a write to an object defined `const` is undefined.
+            if state
+                .memory()
+                .is_read_only_block(&target_pointer.address().base)
+            {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
                     facts,
                     obligations,
                 ));
@@ -7197,15 +7233,15 @@ fn refresh_scalar_local_binding(
         };
     let refreshed = if current.is_some() {
         current
-    } else if state.locals.is_uninitialized_object(&name)
-        && !state.memory().has_initialized_bytes_under(
-            &slot,
-            program_type.byte_width(),
-            assumptions,
-        )
-    {
+    } else if !state.memory().has_initialized_bytes_under(
+        &slot,
+        program_type.byte_width(),
+        assumptions,
+    ) {
         // A byte write cannot turn a partially initialized scalar binding
-        // into an unconstrained typed value. Allocation is not initialization.
+        // into an unconstrained typed value, and a representation copy from
+        // unwritten bytes takes an earlier value's initialization away. The
+        // memory's record decides, not what the binding held before.
         None
     } else if after_call
         && !object_volatile

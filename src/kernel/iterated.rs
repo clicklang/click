@@ -725,11 +725,11 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
     if !resources.has_iterated_facts() {
         return Ok(IteratedStorePlan { replacements });
     }
-    for fact in resources.iterated_facts_in_block(&pointer.base) {
-        let ResourceFact::Own(Resource::Iterated(iterated), _) = fact else {
+    for fact in resources.iterated_facts_possibly_in_block(&pointer.base) {
+        let ResourceFact::Own(Resource::Iterated(iterated), _) = &fact else {
             continue;
         };
-        if iterated.guard().base().base != pointer.base {
+        if iterated.guard().base().base.proven_distinct(&pointer.base) {
             continue;
         }
         // Owned memory is a partition: a cell one owned range authorizes

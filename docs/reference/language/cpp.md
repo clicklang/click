@@ -522,7 +522,8 @@ non-`constexpr`, `noexcept` helper with no arguments, such as `limit()` for
 nested-call sequencing checks and runs once before `limit` is entered.
 The import tracks the source supplying the default and records the nested
 call at the omission site. An explicit argument uses the ordinary call path.
-Integral constant defaults continue to use Clang's evaluated value, and are
+Integral constant defaults continue to use Clang's evaluated value at the
+omission site, so `__builtin_LINE()` is the line of the call. They are
 refused when that value depends on constant-evaluation context: the call
 evaluates its default at run time.
 
@@ -1379,6 +1380,10 @@ identity, independently of the artifact's cleanup lists. A scoped construction
 stack supplies cleanup for returns, lexical fallthrough, and exceptional exits;
 validation checks that exported lists match the live objects in reverse order.
 An initializer's exceptional continuation never activates its destination.
+A local without a destructor ends in the same order: one declared after an
+object ends before that object's destructor runs, which can no longer read it
+(`mdtests/cpp_destructor_cannot_read_a_later_local.md`,
+`mdtests/cpp_destructor_reads_an_earlier_local.md`).
 Catch boundaries delimit unwinding, while returning captures the result before
 destruction. This replaces arrangement-specific lowering and final-return-based
 destructor discovery. Constructors remain nonthrowing in this profile; partial
@@ -1469,6 +1474,12 @@ execution remain unsupported. Multiple or virtual bases, empty bases, own
 derived fields and tail-padding reuse remain outside this profile; polymorphic
 classes have their own, below.
 
+Recursion is refused. The importer refuses a cycle of calls within one
+translation unit, and the termination check refuses the cycles it cannot see:
+one that crosses linked sources through a virtual method, and one that returns
+to a class template's method through another instance
+(`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
@@ -1498,10 +1509,14 @@ none of its resources, so an override whose contract needs its fields does
 not refine it. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
-selected and dependency sources; a call through a virtual
-method reaches its overrides, so a call back through the interface from an
-override is refused as recursion. Overrides in other translation units are
-not seen, and are trusted to keep the interface, as any unverified code is.
+selected and dependency sources. That includes a method of a class nested in a
+template instance or local to a function template's or generic lambda's
+instance
+(`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
+through a virtual method reaches its overrides, so a call back through the
+interface from an override is refused as recursion. Overrides in other
+translation units are not seen, and are trusted to keep the interface, as any
+unverified code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its

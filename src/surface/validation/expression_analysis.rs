@@ -28,6 +28,12 @@ pub(in crate::surface) fn contains_old_expression(expression: &SyntaxTerm) -> bo
     search_expression(expression, ExpressionSearch::Old)
 }
 
+/// Whether the expression reads any part of itself at a state it names.
+pub(super) fn contains_state_selector(expression: &SyntaxTerm) -> bool {
+    contains_old_expression(expression)
+        || search_expression(expression, ExpressionSearch::At(&|_| true))
+}
+
 #[derive(Clone, Copy)]
 enum ExpressionSearch<'a> {
     Old,
@@ -330,6 +336,56 @@ pub(in crate::surface) fn collect_resource_count_families(
         input.for_each_child(|child| collect(child, families));
     }
     collect(AnalysisInput::Proposition(proposition), families);
+}
+
+/// The resource of every `count(...)` in `proposition`, and whether it stands
+/// under a quantifier that reuses a name `is_outer` accepts.
+pub(super) fn collect_resource_counts<'a>(
+    proposition: &'a SyntaxProposition,
+    is_outer: &dyn Fn(&SurfaceBinder) -> bool,
+    counts: &mut Vec<(&'a ResourceClause, bool)>,
+) {
+    fn collect<'a>(
+        input: AnalysisInput<'a>,
+        shadowed: bool,
+        is_outer: &dyn Fn(&SurfaceBinder) -> bool,
+        counts: &mut Vec<(&'a ResourceClause, bool)>,
+    ) {
+        let mut shadowed = shadowed;
+        match input {
+            AnalysisInput::Term(SyntaxTerm::ResourceCount(resource)) => {
+                counts.push((resource, shadowed));
+            }
+            AnalysisInput::Resource(subject) => {
+                let Ok(()) = try_for_each_resource_input(subject, &mut |input| {
+                    if let ResourceInput::Expression(argument) = input {
+                        collect(AnalysisInput::Term(argument), shadowed, is_outer, counts);
+                    }
+                    Ok::<_, std::convert::Infallible>(())
+                });
+            }
+            AnalysisInput::Proposition(
+                SyntaxProposition::ForAll { name, .. }
+                | SyntaxProposition::Exists { name, .. }
+                | SyntaxProposition::RangeAll { item: name, .. }
+                | SyntaxProposition::RangeAny { item: name, .. },
+            )
+            | AnalysisInput::Term(SyntaxTerm::Let { name, .. }) => shadowed |= is_outer(name),
+            AnalysisInput::Term(SyntaxTerm::RangeFold {
+                accumulator, item, ..
+            }) => shadowed |= is_outer(accumulator) || is_outer(item),
+            AnalysisInput::Term(SyntaxTerm::Lambda { parameters, .. }) => {
+                shadowed |= parameters.iter().any(|(name, _)| is_outer(name));
+            }
+            AnalysisInput::Term(SyntaxTerm::AlgebraicMatch { arms, .. }) => {
+                shadowed |= arms.iter().flat_map(|arm| &arm.bindings).any(is_outer);
+            }
+            _ => {}
+        }
+        input.for_each_child(|child| collect(child, shadowed, is_outer, counts));
+    }
+    let input = AnalysisInput::Proposition(proposition);
+    collect(input, false, is_outer, counts);
 }
 
 pub(in crate::surface) fn collect_called_predicates(

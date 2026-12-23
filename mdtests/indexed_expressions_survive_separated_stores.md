@@ -68,7 +68,7 @@ void keep_positive_flag(int32 p[], int32 i, int32 j, int32 n) {
         }
         have 1 <= ((i + 1) - i) by { deduce(0 <= i, i < n); }
         have contains(memory((p + i)[0..(i + 1) - i]), memory((p + i)[0..1])) by {
-            apply(separation::contains_subrange(p + i, 0, (i + 1) - i, 0, 1));
+            apply(separation::contains_subrange(p + i, 0, ((i + 1) - i : int32), 0, 1));
         }
         apply(separation::contains_trans(memory(p[i..i + 1]),
             memory((p + i)[0..(i + 1) - i]), memory((p + i)[0..1])));
@@ -146,7 +146,7 @@ void keep_reversed_condition(int32 p[], int32 i, int32 j, int32 n) {
         }
         have 1 <= ((i + 1) - i) by { deduce(0 <= i, i < n); }
         have contains(memory((p + i)[0..(i + 1) - i]), memory((p + i)[0..1])) by {
-            apply(separation::contains_subrange(p + i, 0, (i + 1) - i, 0, 1));
+            apply(separation::contains_subrange(p + i, 0, ((i + 1) - i : int32), 0, 1));
         }
         apply(separation::contains_trans(memory(p[i..i + 1]),
             memory((p + i)[0..(i + 1) - i]), memory((p + i)[0..1])));
