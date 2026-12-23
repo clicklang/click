@@ -49,6 +49,7 @@ finding has a row in the table, don't trace it again.
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
 | 157 | 16; first |
+| 163 | 27; after #7602 |
 | 158 | 13; before 93 |
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
@@ -262,6 +263,7 @@ local libc++ copy, which is not included.
 | 160 | 10 | SEVERE: a predicate over `int **` or linked structs records only its own block's version, so it stays true after a store to the block it points to; proves `0 == 1` with typed pointers only (`kernel/spec.rs` ~8800, `predicate_array_read_point`) | being sized; list and tree proofs may break | lane 28, with 137 and 151 |
 | 161 | 11 | Rust: a function that passes itself to a generic function that calls it isn't seen as recursion; proves `0 == 1`, still open with #7595 (`kernel/termination/obligations.rs`) | expected small | lane 11, one PR with 162 and the recursion half of 68 |
 | 162 | 11 | C++: a class template method that calls another instance of itself isn't seen as recursion; proves `0 == 1`, still open with #7595 | expected small | lane 11, with 161 |
+| 163 | 27 | SEVERE: `viewable(memory(p[a..b]))` holds for any pointer when the range's byte count wraps to 0, so every pointer is provably non-null and `p == 0` proves `0 == 1` (`kernel/separation_laws.rs:384`, `resource_viewable`) | expected small | lane 27, after #7602 |
 
 ## Large findings
 
