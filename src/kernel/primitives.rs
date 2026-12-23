@@ -8676,6 +8676,17 @@ pub struct ExecutionBudget {
     /// why, and this is the why (a load of the wrong width, a read no
     /// resource permits). Diagnostic only: no evaluation reads it back.
     pub(super) dropped_runtime_error: Option<RuntimeError>,
+    /// How many evaluation paths a specification lowering dropped because
+    /// the kernel could not evaluate them: an operation it does not support
+    /// at a type, a fold body it cannot state, a comparison it cannot build.
+    /// Such a path is neither true nor false. A lowering that closes the
+    /// remaining paths into one proposition, as an existential and
+    /// `defined(...)` do, reads this count around its body and lowers to no
+    /// proposition when it grew: without the path, the proposition could be
+    /// `false` where the written one holds.
+    /// A path dropped because its operation is undefined, or because its
+    /// facts contradict each other, is not counted.
+    pub(super) unevaluated_spec_paths: u64,
     /// The first undefined behavior a specification evaluation dropped while
     /// every path of some sub-evaluation ended in it and none in a runtime
     /// error: a C operand whose operation is undefined wherever it is read,
