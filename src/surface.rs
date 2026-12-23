@@ -7325,6 +7325,12 @@ struct SpecElaborationContext {
     /// The shared index before entering this term's lexical bindings.
     /// A qualified program reference still reads the selected state's name.
     program_values: Option<PersistentBinderMap<SpecBinding>>,
+    /// The array references and array states of those same names, set with
+    /// `program_values`: a qualified pointer reads where its own array does.
+    program_arrays: Option<(
+        PersistentBinderMap<SpecArrayRef>,
+        PersistentBinderMap<SpecPoint>,
+    )>,
     /// The names a specification `let`, match arm or C-valued fold around
     /// this term binds by name when the kernel evaluates it. Such a binder
     /// captures a program variable that is lowered to its bare name.
@@ -7345,6 +7351,12 @@ struct SpecElaborationContext {
     /// binding that names another state appears here, so an ordinary array
     /// name keeps reading at `current_point` and carries no state.
     array_points: PersistentBinderMap<SpecPoint>,
+    /// This is the body of a predicate opened from its recorded arguments,
+    /// whose arrays are at different states, or a predicate such a body
+    /// applies. Every array parameter then names its
+    /// state, and a read through a pointer that starts from none of them is
+    /// refused: the state its pointer belongs to is not known.
+    arrays_at_different_states: bool,
     current_point: SpecPoint,
     current_loop_entry: Option<usize>,
     function_contract: bool,
@@ -7382,12 +7394,14 @@ impl Default for SpecElaborationContext {
         Self {
             values: PersistentBinderMap::default(),
             program_values: None,
+            program_arrays: None,
             captured_names: PersistentBinderMap::default(),
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
             resource_values: PersistentBinderMap::default(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: false,
             current_point: SpecPoint::Current,
             current_loop_entry: None,
             at_function_entry: false,
@@ -7410,6 +7424,7 @@ impl SpecElaborationContext {
         let mut inner = self.clone();
         if inner.program_values.is_none() {
             inner.program_values = Some(self.values.clone());
+            inner.program_arrays = Some((self.array_refs.clone(), self.array_points.clone()));
         }
         inner
     }
@@ -7433,6 +7448,7 @@ impl SpecElaborationContext {
     /// context reads, as the predicate applied here would.
     fn state_only(&self) -> Self {
         Self {
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: self.current_point.clone(),
             current_loop_entry: self.current_loop_entry,
             function_contract: self.function_contract,
@@ -7462,6 +7478,48 @@ impl SpecElaborationContext {
         }
     }
 
+    /// Ends every outer meaning of `name`, in every per-name map: call it
+    /// before binding `name` inside this context, so that a binder that
+    /// reuses a name inherits nothing from it.
+    fn shadow(&mut self, name: &binders::SurfaceBinder) {
+        let Self {
+            values,
+            integer_values,
+            algebraic_values,
+            array_refs,
+            resource_values,
+            array_points,
+            proof_local_values,
+            // The program's own names from outside the binders. A qualified
+            // reference still reads them, so a binder does not end them.
+            program_values: _,
+            program_arrays: _,
+            // The kernel's own binders, which still enclose the term.
+            captured_names: _,
+            // Not keyed by name. A new map must be named here to compile.
+            arrays_at_different_states: _,
+            current_point: _,
+            current_loop_entry: _,
+            function_contract: _,
+            at_function_entry: _,
+            reference_state: _,
+            call_result_point: _,
+            contract_result_in_scope: _,
+            at_exceptional_exit: _,
+            contract_result: _,
+            contract_exception_type: _,
+            checking_definedness: _,
+            hides_declarations: _,
+        } = self;
+        values.remove(name);
+        integer_values.remove(name);
+        algebraic_values.remove(name);
+        array_refs.remove(name);
+        resource_values.remove(name);
+        array_points.remove(name);
+        proof_local_values.remove(name);
+    }
+
     fn for_function_contract() -> Self {
         Self {
             function_contract: true,
@@ -7478,12 +7536,14 @@ impl SpecElaborationContext {
             return Ok(Self {
                 values: self.values.clone(),
                 program_values: self.program_values.clone(),
+                program_arrays: self.program_arrays.as_ref().map(|_| Default::default()),
                 captured_names: self.captured_names.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
                 resource_values: self.resource_values.clone(),
                 array_points: PersistentBinderMap::default(),
+                arrays_at_different_states: self.arrays_at_different_states,
                 current_point: SpecPoint::FunctionEntry,
                 current_loop_entry: None,
                 function_contract: true,
@@ -7540,12 +7600,14 @@ impl SpecElaborationContext {
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
             program_values,
+            program_arrays: self.program_arrays.as_ref().map(|_| Default::default()),
             captured_names: self.captured_names.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
             resource_values: self.resource_values.clone(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: SpecPoint::At(entry.clone()),
             current_loop_entry: None,
             function_contract: false,

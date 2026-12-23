@@ -698,6 +698,12 @@ The current `p` argument carries post-state memory. The `old(p)` argument
 carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
 
+In such a predicate a `let` name for a pointer reads in that pointer's state:
+after `let c = b`, `c[0]` reads where `b[0]` does. A pointer of no known
+state, such as a match binding, a quantified pointer or a conditional whose
+branches are at different states, is refused there. Read through a parameter
+instead, or give every array at one state.
+
 Freeing an allocation ends its lifetime only in the current and later states. A load
 inside `old(...)` remains a historical entry-state value. A proof term's load is
 a logical read, which needs no permission in its state; only a load the state
