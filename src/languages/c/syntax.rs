@@ -16658,8 +16658,15 @@ impl Parser {
             if let Some(expression) = negate_float_literal(expression.clone()) {
                 return Ok(expression);
             }
-            if self.expression_is_float(&expression) {
-                return Ok(CExpression::FloatNegate(Box::new(expression)));
+            // `0 - x` is not C's negation of a float: it is +0.0 at +0.0.
+            match self.source_expression_type(&expression) {
+                Some(InterfaceType::Float32 | InterfaceType::Float64) => {
+                    return Ok(CExpression::FloatNegate(Box::new(expression)));
+                }
+                Some(_) => {}
+                None => {
+                    return Err(self.error_here("cannot determine the type of the negated operand"));
+                }
             }
             return Ok(CExpression::Subtract(
                 Box::new(CExpression::Int32Literal(0)),
@@ -17339,123 +17346,6 @@ impl Parser {
             pointer: Box::new(pointer),
             struct_name,
         })
-    }
-
-    fn expression_is_float(&self, expression: &CExpression) -> bool {
-        match expression {
-            CExpression::VariableArguments(..) => false,
-            CExpression::StepResult { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    Some(InterfaceType::Float32 | InterfaceType::Float64)
-                )
-            }
-            CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::FloatNegate(_) => true,
-            CExpression::Variable(name) => matches!(
-                self.variable_types.get(name),
-                Some(InterfaceType::Float32 | InterfaceType::Float64)
-            ),
-            CExpression::Cast { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Assignment { interface_type, .. }
-            | CExpression::ScalarUpdate { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::StatementExpression { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Field { field_type, .. } | CExpression::UnionField { field_type, .. } => {
-                matches!(field_type, InterfaceType::Float32 | InterfaceType::Float64)
-            }
-            CExpression::Load(pointer, _) => self.expression_pointee_is_float(pointer),
-            CExpression::SequentialRead { interface_type, .. }
-            | CExpression::SequentialWrite { interface_type, .. } => {
-                matches!(
-                    interface_type,
-                    InterfaceType::Float32 | InterfaceType::Float64
-                )
-            }
-            CExpression::Index(base, _, _) | CExpression::CheckedArrayIndex { index: base, .. } => {
-                self.expression_pointee_is_float(base)
-            }
-            CExpression::Ternary {
-                then_branch,
-                else_branch,
-                ..
-            } => self.expression_is_float(then_branch) || self.expression_is_float(else_branch),
-            CExpression::Add(left, right)
-            | CExpression::Subtract(left, right)
-            | CExpression::Multiply(left, right)
-            | CExpression::Divide(left, right) => {
-                self.expression_is_float(left) || self.expression_is_float(right)
-            }
-            CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::FloatClassification { .. }
-            | CExpression::AddressOf(_)
-            | CExpression::PointerOffsetBytes { .. }
-            | CExpression::Subobject { .. }
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(..)
-            | CExpression::UInt64Literal(..)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. }
-            | crate::languages::c::syntax::c_comparison!(_, _)
-            | CExpression::Not(_)
-            | CExpression::And(_, _)
-            | CExpression::Or(_, _)
-            | CExpression::Remainder(_, _)
-            | CExpression::ShiftLeft(_, _)
-            | CExpression::ShiftRight(_, _)
-            | CExpression::BitwiseAnd(_, _)
-            | CExpression::BitwiseOr(_, _)
-            | CExpression::BitwiseXor(_, _)
-            | CExpression::BitwiseNot(_)
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. } => false,
-        }
-    }
-
-    fn expression_pointee_is_float(&self, expression: &CExpression) -> bool {
-        let interface_type = match expression {
-            CExpression::Variable(name) => self.variable_types.get(name).copied(),
-            CExpression::Field { field_type, .. } | CExpression::UnionField { field_type, .. } => {
-                Some(*field_type)
-            }
-            CExpression::SequentialRead { interface_type, .. }
-            | CExpression::SequentialWrite { interface_type, .. } => Some(*interface_type),
-            CExpression::Cast { interface_type, .. } => Some(*interface_type),
-            CExpression::Assignment { interface_type, .. }
-            | CExpression::ScalarUpdate { interface_type, .. } => Some(*interface_type),
-            CExpression::StatementExpression { interface_type, .. } => Some(*interface_type),
-            CExpression::Index(base, _, _) => {
-                return self.expression_pointee_is_float(base);
-            }
-            _ => None,
-        };
-        matches!(
-            interface_type.and_then(InterfaceType::subscript_type),
-            Some(InterfaceType::Float32 | InterfaceType::Float64)
-        )
     }
 
     fn struct_pointer_name(&self, expression: &CExpression) -> Option<String> {
