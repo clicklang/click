@@ -81,6 +81,7 @@ fn propagate_population_reach_with(
                 )
                 .any(|spec| matches!(spec.term(), super::ResourceTerm::PopulationAuthority { .. }));
     }
+    propagate_allocation_ownership_with(definitions, dependents);
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -91,6 +92,54 @@ fn propagate_population_reach_with(
             if !definitions[parent].reaches_population {
                 definitions[parent].reaches_population = true;
                 reaching.push_back(parent);
+            }
+        }
+    }
+}
+
+/// Marks each definition whose body, in any arm, owns an allocation token,
+/// contains or names a definition so marked, or owns the right to receive one
+/// that is published.
+fn propagate_allocation_ownership_with(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    let mut owning = VecDeque::new();
+    let mut receivers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        let arms = definition.matched.iter().flat_map(|body| body.arms.iter());
+        let owned = definition
+            .contains
+            .iter()
+            .chain(arms.flat_map(|arm| arm.contains.iter()))
+            .filter(|spec| spec.access() == super::ResourceAccessMode::Own);
+        let mut owns_token = false;
+        for spec in owned {
+            if let super::ResourceTerm::Publication {
+                side: super::PublicationSide::Subscriber,
+                payload,
+                ..
+            } = spec.term()
+                && let Some(name) = payload.resource.contained_definition_name()
+            {
+                receivers.entry(name.to_string()).or_default().push(index);
+            }
+            owns_token |= spec.family() == super::ResourceFamily::Token
+                && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME);
+        }
+        definition.may_own_allocation = owns_token;
+        if owns_token {
+            owning.push_back(index);
+        }
+    }
+    while let Some(child) = owning.pop_front() {
+        let receivers = receivers
+            .remove(definitions[child].name())
+            .unwrap_or_default();
+        for &parent in dependents[child].iter().chain(&receivers) {
+            if !definitions[parent].may_own_allocation {
+                definitions[parent].may_own_allocation = true;
+                owning.push_back(parent);
             }
         }
     }
