@@ -1329,7 +1329,8 @@ described under [Result values](#result-values). `assert_eq!(a, b)` asserts `a =
 `assert_ne!(a, b)` asserts `a != b` of scalar operands, named ``Rust panic
 `assertion left == right failed` `` or `left != right` whatever their own
 message; the pair of borrows the macro compares through, `(&a, &b)`, reads
-the operands themselves
+the operands themselves. An operand read through a reference that the other
+operand reassigns, `assert_eq!(*p, { p = &y; 2 })`, is refused at import
 ([`design/charon-trial/panics`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.click)).
 
 ## Byte slices and indexing

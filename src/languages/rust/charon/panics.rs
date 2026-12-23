@@ -344,10 +344,169 @@ pub(super) fn assert_branches(blocks: &mut [out::MirBlock]) {
     }
 }
 
+/// Whether reading the shared borrow of `place` that defines `borrow`, or a
+/// value built from it in `holders`, is reading `place` itself.
+///
+/// The borrow freezes a place inside a local. It does not freeze a reference
+/// the place goes through: `p` may be assigned while `*p` is borrowed. So a
+/// place through one reference is fixed only when the local holding that
+/// reference, and any local indexing the place, is written once at most, or
+/// not between the borrow and the holders' last mention. One through a
+/// reference held in memory is not.
+fn fixed_place(
+    body: &u::ExprBody,
+    place: &a::Place,
+    borrow: a::LocalId,
+    holders: &BTreeSet<a::LocalId>,
+) -> bool {
+    match dereferences(place) {
+        0 => return true,
+        1 => {}
+        _ => return false,
+    }
+    let mut locals = BTreeSet::new();
+    place.dyn_visit(|local: &a::LocalId| {
+        locals.insert(*local);
+    });
+    // A place inside one of `locals` itself, not behind a reference it holds.
+    let inside = |place: &a::Place| {
+        let mut root = place;
+        while let a::PlaceKind::Projection(base, _) = &root.kind {
+            root = base;
+        }
+        root.as_local()
+            .filter(|local| locals.contains(local) && dereferences(place) == 0)
+    };
+    let written = |statement: &u::Statement| match &statement.kind {
+        u::StatementKind::Assign(target, value) => inside(target).or_else(|| match value {
+            a::Rvalue::Ref { place, kind, .. } if !matches!(kind, a::BorrowKind::Shared) => {
+                inside(place)
+            }
+            _ => None,
+        }),
+        _ => None,
+    };
+    let result = |block: &u::BlockData| match &block.terminator.kind {
+        u::TerminatorKind::Call { call, .. } => inside(&call.dest),
+        _ => None,
+    };
+    let mut writes: BTreeMap<a::LocalId, usize> = locals
+        .iter()
+        .map(|local| {
+            let parameter = (1..=body.locals.arg_count).contains(&local.index());
+            (*local, usize::from(parameter))
+        })
+        .collect();
+    let mut start = None;
+    let mut mentions = 0;
+    let holds = |found: &mut usize, local: &a::LocalId| {
+        *found += usize::from(holders.contains(local));
+    };
+    for (id, block) in body.body.iter_enumerated() {
+        for (index, statement) in block.statements.iter().enumerate() {
+            if let u::StatementKind::Assign(target, value) = &statement.kind {
+                if target.as_local() == Some(borrow) {
+                    start = Some((id, index));
+                }
+                if matches!(value, a::Rvalue::RawPtr { place, .. } if inside(place).is_some()) {
+                    return false;
+                }
+            }
+            if let Some(local) = written(statement) {
+                *writes.get_mut(&local).unwrap() += 1;
+            }
+            if !storage(statement) {
+                statement.dyn_visit(|local: &a::LocalId| holds(&mut mentions, local));
+            }
+        }
+        if let Some(local) = result(block) {
+            *writes.get_mut(&local).unwrap() += 1;
+        }
+        block
+            .terminator
+            .dyn_visit(|local: &a::LocalId| holds(&mut mentions, local));
+    }
+    if writes.values().all(|writes| *writes <= 1) {
+        return true;
+    }
+    // Follow the one way on from the borrow until every mention is passed.
+    let Some((mut id, mut first)) = start else {
+        return false;
+    };
+    let mut seen = BTreeSet::new();
+    let mut passed = 0;
+    while seen.insert(id) {
+        let block = &body.body[id];
+        for statement in &block.statements[first..] {
+            if !storage(statement) {
+                statement.dyn_visit(|local: &a::LocalId| holds(&mut passed, local));
+            }
+            if passed == mentions {
+                return true;
+            }
+            if written(statement).is_some() {
+                return false;
+            }
+        }
+        block
+            .terminator
+            .dyn_visit(|local: &a::LocalId| holds(&mut passed, local));
+        if passed == mentions {
+            return true;
+        }
+        if result(block).is_some() {
+            return false;
+        }
+        id = match &block.terminator.kind {
+            u::TerminatorKind::Goto { target }
+            | u::TerminatorKind::Call { target, .. }
+            | u::TerminatorKind::Drop { target, .. }
+            | u::TerminatorKind::Assert { target, .. } => *target,
+            _ => return false,
+        };
+        first = 0;
+    }
+    false
+}
+
+/// The locals that read a field of the pair `pair` back.
+fn readers(body: &u::ExprBody, pair: a::LocalId) -> BTreeSet<a::LocalId> {
+    let statements = body.body.iter().flat_map(|block| &block.statements);
+    statements
+        .filter_map(|statement| match &statement.kind {
+            u::StatementKind::Assign(target, a::Rvalue::Use(a::Operand::Copy(place), _)) => {
+                matches!(&place.kind, a::PlaceKind::Projection(base, _)
+                    if base.as_local() == Some(pair))
+                .then(|| target.as_local())
+                .flatten()
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many references `place` goes through.
+fn dereferences(place: &a::Place) -> usize {
+    let mut count = 0;
+    let mut place = place;
+    while let a::PlaceKind::Projection(base, element) = &place.kind {
+        count += usize::from(matches!(element, a::ProjectionElem::Deref));
+        place = base;
+    }
+    count
+}
+
+fn storage(statement: &u::Statement) -> bool {
+    matches!(
+        statement.kind,
+        u::StatementKind::StorageLive(_) | u::StatementKind::StorageDead(_)
+    )
+}
+
 /// `assert_eq!(x, y)` pairs its operands' borrows, `t = (&x, &y)`, and reads
 /// them back, `left = copy t.0`: each read is the borrow itself, `left =
-/// &x`, which is the same address while the shared borrow lives. The pair
-/// and the temporaries that held the borrows are dropped.
+/// &x`, when that is still the same address (`fixed_place`). The pair and
+/// the temporaries that held the borrows are dropped.
 fn unpair_borrows(body: &mut u::ExprBody, pruned: &mut BTreeSet<a::LocalId>) {
     let mentions = |body: &u::ExprBody, wanted: a::LocalId| {
         let mut count = 0;
@@ -416,6 +575,18 @@ fn unpair_borrows(body: &mut u::ExprBody, pruned: &mut BTreeSet<a::LocalId>) {
             else {
                 continue;
             };
+            // The read-back takes each borrow again, after the second operand
+            // ran: `assert_eq!(*p, { p = &y; 2 })` compares the old `*p`.
+            let readers = readers(body, pair);
+            let fixed = |(local, borrow): &(a::LocalId, a::Rvalue)| {
+                let mut holders = readers.clone();
+                holders.extend([pair, *local]);
+                matches!(borrow, a::Rvalue::Ref { place, .. }
+                    if fixed_place(body, place, *local, &holders))
+            };
+            if !fixed(&left) || !fixed(&right) {
+                continue;
+            }
             pairs.push((pair, [left, right]));
         }
     }
