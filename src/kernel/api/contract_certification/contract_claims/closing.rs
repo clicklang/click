@@ -793,8 +793,11 @@ impl ContractExitObligations {
         for claim in &context.resource_claims {
             match claims.evidence(claim.key()) {
                 Some(crate::kernel::proof::ClaimGoalEvidence::Resource(receipt)) => {
+                    // A deferred clause names nothing it returns here. The
+                    // exit check below reads the clauses itself.
                     if receipt.defers_resource_transition {
-                        return Ok(());
+                        all_checked = false;
+                        continue;
                     }
                     returned = returned
                         .unchecked_with_facts(receipt.returned_resources.facts().iter().cloned());
