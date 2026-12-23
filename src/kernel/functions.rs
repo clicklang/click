@@ -4131,9 +4131,11 @@ fn execute_verified_function_applications_with_suspension(
             // Stable views escrow their owned backing outside the residual.
             // The checked borrow plan protects that backing from the callee's
             // writes just as it protects the remaining caller-owned frame.
-            let caller_frame = transfer
-                .caller_resources_after_requirements
-                .clone()
+            let caller_frame = caller_state
+                .owners_kept_outside_open_members(
+                    &transfer.caller_resources_after_requirements,
+                    &effective_assumptions,
+                )
                 .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned());
             let kept = call_kept_ownership(
                 &caller_frame,
@@ -4273,6 +4275,11 @@ fn execute_verified_function_applications_with_suspension(
         // call's effect point together, and its initialization, liveness and
         // allocation effects then reach its exit.
         let mut post_state = entry_state.clone();
+        record_writes_through_local_aliases(
+            &mut post_state,
+            &transfer.memory_effects,
+            &effective_assumptions,
+        );
         post_state.stage_memory(memory);
         // The interface alone describes a fallible allocation. A callback
         // has no callee storage, but its result gets the same null check.
@@ -6137,6 +6144,55 @@ fn call_borrow_requirement(
         .with_context(context)
 }
 
+/// Each of `effects` whose pointer a fact equates with an automatic object's
+/// address, under that address.
+fn local_alias_ranges(effects: &[MemoryRange], assumptions: &PureFactContext) -> Vec<MemoryRange> {
+    effects
+        .iter()
+        .filter(|range| {
+            !range.base().base.is_local_block()
+                && !assumptions
+                    .equality_graph
+                    .local_slot_alias_blocks(range.base())
+                    .is_empty()
+        })
+        .flat_map(|range| {
+            assumptions
+                .equality_graph
+                .pointer_spellings(range.base())
+                .into_iter()
+                .filter(|alias| alias.base.is_local_block())
+                .map(|alias| range.with_base(alias.clone()))
+        })
+        .collect()
+}
+
+/// Records a call's or loop's writes to automatic objects under the objects'
+/// own addresses, where its write set names them by a pointer that only a fact
+/// equates with them. The fact may hold on this path alone, and a reader of the
+/// history has no facts. Work is one index lookup per effect, and the
+/// pointer's equality class where it holds a local.
+pub(super) fn record_writes_through_local_aliases(
+    state: &mut ExecutionState,
+    effects: &[MemoryRange],
+    assumptions: &PureFactContext,
+) {
+    let aliased = local_alias_ranges(effects, assumptions);
+    if aliased.is_empty() {
+        return;
+    }
+    let before = crate::kernel::intern_memory(state.memory().clone());
+    state.record_point_writes(crate::kernel::program_point::PointWrites::unconditional(
+        Arc::new(crate::kernel::RecordedWrites {
+            ranges: aliased
+                .into_iter()
+                .map(|range| (range, before.clone()))
+                .collect(),
+            ..Default::default()
+        }),
+    ));
+}
+
 fn refresh_call_written_locals<'a>(
     state: &mut ExecutionState,
     effects: impl IntoIterator<Item = &'a MemoryRange>,
@@ -6208,7 +6264,13 @@ fn exceptional_direct_function_path(
         .payload_type()
         .expect("exceptional interface");
     let payload = symbolic_call_result(payload_type, payload_identity);
-    let mut post_state = entry_state.clone().with_memory(memory.clone());
+    let mut post_state = entry_state.clone();
+    record_writes_through_local_aliases(
+        &mut post_state,
+        &transfer.memory_effects,
+        effective_assumptions,
+    );
+    let mut post_state = post_state.with_memory(memory.clone());
     post_state
         .locals
         .set_typed(CONTRACT_EXCEPTION, payload.clone(), payload_type);
@@ -9369,6 +9431,9 @@ fn forget_produced_memory(
     if produced.is_empty() {
         return Ok((memory, produced));
     }
+    // A reader of the history has no facts, so a local handed back through a
+    // pointer is forgotten under its own address too.
+    produced.extend(local_alias_ranges(&produced, assumptions));
     let caller_frame = transfer
         .caller_resources_after_requirements
         .clone()
@@ -15443,6 +15508,10 @@ fn evaluate_contract_return_resources(
     for resource in projected_cores_by_support {
         let borrow_source = output_borrow_sources.get(&resource.source).copied();
         let has_viewed_body = !resource.viewed_children.is_empty();
+        // A body whose guard the caller has not decided stays folded, so its
+        // expansion is the resource itself and shows no `views`.
+        let undecided_body =
+            matches!(resource.expansion.as_slice(), [only] if *only == resource.support);
         let constructed_borrowing_pieces = borrow_source
             .map(|source| resource.backed_pieces(source))
             .unwrap_or_default();
@@ -15473,8 +15542,9 @@ fn evaluate_contract_return_resources(
             escrow_boundary.record(support_occurrence, raw, body);
         }
         // Only the one-level frontier names the borrows this composite
-        // packages; a nested composite's own body is that composite's
-        // business (the 4b rule). The viewed pieces of an observed
+        // packages. A borrow deeper than that has no source the caller could
+        // check, and the caller would end its hold on the lent memory while
+        // the output still views it. The viewed pieces of an observed
         // population family, or of more than one unit, keep the observation
         // reading rather than an escaping borrow.
         let is_population = match support.resource() {
@@ -15490,6 +15560,27 @@ fn evaluate_contract_return_resources(
         {
             return Ok(Err(RuntimeError::FunctionContract(
                 "`from` requires a produced composite with a checked viewed body".into(),
+            )));
+        }
+        let definition = match support.resource() {
+            Resource::Composite { name, .. } => Some(name.as_str()),
+            Resource::Instance(instance) => Some(instance.name()),
+            _ => None,
+        }
+        .and_then(|name| interface.composite_resource_definition(name));
+        if definition.is_some_and(|definition| definition.nests_a_view) {
+            return Ok(Err(returned_borrow_error(
+                &support,
+                ReturnedBorrowReason::NestedView,
+            )));
+        }
+        if !is_population
+            && undecided_body
+            && definition.is_some_and(|definition| definition.has_a_view)
+        {
+            return Ok(Err(returned_borrow_error(
+                &support,
+                ReturnedBorrowReason::UndecidedView,
             )));
         }
         if !is_population && has_viewed_body && borrow_source.is_none() {
@@ -22665,16 +22756,28 @@ fn unreturned_allocation_obligation(
 }
 
 fn could_hold_packaged_allocation(state: &ExecutionState, function: &ProgramFunction) -> bool {
-    state.resources().has_owned_composites()
-        && function
-            .composite_resource_definitions()
-            .iter()
-            .any(|definition| {
-                definition.contains().iter().any(|resource| {
-                    resource.family() == ResourceFamily::Token
-                        && resource.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
-                })
-            })
+    folded_allocation_owners(state.resources(), function)
+        .next()
+        .is_some()
+}
+
+/// The owned folded resources and instances whose body can own an allocation,
+/// and the rights to receive a published resource that can.
+fn folded_allocation_owners<'a>(
+    resources: &'a ResourceContext,
+    function: &'a ProgramFunction,
+) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+    let may_own = move |name: &str| {
+        function
+            .composite_resource_definition(name)
+            .is_some_and(CompositeResourceDefinition::may_own_allocation)
+    };
+    resources.owned_folded_of_families(may_own).chain(
+        resources
+            .owned_subscribers()
+            .filter(move |(_, payload)| may_own(payload))
+            .map(|(right, _)| right),
+    )
 }
 
 /// Skip allocation projection when neither a token nor a folded owner can
@@ -22685,7 +22788,8 @@ fn project_exit_allocations(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Result<Option<ResourceContext>, RuntimeError> {
-    if !state.resources().has_owned_composites() && !state.resources().has_owned_allocation_tokens()
+    if !state.resources().has_owned_allocation_tokens()
+        && !could_hold_packaged_allocation(state, function)
     {
         return Ok(None);
     }
@@ -22703,7 +22807,9 @@ fn project_exit_allocations(
             "could not inspect allocation obligations at function return".to_string(),
         )
     })?;
-    Ok(actual.has_owned_allocation_tokens().then_some(actual))
+    let holds = actual.has_owned_allocation_tokens()
+        || folded_allocation_owners(&actual, function).next().is_some();
+    Ok(holds.then_some(actual))
 }
 
 fn unreturned_allocation_from_projection(
@@ -22874,6 +22980,16 @@ fn unreturned_allocation_from_projection(
     let returned_resources = returned_resources
         .clone()
         .unchecked_with_facts(population_bodies.facts().iter().cloned());
+    // What expansion left folded is undecided, recursive, or an instance: it
+    // may hold an allocation that the token walk below cannot see.
+    if let Some(holder) = folded_allocation_owners(actual, function).find(|fact| {
+        !checked_return_frontier.satisfies_fact(fact, assumptions)
+            && !returned_resources.satisfies_fact(fact, assumptions)
+    }) {
+        return Err(RuntimeError::UnopenedAllocationHolder {
+            resource: Box::new(holder.clone()),
+        });
+    }
     let allocation = actual
         .owned_allocation_tokens()
         .find(|allocation| {
@@ -23218,6 +23334,19 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     Ok(Some(crate::kernel::proof::LiveAllocationObligation::new(
         allocation, holder,
     )))
+}
+
+/// `state`, a rebound function frame, with `result` naming the value the
+/// function returned.
+pub fn with_program_function_result(
+    mut state: ExecutionState,
+    function: &ProgramFunction,
+    value: StoredExecutionValue,
+) -> ExecutionState {
+    if function.return_type() != ProgramType::Void {
+        set_function_result(&mut state, function, value);
+    }
+    state
 }
 
 /// The block an `allocates(result, n)` call creates, when the call's result
@@ -24739,17 +24868,8 @@ pub(super) fn function_outcome_from_body(
             )
         }
         StatementOutcome::Throw { value, state } => {
-            if !function
-                .exceptional_signature()
-                .permits(value.program_type())
-            {
-                return (
-                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
-                        "{} produced an exceptional outcome not declared by its signature",
-                        function.name()
-                    ))),
-                    obligations,
-                );
+            if let Some(error) = exceptional_outcome_refusal(function, &value, &state) {
+                return (FunctionOutcome::RuntimeError(error), obligations);
             }
             let caller_state = match restore_caller(state, None) {
                 Ok(state) => state,
@@ -24791,18 +24911,37 @@ fn exceptional_outcome_declaration_error(
     function: &ProgramFunction,
     outcome: &StatementOutcome,
 ) -> Option<RuntimeError> {
-    let StatementOutcome::Throw { value, .. } = outcome else {
-        return None;
-    };
-    (!function
+    match outcome {
+        StatementOutcome::Throw { value, state } => {
+            exceptional_outcome_refusal(function, value, state)
+        }
+        _ => None,
+    }
+}
+
+/// Why `function` cannot let this throw leave it.
+fn exceptional_outcome_refusal(
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
+    state: &ExecutionState,
+) -> Option<RuntimeError> {
+    if !function
         .exceptional_signature()
-        .permits(value.program_type()))
-    .then(|| {
-        RuntimeError::FunctionContract(format!(
+        .permits(value.program_type())
+    {
+        return Some(RuntimeError::FunctionContract(format!(
             "{} produced an exceptional outcome not declared by its signature",
             function.name()
-        ))
-    })
+        )));
+    }
+    // A throw that leaves the function owes what a return owes.
+    match super::eval::return_authority_refusal(state) {
+        Some(StatementOutcome::RuntimeError(error)) => Some(error),
+        _ => state
+            .memory()
+            .has_pending_heap_allocation()
+            .then_some(RuntimeError::UnresolvedAllocationOutcome),
+    }
 }
 
 impl From<bool> for StoredConditionTerm {

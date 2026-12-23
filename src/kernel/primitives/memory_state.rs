@@ -4749,6 +4749,52 @@ fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
 /// answered `false` here. That negative answer is not separation evidence:
 /// the free-retirement path separately requires separation before keeping a
 /// cached cell, and clears whole blocks for known aliases of the base.
+/// The bytes `[start, end)` of its block that a `byte_width` access at
+/// `pointer` stays within, for an offset that is one scaled index and a
+/// constant: the index's signed interval, or for an unsigned 64-bit index its
+/// unsigned interval, as the facts bound it.
+fn indexed_byte_bounds(
+    pointer: &Address,
+    byte_width: u32,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    let (atoms, shift) =
+        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&pointer.offset);
+    let [atom] = atoms.as_slice() else {
+        return None;
+    };
+    let (interval, scale) = match atom.view() {
+        OffsetView::Int32Scaled {
+            index: value,
+            byte_width: scale,
+        } => (
+            assumptions.signed_interval_view(value.operand_view()),
+            scale,
+        ),
+        // `values[x]` for an unsigned index scales its zero-extended
+        // 64-bit value; its range is the index's unsigned range.
+        OffsetView::Int64Scaled {
+            index: value,
+            byte_width: scale,
+            unsigned: true,
+        } => (
+            assumptions.unsigned_wide_index_interval_view(value.operand_view()),
+            scale,
+        ),
+        _ => return None,
+    };
+    if scale <= 0 {
+        return None;
+    }
+    let (low, high) = interval?;
+    let start = low.checked_mul(scale)?.checked_add(shift)?;
+    let end = high
+        .checked_mul(scale)?
+        .checked_add(shift)?
+        .checked_add(i64::from(byte_width))?;
+    Some((start, end))
+}
+
 fn heap_allocation_may_contain_pointer(
     base: &Address,
     pointer: &Address,
@@ -5471,16 +5517,15 @@ impl SymbolicMemory {
         candidates.any_element(&self.heap.uninitialized_allocations, |base| {
             heap_allocation_may_contain_pointer(base, pointer, assumptions)
         }) || candidates.any_entry(&self.heap.zeroed_prefix_allocations, |base, prefix| {
-            let Some(offset) = pointer.offset.as_const() else {
-                return false;
-            };
-            let Ok(offset) = u32::try_from(offset) else {
-                return false;
-            };
-            let Some(end) = offset.checked_add(byte_width) else {
-                return false;
-            };
-            heap_allocation_may_contain_pointer(base, pointer, assumptions) && end > *prefix
+            // Only bytes the facts place inside the prefix are known to be
+            // zero. An index they do not bound may reach the unwritten tail.
+            let in_prefix = pointer
+                .offset
+                .as_const()
+                .and_then(|start| Some((start, start.checked_add(i64::from(byte_width))?)))
+                .or_else(|| indexed_byte_bounds(pointer, byte_width, assumptions))
+                .is_some_and(|(start, end)| start >= 0 && end <= i64::from(*prefix));
+            !in_prefix && heap_allocation_may_contain_pointer(base, pointer, assumptions)
         })
     }
 
@@ -5529,10 +5574,17 @@ impl SymbolicMemory {
         if mutable_ranges.is_empty() {
             return;
         }
+        // Keeping the zeros needs evidence of separation. A range spelled from
+        // another block, such as a pointer a call returned, can name any part
+        // of the allocation, so only proven distinct blocks are evidence.
         let written = |base: &Address| {
-            mutable_ranges
-                .iter()
-                .any(|range| heap_allocation_may_contain_pointer(base, range.base(), assumptions))
+            mutable_ranges.iter().any(|range| {
+                if base.base == range.base().base {
+                    heap_allocation_may_contain_pointer(base, range.base(), assumptions)
+                } else {
+                    !base.base.proven_distinct(&range.base().base)
+                }
+            })
         };
         // An allocation based in a block proven distinct from every range
         // base contains none of them.
@@ -5782,9 +5834,26 @@ impl SymbolicMemory {
         // and the retired alias blocks are not proven distinct from it.
         let candidates = AliasCandidates::of_block(&base.base);
         let heap = std::sync::Arc::make_mut(&mut self.heap);
+        // Dropping the claims must not make a block look unallocated: a
+        // pointer read after this call can still point into it.
+        let mut retired_heap = retired_blocks
+            .iter()
+            .filter(|block| matches!(block, AddressBase::Heap(_)))
+            .cloned()
+            .collect::<Vec<_>>();
         candidates.retain_map(&mut heap.live_allocations, |candidate, _| {
-            !retired_claim(candidate)
+            let retired = retired_claim(candidate);
+            if retired && matches!(candidate.base, AddressBase::Heap(_)) {
+                retired_heap.push(candidate.base.clone());
+            }
+            !retired
         });
+        if !retired_heap.is_empty() {
+            let retired = &mut std::sync::Arc::make_mut(&mut self.forgotten).retired_heap_blocks;
+            for block in retired_heap {
+                retired.insert(block);
+            }
+        }
         candidates.retain_set(&mut heap.uninitialized_allocations, |candidate| {
             !retired_claim(candidate)
         });
@@ -5970,6 +6039,11 @@ impl SymbolicMemory {
                 .heap
                 .pending_allocations
                 .contains_key(&base(AddressBase::Symbolic(Variable(identity))))
+            // A block a call may have freed, claimed no longer.
+            || self
+                .forgotten
+                .retired_heap_blocks
+                .contains(&AddressBase::Heap(identity))
     }
 
     /// Every heap identity [`Self::heap_identity_allocated`] answers true
@@ -6012,6 +6086,15 @@ impl SymbolicMemory {
                     .keys()
                     .filter_map(|base| match base.base {
                         AddressBase::Symbolic(variable) => Some(variable.0),
+                        _ => None,
+                    }),
+            )
+            .chain(
+                self.forgotten
+                    .retired_heap_blocks
+                    .iter()
+                    .filter_map(|block| match block {
+                        AddressBase::Heap(identity) => Some(*identity),
                         _ => None,
                     }),
             )
@@ -6418,6 +6501,12 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.forgotten.ended_addressable_local_blocks),
         );
+        let retired_heap_blocks = union_of_arm_sets(
+            &first.forgotten.retired_heap_blocks,
+            others
+                .iter()
+                .map(|memory| &memory.forgotten.retired_heap_blocks),
+        );
         let live_allocations = union_of_arm_maps(
             &first.heap.live_allocations,
             others.iter().map(|memory| &memory.heap.live_allocations),
@@ -6667,6 +6756,7 @@ impl SymbolicMemory {
         let forgotten = std::sync::Arc::make_mut(&mut self.forgotten);
         forgotten.ended_local_blocks = ended_local_blocks;
         forgotten.ended_addressable_local_blocks = ended_addressable_local_blocks;
+        forgotten.retired_heap_blocks = retired_heap_blocks;
         // A forget mark says this state is some earlier one with cached
         // values dropped and the memory itself unchanged. The joined memory
         // is no arm's memory: it is their abstraction, named by its own
@@ -8758,47 +8848,9 @@ impl SymbolicMemory {
         if let Some(offset) = pointer.offset.as_const() {
             return self.written_interval(&pointer.base, offset, offset + i64::from(byte_width));
         }
-        let (atoms, shift) =
-            crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&pointer.offset);
-        let [atom] = atoms.as_slice() else {
-            return false;
-        };
-        let (interval, scale) = match atom.view() {
-            OffsetView::Int32Scaled {
-                index: value,
-                byte_width: scale,
-            } => (
-                assumptions.signed_interval_view(value.operand_view()),
-                scale,
-            ),
-            // `values[x]` for an unsigned index scales its zero-extended
-            // 64-bit value; its range is the index's unsigned range.
-            OffsetView::Int64Scaled {
-                index: value,
-                byte_width: scale,
-                unsigned: true,
-            } => (
-                assumptions.unsigned_wide_index_interval_view(value.operand_view()),
-                scale,
-            ),
-            _ => return false,
-        };
-        if scale <= 0 {
-            return false;
-        }
-        let Some((low, high)) = interval else {
-            return false;
-        };
-        let (Some(start), Some(end)) = (
-            low.checked_mul(scale)
-                .and_then(|bytes| bytes.checked_add(shift)),
-            high.checked_mul(scale)
-                .and_then(|bytes| bytes.checked_add(shift))
-                .and_then(|bytes| bytes.checked_add(i64::from(byte_width))),
-        ) else {
-            return false;
-        };
-        start < end && self.written_interval(&pointer.base, start, end)
+        indexed_byte_bounds(pointer, byte_width, assumptions).is_some_and(|(start, end)| {
+            start < end && self.written_interval(&pointer.base, start, end)
+        })
     }
 
     /// Whether any typed union overlay is recorded at exactly this pointer.

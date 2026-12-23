@@ -501,10 +501,17 @@ private:
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
     if (is_axiom(declaration))
       return lower_axiom(declaration);
+    if (!check_function_attributes(declaration))
+      return std::nullopt;
     if (is_external(declaration))
       return lower_axiom(declaration, /*external=*/true);
-    if (!refuse_optimizer_promises(declaration))
+    // `#pragma weak` marks a definition without a written attribute.
+    if (declaration->isWeak()) {
+      fail(declaration->getLocation(),
+           "a weak C++ function definition is not modeled: a call runs another "
+           "definition of the function when the program links one");
       return std::nullopt;
+    }
     // Clang has checked the definition. Keep its real signature, and
     // leave the body and its outgoing calls outside this capture.
     if (interfaces_.count(declaration->getQualifiedNameAsString()) &&
@@ -1480,6 +1487,22 @@ private:
     return false;
   }
 
+  // At an optimizing level Clang aligns each access through a pointer whose
+  // type is an alias declared `align_value`, and Click does not check that.
+  bool refuse_alias_promises(clang::QualType type, clang::SourceLocation location) {
+    if (!context_.getLangOpts().Optimize)
+      return true;
+    while (const auto *alias = type->getAs<clang::TypedefType>()) {
+      if (alias->getDecl()->hasAttr<clang::AlignValueAttr>()) {
+        fail(location, "the `align_value` attribute is an optimizer promise Click does not "
+                       "check; at an optimizing level Clang trusts it");
+        return false;
+      }
+      type = alias->desugar();
+    }
+    return true;
+  }
+
   std::optional<Json> lower_referent(clang::QualType type,
                                     clang::SourceLocation location,
                                     const clang::TypedefNameDecl *source_alias) {
@@ -1513,7 +1536,7 @@ private:
     }
     if (std_function_prototype(type) != nullptr)
       return lower_function_pointer_type(type, location);
-    if (!canonical_alignment(type, location))
+    if (!canonical_alignment(type, location) || !refuse_alias_promises(type, location))
       return std::nullopt;
     if (type->isVoidType()) {
       llvm::json::Object result;
@@ -6397,6 +6420,41 @@ private:
     return true;
   }
 
+  // Whether `statement`, run by the destructor of `record`, may reach a pure
+  // virtual method on `this`: calls one, calls a method that does, or uses
+  // `this` in a way this does not follow.
+  static bool reaches_pure_method(const clang::Stmt *statement,
+                                  const clang::CXXRecordDecl *record,
+                                  std::set<const clang::FunctionDecl *> &followed) {
+    if (statement == nullptr) return false;
+    if (llvm::isa<clang::CXXThisExpr>(statement)) return true;
+    const auto on_this = [](const clang::Expr *object) {
+      return llvm::isa<clang::CXXThisExpr>(object->IgnoreParenImpCasts());
+    };
+    const auto reaches = [&](const clang::Stmt *part) {
+      return reaches_pure_method(part, record, followed);
+    };
+    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(statement);
+        member != nullptr && llvm::isa<clang::FieldDecl>(member->getMemberDecl()) &&
+        on_this(member->getBase()))
+      return false;
+    if (const auto *call = llvm::dyn_cast<clang::CXXMemberCallExpr>(statement)) {
+      const auto *member =
+          llvm::dyn_cast<clang::MemberExpr>(call->getCallee()->IgnoreParenImpCasts());
+      if (member != nullptr && on_this(member->getBase())) {
+        const clang::CXXMethodDecl *method = call->getMethodDecl();
+        if (method->isVirtual() && !member->hasQualifier())
+          method = method->getCorrespondingMethodInClass(record);
+        const clang::FunctionDecl *definition = nullptr;
+        if (method == nullptr || method->isPureVirtual() || !method->hasBody(definition))
+          return true;
+        return llvm::any_of(call->arguments(), reaches) ||
+               (followed.insert(definition).second && reaches(definition->getBody()));
+      }
+    }
+    return llvm::any_of(statement->children(), reaches);
+  }
+
   bool validate_destructor(const clang::CXXDestructorDecl *destructor,
                            const clang::CXXRecordDecl *record,
                            bool empty_body_allowed = false) {
@@ -6437,6 +6495,14 @@ private:
     if (body == nullptr || (body->body_empty() && !empty_body_allowed)) {
       fail(destructor->getLocation(),
            "the terminal-cleanup slice requires a nonempty destructor body");
+      return false;
+    }
+    // Once it runs, the object is of this class, whose pure virtual methods
+    // have no override: calling one is undefined.
+    std::set<const clang::FunctionDecl *> followed;
+    if (record->isAbstract() && reaches_pure_method(body, record, followed)) {
+      fail(destructor->getLocation(),
+           "a C++ destructor may not reach a pure virtual method of its class");
       return false;
     }
     return true;
@@ -7186,25 +7252,50 @@ private:
   }
 
   // At an optimizing level Clang trusts these attributes as promises from the
-  // programmer, and Click does not check them. A system-header function is an
-  // axiom whose contract Click supplies, so only the project's own
-  // declarations are refused (`docs/reference/cli/import.md#optimizer-promises`).
-  bool refuse_optimizer_promises(const clang::FunctionDecl *declaration) {
-    if (!context_.getLangOpts().Optimize)
-      return true;
-    auto refuse = [&](const clang::Attr *attribute) {
-      if (attribute->isImplicit())
-        return false;
-      if (!llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
+  // programmer, and Click does not check them.
+  static bool is_optimizer_promise(const clang::Attr *attribute) {
+    return llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
                      clang::PureAttr, clang::LeafAttr, clang::NoReturnAttr,
                      clang::CXX11NoReturnAttr, clang::C11NoReturnAttr,
                      clang::ReturnsTwiceAttr, clang::RestrictAttr, clang::AllocSizeAttr,
-                     clang::AllocAlignAttr, clang::AssumeAlignedAttr>(attribute))
+                     clang::AllocAlignAttr, clang::AssumeAlignedAttr, clang::AlignValueAttr,
+                     clang::NoEscapeAttr>(attribute);
+  }
+
+  // Attributes of a function or parameter that change neither which body a
+  // call runs nor what it does: diagnostics, inlining, placement and
+  // debugging. `override` and `final` are attributes to Clang too.
+  static bool is_neutral_attribute(const clang::Attr *attribute) {
+    return llvm::isa<clang::UnusedAttr, clang::WarnUnusedResultAttr, clang::DeprecatedAttr,
+                     clang::AnnotateAttr, clang::FormatAttr, clang::FormatArgAttr,
+                     clang::LifetimeBoundAttr, clang::NoInlineAttr, clang::AlwaysInlineAttr,
+                     clang::ColdAttr, clang::HotAttr, clang::FlattenAttr, clang::MinSizeAttr,
+                     clang::UsedAttr, clang::SectionAttr, clang::VisibilityAttr,
+                     clang::NoDebugAttr, clang::NoInstrumentFunctionAttr, clang::AbiTagAttr,
+                     clang::ExcludeFromExplicitInstantiationAttr, clang::OverrideAttr,
+                     clang::FinalAttr>(attribute);
+  }
+
+  // A system-header function is an axiom whose contract Click supplies, so
+  // only the project's own declarations are refused. An attribute that is
+  // neither a known promise nor known to be neutral is refused by name
+  // (`docs/reference/cli/capture.md#optimizer-promises`).
+  bool check_function_attributes(const clang::FunctionDecl *declaration) {
+    auto refuse = [&](const clang::Attr *attribute) {
+      if (attribute->isImplicit() || is_neutral_attribute(attribute))
+        return false;
+      const std::string name = std::string("the `") + attribute->getSpelling() + "` attribute ";
+      if (!is_optimizer_promise(attribute)) {
+        fail(attribute->getLocation(),
+             name + "is not modeled on a C++ function or parameter: it may change what a "
+                    "call runs");
+        return true;
+      }
+      if (!context_.getLangOpts().Optimize)
         return false;
       fail(attribute->getLocation(),
-           std::string("the `") + attribute->getSpelling() +
-               "` attribute is an optimizer promise Click does not check; at an "
-               "optimizing level Clang trusts it");
+           name + "is an optimizer promise Click does not check; at an "
+                  "optimizing level Clang trusts it");
       return true;
     };
     for (const clang::FunctionDecl *redeclaration : declaration->redecls()) {

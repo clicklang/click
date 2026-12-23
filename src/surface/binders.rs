@@ -389,6 +389,9 @@ pub(super) struct BinderSet {
     generated: BTreeSet<GeneratedBinderId>,
 }
 impl BinderSet {
+    pub fn is_empty(&self) -> bool {
+        self.written.is_empty() && self.generated.is_empty()
+    }
     pub fn new() -> Self {
         Self::default()
     }

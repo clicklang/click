@@ -1,6 +1,8 @@
 //! Exclusive sequential population openings. Membership remains in the
 //! resource context, but cannot independently reopen a suspended body.
-use super::{ExecutionState, ResourceArguments};
+use super::{
+    ExecutionState, PureFactContext, Resource, ResourceArguments, ResourceContext, ResourceFact,
+};
 use crate::persistent::PersistentSet;
 use std::sync::{
     Arc,
@@ -152,6 +154,52 @@ impl ExecutionState {
             .as_ref()?
             .entry_count_acquired_point(variable)
     }
+    /// The heads of this state's open members, innermost scope first. An
+    /// open instance is not among them: opening it consumed it.
+    fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
+        std::iter::successors(self.population_access.0.as_deref(), |frame| {
+            frame.parent.0.as_deref()
+        })
+        .filter_map(|frame| match &frame.key {
+            Key::Family(name, arguments) => Some(ResourceFact::own(Resource::Composite {
+                name: name.clone(),
+                arguments: arguments.clone(),
+            })),
+            Key::Instance(_) => None,
+        })
+    }
+
+    /// The owners in `resources` that may keep a cell across another
+    /// party's write.
+    ///
+    /// An open member's head stays listed beside its exposed body, and the
+    /// body may be what the other party was given. So the head keeps
+    /// nothing; what is still held of the body keeps its own cells. Each open
+    /// scope costs one indexed removal, which finds an equal spelling too. A
+    /// member that is neither owned nor viewed here was moved away while
+    /// open, and then nothing is kept.
+    pub(in crate::kernel) fn owners_kept_outside_open_members(
+        &self,
+        resources: &ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> ResourceContext {
+        let mut kept = resources.clone();
+        for member in self.open_population_members() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(rest) = kept
+                .clone()
+                .without_fact_incrementally(&member, assumptions)
+            {
+                kept = rest;
+            } else if !kept
+                .satisfies_fact(&ResourceFact::View(member.resource().clone()), assumptions)
+            {
+                return ResourceContext::default();
+            }
+        }
+        kept
+    }
+
     pub fn has_open_resource_bodies(&self) -> bool {
         self.population_access.0.is_some()
     }

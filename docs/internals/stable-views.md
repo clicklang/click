@@ -38,7 +38,9 @@ cell does not protect the pointee unless the resource body includes it. An
 empty range grants no dereference, protects nothing, and proves neither
 nonnullness nor a live allocation. A call requirement whose range endpoints
 are equal under the checked context needs no backing or borrow transition,
-matching the resource algebra's empty-range entailment. Unknown endpoints
+matching the resource algebra's empty-range entailment. With 64-bit endpoints
+the context must also show that the end lies within an object, because the
+callee may use that bound and no backing supplies it. Unknown endpoints
 continue through ordinary backing checks.
 
 ## Laws
@@ -322,7 +324,12 @@ the new head leaves their backing protected.
 requirement. Its normalized requirement index travels with each emitted child
 occurrence. An `owns` return carries its reserved input occurrence directly.
 The caller checks the emitted pieces against the selected borrow and attaches
-one hold per returned head. Consuming a composite releases its hold unless
+one hold per returned head. A returned head that owns a resource with a
+`views` of its own is refused: its frontier does not show that borrow, so the
+caller would release the hold while the head still views the memory.
+`CompositeResourceDefinition::nests_a_view` records this once per definition.
+A head with a `views` of its own (`has_a_view`) whose guard is undecided at the
+call is refused for the same reason: its body stays folded and shows no view. Consuming a composite releases its hold unless
 the call transfers it to a returned head. Recovery restores the owner after
 the last hold for its borrow ends.
 

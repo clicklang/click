@@ -2,6 +2,41 @@
 use super::*;
 
 #[test]
+fn inferred_sums_and_aliases_validate_in_source_order() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        let sum = format!("x{}", " + 1".repeat(size));
+        let mut aliases = String::from("let v0 = x; ");
+        for i in 1..size / 2 {
+            aliases.push_str(&format!("let v{i} = v{}; ", i - 1));
+        }
+        let last = size / 2 - 1;
+        let source = format!(
+            "function first<T>(x: T, y: T) -> T {{ x }}
+             theorem observe(x: uint32, n: Integer) {{
+                 ensures type_of(first(n, {sum})) == type(Integer);
+                 ensures type_of(first({aliases}v{last} + 1, x)) == type(uint32);
+             }}"
+        );
+        // Include expansion and the static query's validation in the
+        // regression. Measure after the library has been loaded.
+        let file = parser::parse(&source).unwrap();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            validate_click_definitions(&file)
+        });
+        result.unwrap();
+        costs.push(work);
+    }
+    for pair in costs.windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && pair[1] <= 5 * pair[0],
+            "{costs:?}"
+        );
+    }
+}
+
+#[test]
 fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types() {
     use SyntaxTerm as T;
     let _session = crate::kernel::VerificationSession::enter();
@@ -64,5 +99,120 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
         };
         assert_eq!(small, next);
         assert!(cost < larger && *larger <= 5 * cost, "{costs:?}");
+    }
+}
+
+#[test]
+fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
+    use crate::instrumentation::measure_deterministic_work;
+    use SyntaxTerm as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let mut types = ConstructorTypes::new([], [], [], []);
+        let parameter = ClickType::Parameter("T".into());
+        let signature = |arity| Signature {
+            type_parameters: vec!["T".into()],
+            parameters: vec![parameter.clone(); arity],
+            result: Some(parameter.clone()),
+        };
+        types.functions.insert("first".into(), signature(2));
+        types.functions.insert("wide".into(), signature(size));
+        for index in 0..size {
+            types
+                .functions
+                .insert(format!("other{index}"), signature(2));
+        }
+        let fixed = [
+            ("x".to_owned(), ClickType::Program(InterfaceType::UInt8)),
+            ("y".to_owned(), ClickType::Program(InterfaceType::UInt32)),
+            ("n".to_owned(), ClickType::Integer),
+        ];
+        types.enter_declaration(
+            fixed
+                .into_iter()
+                .chain((0..size).map(|i| (format!("unused{i}"), ClickType::Integer))),
+        );
+        // A source parameter and a lexical binder can have the same name.
+        // Qualified lookup must still select the byte in the source index.
+        types.program.borrow_mut().parameters =
+            std::iter::once(("y".into(), ClickType::Program(InterfaceType::UInt8)))
+                .chain((0..size).map(|i| {
+                    (
+                        format!("source{i}"),
+                        ClickType::Program(InterfaceType::Int32),
+                    )
+                }))
+                .collect();
+
+        let name = |n: &str| T::Binding(n.into());
+        let sum = |width| {
+            (0..width).fold(name("x"), |a, _| {
+                T::Add(Box::new(a), Box::new(T::IntegerLiteral("1".into())))
+            })
+        };
+        let measure = |values: Vec<T>, error: Option<&str>| {
+            let function = if values.len() == 2 { "first" } else { "wide" };
+            let mut arguments = CallArguments::from(values);
+            let (result, work) = measure_deterministic_work(|| {
+                types.resolve_call(CallKind::Function, function, &mut arguments)
+            });
+            if let Some(error) = error {
+                let message = result.unwrap_err();
+                assert!(message.message().contains(error), "{message:?}");
+            } else {
+                result.unwrap();
+                assert!(matches!(
+                    arguments[0],
+                    T::MachineContext(InterfaceType::UInt8, _) | T::IntegerContext(_)
+                ));
+            }
+            work
+        };
+        let mut many = vec![sum(1); size];
+        many[size - 1] = name("x");
+        let last = measure(many.clone(), None);
+        many[size - 2] = name("y");
+        let conflict = measure(many, Some("both uint32 and uint8"));
+        let (_, nested) = measure_deterministic_work(|| {
+            let mut call = name("x");
+            for _ in 0..size {
+                let mut arguments = CallArguments::from(vec![sum(1), call]);
+                types
+                    .resolve_call(CallKind::Function, "first", &mut arguments)
+                    .unwrap();
+                call = T::Call {
+                    name: "first".into(),
+                    arguments,
+                };
+            }
+            assert_eq!(
+                types.binding_type(&call),
+                Some(ClickType::Program(InterfaceType::UInt8))
+            );
+        });
+        samples.push((
+            [
+                measure(vec![sum(4), name("x")], None),
+                measure(vec![sum(4), T::ProgramBinding("y".into())], None),
+                measure(vec![sum(1), sum(1)], Some("ambiguous arithmetic")),
+            ],
+            [
+                measure(vec![sum(size), name("x")], None),
+                measure(vec![sum(size), name("n")], None),
+                last,
+                conflict,
+                nested,
+            ],
+        ));
+    }
+    for pair in samples.windows(2) {
+        let [(fixed, small), (other, large)] = pair else {
+            unreachable!()
+        };
+        assert_eq!(fixed, other);
+        for (&a, &b) in small.iter().zip(large) {
+            assert!(a > 0 && a < b && b <= 5 * a, "{samples:?}");
+        }
     }
 }
