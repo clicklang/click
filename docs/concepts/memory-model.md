@@ -374,6 +374,14 @@ block needs a byte shown at the comparison too: a readable first cell, or a size
 the facts there show positive, such as `requires n >= 1`
 (`mdtests/live_blocks_the_caller_knows_are_nonempty_differ.md`).
 
+Three true claims about integer addresses of different objects have no known
+proof:
+
+- Two saved addresses differ, when they are compared after both blocks were
+  freed. A comparison made while both are live is decided.
+- `(uintptr_t)a + k != (uintptr_t)b + k`, the same offset added to both.
+- Tagged addresses differ, such as `((uintptr_t)&x | 1) != ((uintptr_t)&y | 1)`.
+
 ## Byte view of integer cells
 
 Known cells are typed: a store of an `unsigned int` records one four-byte
