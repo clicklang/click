@@ -820,9 +820,11 @@ generated in resource bodies. Speed not measured.
   and the PR none; 51 true claims kept. Not reached: struct pointers at
   `old(p)`, theorems that read a global, `defined`. 212 seems limited to `let`
   and match arms inside a predicate; binders and `forall` are right.
-- With 202's fix, a member created in one `if` arm is declared with
-  `if n > 0 { produces tok(o); }` or `produces result of tok(o)`; both verify,
-  so nothing new is needed (lane 26 corrected itself).
+- With 202's fix, a member created in one `if` arm can be declared with
+  `if n > 0 { produces tok(o); }` or `produces result of tok(o)`, but every call
+  of such a function is refused. Callable ones would be a new feature: tell the
+  user. No existing mdtest does this (text search). Known limit: the guard
+  itself isn't checked against the body; only harmless while calls are refused.
 - Lane 12, 10:47 UTC: 16/d repaired locally, PR after #7662. Negated library
   theorems: 201 refused, 0 accepted, 59 not testable by copying. Dead proof text
   after a loop whose exits all return is never run, so `have 0 == 1` passes there
