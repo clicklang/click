@@ -293,6 +293,7 @@ local libc++ copy, which is not included.
 | 187 | 6 | two string literals are proved `separate`, though `c.md` says they may share storage; 1 with gcc and clang where 0 is proved (`primitives/resource_algebra.rs` ~2079 and ~5482, `memory_reasoning.rs` ~3826) | expected about 20 lines | lane 6, after 88 |
 | 188 | 24 | SEVERE: a call that copies `q->v` is taken to copy `q->u`, when `q`'s struct is held in a folded resource and opened automatically for the call; 2 at run time where 5 is proved, and the true claim is refused; also plain Rust with `Box` | cause unknown | lane 24 tracing |
 | 189 | 21 | C++: `#pragma redefine_extname` or a file-scope `asm` binds a call to another function and Click ignores both; clang and g++ return 2 where 1 is proved (`tools/cpp-exporter/main.cpp`) | small | lane 21, after #7644 |
+| 190 | 10 | SEVERE: a theorem applied at `old(p)` reads `q[0]` in the old memory but `*q` in the current one, so a true theorem has a false instance; proves `0 == 1` with nothing assumed, and a stale value survives a write (`surface/lowering/annotations.rs` ~2288 and ~8084) | unknown | lane 10, next; may cover 103 |
 
 ## Large findings
 
