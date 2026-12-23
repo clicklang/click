@@ -248,6 +248,7 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
 
 mod comparison_elaboration;
 mod observations;
+mod read_state;
 pub(in crate::surface) use comparison_elaboration::ContractLetKind;
 mod declarations;
 mod declared_scope;
@@ -6320,6 +6321,7 @@ impl AnnotationLowerer<'_> {
         pointer: SpecExpression,
         lowered: &ProgramExpression,
         offset_bytes: crate::kernel::LayoutOffset,
+        point: SpecPoint,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
         let pointer = if offset_bytes == crate::kernel::LayoutOffset::Bytes(0) {
@@ -6340,13 +6342,13 @@ impl AnnotationLowerer<'_> {
                 element.get().ptr(),
             )),
             ProgramExpression::TypedLoad { value_type, .. } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point,
                 pointer: Box::new(pointer),
                 value_type: *value_type,
                 exact: false,
             }),
             ProgramExpression::Load(pointer_expression) => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point,
                 pointer: Box::new(pointer),
                 value_type: self.known_pointee_type(pointer_expression, environment)?,
                 exact: false,
@@ -6511,11 +6513,13 @@ impl AnnotationLowerer<'_> {
 
     /// `let name = value in body` of a lowered C value: a specification
     /// `let`, once a fixed value has the type the `let` declares, whose body
-    /// `lower_body` lowers with `name` read as the bound value.
+    /// `lower_body` lowers with `name` read as the bound value. `source` is the
+    /// elaborated term `value` was lowered from.
     pub(super) fn native_let_to_spec(
         &mut self,
         name: &SurfaceBinder,
         click_type: Option<&ClickType>,
+        source: &crate::surface::SurfaceTerm,
         value: SpecExpression,
         environment: &SpecElaborationContext,
         lower_body: impl FnOnce(&mut Self, &SpecElaborationContext) -> Result<SpecExpression, String>,
@@ -6543,6 +6547,7 @@ impl AnnotationLowerer<'_> {
             .and_then(ClickType::interface_type)
             .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()));
         body_environment.shadow(name);
+        body_environment.bind_pointer_alias(name, source, environment);
         body_environment
             .values
             .insert(name, SpecBinding::Variable(reference_type));
@@ -7853,7 +7858,7 @@ impl AnnotationLowerer<'_> {
                     byte_width: element_type.byte_width(),
                 };
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.current_point.clone(),
+                    point: environment.program_read_point(base),
                     pointer: Box::new(pointer),
                     value_type: element_type,
                     exact: false,
@@ -7908,14 +7913,14 @@ impl AnnotationLowerer<'_> {
                     });
                 }
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.current_point.clone(),
+                    point: environment.program_read_point(pointer),
                     pointer: boxed(pointer)?,
                     value_type: *value_type,
                     exact: false,
                 })
             }
             ProgramExpression::Load(pointer) => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.program_read_point(pointer),
                 pointer: boxed(pointer)?,
                 value_type: self.known_pointee_type(pointer, environment)?,
                 exact: false,
@@ -8049,9 +8054,9 @@ impl AnnotationLowerer<'_> {
                 }
             }
             // Reads a pointer-valued base: the
-            // pointer, at the current state.
+            // pointer, where the name it starts from is read.
             SurfaceArray::Pointer(pointer) => Ok((
-                environment.current_point.clone(),
+                environment.term_read_point(pointer),
                 self.lower_surface_native(pointer, environment)?,
             )),
             // Steps an array: `a - k` moves by
