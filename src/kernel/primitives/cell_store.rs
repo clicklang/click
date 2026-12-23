@@ -1187,6 +1187,29 @@ struct PointerReachableIndex {
     external: HashedOrdMap<Address, StoredMemoryValue>,
 }
 
+impl UnownedObjectIndex {
+    /// Decide the cell at `key` again from the index's cells and owners.
+    fn update(&mut self, key: Address) {
+        crate::instrumentation::record_deterministic_work(1);
+        let owned = self.cells.get(&key).is_none_or(|value| {
+            PureFactContext::new().flat_owner_covers_access(
+                &self.resources,
+                &key,
+                crate::kernel::reasoning::nonzero_cell_access_width(value.byte_width()),
+            )
+        });
+        if owned {
+            self.unowned.remove(&key);
+            self.reachable.remove(&key);
+            return;
+        }
+        if !super::block_is_never_address_taken_local(&key.base) {
+            self.reachable.insert(key.clone(), ());
+        }
+        self.unowned.insert(key, ());
+    }
+}
+
 impl PointerReachableIndex {
     fn update(&mut self, key: Address, value: Option<&StoredMemoryValue>) {
         if super::block_is_never_address_taken_local(&key.base) {
@@ -1679,13 +1702,11 @@ impl CellStore {
         resources: &crate::kernel::ResourceContext,
         through_pointer: bool,
     ) -> HashedOrdMap<Address, ()> {
-        let assumptions = PureFactContext::new();
         let mut guard = self.unowned_object_index.lock().unwrap();
         let previous = guard.take();
         let generation = super::memory_state::never_address_taken_generation();
-        let reaches = |key: &Address| !super::block_is_never_address_taken_local(&key.base);
         let mut changes = BTreeSet::new();
-        let (mut unowned, mut reachable) = if let Some(index) = previous {
+        let mut index = if let Some(mut index) = previous {
             changes.extend(index.cells.diff(&self.concrete).filter_map(|change| {
                 let key = change.key();
                 (key.base != AddressBase::ExternalArgument).then(|| key.clone())
@@ -1704,18 +1725,16 @@ impl CellStore {
                         .map(|(key, _)| key.clone()),
                 );
             }
-            let reachable = if index.generation == generation {
-                index.reachable
-            } else {
-                index
+            if index.generation != generation {
+                index.reachable = index
                     .unowned
                     .keys()
                     .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                    .filter(|key| reaches(key))
+                    .filter(|key| !super::block_is_never_address_taken_local(&key.base))
                     .map(|key| (key.clone(), ()))
-                    .collect()
-            };
-            (index.unowned, reachable)
+                    .collect();
+            }
+            index
         } else {
             changes.extend(
                 self.concrete
@@ -1723,39 +1742,26 @@ impl CellStore {
                     .filter(|key| key.base != AddressBase::ExternalArgument)
                     .cloned(),
             );
-            (HashedOrdMap::new(), HashedOrdMap::new())
-        };
-        for key in changes {
-            crate::instrumentation::record_deterministic_work(1);
-            let owned = self.concrete.get(&key).is_none_or(|value| {
-                assumptions.flat_owner_covers_access(
-                    resources,
-                    &key,
-                    crate::kernel::reasoning::nonzero_cell_access_width(value.byte_width()),
-                )
-            });
-            if owned {
-                unowned.remove(&key);
-                reachable.remove(&key);
-            } else {
-                if reaches(&key) {
-                    reachable.insert(key.clone(), ());
-                }
-                unowned.insert(key, ());
+            UnownedObjectIndex {
+                cells: self.concrete.clone(),
+                resources: resources.clone(),
+                unowned: HashedOrdMap::new(),
+                reachable: HashedOrdMap::new(),
+                generation,
             }
+        };
+        index.cells = self.concrete.clone();
+        index.resources = resources.clone();
+        index.generation = generation;
+        for key in changes {
+            index.update(key);
         }
         let selected = if through_pointer {
-            reachable.clone()
+            index.reachable.clone()
         } else {
-            unowned.clone()
+            index.unowned.clone()
         };
-        *guard = Some(UnownedObjectIndex {
-            cells: self.concrete.clone(),
-            resources: resources.clone(),
-            unowned,
-            reachable,
-            generation,
-        });
+        *guard = Some(index);
         selected
     }
 
@@ -3112,6 +3118,7 @@ impl CellStore {
         // A stale projection after a bulk edit still needs the ordinary diff.
         let before = self.concrete.clone();
         self.insert_cached_cell(pointer.clone(), value);
+        self.advance_unowned_object_index(&before, &pointer);
         let generation = super::memory_state::never_address_taken_generation();
         let projection = self.pointer_reachable_index.get_mut().unwrap();
         if before.is_empty() {
@@ -3130,6 +3137,31 @@ impl CellStore {
             index.cells = self.concrete.clone();
         } else {
             self.caught_up_pointer_reachable();
+        }
+    }
+
+    /// Bring a filled index of unowned cells up to the one cell just written,
+    /// so branches that follow a run of stores do not each catch up on it. An
+    /// index no function entry or call has filled stays empty.
+    fn advance_unowned_object_index(
+        &mut self,
+        before: &HashedOrdMap<Address, StoredMemoryValue>,
+        pointer: &Address,
+    ) {
+        let index = self.unowned_object_index.get_mut().unwrap();
+        let Some(index) = index else {
+            return;
+        };
+        let generation = super::memory_state::never_address_taken_generation();
+        if index.generation != generation || !index.cells.ptr_eq(before) {
+            // A bulk edit came between: the ordinary diff covers it.
+            let resources = index.resources.clone();
+            drop(self.unowned_object_cells(&resources, false));
+            return;
+        }
+        index.cells = self.concrete.clone();
+        if pointer.base != AddressBase::ExternalArgument {
+            index.update(pointer.clone());
         }
     }
 
@@ -4013,14 +4045,16 @@ mod tests {
         check(&store, &resources, &[]);
         store.insert(cell(4), int32_literal_value(2));
         check(&store, &resources, &[4]);
-        // Catching up charges for each changed cell.
-        for index in 0..3 {
+        // Each store advances the index, so a run of them leaves nothing to
+        // catch up on.
+        for index in 0..5 {
             store.insert(cell(index), int32_literal_value(8));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             store.unowned_object_cells(&resources, true)
         });
-        assert!(work >= 3, "three changed cells caught up in {work} units");
+        assert_eq!(work, 0);
+        check(&store, &resources, &[3, 4]);
     }
 
     #[test]
