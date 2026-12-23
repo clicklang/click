@@ -835,6 +835,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 13:05 UTC: #7696 and #7697 clear. #7694 held (draft): refuses a length
+  read from a nested resource that owns it; no false claim got past it.
+- GitHub runners shut down twice in the `prepare` compile (#7699, queue build of
+  #7697), exit 143; not caused by the changes as far as the logs show.
 - Slow, not wrong (lane 17, PR next): a contract range that doesn't start at 0 takes
   time proportional to its elements (`views p[1..10000000]`: 53 s in a debug build,
   0.3 s from 0). `with_run_of_cells`, `primitives/memory_state.rs:8109`.
