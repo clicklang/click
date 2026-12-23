@@ -626,3 +626,10 @@ initialized flag pointer as the user's assumption.
   ("integer width mismatch at an assumed condition",
   `program_truthiness_paths`). Release builds skip the assertion and keep the
   mismatched fact; nobody has tried to exploit that yet.
+- Lost true claims, PR #7584: an annotated loop that can leave both by `goto`
+  and at a false guard is now always refused at `loop` (before, only when the
+  guard was undecided at entry). Supporting two exits would be a feature and
+  needs the user's yes.
+- Lost true claims, PR #7592: some `==` tests such as
+  `(unsigned long)(x - 1) == 3u` no longer decide `x`. Lane 2 to see whether
+  they can be proved soundly at the same cost.
