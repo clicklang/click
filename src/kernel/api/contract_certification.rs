@@ -1095,6 +1095,10 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::UnresolvedAllocationOutcome => {
             "an unresolved allocation outcome".to_string()
         }
+        RuntimeError::UnopenedAllocationHolder { .. } => {
+            "a folded resource that may own an allocation is neither returned nor unfolded"
+                .to_string()
+        }
         RuntimeError::LiveAllocationLeak { .. } => {
             "a live allocation is neither returned nor freed".to_string()
         }

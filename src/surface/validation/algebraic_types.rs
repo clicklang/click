@@ -9,6 +9,9 @@ use crate::surface::scoped_names::Scope;
 struct AlgebraicVariables {
     interface_types: ScopedBinders<InterfaceType>,
     nominal_types: ScopedBinders<ClickType>,
+    /// A qualified program reference bypasses lexical bindings, including
+    /// the return value introduced in a postcondition.
+    program_types: BTreeMap<String, ClickType>,
     checking_observation: bool,
     explicit_integer_context: bool,
 }
@@ -23,6 +26,11 @@ impl std::ops::Deref for AlgebraicVariables {
 impl AlgebraicVariables {
     fn function(signature: &FunctionSignature, include_result: bool) -> Self {
         let mut variables = Self::parameters(signature.parameters());
+        variables.program_types = signature
+            .parameters()
+            .iter()
+            .map(|p| (p.name().to_owned(), p.click_type().clone()))
+            .collect();
         if include_result && signature.return_type() != InterfaceType::Void {
             variables.bind("result", signature.return_click_type());
         }
@@ -176,8 +184,8 @@ impl AlgebraicVariables {
                     return Ok(Some(result));
                 }
             }
+            SyntaxTerm::ProgramBinding(name) => return Ok(self.program_types.get(name).cloned()),
             SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => {
@@ -1322,6 +1330,7 @@ pub(in crate::surface) fn validate_query(
     operand: &SyntaxTerm,
     definitions: SpecDefinitions<'_>,
     binding: impl Fn(&SurfaceBinder) -> Option<ClickType>,
+    program: impl Fn(&str) -> Option<ClickType>,
 ) -> Result<Option<ClickType>, String> {
     let mut variables = AlgebraicVariables::default();
     let mut names = BinderSet::new();
@@ -1332,6 +1341,11 @@ pub(in crate::surface) fn validate_query(
     let mut pending = vec![AnalysisInput::Term(operand)];
     while let Some(input) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
+        if let AnalysisInput::Term(SyntaxTerm::ProgramBinding(name)) = input
+            && let Some(ty) = program(name)
+        {
+            variables.program_types.insert(name.clone(), ty);
+        }
         // Pre-resolved algebraic variables carry their own type even when
         // the theorem checker has no corresponding program binding.
         if let AnalysisInput::Term(SyntaxTerm::AlgebraicVariable {
@@ -1360,6 +1374,7 @@ pub(in crate::surface) fn validate_query(
     for name in names {
         crate::instrumentation::record_deterministic_work(1);
         let ty = binding(&name)
+            .or_else(|| variables.program_types.get(name.written()?).cloned())
             .or_else(|| {
                 resolved
                     .get(&name)
@@ -1850,10 +1865,28 @@ impl AlgebraicValidator<'_> {
         variables: &mut AlgebraicVariables,
     ) -> Result<Option<AlgebraicTypeApplication>, ClickError> {
         let context = self.context;
-        if deep_add_operands(expression).is_some_and(|mut operands| {
-            operands.all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
-        }) {
+        // A calculation itself has no algebraic sort. Check each leaf in
+        // order without nesting a full expression validator per operator.
+        if matches!(
+            expression,
+            SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
+        ) {
+            for part in integer_inference::calculation(expression, false) {
+                if let integer_inference::Part::Operand(leaf) = part {
+                    self.expression(leaf, variables)?;
+                }
+            }
             return Ok(None);
+        }
+        if variables.checking_observation && matches!(expression, SyntaxTerm::Let { .. }) {
+            // A call inside a query can itself have a chain of aliases.
+            // Use the same scoped binding pass as for a direct operand.
+            return self
+                .observed_operand(expression, variables)
+                .map(|ty| match ty {
+                    Some(ClickType::Algebraic(application)) => Some(application),
+                    _ => None,
+                });
         }
         // Keep the lexical type of Integer aliases for a query in a
         // subsequent initializer or the body. One scope and an iterative
@@ -2801,8 +2834,12 @@ impl AlgebraicValidator<'_> {
                 }))
             }
             // A C name of a Rust enum's type holds that enum's value.
+            SyntaxTerm::ProgramBinding(name) => Ok(variables
+                .program_types
+                .get(name)
+                .and_then(ClickType::interface_type)
+                .and_then(AlgebraicTypeApplication::of_enum_interface_type)),
             SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => Ok(variables.get(name).and_then(|interface_type| {

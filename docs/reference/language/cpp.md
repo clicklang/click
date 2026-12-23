@@ -1474,6 +1474,12 @@ execution remain unsupported. Multiple or virtual bases, empty bases, own
 derived fields and tail-padding reuse remain outside this profile; polymorphic
 classes have their own, below.
 
+Recursion is refused. The importer refuses a cycle of calls within one
+translation unit, and the termination check refuses the cycles it cannot see:
+one that crosses linked sources through a virtual method, and one that returns
+to a class template's method through another instance
+(`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
@@ -1529,8 +1535,11 @@ which may then have an empty body: after the body the importer calls the
 base's destructor on the base subobject, as C++ destroys an object, and the
 class's destructor contract owns the base's fields as `this->base.log` and
 ensures what the base destructor ensures. A class over such a base that
-writes no destructor of its own is refused
-(`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
+writes no destructor of its own is refused, and so is a destructor that may
+reach a pure virtual method of its class, directly or through the methods it
+calls on `this`, since the object no longer has an override to run
+(`mdtests/cpp_polymorphic_destructor_calls_a_helper.md`,
+`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
 `mdtests/cpp_polymorphic_base_destructor_runs_after_rejects_overclaim.md`). It is reached by
 reference or built in a local by its explicit constructor, `Square sq(3);`,
 or by its implicit default constructor, `Stack<int> stack;`, when every field

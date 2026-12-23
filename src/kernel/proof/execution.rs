@@ -4369,7 +4369,7 @@ fn interface_join_resources(
             .iter()
             .filter(|fact| fact.is_view())
         {
-            if !remaining.satisfies_fact(required, facts.assumptions()) {
+            if !remaining.supplies_fact_in_order(required, facts.assumptions()) {
                 return Err("an interface resource is not owned by one concrete arm");
             }
         }

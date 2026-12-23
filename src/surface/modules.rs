@@ -198,7 +198,8 @@ fn check_module(
     let (local, models) = parse_module(module, imports, layouts, catalog)?;
     let mut combined = merge_imports(imports, identity, &local)?;
     let mut local =
-        validation::expand_module_declarations(local, &combined).map_err(module_type_error)?;
+        validation::expand_module_declarations(local, &combined, &layouts.function_locals)
+            .map_err(module_type_error)?;
     lowering::elaborate_module_range_types(&mut local, combined.algebraic_type_definitions());
     append_declarations(&mut combined, identity, &local, &local.verify_interfaces)?;
     if let Some(missing) = local

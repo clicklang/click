@@ -738,6 +738,11 @@ impl<'a> TypingEnvironment<'a> {
         self.outer.contract_result_pointee_type()
     }
 
+    /// `program::name` bypasses the lexical binders of this term.
+    pub(super) fn qualified_program_type(&self, name: &str) -> Option<ClickType> {
+        self.outer.program_binding_click_type(&name)
+    }
+
     /// The type of a name read as a program binding. Lowering keeps an
     /// Integer binder in `integer_values` and an algebraic one in
     /// `algebraic_values`, and every other binder in `values`, which is all a

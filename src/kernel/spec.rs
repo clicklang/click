@@ -103,6 +103,8 @@ struct SpecScope<'a> {
     /// Lexical machine values keep their shared producer identity. Native C
     /// locals remain in `state`; only explicitly selected native consumers export.
     values: Option<&'a crate::persistent::PersistentMap<BindingName, KernelTerm>>,
+    /// The symbolic int32 folds whose bodies enclose this scope.
+    fold_binders: Option<&'a bindings::FoldBinders>,
 }
 
 static NO_ALGEBRAIC_BINDINGS: BTreeMap<BindingName, AlgebraicTerm> = BTreeMap::new();
@@ -118,6 +120,7 @@ impl<'a> SpecScope<'a> {
             loop_entry_state,
             algebraic_bindings,
             values: None,
+            fold_binders: None,
         }
     }
 
@@ -10437,7 +10440,7 @@ fn evaluate_spec_range_fold_body_path_in(
         // The scoped callback supplies the written term. Empty and total
         // callbacks owe no iteration obligations. Other short folds still
         // evaluate the concrete iterations below to check definedness.
-        let body_scope = symbolic_int32_fold_scope(scope, accumulator, item);
+        let (body_scope, binders) = symbolic_int32_fold_scope(scope, accumulator, item);
         let body_paths = match evaluate_spec_expression_paths_with_algebraic_bindings_in(
             body_scope.as_scope(),
             body,
@@ -10455,8 +10458,8 @@ fn evaluate_spec_range_fold_body_path_in(
                 start.clone(),
                 end.clone(),
                 initial.clone(),
-                accumulator,
-                item,
+                [accumulator, item],
+                binders,
                 body_path.value.clone(),
             )
         {
@@ -10526,7 +10529,7 @@ fn evaluate_spec_range_fold_body_path_in(
             }))
         }
         _ => {
-            let body_scope = symbolic_int32_fold_scope(scope, accumulator, item);
+            let (body_scope, binders) = symbolic_int32_fold_scope(scope, accumulator, item);
             let body_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
             let mut body_paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 body_scope.as_scope(),
@@ -10554,8 +10557,8 @@ fn evaluate_spec_range_fold_body_path_in(
                 start,
                 end,
                 initial,
-                accumulator,
-                item,
+                [accumulator, item],
+                binders,
                 body_path.value,
             ) else {
                 return Ok(None);
@@ -10570,21 +10573,18 @@ fn evaluate_spec_range_fold_body_path_in(
     }
 }
 
+/// The scope of one symbolic iteration, and the two variables it binds.
 fn symbolic_int32_fold_scope<'a>(
     scope: SpecScope<'a>,
     accumulator: &BindingName,
     item: &BindingName,
-) -> bindings::Scope<'a> {
+) -> (bindings::Scope<'a>, [Variable; 2]) {
     let mut body_scope = bindings::Scope::new(scope, [accumulator, item]);
-    body_scope.bind_program_local(
-        accumulator,
-        ProgramValue::int32_variable(spec_fold_bound_variable(accumulator, 0)).into(),
-    );
-    body_scope.bind_program_local(
-        item,
-        ProgramValue::int32_variable(spec_fold_bound_variable(item, 1)).into(),
-    );
-    body_scope
+    let binders = body_scope.enter_symbolic_fold([accumulator, item]);
+    for (name, binder) in [accumulator, item].into_iter().zip(binders) {
+        body_scope.bind_program_local(name, ProgramValue::int32_variable(binder).into());
+    }
+    (body_scope, binders)
 }
 
 pub(super) fn concrete_spec_fold_range(start: i32, end: i32) -> std::ops::Range<i32> {
@@ -10596,18 +10596,22 @@ pub(super) fn concrete_spec_fold_range(start: i32, end: i32) -> std::ops::Range<
 }
 
 /// How many specification fold binders the process may allocate: one per
-/// written binder name and role.
+/// written binder name, role and nesting level.
 pub(super) const SPEC_FOLD_BINDER_LIMIT: u64 = 1 << 40;
 
-pub(super) fn spec_fold_bound_variable(name: &BindingName, salt: u64) -> Variable {
-    type Bindings = (u64, BTreeMap<(BindingName, u64), Variable>);
+/// The variable a fold binds for `name` in one role (`salt`). `level` counts
+/// the enclosing symbolic folds that bind the same name in that role: a value
+/// from one of their bodies can reach this fold's body under another name (a
+/// callback's argument), so this fold must not bind the variable it holds.
+pub(super) fn spec_fold_bound_variable(name: &BindingName, salt: u64, level: u64) -> Variable {
+    type Bindings = (u64, BTreeMap<(BindingName, u64, u64), Variable>);
     static VARIABLES: std::sync::OnceLock<std::sync::Mutex<Bindings>> = std::sync::OnceLock::new();
     crate::instrumentation::record_deterministic_work(1);
     let mut bindings = VARIABLES
         .get_or_init(|| std::sync::Mutex::new((0, BTreeMap::new())))
         .lock()
         .unwrap();
-    let key = (name.clone(), salt);
+    let key = (name.clone(), salt, level);
     if let Some(variable) = bindings.1.get(&key) {
         return *variable;
     }
@@ -10630,8 +10634,8 @@ pub(super) fn symbolic_spec_range_fold_value(
     start: SpecValue,
     end: SpecValue,
     initial: SpecValue,
-    accumulator: &BindingName,
-    item: &BindingName,
+    names: [&BindingName; 2],
+    [accumulator, item]: [Variable; 2],
     body_value: SpecValue,
 ) -> Option<SpecValue> {
     let start = int32_fold_operand(&start)?;
@@ -10641,12 +10645,12 @@ pub(super) fn symbolic_spec_range_fold_value(
     Some(SpecValue::Shared(
         KernelFold::new(
             KernelFoldIndex::Int32,
-            spec_fold_bound_variable(accumulator, 0),
-            spec_fold_bound_variable(item, 1),
+            accumulator,
+            item,
             [start, end, initial, body],
         )
         .expect("int32 fold producer")
-        .with_names([BinderName::binding(accumulator), BinderName::binding(item)])
+        .with_names(names.map(BinderName::binding))
         .into_term(),
     ))
 }

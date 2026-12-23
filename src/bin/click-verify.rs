@@ -2403,7 +2403,7 @@ int32 read_first(int32 m) {
             step_until(statement(3).entry);
             have q[0] == 7 by close();
             have (m - 1) != 0 by deduce(2 <= m, m <= 1000);
-            apply(click::separation::separate_elements(q, m - 1, 0));
+            apply(click::separation::separate_elements(q, (m - 1 : int32), 0));
             let before_store = statement(3).entry;
             step();
             have separate(statement(3).footprint, memory(q[0])) by {
