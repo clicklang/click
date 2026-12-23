@@ -464,14 +464,18 @@ writes the alias or the array declarator, so either head form restates
 it. A head writes the C type of a union, volatile or aligned alias, of an
 array or function-pointer alias anywhere but as a parameter's whole type,
 and of a name two verified sources alias to different types. A standard name such as `size_t` or `uint32_t` keeps its
-meaning even when a source typedefs it. A specification position writes
+meaning even when a source typedefs it, so a source `typedef` that gives one
+another type is refused. A C object, function or enumeration constant hides a
+type name of the same spelling, as in C. A specification position writes
 Click's type, not a typedef name. See
 `mdtests/a_function_head_writes_the_source_typedef_names.md`,
 `mdtests/a_head_typedef_keeps_its_long_long_rank.md`,
 `mdtests/a_function_head_writes_pointer_typedef_names.md`,
 `mdtests/a_function_head_writes_function_pointer_typedef_names.md`,
 `mdtests/a_function_head_writes_array_typedef_names.md`,
-`mdtests/c_typedef_array_parameter_is_adjusted_to_a_pointer.md` and
+`mdtests/c_typedef_array_parameter_is_adjusted_to_a_pointer.md`,
+`mdtests/c_object_hides_a_type_name.md`,
+`mdtests/c_typedef_of_a_library_type_name_rejected.md` and
 `mdtests/a_specification_writes_click_types_not_typedef_names.md`.
 
 The GNU `__extension__` marker before a file-scope declaration suppresses a

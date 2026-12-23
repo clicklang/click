@@ -2048,7 +2048,7 @@ impl MutexLedger {
                 .any(super::MemoryRange::is_unnamed_footprint)
                 .then(|| {
                     super::functions::call_kept_ownership(
-                        &state.resources,
+                        &state.owners_kept_outside_open_members(&state.resources, assumptions),
                         definitions,
                         assumptions,
                     )

@@ -4,7 +4,7 @@
 function first<T>(a: T, b: T) -> T { a }
 
 theorem conflicting(x: uint32, y: int32) {
-    ensures type_of(first(x + 1, y)) == type(uint32);
+    ensures type_of(first((x + 1 : uint32), y)) == type(uint32);
 }
 ```
 

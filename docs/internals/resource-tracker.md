@@ -1446,7 +1446,8 @@ permitted stores or a transition that drops the fact:
   (`ExecutionState::set_memory_with_checked_stores`).
 - Every other memory transition goes through `ExecutionState::set_memory`, whose
   `invalidate_iterated_facts` walks the derivation steps between the two
-  states, visiting only the facts filed under each written block. An
+  states, visiting only the facts whose blocks may be each written block:
+  those filed under it, and those with a block that a pointer value names. An
   unchecked store keeps a fact only when it provably misses the guard block
   or names a hole structurally; a call's havoc that may write the guard
   cells, a free, and an ended lifetime drop it. A call return and a release
@@ -1741,7 +1742,7 @@ transition. Expansion prints it as written.
 
 Indexed `unfold` and `fold` select one held clause by its exact instantiated
 coordinates, then read one guard cell and the selected clause's holes. A store
-reads the facts filed under its block. Folding or unfolding the declaring
+reads the facts whose blocks may be its own. Folding or unfolding the declaring
 resource moves one fact. Deterministic regressions measure work across range
 sizes and with unrelated holdings.
 
