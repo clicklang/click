@@ -257,7 +257,12 @@ results as well as existing object lvalues. These calls preserve record
 identity, const qualification, subobject bounds and backing authority; the
 returned address grants no ownership or initialization. A dangling address
 under an alias-only claim does not promise live backing; later accesses still
-check storage lifetime and permissions.
+check storage lifetime and permissions. A call through a reference to a polymorphic
+class reads the object's vtable pointer, so binding such a reference local to a
+call's result requires the object to be live. A function that gets it back from
+its own reference parameter states that, `requires viewable(memory(shape));`
+(`mdtests/cpp_returned_polymorphic_reference_to_a_live_parameter.md`,
+`mdtests/cpp_returned_polymorphic_reference_must_be_live.md`).
 
 A direct integer field read such as `return outer.get().value;` uses the
 expression observer rules, including a nonthrowing getter with a read-only
@@ -482,9 +487,10 @@ value, `requires Adds(f, { amount: k })`, is met by refinement from the
 lambda's contract fixed to its captured values, as for a Rust closure (see
 [Rust closures](../rust.md#function-pointers-and-named-contracts)). A
 capture by reference is refused, since C++ does not keep the variable from
-changing while the closure lives, and so are captures of non-scalars,
-`std::function` locals, and calls through a `std::function` that is not a
-parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
+changing while the closure lives. So is a `mutable` lambda that captures,
+whose calls could change what the next one reads. Also refused are captures of
+non-scalars, `std::function` locals, and calls through a `std::function` that
+is not a parameter or local (`tests/libcxx_functional.rs`, against the pinned closure
 in `tests/fixtures/libcxx-functional`).
 
 A direct free-function return call accepts one nested call argument, including
@@ -492,7 +498,11 @@ chains such as `return echo(echo(echo(value)));`. Other arguments must be stable
 scalars: literals, locked compiler/constexpr constants, by-value scalar parameters
 or scalar locals, and supported integer/Boolean casts of these values. Their
 value cannot change across the nested call, and their evaluation is total, so
-all C++ argument orders agree. Namespace-scope signed-64 `constexpr` constants
+all C++ argument orders agree. When the nested call receives a pointer,
+reference or further call, the import therefore refuses a sibling that reads a
+local whose address the function takes or that it binds to a reference anywhere
+in its body, as in `h(l, g(&l))`; read the local in an earlier statement.
+Namespace-scope signed-64 `constexpr` constants
 with internal linkage are accepted with or without explicit `static`, under the
 existing bounded constant-graph checks. Concrete Boolean template substitutions
 also retain their resolved constant value. Field reads and supported casts of
@@ -522,7 +532,8 @@ non-`constexpr`, `noexcept` helper with no arguments, such as `limit()` for
 nested-call sequencing checks and runs once before `limit` is entered.
 The import tracks the source supplying the default and records the nested
 call at the omission site. An explicit argument uses the ordinary call path.
-Integral constant defaults continue to use Clang's evaluated value, and are
+Integral constant defaults continue to use Clang's evaluated value at the
+omission site, so `__builtin_LINE()` is the line of the call. They are
 refused when that value depends on constant-evaluation context: the call
 evaluates its default at run time.
 
@@ -1236,8 +1247,16 @@ In selected runtime function bodies, `__builtin_is_constant_evaluated()`
 returns false. Clang still selects manifestly constant `if constexpr` branches;
 this operation does not replace compile-time evaluation. Supported read-only
 scalar locals retain initialized storage, but their initializers cannot observe
-constant-evaluation context directly or through reachable callees. This checked
-boundary prevents a runtime `false` from standing in for a constant evaluation;
+constant-evaluation context directly or through reachable callees. A `constexpr`
+function trusted by its interface may initialize one only if its body, and those
+of the functions it calls, hold just scalar locals, ordinary control flow,
+scalar operators and direct non-virtual calls to functions that are not builtins,
+and none has an attribute that can change what runs, such as `weak`,
+`gnu_inline` or `cleanup`
+(`readonly_scalar_initialization_refuses_context_sensitive_interfaces` in
+`tests/cpp_import.rs`). Verify its body instead, or drop the `const`.
+`if consteval` is refused.
+This checked boundary prevents a runtime `false` from standing in for a constant evaluation;
 unrelated runtime observers remain supported.
 `__builtin_unreachable()` becomes a checked false assertion: its execution
 path must be proved unreachable.
@@ -1379,6 +1398,10 @@ identity, independently of the artifact's cleanup lists. A scoped construction
 stack supplies cleanup for returns, lexical fallthrough, and exceptional exits;
 validation checks that exported lists match the live objects in reverse order.
 An initializer's exceptional continuation never activates its destination.
+A local without a destructor ends in the same order: one declared after an
+object ends before that object's destructor runs, which can no longer read it
+(`mdtests/cpp_destructor_cannot_read_a_later_local.md`,
+`mdtests/cpp_destructor_reads_an_earlier_local.md`).
 Catch boundaries delimit unwinding, while returning captures the result before
 destruction. This replaces arrangement-specific lowering and final-return-based
 destructor discovery. Constructors remain nonthrowing in this profile; partial
@@ -1469,6 +1492,16 @@ execution remain unsupported. Multiple or virtual bases, empty bases, own
 derived fields and tail-padding reuse remain outside this profile; polymorphic
 classes have their own, below.
 
+Recursion is refused. The importer refuses a cycle of calls within one
+translation unit, and the termination check refuses the cycles it cannot see:
+one that crosses linked sources through a virtual method, and one that returns
+to a class template's method through another instance
+(`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+An external function may call the virtual methods of any object its parameters
+reach, so an override that hands such an object to one that could
+call it back is refused too
+(`mdtests/cpp_external_calls_back_through_a_virtual_method_rejected.md`).
+
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
@@ -1495,13 +1528,22 @@ int Square::area(int scale) const {
 
 Without object state the interface reads nothing through `this` and holds
 none of its resources, so an override whose contract needs its fields does
-not refine it. A
+not refine it. A class
+may declare an inherited virtual method again as pure, `= 0`. That
+declaration takes no contract, an override below it answers to the method
+above it (`mdtests/cpp_virtual_override_declared_again_as_pure.md`,
+`mdtests/cpp_virtual_override_below_a_pure_one_is_checked.md`), and a call
+through a reference to that class is refused. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
-selected and dependency sources; a call through a virtual
-method reaches its overrides, so a call back through the interface from an
-override is refused as recursion. Overrides in other translation units are
-not seen, and are trusted to keep the interface, as any unverified code is.
+selected and dependency sources. That includes a method of a class nested in a
+template instance or local to a function template's or generic lambda's
+instance
+(`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
+through a virtual method reaches its overrides, so a call back through the
+interface from an override is refused as recursion. Overrides in other
+translation units are not seen, and are trusted to keep the interface, as any
+unverified code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its
@@ -1520,8 +1562,11 @@ which may then have an empty body: after the body the importer calls the
 base's destructor on the base subobject, as C++ destroys an object, and the
 class's destructor contract owns the base's fields as `this->base.log` and
 ensures what the base destructor ensures. A class over such a base that
-writes no destructor of its own is refused
-(`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
+writes no destructor of its own is refused, and so is a destructor that may
+reach a pure virtual method of its class, directly or through the methods it
+calls on `this`, since the object no longer has an override to run
+(`mdtests/cpp_polymorphic_destructor_calls_a_helper.md`,
+`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
 `mdtests/cpp_polymorphic_base_destructor_runs_after_rejects_overclaim.md`). It is reached by
 reference or built in a local by its explicit constructor, `Square sq(3);`,
 or by its implicit default constructor, `Stack<int> stack;`, when every field
@@ -1563,6 +1608,12 @@ class Square : Shape {
 int Square::area(int scale) const {
 }
 ```
+
+A definition reads only the object's memory, and the resource its block names
+(below): `this->slot[0]` is refused, since other code could change it while the
+object is lent
+(`mdtests/cpp_class_object_state_reads_only_its_memory.md`,
+`mdtests/cpp_class_object_state_beside_a_pointee.md`).
 
 The object is the sealed abstract resource `Shape::object`, with a field for
 each function. A method of `Shape`, and a function's `Shape&` parameter,
@@ -1773,6 +1824,33 @@ the count with `step(shorten, { count: old(source.count) });`. The call
 checks the equality on the copied record. The copy's storage is local
 to the callee, and copying pointer fields grants no backing authority.
 
+A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
+is refused, with or without `-ffreestanding`: compilers call these functions
+for ordinary object copies, clears and comparisons, so such a body changes
+statements that do not name it. So is a unit that defines an `extern "C"`
+function whose name starts with `__`, as the compiler's runtime does: a 128-bit
+division calls `__divti3`. Both rules cover a `static` function of an
+`extern "C"` block, whose plain name GCC keeps, unless a system include directory
+holds it. A global with such a symbol is refused as well, and so
+is a `#pragma weak` that aliases a symbol or names no declaration Clang finds:
+GCC reads it as a symbol, and the call may run another function
+(`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
+A verified function that is or calls the unit's own `extern "C"` definition of
+another function Clang or GCC knows by name and lowered type, such as `abs`,
+`ffs` or `remove`, is refused unless the unit is built with `-ffreestanding`: the
+compiler may replace the call, or assume what the library's function does
+(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A class
+passed or returned by value counts as anything it could be passed as. Defining
+one that compilers call themselves, such as `puts`, is refused at any type, even
+when no verified function calls it. A function of the same name in a namespace or
+class is the program's own.
+
+A unit that defines its own global `operator new` or `operator delete`, by name
+or by symbol, is refused too: `new`, `delete` and the standard library would run
+its body, which no proof checks. Click does not see a replacement in a file the
+sidecar does not verify; do not link one
+(`tests/cpp_import.rs::new_and_delete_admit_one_simple_record`).
+
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a
 non-deleted, non-virtual trivial copy assignment; the record and embedded
@@ -1823,10 +1901,21 @@ A sidecar that verifies the defining source too links the sources:
 source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
-against the contract the sidecar proves of that body. The one-definition rule
-is checked: two sources whose definitions of a function differ, whose
-declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. An inline function a shared header defines is the same
+against the contract the sidecar proves of that body. Clang's identity of the
+declaration must match too: a source's `static` function does not define one
+another source declares, nor `f(long)` a declared `f(long long)`, and the two
+are refused together. Click checks the
+one-definition rule only on what the linked captures contain: two sources whose
+definitions of a function differ, whose declarations of it differ, or whose
+layouts of a record differ are refused, naming both sources. It does not notice
+another definition in a function no capture reaches, or in a file the sidecar
+does not verify. Also refused are two sources that give a polymorphic class
+different virtual methods: their names, order, signatures, `override` and
+pure markers and inline bodies must match, and so must what those bodies name:
+constants' values, inline and `static` functions, overloads, default arguments
+and classes
+(`linked_cpp_sources_agree_on_a_class_s_virtual_methods` in
+`tests/cpp_import.rs`). An inline function a shared header defines is the same
 definition in every source that uses it.
 
 A callee no linked source defines is checked against a contract the sidecar

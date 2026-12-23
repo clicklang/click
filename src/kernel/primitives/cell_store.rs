@@ -1320,7 +1320,8 @@ struct CoverLine {
 /// An offset as the stem [`AddressOffset::add`] shifts by a constant, and
 /// that constant: `(None, c)` for a constant offset, `(Some(stem), c)` for
 /// `stem + c` (with every trailing constant `add` folds into one peeled
-/// off), and `(Some(offset), 0)` for any other offset. `add` of a constant
+/// off), and `(Some(offset), 0)` for any other offset. A constant that would
+/// take the sum out of `i64` stays in the stem. `add` of a constant
 /// to an offset moves only the constant, so every slot of a run, and every
 /// load spelling one of its addresses, lies on its base's line.
 pub(crate) fn offset_stem_and_constant(offset: &AddressOffset) -> (Option<&AddressOffset>, i64) {
@@ -1328,7 +1329,10 @@ pub(crate) fn offset_stem_and_constant(offset: &AddressOffset) -> (Option<&Addre
     let mut constant = 0i64;
     loop {
         if let Some(value) = stem.as_const() {
-            return (None, constant.saturating_add(value));
+            return match constant.checked_add(value) {
+                Some(sum) => (None, sum),
+                None => (Some(stem), constant),
+            };
         }
         let OffsetView::Add(left, right) = stem.view() else {
             return (Some(stem), constant);
@@ -1336,7 +1340,10 @@ pub(crate) fn offset_stem_and_constant(offset: &AddressOffset) -> (Option<&Addre
         let Some(value) = right.as_const() else {
             return (Some(stem), constant);
         };
-        constant = constant.saturating_add(value);
+        let Some(sum) = constant.checked_add(value) else {
+            return (Some(stem), constant);
+        };
+        constant = sum;
         stem = left;
     }
 }
@@ -1378,6 +1385,9 @@ impl CellStore {
     /// Index checked whole-cell membership in an atomic parameter partition.
     /// Follow persistent cell deltas; unrelated members are not queried at
     /// every store. Run membership covers the entire span, including holes.
+    /// The partition holds only cells spelled from a parameter. A cell in any
+    /// other block the write may alias, such as one written through a loaded
+    /// pointer, is always selected for the caller's per-cell rule.
     /// Union views retain their ordinary rules.
     pub(in crate::kernel) fn parameter_store_candidates(
         &self,
@@ -1435,7 +1445,7 @@ impl CellStore {
                 owned: owned.clone(),
                 unknown: unknown.clone(),
             };
-            let selected = self
+            let mut selected = self
                 .ordered_store_candidates(pointer, bytes, candidates, assumptions, Some(domain))
                 .unwrap_or_else(|| {
                     let mut selected = candidates
@@ -1445,10 +1455,12 @@ impl CellStore {
                     collect_cells_outside_gaps(&owned, gap_kept, &mut selected);
                     selected
                 });
+            selected.extend(ordinary.entries(&self.concrete).map(|(key, _)| key.clone()));
             return Some((selected, runs));
         }
         let mut selected = candidates
             .entries(&index.unknown)
+            .chain(ordinary.entries(&self.concrete).map(|(key, _)| (key, &())))
             .map(|(key, _)| key.clone())
             .collect();
         for base in alias_bases {

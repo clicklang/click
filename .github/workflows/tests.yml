@@ -194,8 +194,12 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-click-frontends-v1-${{ hashFiles('tools/cpp-exporter/**', 'scripts/build-cpp-exporter.sh', 'scripts/build-charon.sh', 'scripts/setup-environment.sh', 'src/languages/rust/charon-profile.json') }}
       # Compile all four library test executables, plus the exporter. All test
       # execution happens on consumers of this immutable build artifact.
+      # Compiling all four at once can run the runner out of memory, which kills
+      # the job with exit code 143, so compile at most two crates at a time.
       - name: Build exporters and test archive
         if: github.event_name != 'push'
+        env:
+          CARGO_BUILD_JOBS: 2
         run: scripts/check.sh --ci-prepare "$RUNNER_TEMP/compiled-tests"
       # The queue tested this tree already. Build the same targets for reuse
       # by later runs and skip archives that no job on a push consumes.

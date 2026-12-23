@@ -45,7 +45,7 @@ int32 probe(int32 *left, int32 *visited, int32 n, int32 cur) {
         }
         have 1 <= ((cur + 1) - cur) by { deduce(0 <= cur, cur < n); }
         have contains(memory((visited + cur)[0..(cur + 1) - cur]), memory((visited + cur)[0..1])) by {
-            apply(separation::contains_subrange(visited + cur, 0, (cur + 1) - cur, 0, 1));
+            apply(separation::contains_subrange(visited + cur, 0, ((cur + 1) - cur : int32), 0, 1));
         }
         apply(separation::contains_trans(memory(visited[cur..cur + 1]),
             memory((visited + cur)[0..(cur + 1) - cur]), memory((visited + cur)[0..1])));

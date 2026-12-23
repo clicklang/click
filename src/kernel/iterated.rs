@@ -334,16 +334,31 @@ fn unfold_slot(
             );
         }
     }
+    let element = exposed_range(iterated.element_range(index.operand_view()), assumptions)?;
     let next = iterated.with_hole(index.clone());
     let resources = replace_iterated(state.resources().clone(), current, next)?;
     // The checked owner lost exactly this element to its new hole.
     // Guard stores preserve that partition; exposing the element is
     // construction in this same frame, not new ownership admission.
     // Keep unrelated occurrences and support metadata untouched.
-    let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-        iterated.element_range(index.operand_view()),
-    ));
+    let resources = resources.unchecked_with_fact(ResourceFact::own_memory(element));
     Ok(state.clone().with_resource_context(resources))
+}
+
+/// `range` as an unfold hands it on, if it is proved to fit one `int32`
+/// range's span.
+///
+/// The iterated fact owns separate elements and says nothing about their
+/// total, while every holder of a range reads that bound from it.
+fn exposed_range(range: MemoryRange, assumptions: &PureFactContext) -> Result<MemoryRange, String> {
+    if int32_range_fits_one_span(&range, assumptions) {
+        return Ok(range);
+    }
+    Err(format!(
+        "the unfolded cells may not fit in one `int32` range, which holds at most {} elements of {} bytes; establish a bound on the clause's index range first",
+        memory_range_element_count_limit(range.element_width()),
+        range.element_width(),
+    ))
 }
 
 fn fold_slot(
@@ -545,8 +560,12 @@ fn prepare_iterated_clause_unfold(
                 .to_string()
         })?;
     let range = match every_guard(state, template, assumptions)? {
-        Some(true) => Some(template.covering_range().ok_or_else(||
-            "the elements do not tile one range".to_string())?),
+        Some(true) => {
+            let covering = template
+                .covering_range()
+                .ok_or_else(|| "the elements do not tile one range".to_string())?;
+            Some(exposed_range(covering, assumptions)?)
+        }
         Some(false) => None,
         None => return Err("unfolding the whole clause needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation".to_string()),
     };
@@ -698,6 +717,53 @@ impl IteratedStorePlan {
     }
 }
 
+/// Whether `range`, which a call may have written, is one whole guard cell at
+/// an index `iterated` has as a hole. The fact makes no claim there, so the
+/// write leaves what it holds unchanged, as a store at a hole does
+/// ([`plan_iterated_guard_store`]). Reads only the range and the holes.
+pub(in crate::kernel) fn writes_guard_cell_at_hole(
+    iterated: &IteratedMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let guard = iterated.guard();
+    if range.kind() != RangeIndexKind::Int32
+        || !range.holes().is_empty()
+        || range.element_width() != guard.cell_width
+    {
+        return false;
+    }
+    let [start, end] = range.stored_bounds();
+    let one = KernelTerm::int32_literal(1);
+    let next = KernelTerm::machine_binary_folded(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [start.operand_view(), MachineOperandView::Shared(&one)],
+    );
+    let Some(next) = StoredMachineTerm::from_root(next) else {
+        return false;
+    };
+    if !terms_equal(assumptions, end, &next) {
+        return false;
+    }
+    let index = if range.base() == guard.base() {
+        Some(start.clone())
+    } else if range.constant_start() == Some(0) {
+        range
+            .base()
+            .shared_element_index_from_base_with_width(guard.base(), guard.cell_width)
+            .and_then(|index| StoredMachineTerm::from_root(index.producer().clone()))
+    } else {
+        None
+    };
+    index.is_some_and(|index| {
+        iterated
+            .holes()
+            .iter()
+            .any(|hole| terms_equal(assumptions, hole, &index))
+    })
+}
+
 /// The store rule. A store of `value` to `pointer` may change a guard cell,
 /// and so change which elements an iterated fact claims. It is permitted at
 /// index `j` exactly when
@@ -725,11 +791,11 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
     if !resources.has_iterated_facts() {
         return Ok(IteratedStorePlan { replacements });
     }
-    for fact in resources.iterated_facts_in_block(&pointer.base) {
-        let ResourceFact::Own(Resource::Iterated(iterated), _) = fact else {
+    for fact in resources.iterated_facts_possibly_in_block(&pointer.base) {
+        let ResourceFact::Own(Resource::Iterated(iterated), _) = &fact else {
             continue;
         };
-        if iterated.guard().base().base != pointer.base {
+        if iterated.guard().base().base.proven_distinct(&pointer.base) {
             continue;
         }
         // Owned memory is a partition: a cell one owned range authorizes

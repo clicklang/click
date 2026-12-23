@@ -8,6 +8,7 @@
 use super::*;
 use crate::kernel::{MachineIntegerConstant, MachineIntegerType};
 use SyntaxTerm as T;
+use integer_inference::{Part, calculation};
 
 #[derive(Debug)]
 pub(super) enum Error {
@@ -123,6 +124,43 @@ impl Calculation<'_> {
         }
     }
 
+    // A sequence of bindings has a single result. Keep its initializers
+    // outside the calculation and annotate only the final body. Wrapping
+    // each intermediate let prevents later passes from walking the chain.
+    fn prepare_let_chain(&self, mut expression: T) -> Result<T, Error> {
+        let mut nested = self.clone();
+        let mut bindings = Vec::new();
+        while let T::Let {
+            name,
+            click_type,
+            value,
+            body,
+        } = expression
+        {
+            instrumentation::record_deterministic_work(1);
+            if self.format == MachineIntegerType::Int64 {
+                let pointer = match &click_type {
+                    Some(ClickType::Program(ty)) => ty.is_thin_pointer(),
+                    Some(_) => false,
+                    None => nested.pointer_operand(&value),
+                };
+                nested.locals.insert(&name, pointer);
+            }
+            bindings.push((name, click_type, value));
+            expression = *body;
+        }
+        let mut result = nested.annotate(expression)?;
+        for (name, click_type, value) in bindings.into_iter().rev() {
+            result = T::Let {
+                name,
+                click_type,
+                value,
+                body: Box::new(result),
+            };
+        }
+        Ok(result)
+    }
+
     fn prepare_sum(&self, expression: T, steps: &mut Vec<bool>) -> Result<T, Error> {
         instrumentation::record_deterministic_work(1);
         if matches!(expression, T::Add(..) | T::Subtract(..)) && steps.pop() == Some(true) {
@@ -199,28 +237,7 @@ impl Calculation<'_> {
                     })
                     .collect::<Result<_, Error>>()?,
             },
-            T::Let {
-                name,
-                click_type,
-                value,
-                body,
-            } => {
-                let mut nested = self.clone();
-                if self.format == MachineIntegerType::Int64 {
-                    let pointer = match &click_type {
-                        Some(ClickType::Program(ty)) => ty.is_thin_pointer(),
-                        Some(_) => false,
-                        None => self.pointer_operand(&value),
-                    };
-                    nested.locals.insert(&name, pointer);
-                }
-                T::Let {
-                    name,
-                    click_type,
-                    value,
-                    body: Box::new(nested.annotate(*body)?),
-                }
-            }
+            T::Let { .. } => self.prepare_let_chain(expression)?,
             leaf => leaf,
         })
     }
@@ -233,39 +250,8 @@ pub(super) fn is_narrow(ty: InterfaceType) -> bool {
     )
 }
 
-/// Independent operands in source order, followed by each operation that
-/// combines them. A scoped result has its own annotation inside the scope.
-enum Part<'a> {
-    Operand(&'a T),
-    Binary(&'a T),
-}
-
-fn calculation(ty: InterfaceType, expression: &T) -> impl Iterator<Item = Part<'_>> {
-    let narrow = is_narrow(ty);
-    let mut pending = vec![Part::Operand(expression)];
-    std::iter::from_fn(move || {
-        loop {
-            let part = pending.pop()?;
-            let Part::Operand(term) = part else {
-                return Some(part);
-            };
-            instrumentation::record_deterministic_work(1);
-            let (a, b) = match term {
-                T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => (a, b),
-                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if narrow => (a, b),
-                T::BitwiseNot(a) if narrow => {
-                    pending.push(Part::Operand(a));
-                    continue;
-                }
-                leaf => return Some(Part::Operand(leaf)),
-            };
-            pending.extend([Part::Binary(term), Part::Operand(b), Part::Operand(a)]);
-        }
-    })
-}
-
 pub(super) fn operands(ty: InterfaceType, expression: &T) -> impl Iterator<Item = &T> {
-    calculation(ty, expression).filter_map(|part| match part {
+    calculation(expression, is_narrow(ty)).filter_map(|part| match part {
         Part::Operand(leaf) => Some(leaf),
         Part::Binary(..) => None,
     })
@@ -296,7 +282,7 @@ pub(super) fn check(
         Operand { ty, mismatch }
     };
     let mut types = Vec::new();
-    for part in calculation(expected, expression) {
+    for part in calculation(expression, is_narrow(expected)) {
         match part {
             Part::Operand(leaf) => types.push(operand(leaf, infer(leaf)?)),
             Part::Binary(term) => {

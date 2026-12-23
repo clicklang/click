@@ -58,6 +58,11 @@ It is useful inside predicate-like positions, especially composite resource
 fact viewable(data[0..len]);
 ```
 
+The body must itself own or view the whole range a fact claims viewable.
+Memory it does not hold could be freed while the resource is folded, and
+unfolding would then state the claim about freed memory
+(`mdtests/a_folded_viewable_claim_does_not_survive_a_free_rejected.md`).
+
 ## Ranges
 
 `viewable` uses half-open ranges:
@@ -82,8 +87,12 @@ range is read at and its byte span; the resulting range still needs a readable v
 
 - `a..b` is a valid 32-bit byte span: `a <= b`, and the element count `b - a`
   is small enough that scaling it by the element width does not wrap. For
-  `int32` elements that count has to sit in `0..=1073741823`.
+  `int32` elements that count has to sit in `0..=1073741823`. A range with
+  64-bit bounds is counted in 64 bits instead, and its end is at most
+  `9223372036854775807` divided by the element width.
 - those bytes are viewable.
+
+`viewable(memory(p[a..b]))` says the same two things.
 
 Both halves are the fact, so both travel with it. Wherever a range is *stated* —
 a `requires`, an `owns`/`views` clause, a composite resource's contained range,

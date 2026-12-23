@@ -388,6 +388,24 @@ impl PendingThreadCreate {
                 memory,
             );
             selected.carry_mint_log(&mints);
+            // The visible path's locals have not been through the worker's
+            // writes, which the success memory holds.
+            if let Some(ledger) = &self.storage.success.thread_ledger {
+                let handle = super::MachineOperandView::Shared(&self.storage.handle_value)
+                    .thread_handle()?;
+                let kept = selected.resources().clone();
+                super::functions::refresh_locals_after_forgetting(
+                    &mut selected,
+                    &ledger.right(handle)?.completion.effects,
+                    &kept,
+                    assumptions,
+                );
+            }
+            super::pthread::refresh_local_holding_handle(
+                &mut selected,
+                &self.storage.handle_slot,
+                assumptions,
+            );
             if let Some(name) = selected
                 .locals
                 .slots
@@ -617,6 +635,22 @@ impl ThreadLedger {
 
     pub(super) fn has_live_rights(&self) -> bool {
         !self.storage.rights.is_empty()
+    }
+
+    /// Whether two path states hold the same live completion rights. Creating
+    /// and joining a worker between them leaves the rights equal although
+    /// the ledgers differ. Work is the rights the two do not share.
+    pub(super) fn same_live_rights(left: Option<&Self>, right: Option<&Self>) -> bool {
+        match (left, right) {
+            (Some(left), Some(right)) => left
+                .storage
+                .rights
+                .changed_entries(&right.storage.rights)
+                .next()
+                .is_none(),
+            (Some(only), None) | (None, Some(only)) => !only.has_live_rights(),
+            (None, None) => true,
+        }
     }
 
     pub(super) fn local_view_binding(&self, fact: &ResourceFact) -> Option<&BorrowBinding> {
@@ -1176,6 +1210,15 @@ impl ThreadContext {
         {
             return Ok(Err(super::RuntimeError::FunctionContract(
                 "worker partition belongs to a different parent".into(),
+            )));
+        }
+        if !self.parent.keeps_open_members(
+            self.parent.resources(),
+            &completion.plan.caller_resources_after_requirements,
+            assumptions,
+        ) {
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                super::population_access::OPEN_MEMBER_REFUSAL.into(),
             )));
         }
         if completion

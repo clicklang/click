@@ -4771,6 +4771,39 @@ fn c_syntax_accepts_a_local_declaration_list() {
     .expect("a local declaration may contain multiple initialized declarators");
 }
 
+/// C writes a pointer `*` with its declarator, so a later declarator never
+/// takes the first one's.
+#[test]
+fn c_syntax_refuses_a_later_declarator_of_another_pointer_depth() {
+    for (declaration, accepted) in [
+        ("int x, y; int *p = &x, *q = &y;", true),
+        ("static int *p, *q;", true),
+        ("static int *p, q;", false),
+        ("static int p, *q;", false),
+        ("for (int *p = 0, *q = 0; p; ) { p = q; }", true),
+        ("for (int *p = 0, q = 0; p; ) { q = 1; }", false),
+    ] {
+        let source = format!("int f(void) {{ {declaration} return 0; }}");
+        let parsed = syntax::parse_function(&source);
+        assert_eq!(parsed.is_ok(), accepted, "{declaration}: {parsed:?}");
+    }
+    for (declaration, accepted) in [
+        ("int *p, *q;", true),
+        ("int *p, q;", false),
+        ("int p, *q;", false),
+        ("int x; int *const p = &x, *q = &x;", false),
+        ("struct s { int *a, *b; int c; };", true),
+        ("struct s { int *a, b; int c; };", false),
+        ("struct s { int *a[2], b; };", false),
+        ("union u { int *a, *b; };", true),
+        ("union u { int *a, b; };", false),
+    ] {
+        let source = format!("{declaration} int f(void) {{ return 0; }}");
+        let parsed = syntax::parse_function(&source);
+        assert_eq!(parsed.is_ok(), accepted, "{declaration}: {parsed:?}");
+    }
+}
+
 #[test]
 fn c_syntax_accepts_a_struct_field_declaration_list() {
     syntax::parse_function(
@@ -10275,24 +10308,21 @@ fn c_synthesized_aggregate_copy_fields_have_no_source_ids() {
         "#,
     )
     .expect("aggregate copy should parse");
-    fn assert_synthesized_fields_are_unidentified(statement: &syntax::CStatement) -> usize {
+    // The copy is one statement. It synthesizes no field read that could
+    // carry the source id of an expression the program never wrote.
+    fn count_copies(statement: &syntax::CStatement) -> usize {
         match statement {
-            syntax::CStatement::Store { value, .. } => {
-                assert!(value.field_source().is_none());
+            syntax::CStatement::AggregateCopy { target, source, .. } => {
+                assert!(target.field_source().is_none());
+                assert!(source.field_source().is_none());
                 1
             }
-            syntax::CStatement::Seq(first, second) => {
-                assert_synthesized_fields_are_unidentified(first)
-                    + assert_synthesized_fields_are_unidentified(second)
-            }
+            syntax::CStatement::Store { .. } => panic!("a field was copied on its own"),
+            syntax::CStatement::Seq(first, second) => count_copies(first) + count_copies(second),
             _ => 0,
         }
     }
-    assert_eq!(
-        assert_synthesized_fields_are_unidentified(function.body()),
-        2,
-        "each scalar aggregate-copy store should carry an explicitly absent source"
-    );
+    assert_eq!(count_copies(function.body()), 1);
 }
 
 #[test]
@@ -15203,5 +15233,125 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
             })
             .unwrap();
         crate::kernel::test_terms::assert_static_array_decay(binding);
+    }
+}
+
+/// A compiler replaces an external definition with a builtin's name and
+/// machine type. One at another type, a static one, or a mere declaration is
+/// accepted.
+#[test]
+fn external_objects_named_as_library_functions_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for source in [
+        "int strlen;",
+        "extern int strlen; int strlen = 5;",
+        "int memcpy[4];",
+        "struct s { int a; }; struct s free;",
+        "struct s { int a; }; struct s puts[2];",
+        "int first, stdout;",
+    ] {
+        let error = parse(source).expect_err(source);
+        assert!(
+            error
+                .to_string()
+                .contains("with external linkage is not supported"),
+            "{source}: {error}"
+        );
+    }
+    // The compiler's own calls can reach a `static` one of these names.
+    for (source, advised) in [
+        ("int memcpy;", false),
+        ("int puts;", false),
+        ("int free;", true),
+        (
+            "void *memset(void *p, int c, unsigned long n) { return p; }",
+            false,
+        ),
+        ("void free(void *p) { }", true),
+    ] {
+        let error = parse(source).expect_err(source);
+        assert_eq!(
+            error.contains("with `static`"),
+            advised,
+            "{source}: {error}"
+        );
+    }
+    for source in [
+        "static int strlen;",
+        "extern int strlen;",
+        "int index; int log; int time;",
+        "int f(void) { int strlen; strlen = 7; return strlen; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+#[test]
+fn external_definitions_that_compilers_replace_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for (name, source) in [
+        ("abs", "int abs(int x) { return 7; }"),
+        ("abs", "unsigned abs(int x) { return 7; }"),
+        ("llabs", "long llabs(long x) { return 7; }"),
+        ("finite", "int finite(double x) { return 7; }"),
+        ("sqrtf", "float sqrtf(float x) { return x; }"),
+        ("atoi", "int atoi(const char *s) { return 7; }"),
+        ("ffsl", "int ffsl(int x) { return 7; }"),
+        ("exit", "int exit(long x) { return 7; }"),
+        ("putchar", "int putchar(int c) { return 7; }"),
+        ("puts", "void puts(short a, float b) {}"),
+        ("fwrite", "void fwrite(void) {}"),
+        (
+            "remove",
+            "struct n { int v; }; int remove(struct n *p) { return 7; }",
+        ),
+        ("access", "int access(int *p, int k) { return 7; }"),
+        ("rewind", "void rewind(int *p) {}"),
+        ("floorl", "float floorl(double x) { return 7.0f; }"),
+        (
+            "abs",
+            "struct b { int v; }; int abs(struct b x) { return 7; }",
+        ),
+        (
+            "abs",
+            "struct b { int v; }; struct b abs(int x) { struct b y; y.v = 7; return y; }",
+        ),
+        (
+            "access",
+            "struct b { int *p; int k; }; int access(struct b x) { return 7; }",
+        ),
+        (
+            "perror",
+            "struct b { long x, y, z; }; struct b perror(void) { struct b r; r.x = 7; return r; }",
+        ),
+    ] {
+        let error = parse(source).expect_err(source);
+        let expected = format!("definition of `{name}` with external linkage is not supported");
+        assert!(error.contains(&expected), "{source}: {error}");
+    }
+    for source in [
+        "int abs(int x);",
+        "static int abs(int x) { return 7; }",
+        "int abs(long x) { return 7; }",
+        "int abs(int x, int y) { return 7; }",
+        "long remainder(long n, long d) { return 7; }",
+        "int isnan(float x) { return 7; }",
+        "double lgamma(double x) { return 7.0; }",
+        "int remove(int *list, int x) { return 7; }",
+        "void remove(int *p) {}",
+        "static int remove(int *p) { return 7; }",
+        "unsigned char read(const unsigned char *p, unsigned long n, unsigned long i) { return 7; }",
+        "struct b { int v; }; int read(struct b x) { return x.v; }",
+        "int abs(short x) { return 7; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
     }
 }

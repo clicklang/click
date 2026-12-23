@@ -62,6 +62,7 @@ pub fn read_verifying_sources_for_target(
             None => fs::read_to_string(parent.join(name))
                 .map_err(|error| format!("failed to read `{name}`: {error}")),
         },
+        |name| parent.join(name).is_symlink(),
         |error| format!("failed to process C source includes: {error}"),
     )
 }
@@ -72,13 +73,15 @@ pub fn load_c_source_bundle<E>(
     roots: Vec<String>,
     target: crate::languages::c::target::CTarget,
     mut read: impl FnMut(&str) -> Result<String, E>,
+    is_symlink: impl Fn(&str) -> bool,
     include_error: impl Fn(c_source::CSourceError) -> E,
 ) -> Result<Vec<(String, String)>, E> {
     let mut loaded = Vec::new();
     walk_c_sources(roots, IncludeOrder::BreadthFirst, |name| {
         let source = read(&name)?;
-        let includes = c_source::local_include_paths_for_target(&name, &source, target)
-            .map_err(&include_error)?;
+        let includes =
+            c_source::local_include_paths_for_target(&name, &source, target, &is_symlink)
+                .map_err(&include_error)?;
         loaded.push((name, source));
         Ok::<_, E>(includes)
     })?;
@@ -834,10 +837,11 @@ fn load_mdtest_target(path: &Path, locked: bool) -> Result<LoadedTarget, String>
 /// functions for its importers owns no claim, and it names struct layouts
 /// only its importers' `verifying` sources supply, so it is checked where it
 /// is imported rather than as an entry of its own. Hidden directories (`.click` artifacts, `.git`) and
-/// `target` are skipped, and symbolic links are not followed.
-fn sidecars_under(directory: &Path) -> Result<Vec<PathBuf>, String> {
+/// `target` are skipped, and symbolic links are not followed, except for the
+/// files a selected sidecar imports ([`select_skipped_imports`]).
+fn sidecars_under(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut sidecars = Vec::new();
-    let mut pending = vec![directory.to_path_buf()];
+    let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
         for entry in directory_entries(&directory)? {
             let path = entry.path();
@@ -857,19 +861,63 @@ fn sidecars_under(directory: &Path) -> Result<Vec<PathBuf>, String> {
             {
                 let source = fs::read_to_string(&path)
                     .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
-                let declarations = if name.ends_with(".interface.click") {
-                    crate::surface::interface_is_declaration_module(&source)
-                } else {
-                    crate::surface::click_source_is_declaration_module(&source)
-                };
-                if !declarations {
+                if owns_claims(&path, &source) {
                     sidecars.push(path);
                 }
             }
         }
     }
+    select_skipped_imports(root, &mut sidecars);
     sidecars.sort();
     Ok(sidecars)
+}
+
+/// Whether a `.click` file owns a claim, so that a directory target must
+/// verify it: importing the file assumes its claims without checking them.
+fn owns_claims(path: &Path, source: &str) -> bool {
+    let interface = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().ends_with(".interface.click"));
+    if interface {
+        !crate::surface::interface_is_declaration_module(source)
+    } else {
+        !crate::surface::click_source_is_declaration_module(source)
+    }
+}
+
+/// Adds each file under `root` that owns a claim and that a selected sidecar
+/// imports, directly or not, though the walk skipped where it lives. Each
+/// file is read once. A file or import that cannot be read is left for the
+/// verification of its importer to report.
+fn select_skipped_imports(root: &Path, sidecars: &mut Vec<PathBuf>) {
+    let mut seen = sidecars
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut pending = sidecars.clone();
+    while let Some(importer) = pending.pop() {
+        let Ok(source) = fs::read_to_string(&importer) else {
+            continue;
+        };
+        let Ok(sites) = crate::surface::click_import_sites_in_container(&source, None) else {
+            continue;
+        };
+        for site in sites {
+            let Ok(imported) = fs::canonicalize(containing_directory(&importer).join(&site.path))
+            else {
+                continue;
+            };
+            if !seen.insert(imported.clone()) {
+                continue;
+            }
+            if imported.starts_with(root)
+                && fs::read_to_string(&imported).is_ok_and(|source| owns_claims(&imported, &source))
+            {
+                sidecars.push(imported.clone());
+            }
+            pending.push(imported);
+        }
+    }
 }
 
 /// Lists the files in `directory` (non-recursively) with the extension.

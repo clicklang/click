@@ -1418,8 +1418,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut closers = vec![None; leaves.len()];
     let mut final_exit_candidates = Vec::new();
     let mut early_exits = Vec::new();
-    // The points each leaving path recorded during its pass, from the start
-    // of the pass on: after the loop they name that pass's points.
+    // One entry for each way out of the loop. A path that leaves by a `break`
+    // or a test inside its pass holds the points it recorded, from the start
+    // of the pass on: after the loop they name that pass's points. A way out
+    // that keeps no points, such as a false guard at the head, still counts.
     let pass_start = enclosing_states.history_mark();
     let mut exit_points = Vec::new();
     let mut return_exits = Vec::new();
@@ -1642,10 +1644,20 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     )
                 })?
         };
-        // An iteration that returns to the head is on no exit's path: the
-        // loop rule reads its writes from this state.
-        if let Some(state) = boundary.as_ref().and_then(LoopBoundary::back_edge_state) {
-            back_edge_states.push(state.clone());
+        // An iteration that returns to the head, or leaves through the head's
+        // own exit, is on no exit's path: the loop rule reads its writes from
+        // this state.
+        if let Some(boundary) = &boundary
+            && (boundary.back_edge_state().is_some() || boundary.exits_at_head())
+        {
+            if let Some(reason) = preservation.unabstracted_write(
+                boundary.state(),
+                environment.function.composite_resource_definitions(),
+                boundary.prepared_edge().assumptions(),
+            ) {
+                return Err(checked.step_error(reason));
+            }
+            back_edge_states.push(boundary.state().clone());
         }
         exits_at_head |= boundary.as_ref().is_some_and(LoopBoundary::exits_at_head);
         let checked_execution = checked.execution_view()?.execution.clone();
@@ -1788,6 +1800,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             ) {
                 final_exit_candidates.push(exit);
             }
+            exit_points.push(RecordedRegionPoints::default());
         } else if is_early_exit {
             let points = context_execution
                 .presentation
@@ -1854,6 +1867,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             ) {
                 final_exit_candidates.push(candidate);
             }
+            exit_points.push(RecordedRegionPoints::default());
         }
         let closer_tactics = if is_terminal_return_exit
             || is_early_exit
@@ -1923,6 +1937,9 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     }
     if let Some(frontier) = deferred_frontier {
         return Err(frontier);
+    }
+    if exits_at_head {
+        exit_points.push(RecordedRegionPoints::default());
     }
     let certificate = tree.build(closers)?;
     if let Some(site) = proof_site_for_driver.as_ref() {

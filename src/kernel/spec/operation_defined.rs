@@ -36,12 +36,12 @@ pub(super) fn lower(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
-    let refused_before = internal_refusal(budget);
+    let unevaluated_before = budget.unevaluated_spec_paths;
     let paths = paths(scope, expression, assumptions, budget)?;
-    // An operation the kernel refused for its own reasons is neither defined
-    // nor undefined C. Lower no proposition, so lowering reports the internal
-    // error instead of a definedness claim that is false.
-    if !refused_before && internal_refusal(budget) {
+    // An operation the kernel could not evaluate is neither defined nor
+    // undefined C. Lower no proposition, so lowering reports the error
+    // instead of a definedness claim that is false.
+    if budget.unevaluated_spec_paths != unevaluated_before {
         return Ok(Vec::new());
     }
     Ok(paths
@@ -54,13 +54,6 @@ pub(super) fn lower(
             obligations: path.obligations,
         })
         .collect())
-}
-
-fn internal_refusal(budget: &SpecEvaluation<'_>) -> bool {
-    matches!(
-        budget.budget.dropped_runtime_error,
-        Some(RuntimeError::InternalRefusal { .. })
-    )
 }
 
 fn paths(
@@ -941,6 +934,22 @@ fn operand_paths(
     Ok(result)
 }
 
+/// Whether the root is an element's address, `&p[i]`. C defines it only inside
+/// the pointer's object, or one past its end. Execution lets it through where
+/// the state does not know that object, since the access through it is refused,
+/// so what evaluation owes is not the claim: one source would be true in a
+/// state that knows less and false in one that knows more. The form alone
+/// refuses it, whatever the state knows.
+fn claims_element_address(expression: &SpecExpression) -> bool {
+    use ProgramExpression as P;
+    matches!(
+        expression,
+        SpecExpression::ProgramExpression(
+            P::AddressOf(place) | P::CheckedObjectAddress(_, place),
+        ) if matches!(place.as_ref(), P::Index(..))
+    )
+}
+
 fn operation(
     scope: SpecScope<'_>,
     expression: &SpecExpression,
@@ -1059,6 +1068,9 @@ fn root(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<DefinedPath> {
+    if claims_element_address(expression) {
+        budget.drop_unevaluated_spec_path(RuntimeError::ElementAddressDefinedness);
+    }
     // The root reads the caller's Integer binders and its own operands'.
     let mut bindings = budget.integer_bindings.clone();
     bindings.extend(integers.iter().cloned());

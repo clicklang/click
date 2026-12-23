@@ -177,10 +177,10 @@ mod tests {
     }
 
     /// A view of a global cell borrows it for the call. A store into that
-    /// cell must report the unproved separation from the borrowed range and
-    /// locate the original C store.
+    /// cell must report the ownership it lacks and locate the original C
+    /// store.
     #[test]
-    fn verify_refuses_a_store_into_a_viewed_global_with_the_separation_goal() {
+    fn verify_refuses_a_store_into_a_viewed_global_for_its_missing_owner() {
         let directory =
             std::env::temp_dir().join(format!("click-viewed-global-store-{}", std::process::id()));
         if directory.exists() {
@@ -199,15 +199,16 @@ mod tests {
         )
         .unwrap();
         let error = entry(["verify".to_string(), sidecar.display().to_string()]).unwrap_err();
-        assert!(error.contains("this write overlaps a live view"), "{error}");
-        assert!(error.contains("\ngoal: separate("), "{error}");
-        assert!(error.contains("words[1..2]"), "{error}");
+        assert!(
+            error.contains("missing resource fact `owns (char *)&words + 4`"),
+            "{error}"
+        );
         assert!(
             error.contains("C statement at viewed_global.c:2:21\n  `words[1] = 7;`"),
             "{error}"
         );
         assert!(!error.contains("outside the owned footprint"), "{error}");
-        assert!(error.starts_with("unsuccessful search:"), "{error}");
+        assert!(error.starts_with("tactic error:"), "{error}");
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -606,8 +607,10 @@ uint64 spell(const uint8* b, uint64 n) {
                 "callee `\"c_decreases_rejects_recursive_inline_helper.c\"::step_down` has no termination evidence",
             ),
             (
+                // The implicit step now refuses the call before the final
+                // termination check runs.
                 "diverges_named_contract_requires_marked_caller.md",
-                "contract error:",
+                "tactic error:",
                 "the named contract `Spinner` is declared `diverges`",
             ),
             (
@@ -3257,7 +3260,16 @@ void probe(struct node *node) {{
         .unwrap();
         let error = entry(["verify".to_string(), sidecar.display().to_string()]).unwrap_err();
         assert!(error.starts_with("incomplete proof:\n"), "{error}");
-        assert!(error.contains("ticket(0)"), "{error}");
+        assert!(
+            error.contains(
+                "could not establish the returned resources through `f.click:4:17 (in f)`"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains("its pre-state condition is not proven"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -3386,14 +3398,15 @@ theorem implements_zero() { ensures Zero(&f); }
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             directory.path().join("f.c"),
-            "int32 counter = 0;\nint32 f() { counter = 1; return 1; }\n",
+            "int32 counter = 0;\nvoid take();\nint32 f() { take(); counter = 1; return 1; }\n",
         )
         .unwrap();
         let sidecar = directory.path().join("f.click");
+        // `f` may write `counter`, whose owner it took, but not unannounced.
         let verify = |proof: &str| {
             fs::write(
                 &sidecar,
-                format!("verifying \"f.c\";\nint32 f() {{ ensures result == 1; }}{proof}\n"),
+                format!("verifying \"f.c\";\nextern void take() {{ produces counter; }}\nint32 f() {{ ensures result == 1; }}{proof}\n"),
             )
             .unwrap();
             entry(["verify".to_string(), sidecar.display().to_string()]).unwrap_err()

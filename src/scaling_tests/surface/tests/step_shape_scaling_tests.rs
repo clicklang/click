@@ -2046,8 +2046,19 @@ fn entry_consumption_per_owned_parameter_is_constant() {
     owned_parameter_entry(1);
     let per_call = [16, 64].map(|n| {
         let (_, events) = owned_parameter_entry(n);
-        let work =
-            operation_work(&events, "resource containment: direct consumption").collect::<Vec<_>>();
+        // The return checks the same resources a second time. Isolate
+        // entry consumption before the fixture's only C statement.
+        let end = events
+            .iter()
+            .position(|event| {
+                matches!(event,
+                    crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                        if name == "verification statement: return"
+                )
+            })
+            .expect("the fixture returns");
+        let work = operation_work(&events[..end], "resource containment: direct consumption")
+            .collect::<Vec<_>>();
         assert_eq!(work.len(), n, "one direct consumption per parameter");
         work.iter().sum::<usize>() / n
     });
@@ -2941,4 +2952,41 @@ int32 spin(int32 n) {{
     );
     crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[("spin.c", c)]))
         .unwrap_or_else(|error| panic!("expanded initialize must verify cold: {}", error.report()));
+}
+
+/// The work of the last explicit `step` in `f`, which crosses its last call.
+fn last_step_work(proof: &str, c: &str) -> usize {
+    let (result, tactics) =
+        crate::instrumentation::collect_tactic_work(|| verify_c_sources(proof, &[("give.c", c)]));
+    result.unwrap_or_else(|error| panic!("{}", error.report()));
+    tactics
+        .iter()
+        .rfind(|sample| sample.tactic.tactic_name == "step")
+        .expect("the producing call's step is measured")
+        .work
+}
+
+#[test]
+fn a_call_that_produces_memory_ignores_unrelated_stored_cells() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64] {
+        let stores = (0..count)
+            .map(|index| format!("    a[{index}] = {index};\n"))
+            .collect::<String>();
+        let c = format!(
+            "void take(int *q);\nvoid give(int *q);\n\
+             int f(int *q, int *a) {{\n{stores}    take(q);\n    give(q);\n    return *q;\n}}\n"
+        );
+        let proof = "verifying \"give.c\";\n\
+             extern void take(int32* q) { consumes *q; }\n\
+             extern void give(int32* q) { produces *q; ensures *q == 3; }\n\
+             int32 f(int32* q, int32* a) {\n    owns *q;\n    owns a[0..64];\n\
+             requires separate(memory(*q), memory(a[0..64]));\n    ensures result == 3;\n\
+             } by { step_until(call(give, 0).entry); step(); step_until(function.exit); close(); }\n";
+        samples.push(last_step_work(proof, &c));
+    }
+    assert!(
+        samples.iter().all(|work| work.abs_diff(samples[0]) <= 64),
+        "forgetting produced memory should not visit unrelated cells: {samples:?}"
+    );
 }

@@ -523,14 +523,14 @@ fn dependency_function(
     let Some(name) = dependency_name(krate, &f.item_meta.name, f.item_meta.span, cargo)? else {
         return Ok(None);
     };
-    let canonical = crate::languages::display_source_names(&name);
+    let canonical = crate::languages::rust::names::display_rust_names(&name);
     let name = match cargo.exports.get(canonical.as_ref()) {
         Some(alias) if !interfaces.contains(canonical.as_ref()) => {
             super::names::qualified_name(alias.split("::"))
         }
         _ => name,
     };
-    let path = crate::languages::display_source_names(&name);
+    let path = crate::languages::rust::names::display_rust_names(&name);
     if !interfaces.contains(path.as_ref()) {
         return Err(format!(
             "Cargo dependency function `{path}` requires an imported .interface.click contract"
@@ -1091,7 +1091,7 @@ impl Adapter<'_> {
                 self.cargo,
             )?
         {
-            let path = crate::languages::display_source_names(&name);
+            let path = crate::languages::rust::names::display_rust_names(&name);
             return Err(unsupported(&format!(
                 "dependency type `{path}` (type interfaces are not yet supported)"
             )));
@@ -3630,6 +3630,10 @@ pub(super) fn decode_with_interfaces(
     {
         return Err("Charon artifact differs from the locked compiler profile".into());
     }
+    match sources {
+        Some(files) => super::symbols::check_files(files)?,
+        None => super::symbols::check([(source, source_bytes)].into_iter())?,
+    }
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -4232,6 +4236,14 @@ pub(super) fn decode_with_interfaces(
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
+        // A sidecar's generic block of a library function's name is the
+        // library's, so the crate `Box`'s own `new<T>` has no name to state a
+        // contract under, and its instances would take the library's.
+        if f.generics.types.iter().next().is_some()
+            && super::standard_library::is_library_generic(name)
+        {
+            return Err(unsupported("colliding proof function names"));
+        }
         // An `impl Fn` parameter's type is the callable its bound names.
         *adapter.callable_parameters.borrow_mut() =
             adapter.callable_type_parameters(&f.generics)?;
@@ -4240,7 +4252,8 @@ pub(super) fn decode_with_interfaces(
         // function covered by a project interface.
         if matches!(&f.body, a::Body::Extern(_))
             || (!interfaces.is_empty()
-                && interfaces.contains(crate::languages::display_source_names(name).as_ref()))
+                && interfaces
+                    .contains(crate::languages::rust::names::display_rust_names(name).as_ref()))
         {
             functions.push(adapter.external_function(name, f)?);
             continue;
@@ -4772,7 +4785,10 @@ pub(super) fn decode_with_interfaces(
         });
     }
     for (name, function) in adapter.core_methods.take() {
-        if used_names.contains(&name) {
+        // The crate `Box`'s own `new<T>` would take the contract of the
+        // library's, which its instances name alike, `Box::new<T>`.
+        let (generic, _) = super::names::split_type_arguments(&name);
+        if used_names.contains(&name) || used_names.contains(&generic) {
             return Err(unsupported("colliding proof function names"));
         }
         functions.push(function);

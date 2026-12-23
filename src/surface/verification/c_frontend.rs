@@ -134,6 +134,16 @@ pub(super) fn link_c_units(
                         "conflicting declarations for global `{name}`"
                     )));
                 }
+                Some(previous) if previous.is_constant() != global.is_constant() => {
+                    return Err(link_error(format!(
+                        "conflicting const qualifiers for global `{name}`"
+                    )));
+                }
+                Some(previous) if previous.is_volatile() != global.is_volatile() => {
+                    return Err(link_error(format!(
+                        "conflicting volatile qualifiers for global `{name}`"
+                    )));
+                }
                 Some(previous)
                     if previous.is_initialized_definition()
                         && global.is_initialized_definition() =>
@@ -175,6 +185,16 @@ pub(super) fn link_c_units(
                 {
                     return Err(link_error(format!(
                         "conflicting declarations for global `{name}`"
+                    )));
+                }
+                Some(previous) if previous.is_constant() != global.is_constant() => {
+                    return Err(link_error(format!(
+                        "conflicting const qualifiers for global `{name}`"
+                    )));
+                }
+                Some(previous) if previous.is_volatile() != global.is_volatile() => {
+                    return Err(link_error(format!(
+                        "conflicting volatile qualifiers for global `{name}`"
                     )));
                 }
                 Some(previous)
@@ -242,6 +262,11 @@ pub(super) fn link_c_units(
                         "conflicting declarations for global array `{name}`"
                     )));
                 }
+                Some(previous) if previous.is_constant() != array.is_constant() => {
+                    return Err(link_error(format!(
+                        "conflicting const qualifiers for global array `{name}`"
+                    )));
+                }
                 Some(previous)
                     if previous.is_initialized_definition()
                         && array.is_initialized_definition() =>
@@ -290,6 +315,11 @@ pub(super) fn link_c_units(
                 {
                     return Err(link_error(format!(
                         "conflicting declarations for global array `{name}`"
+                    )));
+                }
+                Some(previous) if previous.is_constant() != array.is_constant() => {
+                    return Err(link_error(format!(
+                        "conflicting const qualifiers for global array `{name}`"
                     )));
                 }
                 Some(previous)

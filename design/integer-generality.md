@@ -2,9 +2,8 @@
 
 The inference cleanup started at `e85f9533c7`, after arithmetic inference
 in generic calls and type observations, inline type contexts and the
-[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). Steps 1 through 3
-of the [cleanup](#inference-cleanup-and-acceptance) are implemented.
-The changes to ambiguity and defaults remain proposals.
+[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). All five steps
+of the [inference cleanup](#inference-cleanup-and-acceptance) are implemented.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
 describes the current rules.
 
@@ -86,12 +85,14 @@ it knows the type of a field selected from a generic datatype.
 
 [Integer inference](../src/surface/integer_inference.rs) shares the
 decision across positions. An unannotated binding keeps an explicit
-calculation context and makes a literal-only calculation exact. A direct
-type parameter can defer a bare numeral. A constructor can leave a whole
-literal calculation for an expected field type. For a standalone value,
-infer the operations from their operands and resolve leaves in the
-surrounding scope. A static query and an evaluated package use that same
-decision. Only the package needs the value.
+calculation context and makes a literal-only calculation exact.
+[Declaration expansion](../src/surface/validation/constructor_inference/arithmetic.rs)
+collects constraints from independent arguments using resolved signatures
+and lexical bindings. A direct type parameter can defer a numeral, sum or
+branch until another occurrence fixes the domain. A constructor can also
+take it from an expected field type. Record the choice as the same typed
+expression the author could write. A static query and an evaluated package
+use the same decision. Only the package needs the value.
 
 ### Extracting a binding
 
@@ -140,7 +141,7 @@ same type even when the facts needed to evaluate it are absent.
 
 At the baseline, `identity(x + 1)`, `type_of(x + 1)` and `pack(x + 1)` all
 select `uint32`, while a plain binding requires an annotation. The following
-examples show how inference would change for `identity<T>(x: T)` and
+examples show the current rule for `identity<T>(x: T)` and
 `first<T>(a: T, b: T)`.
 
 | Expression | Inference after the ambiguity migration |
@@ -152,15 +153,25 @@ examples show how inference would change for `identity<T>(x: T)` and
 | `first(x, 1)`, `first(1, x)` | Check the literal at `uint32`. |
 | `first(x + 1, x)`, `first(x, x + 1)` | The independent occurrence of `x` fixes `T`. |
 | `first(x + 1, x + 2)` | Request a type. |
-| `first(1 + 2, a)` with `a: uint8` | Check the sum at `uint8`. Today the sum defaults early to `int32` and conflicts. |
+| `first(1 + 2, a)` with `a: uint8` | Check the sum at `uint8`. At the baseline it defaulted early to `int32` and conflicted. |
 
-Separate sharing the inference procedure from changing these defaults.
-In particular, deferring a sum to another argument can change an existing
-successful call. Compare instantiations, values and obligations before
-switching policy. A default for an unconstrained numeral or literal-only
-sum eventually becomes `Integer` across bindings, generic calls, `type_of`
-and `pack`. Today `let n = 1 + 2;` gives `Integer` and
-`type_of(1 + 2)` gives `type(int32)`.
+The [migration](../mdtests/generic_arithmetic.md) fixed the previously
+selected domains before changing inference. Queries, packages and proof
+calls keep their machine widths. Promoted byte sums convert both operands
+to `int32` before adding, preserving 256 at the boundary. A mixed-width sum
+widens its operand first. Separation proofs in the string examples and
+memory fixtures keep their `int32` index calculations. A signed sum still
+owes its intermediate range checks when evaluated.
+
+The [literal migration](../mdtests/generic_arithmetic_defaults.md)
+gives `let n = 1;`, `identity(1)`, `type_of(1)` and `pack(1)` the same
+`Integer` domain. The rule includes literal-only calculations of any size.
+For example, `pack(2147483647 + 1)` holds the exact value 2147483648.
+The [package match](../mdtests/generic_arithmetic_literal_values.md)
+distinguishes `pack(1)` from `pack((1 : int32))`. The latter spelling
+preserves the original tag, including for an `int` argument of a variadic
+C call. Use `identity<int32>(1)` or `let n: int32 = 1;` to preserve that
+machine type at other sites.
 
 ### One rule for checking a calculation
 
@@ -185,23 +196,16 @@ types. It introduces no extra evaluation or program point.
    sign in a signed minimum. A suffix fixes an operand's type. It cannot
    force the surrounding comparison to wrap.
 5. Without a domain, a variable or a resolved call already has its type.
-   A bare unsuffixed numeral or a sum of unsuffixed numerals defaults
-   to `Integer` after constraint collection. An expression involving
-   an `Integer` operand and integer arithmetic can only be exact.
+   A bare unsuffixed numeral or a sum of unsuffixed numerals takes
+   the `Integer` default only after constraint collection. A default
+   cannot resolve an [ambiguous sibling](../mdtests/generic_arithmetic_literal_ambiguity.md).
+   An expression involving an `Integer` operand and integer arithmetic
+   can only be exact.
    If machine arithmetic and exact arithmetic are both possible, require
    the author to choose. Use this rule consistently for an untyped
    initializer, an unconstrained generic argument, `pack` and `type_of`.
-   For example, `type_of(x + 1)` would require a choice just as an
-   untyped binding does today.
-
-This last rule is a migration target. First ship the explicit spellings
-with existing defaults. Identify every previously inferred machine sum
-at an unconstrained site and offer its resolved type as an annotation.
-Pin existing observable literal defaults with typed bindings, for example
-`let n: int32 = 1;` followed by `pack(n)` for today's `pack(1)`. Changing
-a tag can select another match arm. Require an explicit language migration
-before changing defaults or rejecting previously accepted calls. If no
-migration is available, retain those defaults and document the exceptions.
+   For example, `type_of(x + 1)` requires the same choice as an
+   untyped binding.
 
 Retain existing exact contexts for arithmetic in comparisons and measures.
 Comparing two plain machine values does not invent an arithmetic operation.
@@ -392,10 +396,17 @@ right place to test proof coverage across formats.
 4. **Require an arithmetic choice at ambiguous sites.** Inventory old
    instances and insert explicit domains before changing inference. Defer
    context-dependent arguments until independent arguments have fixed the
-   substitution. Refuse remaining ambiguous machine sums consistently.
+   substitution in [either order](../mdtests/generic_arithmetic_inferred.md).
+   Refuse [two sums](../mdtests/generic_arithmetic_two_sums.md) and
+   ambiguous [queries](../mdtests/generic_arithmetic_ambiguous_query.md)
+   and [packages](../mdtests/generic_arithmetic_ambiguous_pack.md).
+   Keep [literal range checks](../mdtests/generic_arithmetic_inferred_range.md)
+   and [evaluation obligations](../mdtests/generic_arithmetic_inferred_overflow.md).
 5. **Standardize literal defaults.** Default unconstrained literals and
-   literal-only sums to `Integer`. Migrate observable package tags and type
-   identities explicitly and test them before and after.
+   literal-only sums to `Integer`. Pin existing [package tags](../mdtests/any_package.md)
+   and [generic instances](../mdtests/generic_arithmetic.md) before changing
+   inference. Compare [inferred and written types](../mdtests/generic_arithmetic_defaults.md)
+   and [evaluated payloads](../mdtests/generic_arithmetic_literal_values.md).
 
 For each semantic change compare accepted inputs and obligations, including
 the [exact refusal](../mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md)

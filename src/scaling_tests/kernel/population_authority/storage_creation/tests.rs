@@ -451,6 +451,11 @@ fn opaque_population_lookup_and_exchange_ignore_unrelated_imports() {
             assert_eq!(spent.observe_symbolic(&neighbor).unwrap().delta, 0);
             assert!(spent.spent_imported_member_since(&events, &selected));
             assert!(!spent.spent_imported_member_since(&events, &neighbor));
+            assert_eq!(
+                spent.imports_changed_since(&events, false),
+                [(selected.clone(), Some(false))]
+            );
+            assert!(spent.imports_changed_since(&events, true).is_empty());
             assert!(
                 spent
                     .enter_proof_entry()
@@ -1275,4 +1280,28 @@ fn imported_named_death_receipts_are_indexed_beside_growing_related_members() {
     for (index, sample) in work.iter().enumerate() {
         assert!(*sample <= work[0] + 64 * index, "{work:?}");
     }
+}
+
+/// A back edge compares only the populations its body changed, whatever else
+/// the ledger records.
+#[test]
+fn a_back_edge_population_check_ignores_unrelated_populations() {
+    let mut samples = Vec::new();
+    for size in [64_u64, 256, 1024] {
+        let mut head = CreationEvents::new();
+        for id in 0..=size {
+            head = head.created(AddressBase::Heap(id));
+            head = head.establish(&AddressBase::Heap(id), "reference").unwrap();
+        }
+        let body = head.created(AddressBase::Heap(size + 1));
+        let (same, work) =
+            crate::persistent::measure_persistent_work(|| body.returns_populations_of(&head));
+        assert!(same);
+        let established = body
+            .establish(&AddressBase::Heap(size + 1), "reference")
+            .unwrap();
+        assert!(!established.returns_populations_of(&head));
+        samples.push(work);
+    }
+    assert!(samples[2] <= samples[0] + 64, "{samples:?}");
 }

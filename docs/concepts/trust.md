@@ -197,7 +197,8 @@ scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
 `uint64` indices). They state bitwise identities, guarded low/high mask laws and C's
 unsigned shifts over wrapping `uint32` and `uint64` arithmetic, and the element-width scaling of an address. One byte-pointer distance axiom,
 `integer::uint8_pointer_distance_of_offset_uint64`, states that `q - p` is
-`k` when `q == p + k` for non-null pointers within one allocation (C11 6.5.6p9).
+`k` when `q == p + k` for non-null pointers within one allocation and `k` fits
+in `ptrdiff_t` (C11 6.5.6p9).
 Native additions on their right sides are explicitly cast to `uint64`;
 these laws do not assert an unbounded Integer sum. The parsed word declarations
 are checked by an independent modular arithmetic oracle at small values,
