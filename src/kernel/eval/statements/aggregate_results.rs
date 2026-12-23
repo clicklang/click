@@ -414,8 +414,10 @@ fn a_generic_struct_copy_carries_its_fields_and_forgets_overlapped_cells() {
     assert!(copied.known_value(&elsewhere).is_none());
 
     // The whole statement takes the same step, for a local destination.
-    let target = SymbolicMemory::local_pointer("destination");
-    let state = state.with_memory(memory.with_block(target.base.clone(), layout.size()));
+    let name = BindingName::from("destination");
+    let mut state = declare_aggregate_local(&state, &name, &layout, None).unwrap();
+    state.complete_staged_memory();
+    let target = state.locals.slot(&name).expect("declared local").clone();
     let paths = execute_program_aggregate_copy_paths(
         &state,
         &state.program_point(),

@@ -548,7 +548,8 @@ fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryR
             bytes,
             crate::kernel::RangeIndexKind::Int32,
         ),
-        None => AllocationSize::of_layout(bytes).local_storage_range(pointer.clone()),
+        // An object of abstract size is requested as its declaration owns it.
+        None => MemoryRange::object(pointer.clone(), bytes),
     }
 }
 
