@@ -48,6 +48,7 @@ and superseded proposals in Git.
 | [Loads](loads.md) | Accepted | Memory operations and migration boundaries |
 | [Exact reads](exact-reads.md) | Accepted | Specifying the read a proof uses |
 | [Point-named reads](point-named-reads.md) | Accepted | Identifying reads across program points |
+| [Forgetting unheld memory](forgetting-unheld-memory.md) | Proposed | The rule for facts about memory a caller gave away, and what blocks it |
 
 ## Frontends and checked examples
 
