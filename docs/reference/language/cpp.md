@@ -1877,10 +1877,12 @@ whose interface matches it (parameter names may differ), so a call is checked
 against the contract the sidecar proves of that body. Clang's identity of the
 declaration must match too: a source's `static` function does not define one
 another source declares, nor `f(long)` a declared `f(long long)`, and the two
-are refused together. The one-definition rule
-is checked: two sources whose definitions of a function differ, whose
-declarations of it differ, or whose layouts of a record differ are refused,
-naming both sources. So are two sources that give a polymorphic class
+are refused together. Click checks the
+one-definition rule only on what the linked captures contain: two sources whose
+definitions of a function differ, whose declarations of it differ, or whose
+layouts of a record differ are refused, naming both sources. It does not notice
+another definition in a function no capture reaches, or in a file the sidecar
+does not verify. Also refused are two sources that give a polymorphic class
 different virtual methods: their names, order, signatures, `override` and
 pure markers and inline bodies must match, and so must what those bodies name:
 constants' values, inline and `static` functions, overloads, default arguments
