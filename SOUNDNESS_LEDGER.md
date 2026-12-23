@@ -198,7 +198,7 @@ local libc++ copy, which is not included.
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | FIXED, PR #7617 merged |
 | 93 | 13, 17, 5 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`); clang returns 0 at -O1 and up where 1 is proved | 66 lines; costs more per read only when there are unwritten objects at symbolic indices | written by lane 5, one fix for 93, 167 and 180; needs user decision: A (recommended) accept about 11 work units per read for each unwritten range at a symbolic index of the same pointer; B look at a fixed number and refuse beyond; wall time being measured |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | FIXED, PR #7638 merged |
-| 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
+| 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | guarded form fixed by #7638 (lane 17 checked on b4c01e49); folded form open, one decision with 46 (\"mark unwritten memory\") |
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | FIXED, PR #7676 merged |
 | 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | FIXED, PR #7611 merged |
 | 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/assumptions/memory_reasoning.rs` ~5912, `range_proven_disjoint_from_pointer`; same sum in `memory_history.rs`) | small | FIXED, PR #7602 merged |
@@ -830,6 +830,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Allocation (lane 17): 988 attack files on b4c01e49, no change. Not supported:
+  `aligned_alloc`, flexible array members (`int d[];`, a parse error), the
+  `d[1]` trailing-array idiom.
 - `standard_library_theorems_are_proved_by_their_own_entry_point` takes 22 to 27 s
   against a 30 s limit on several machines and has timed out in lanes 6 and 10;
   whether tonight's PRs slowed it is being measured (lane 6).
