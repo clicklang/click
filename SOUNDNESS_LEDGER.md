@@ -19,7 +19,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | small | lane 3, PR B |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | lane 10 fixing |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | lane 12 fixing |
-| 16 | 12 | a local whose address is held as an integer is not havocked by a loop (`kernel/loops.rs`, `address_escaped_locals`) | small | lane 12 fixing |
+| 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | size not settled | lane 12 trying one fix for 16 and 45 |
 | 17 | 19 | a program's own function named `iszero` is replaced by the builtin (`languages/c/syntax.rs`) | small | lane 19 fixing |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | lane 13 fixing |
