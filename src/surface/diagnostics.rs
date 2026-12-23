@@ -8206,7 +8206,9 @@ pub(super) fn describe_execution_statement_head(statement: &ProgramStatement) ->
             format!("value {};", describe_program_expression(expression))
         }
         ProgramStatement::AssertSeparate { label, .. } => format!("assert {label}"),
-        ProgramStatement::Assert { condition, label } => format!(
+        ProgramStatement::Assert {
+            condition, label, ..
+        } => format!(
             "assert{}({});",
             label
                 .as_ref()

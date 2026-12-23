@@ -2425,6 +2425,9 @@ pub enum CStatement {
     /// checked before the enclosing allocation is accessed.
     Assert {
         condition: CExpression,
+        /// `condition` equates two values by representation; see
+        /// [`crate::kernel::ProgramStatement::Assert`].
+        exact: bool,
         label: String,
         /// Where the source statement was written; see [`CSite`].
         site: CSite,
@@ -4117,6 +4120,16 @@ impl CStatement {
                 ],
                 label: label.clone(),
             },
+            Self::Assert {
+                condition: CExpression::Equal(left, right),
+                exact: true,
+                label,
+                ..
+            } => crate::kernel::program_labeled_assert_exact_equal(
+                left.to_kernel_expression(),
+                right.to_kernel_expression(),
+                label.clone(),
+            ),
             Self::Assert {
                 condition, label, ..
             } => crate::kernel::program_labeled_assert(
@@ -11804,6 +11817,7 @@ impl Parser {
                             // the check fails on any path that gets here.
                             return Ok(CStatement::Assert {
                                 condition: CExpression::Int32Literal(0),
+                                exact: false,
                                 label: format!(
                                     "call to `{source_name}`, declared with the GNU `error` attribute, is unreachable"
                                 ),
@@ -14171,6 +14185,7 @@ impl Parser {
             statement @ CStatement::AssertSeparate { .. } => Ok(statement),
             CStatement::Assert {
                 condition,
+                exact,
                 label,
                 site,
             } => {
@@ -14179,6 +14194,7 @@ impl Parser {
                     prefix,
                     CStatement::Assert {
                         condition,
+                        exact,
                         label,
                         site,
                     },
@@ -15014,6 +15030,41 @@ impl Parser {
     /// effect and the same value means the same result. Locals the call
     /// cannot reach need no state. `None` keeps the existing refusal.
     fn reread_storage_names(&self, expression: &CExpression) -> Option<Vec<BindingName>> {
+        self.late_address_reads(expression)
+            .or_else(|| self.named_storage_reads(expression))
+    }
+
+    /// The locals `expression` reads whose address the enclosing cycle takes
+    /// later, when nothing else it reads can change. Holding those values,
+    /// the call leaves the whole operand's value as it was, whatever the
+    /// operand computes from them.
+    fn late_address_reads(&self, expression: &CExpression) -> Option<Vec<BindingName>> {
+        if self.late_address_variables.is_empty()
+            || first_assignment_position(expression).is_some()
+            || first_embedded_call_position(expression).is_some()
+            || expression_reads_value(expression, ValueRead::ChangedBesidesLate(self))
+        {
+            return None;
+        }
+        let mut read = BTreeSet::new();
+        super::address_taken::mentioned_names(expression, &mut read);
+        read.retain(|name| self.late_address_variables.contains(name));
+        (!read.is_empty()).then(|| read.into_iter().collect())
+    }
+
+    /// Whether a second read of `name` can check that a call left it
+    /// unchanged. An address already taken may have lost a qualifier.
+    fn is_checkable_late_address(&self, name: &BindingName) -> bool {
+        self.late_address_variables.contains(name)
+            && !self.address_taken_variables.contains(name)
+            && !self.variable_object_volatiles.contains(name)
+            && self
+                .variable_types
+                .get(name)
+                .is_some_and(|ty| ty.is_c_arithmetic() || ty.is_object_pointer())
+    }
+
+    fn named_storage_reads(&self, expression: &CExpression) -> Option<Vec<BindingName>> {
         match expression {
             CExpression::Int32Literal(_)
             | CExpression::UInt8Literal(_)
@@ -15025,10 +15076,7 @@ impl Parser {
                     return None;
                 }
                 let interface_type = self.variable_types.get(name).copied()?;
-                // Integer and object-pointer values compare exactly; a float
-                // can be NaN, which `==` would refuse spuriously.
-                let integer = interface_type.is_c_integer();
-                if !(integer || interface_type.is_object_pointer()) {
+                if !(interface_type.is_c_integer() || interface_type.is_object_pointer()) {
                     return None;
                 }
                 let volatile = if let Some(global) = self
@@ -15049,15 +15097,15 @@ impl Parser {
                 };
                 (!volatile).then(|| vec![name.clone()])
             }
-            CExpression::Cast { expression, .. } => self.reread_storage_names(expression),
+            CExpression::Cast { expression, .. } => self.named_storage_reads(expression),
             CExpression::Add(left, right)
             | CExpression::Subtract(left, right)
             | CExpression::Multiply(left, right)
             | CExpression::BitwiseAnd(left, right)
             | CExpression::BitwiseOr(left, right)
             | CExpression::BitwiseXor(left, right) => {
-                let mut names = self.reread_storage_names(left)?;
-                for name in self.reread_storage_names(right)? {
+                let mut names = self.named_storage_reads(left)?;
+                for name in self.named_storage_reads(right)? {
                     if !names.contains(&name) {
                         names.push(name);
                     }
@@ -15104,6 +15152,7 @@ impl Parser {
                         pointee_constant,
                     }),
                 ),
+                exact: interface_type.is_c_arithmetic() && !interface_type.is_c_integer(),
                 label: format!(
                     "the call leaves `{name}`, read in the other operand, unchanged, so the read gives one value in either order"
                 ),
@@ -15847,6 +15896,7 @@ impl Parser {
                 );
                 prefix.push(CStatement::Assert {
                     condition: CExpression::And(Box::new(lower), Box::new(upper)),
+                    exact: false,
                     label: format!(
                         "array subobject index must be at least 0 and less than {length}"
                     ),
@@ -19958,6 +20008,9 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
 enum ValueRead<'a> {
     Runtime,
     PotentiallyChanged(&'a Parser),
+    /// Leaving out the locals a second read can check; see
+    /// `Parser::late_address_reads`.
+    ChangedBesidesLate(&'a Parser),
 }
 
 fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool {
@@ -19981,8 +20034,14 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => false,
         CExpression::Variable(name) => {
-            let ValueRead::PotentiallyChanged(parser) = kind else {
-                return true;
+            let parser = match kind {
+                ValueRead::Runtime => return true,
+                ValueRead::ChangedBesidesLate(parser) if parser.is_checkable_late_address(name) => {
+                    return false;
+                }
+                ValueRead::PotentiallyChanged(parser) | ValueRead::ChangedBesidesLate(parser) => {
+                    parser
+                }
             };
             if parser.variable_is_constant(name) {
                 return false;
@@ -19999,7 +20058,7 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         }
         CExpression::AddressOf(target) => match kind {
             ValueRead::Runtime => true,
-            ValueRead::PotentiallyChanged(parser) => {
+            ValueRead::PotentiallyChanged(parser) | ValueRead::ChangedBesidesLate(parser) => {
                 parser.lvalue_address_reads_potentially_changed_value(target)
             }
         },
@@ -20007,8 +20066,11 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         CExpression::StepResult { .. }
         | CExpression::BuiltinConstantP { .. }
         | CExpression::Call { .. }
-        | CExpression::IndirectCall { .. }
-        | CExpression::StatementExpression { .. } => matches!(kind, ValueRead::Runtime),
+        | CExpression::IndirectCall { .. } => matches!(kind, ValueRead::Runtime),
+        // Its body can read anything.
+        CExpression::StatementExpression { .. } => {
+            !matches!(kind, ValueRead::PotentiallyChanged(_))
+        }
         CExpression::Load(_, _)
         | CExpression::SequentialRead { .. }
         | CExpression::SequentialWrite { .. }

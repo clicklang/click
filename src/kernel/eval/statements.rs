@@ -5386,9 +5386,16 @@ fn execute_execution_statement_leaf_paths(
             assumptions,
             budget,
         )?,
-        ProgramStatement::Assert { condition, label } => {
-            execute_program_assert_paths(state, condition, label.as_deref(), assumptions, budget)?
+        ProgramStatement::Assert {
+            condition: ProgramExpression::Equal(left, right),
+            exact: true,
+            label,
+        } => {
+            execute_assert_exact_equal(state, [left, right], label.as_deref(), assumptions, budget)?
         }
+        ProgramStatement::Assert {
+            condition, label, ..
+        } => execute_program_assert_paths(state, condition, label.as_deref(), assumptions, budget)?,
         ProgramStatement::CreateClosure {
             step,
             closure,
@@ -6383,6 +6390,21 @@ fn assertion_truthiness_obligation(value: &ExecutionValue, label: Option<&str>) 
     )
 }
 
+fn execute_assert_exact_equal(
+    state: &ExecutionState,
+    operands: [&ProgramExpression; 2],
+    label: Option<&str>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    execute_operand_assertion(state, operands, assumptions, budget, |values| {
+        let equality = values[0]
+            .float()?
+            .exact_equality(values[1].float()?, true)?;
+        Some(assertion_proposition_obligation(equality, label))
+    })
+}
+
 fn execute_assert_separate(
     state: &ExecutionState,
     addresses: [&ProgramExpression; 2],
@@ -6391,9 +6413,36 @@ fn execute_assert_separate(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    execute_operand_assertion(state, addresses, assumptions, budget, |values| {
+        let range = |index: usize| {
+            let pointer = values[index].pointer()?;
+            Some(Box::new(Resource::Memory(MemoryRange::access_through(
+                pointer,
+                access_types[index],
+            ))))
+        };
+        Some(assertion_proposition_obligation(
+            Proposition::ResourceSeparate {
+                left: range(0)?,
+                right: range(1)?,
+            },
+            Some(label),
+        ))
+    })
+}
+
+/// Evaluates two operands and requires what `assertion` says of their values;
+/// `None` is a type mismatch.
+fn execute_operand_assertion(
+    state: &ExecutionState,
+    operands: [&ProgramExpression; 2],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    assertion: impl Fn(&[ExecutionValue]) -> Option<ProofObligation>,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let paths = super::super::functions::evaluate_retained_program_arguments_paths(
         state,
-        addresses,
+        operands,
         assumptions,
         budget,
         None,
@@ -6421,30 +6470,15 @@ fn execute_assert_separate(
                         StatementOutcome::VerificationDiverges
                     }
                     Some(FunctionOutcome::Return { .. }) => {
-                        unreachable!("evaluating an address does not return from its function")
+                        unreachable!("evaluating an operand does not return from its function")
                     }
-                    None => {
-                        let range = |index: usize| {
-                            let pointer = values[index].pointer()?;
-                            Some(Box::new(Resource::Memory(MemoryRange::access_through(
-                                pointer,
-                                access_types[index],
-                            ))))
-                        };
-                        match (range(0), range(1)) {
-                            (Some(left), Some(right)) => {
-                                obligations.push(
-                                    assertion_proposition_obligation(
-                                        Proposition::ResourceSeparate { left, right },
-                                        Some(label),
-                                    )
-                                    .with_statement_entry_required(true),
-                                );
-                                StatementOutcome::Normal(Box::new(state.clone()))
-                            }
-                            _ => StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                    None => match assertion(&values) {
+                        Some(obligation) => {
+                            obligations.push(obligation.with_statement_entry_required(true));
+                            StatementOutcome::Normal(Box::new(state.clone()))
                         }
-                    }
+                        None => StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                    },
                 };
                 StatementExecutionPath::new(outcome, facts, obligations)
             },
