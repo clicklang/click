@@ -7628,8 +7628,32 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
         let error = export(definition).unwrap_err();
         assert!(error.contains("`__divti3` is a name reserved"), "{error}");
     }
+    // An object takes the calls too.
+    for definition in [
+        "int __divti3;",
+        "namespace n { extern \"C\" long memcpy = 4; }",
+    ] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("compiled code calls a function"), "{error}");
+    }
+    // GCC reads these names as symbols, whether Clang finds a declaration or not.
+    let own = "extern \"C\" __int128 own(__int128, __int128) noexcept { return 5; }";
+    for definition in [
+        format!("{own}\n#pragma weak __divti3 = own"),
+        format!("#pragma weak __divti3 = own\n{own}"),
+        format!("{own}\n_Pragma(\"weak __divti3 = own\")"),
+        "#pragma weak __divti3 = _Z3ownnn\n__int128 own(__int128, __int128) noexcept { return 5; }"
+            .to_owned(),
+        "#pragma weak _Z9incrementi".to_owned(),
+    ] {
+        let error = export(&definition).expect_err(&definition);
+        assert!(error.contains("`#pragma weak` that gives"), "{error}");
+    }
+    export("extern \"C\" int other(int) noexcept;\n#pragma weak other").unwrap();
     for definition in [
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
+        "static int memcpy; namespace n { int __divti3; }",
+        "extern int __divti3;",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
         "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
         "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",

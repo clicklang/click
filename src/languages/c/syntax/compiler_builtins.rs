@@ -154,7 +154,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
 /// compilers themselves call the second: `puts` and `putchar` for `printf`,
 /// `fputc`, `fputs` and `fwrite` for `fprintf`, `strcpy` for `snprintf`, `bcmp`
 /// for `memcmp`, `calloc` for `malloc` and `memset`, `strlen` for a loop.
-const ANY_TYPE: &[&str] = &[
+pub(super) const ANY_TYPE: &[&str] = &[
     "_Exit", "_exit", "abort", "exit", //
     "bcmp", "calloc", "fputc", "fputs", "fwrite", "putchar", "puts", "strcpy", "strlen",
 ];

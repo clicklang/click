@@ -7235,13 +7235,31 @@ fn begin_aggregate_construction(
 /// the local only by a separation fact, and otherwise counts as overlapping.
 ///
 /// Bounded: one slot lookup keyed by the written block, then the shared byte
-/// comparison against that one object. No scan of the frame.
+/// comparison against that one object. No scan of the frame. A store through a
+/// pointer value is [`refresh_locals_a_pointer_may_reach`]'s.
 pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     state: &mut ExecutionState,
     pointer: &Address,
     bytes: impl Into<crate::kernel::AccessExtent>,
     assumptions: &PureFactContext,
 ) {
+    if !pointer.base.is_local_block() {
+        // The members a state owns share no byte, so a local whose whole cell
+        // is one of them keeps its value when the bytes written all lie in
+        // another.
+        let resources = state.resources().clone();
+        let written = resources
+            .owned_memory_member_covering_extent(pointer, bytes.into(), assumptions)
+            .map(|(member, _)| member);
+        refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+            written.is_some_and(|written| {
+                resources
+                    .owned_memory_member_covering_access(slot, width, assumptions)
+                    .is_some_and(|(member, _)| member != written)
+            })
+        });
+        return;
+    }
     let slot = pointer.with_offset(AddressOffset::constant(0));
     let Some(name) = state.locals.name_for_slot(&slot).cloned() else {
         return;
@@ -7260,6 +7278,80 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
         return;
     }
     refresh_scalar_local_binding(state, name, slot, program_type, assumptions, false);
+}
+
+/// Brings scalar locals back in step with memory after a write through
+/// `pointer`, whose block is not itself a local's.
+///
+/// Where the facts equate the pointer with a local's address, that local is
+/// the one written. Otherwise the pointer may still hold a local's address: a
+/// contract or resource can load it from a cell that nothing here has read,
+/// and having no such fact does not separate the two. So every local a pointer
+/// can designate is reconciled, unless its block is proven distinct from the
+/// pointer's or the write kept its cached cell, which is what the binding
+/// already says.
+///
+/// Costs one index lookup, and in the second case the locals whose address the
+/// program takes, which the write's own havoc visits too.
+///
+/// `kept` is what the writer was not given, such as what a caller held back
+/// from a call. A local whose whole cell is in it was not written.
+pub(in crate::kernel) fn refresh_locals_a_pointer_may_reach(
+    state: &mut ExecutionState,
+    pointer: &Address,
+    kept: &crate::kernel::ResourceContext,
+    assumptions: &PureFactContext,
+) {
+    refresh_unnamed_locals(state, pointer, assumptions, |slot, width| {
+        kept.owned_memory_member_covering_access(slot, width, assumptions)
+            .is_some()
+    });
+}
+
+/// The body of [`refresh_locals_a_pointer_may_reach`]. `owned_apart` says that
+/// ownership separates a local's cell, of the given width, from the write; it
+/// is asked once for each local that nothing cheaper settles.
+fn refresh_unnamed_locals(
+    state: &mut ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+    owned_apart: impl Fn(&Address, u32) -> bool,
+) {
+    let named = assumptions.equality_graph.local_slot_alias_blocks(pointer);
+    let slots = if named.is_empty() {
+        if !matches!(
+            pointer.base,
+            AddressBase::Symbolic(_) | AddressBase::Load(_)
+        ) {
+            return;
+        }
+        let owned_apart = |slot: &Address| {
+            state
+                .locals
+                .name_for_slot(slot)
+                .and_then(|name| state.locals.scalar_object_type(name))
+                .is_some_and(|program_type| owned_apart(slot, program_type.byte_width()))
+        };
+        state
+            .locals
+            .pointer_reachable_slots()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|slot| {
+                state.memory().known_value(slot).is_none()
+                    && !pointer.base.proven_distinct(&slot.base)
+                    && !owned_apart(slot)
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    } else {
+        named
+            .into_iter()
+            .map(|block| Address::new(block, AddressOffset::constant(0)))
+            .collect()
+    };
+    for slot in slots {
+        refresh_scalar_local_from_memory(state, &slot, assumptions);
+    }
 }
 
 /// Reconcile one address-backed scalar after a checked call effect. SymbolicMemory
@@ -7558,3 +7650,6 @@ pub(in crate::kernel) fn rebase_resolved_allocation(
 #[cfg(test)]
 #[path = "../../scaling_tests/kernel/eval/statements/heap_allocation.rs"]
 mod heap_allocation_scaling_tests;
+#[cfg(test)]
+#[path = "../../scaling_tests/kernel/eval/statements/pointer_written_locals.rs"]
+mod pointer_written_locals_scaling_tests;
