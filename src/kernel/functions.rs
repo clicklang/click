@@ -24788,6 +24788,9 @@ pub(super) fn apply_verified_contract_resource_transition(
 /// cell on entry shows no change, so the others come from the writes the
 /// memory history records for the body: work is the body's own steps and the
 /// locals its written addresses may reach.
+///
+/// A local whose address the program never takes was not written, even when a
+/// store through an unknown pointer dropped its cell. It keeps its value.
 fn reread_locals_an_inline_body_wrote(
     caller_state: &mut ExecutionState,
     entry: &crate::kernel::program_point::PathLink,
@@ -24830,7 +24833,9 @@ fn reread_locals_an_inline_body_wrote(
         None => slots.extend(caller_state.locals().automatic_slots().cloned()),
     }
     for slot in slots {
-        if caller_state.memory().known_value(&slot).is_none() {
+        if !caller_state.locals().address_is_never_taken(&slot)
+            && caller_state.memory().known_value(&slot).is_none()
+        {
             crate::kernel::eval::refresh_scalar_local_from_memory(caller_state, &slot, assumptions);
         }
     }

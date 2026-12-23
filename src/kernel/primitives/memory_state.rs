@@ -2521,6 +2521,11 @@ impl LocalEnvironment {
             .map(|(_, slot)| slot)
     }
 
+    /// Whether `slot` is a local that no pointer value can designate.
+    pub(in crate::kernel) fn address_is_never_taken(&self, slot: &Address) -> bool {
+        self.automatic_slots.contains_key(&(true, slot.clone()))
+    }
+
     pub(in crate::kernel) fn has_slot_in_block(&self, block: &AddressBase) -> bool {
         let first = Address::new(block.clone(), AddressOffset::constant(i64::MIN));
         self.slots.contains_key(&first)
