@@ -6250,6 +6250,13 @@ pub(super) fn apply_program_equality(
             MachineOperandView::Shared(&left),
             MachineOperandView::Shared(&right),
         ]);
+        let mut facts = facts;
+        facts.extend(
+            state
+                .memory()
+                .allocated_addresses_differ(&condition)
+                .map(ExecutionPureFact::new),
+        );
         return condition_as_program_int32_paths_valued(
             condition,
             facts,

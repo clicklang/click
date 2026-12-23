@@ -10121,6 +10121,44 @@ impl SymbolicMemory {
             .is_some_and(|end| end <= block_size)
     }
 
+    /// The side fact that an address equality is false because this state
+    /// allocates both objects at once: distinct objects share no byte, so
+    /// addresses inside them differ from each other and from null. Each
+    /// address must be at a constant offset strictly inside an object of
+    /// known size. One past the end may be another object's start, a string
+    /// literal may be stored inside another constant, and an object that was
+    /// freed or left scope, whose address may be reused, is not in `blocks`.
+    pub(in crate::kernel) fn allocated_addresses_differ(
+        &self,
+        equality: &StoredConditionTerm,
+    ) -> Option<Proposition> {
+        let view = equality.producer_view();
+        fn operand_address<'a>(
+            operand: MachineOperandView<'a>,
+            null: &'a Address,
+        ) -> Option<&'a Address> {
+            if operand.uint64_constant() == Some(0) {
+                return Some(null);
+            }
+            operand.integer_address()?.written().ok()
+        }
+        let null = Address::null();
+        let [left, right] = view.written_address_operands().or_else(|| {
+            let (_, CompareRelation::Equal, [left, right]) = view.comparison()? else {
+                return None;
+            };
+            Some([
+                operand_address(left, &null)?,
+                operand_address(right, &null)?,
+            ])
+        })?;
+        let inside = |address: &Address| *address == null || self.access_in_bounds(address, 1);
+        let literal = |address: &Address| matches!(address.base, AddressBase::StringLiteral { .. });
+        let may_overlap = (literal(left) && *right != null) || (literal(right) && *left != null);
+        (!may_overlap && left.objects_proven_distinct(right) && inside(left) && inside(right))
+            .then(|| Proposition::condition_is(equality.clone(), false))
+    }
+
     /// A read of this memory with no path, for memory-only fixtures.
     #[cfg(test)]
     pub(in crate::kernel) fn symbolic_pointer_load_here(

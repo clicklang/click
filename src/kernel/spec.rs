@@ -5839,6 +5839,16 @@ fn lower_spec_comparison_proposition_at_state_in(
                 )?
             };
             if let Some(proposition) = proposition {
+                let mut facts = facts;
+                if let Proposition::ConditionIs(condition, _) = &proposition {
+                    facts.extend(
+                        scope
+                            .state
+                            .memory()
+                            .allocated_addresses_differ(condition)
+                            .map(ExecutionPureFact::new),
+                    );
+                }
                 paths.push(SpecPropositionPath {
                     conjuncts: None,
                     introductions: Vec::new(),
