@@ -13484,3 +13484,71 @@ fn resource_definitions_compile_once_per_file_not_per_function_or_step() {
         "definition compiles grew with the number of functions: {compiles:?}"
     );
 }
+
+/// A resource whose body binds a pointer, and one function that opens it.
+fn witness_resource_program(body: &str, tactics: &str) -> (String, String) {
+    let c = format!(
+        "void other(int *p) {{ *p = 1; }}\n\
+         int g(unsigned long *n, unsigned long w, int *p) {{ unsigned long a; {body} return 0; }}"
+    );
+    let click = format!(
+        "resource h(n: uint64*, w: uint64) {{
+            owns n[0..2];
+            let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell);
+        }}
+        verifying \"probe.c\";
+        void other(int32* p) {{ owns *p; }}
+        int32 g(uint64* n, uint64 w, int32* p) {{ owns h(n, w); owns *p; }} by {{
+            step(); {tactics} step_until(function.exit); close();
+        }}"
+    );
+    (c, click)
+}
+
+/// Witness names travel with the path. Opening and closing a resource around
+/// each of many calls costs the same every time.
+#[test]
+fn reopening_a_witness_resource_across_calls_is_linear_in_the_calls() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16] {
+        let (c, click) = witness_resource_program(
+            &"a = n[1]; other(p); ".repeat(size),
+            &"unfold(h(n, w)); step(); fold(h(n, w)); step(other); ".repeat(size),
+        );
+        let (verified, sample) =
+            scaling_sample(size, || verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{size} calls: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("witness resources across calls", &samples);
+}
+
+/// Naming the witnesses of a body reads the current point alone: opening the
+/// resource again does not look at the points or memory steps since it closed.
+#[test]
+fn opening_a_witness_resource_does_not_walk_the_path_since_it_closed() {
+    let mut opened = Vec::new();
+    for size in [4, 16, 64] {
+        let stores = (0..size).map(|i| format!("*p = {i}; ")).collect::<String>();
+        let (c, click) = witness_resource_program(
+            &format!("a = n[1]; {stores} a = n[1];"),
+            &format!(
+                "unfold(h(n, w)); step(); fold(h(n, w)); {} \
+                 unfold(h(n, w)); step(); fold(h(n, w));",
+                "step(); ".repeat(size)
+            ),
+        );
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("probe.c", &c)])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} stores: {}", error.message()));
+        let work = tactics
+            .iter()
+            .filter(|tactic| tactic.tactic.tactic_name == "unfold")
+            .map(|tactic| tactic.work)
+            .collect::<Vec<_>>();
+        assert_eq!(work.len(), 2, "{tactics:?}");
+        opened.push(work[1]);
+    }
+    assert!(opened.iter().all(|work| *work == opened[0]), "{opened:?}");
+}

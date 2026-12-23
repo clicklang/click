@@ -12723,8 +12723,13 @@ impl ExecutionState {
     }
 
     /// See [`super::program_point::PathLink::renew_witness_names`].
-    pub(in crate::kernel) fn renew_witness_names(&mut self) {
+    pub fn renew_witness_names(&mut self) {
         self.state_at_mut().point.renew_witness_names();
+    }
+
+    /// See [`super::program_point::PathLink::note_opened_witness`].
+    pub(in crate::kernel) fn note_opened_witness(&mut self, key: u64, pointer: Address) {
+        self.state_at_mut().point.note_opened_witness(key, pointer);
     }
 
     /// See [`super::program_point::PathLink::choose_witness`].

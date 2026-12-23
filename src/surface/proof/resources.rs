@@ -3449,6 +3449,21 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             .map_err(ClickError::new)?;
     }
 
+    if !composite_body.witnesses().is_empty() {
+        // Keep the pointers this opening gave, for a later fold to propose.
+        crate::kernel::choose_fold_witnesses(
+            &abstract_resource,
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?,
+            &mut state,
+            None,
+            available_pure_facts.assumptions(),
+        );
+        state.renew_witness_names();
+    }
+
     Ok(UnfoldedCompositeResource {
         witnesses,
         opening,
@@ -3565,7 +3580,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                     spec_definitions,
                 )?,
                 current,
-                &held,
+                Some(&held),
                 pure_facts.assumptions(),
             );
         }
@@ -4533,6 +4548,9 @@ fn fold_composite_resources_on_outcome_with_facts(
             pure_facts.assumptions(),
             Some(spec_definitions),
         )?);
+        if !composite_body.witnesses().is_empty() {
+            post_state.renew_witness_names();
+        }
         *current = post_state;
     }
 

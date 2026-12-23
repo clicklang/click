@@ -952,6 +952,9 @@ pub struct PathLink(
 struct WitnessNames {
     since: Option<ProgramPointId>,
     chosen: imbl::HashMap<u64, super::Address>,
+    /// The pointers openings gave, for a later fold to propose. No opening
+    /// reads them.
+    opened: imbl::HashMap<u64, super::Address>,
 }
 
 impl WitnessNames {
@@ -959,6 +962,7 @@ impl WitnessNames {
         Some(Arc::new(Self {
             since: Some(id),
             chosen: imbl::HashMap::new(),
+            opened: imbl::HashMap::new(),
         }))
     }
 }
@@ -1326,7 +1330,23 @@ impl PathLink {
     /// Another owner may have replaced a folded resource here, so the
     /// witnesses of a body opened from now on are new.
     pub(in crate::kernel) fn renew_witness_names(&mut self) {
-        self.3 = WitnessNames::starting_at(ProgramPointId::fresh());
+        let opened = self.3.as_ref().map(|names| names.opened.clone());
+        self.3 = Some(Arc::new(WitnessNames {
+            since: Some(ProgramPointId::fresh()),
+            chosen: imbl::HashMap::new(),
+            opened: opened.unwrap_or_default(),
+        }));
+    }
+
+    /// The pointer an opening gave the witness `key`, for a fold to propose.
+    pub(in crate::kernel) fn opened_witness(&self, key: u64) -> Option<&super::Address> {
+        self.3.as_ref()?.opened.get(&key)
+    }
+
+    /// Keep the pointer an opening gave the witness `key`.
+    pub(in crate::kernel) fn note_opened_witness(&mut self, key: u64, pointer: super::Address) {
+        let names = Arc::make_mut(self.3.get_or_insert_default());
+        names.opened.insert(key, pointer);
     }
 
     /// The stretch of the path a witness named here belongs to.

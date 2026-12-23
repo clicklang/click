@@ -15643,7 +15643,7 @@ pub fn choose_fold_witnesses(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &mut ExecutionState,
-    held: &ResourceContext,
+    held: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Option<()> {
     let Resource::Composite { name, arguments } = composite.resource() else {
@@ -15669,7 +15669,7 @@ pub fn choose_fold_witnesses(
         definition,
         &arguments.native_values(),
         &mut evaluation,
-        Some(held),
+        held,
         &assumptions,
         None,
         None,
@@ -15788,13 +15788,13 @@ fn bind_composite_witness_values(
         // load, and changes when the word is stored, so every site that
         // instantiates the same body at the same word names the same pointer
         // while a later store names another.
-        let name = {
+        let name_since = |since: Option<crate::kernel::program_point::ProgramPointId>| {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             definition.name().hash(&mut hasher);
             index.hash(&mut hasher);
             argument_identity.hash(&mut hasher);
-            state.path_link().witnesses_since().hash(&mut hasher);
+            since.hash(&mut hasher);
             // Two separately held instances can have the same parameters.
             // Their existential witnesses need separate symbolic names.
             if let Some(scope) = instance_scope {
@@ -15808,6 +15808,12 @@ fn bind_composite_witness_values(
                 .hash(&mut hasher);
             hasher.finish()
         };
+        let name = name_since(state.path_link().witnesses_since());
+        // The same body at the same word, whenever it was opened. Only a fold
+        // reads what is kept here, and it checks the body for that pointer.
+        let key = name_since(None);
+        let origin =
+            origin.or_else(|| folding.and_then(|_| state.path_link().opened_witness(key).cloned()));
         let named = state
             .path_link()
             .chosen_witness(name)
@@ -15825,6 +15831,9 @@ fn bind_composite_witness_values(
             }
             _ => named,
         };
+        if folding.is_none() {
+            state.note_opened_witness(key, pointer.clone());
+        }
         if let Some(anonymous) = anonymous.as_deref_mut()
             && let Some(witness) =
                 AnonymousResourceWitness::of(witness.name(), witness.program_type(), &pointer)
@@ -19196,7 +19205,7 @@ pub(super) fn resource_context_satisfies_definitional_fact(
         required,
         definitions,
         &mut assembly,
-        &expanded_available,
+        Some(&expanded_available),
         assumptions,
     )
     .is_none()
