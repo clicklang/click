@@ -51,6 +51,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 45 | 12 | SEVERE: a loop with no `owns` clause can write memory gained after function entry (e.g. `malloc`) and Click keeps the pre-loop value (`functions.rs` ~10429; back-edge write check skipped for proof-driven loops) | size not settled | lane 12 trying one fix for 16 and 45 |
 | 46 | 13 | a folded composite hides uninitialized bytes from the call's initialization check (`functions/call_initialization.rs`) | LARGE | needs user decision; lane 13 to measure option 1 |
 | 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, one PR with 31 and 32 |
+| 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | LARGE | needs user decision; lane 20 prototyping option (a) |
 
 ## Large findings
 
