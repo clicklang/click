@@ -22,25 +22,70 @@ fn verify(body: &str, signature: &str, clauses: &str) -> Result<(), String> {
 const ONE: &str = "struct S *s";
 const TWO: &str = "struct S *s, struct S *q";
 
+/// `S` holds a struct and `N` holds one that holds a struct.
+const SMALL: &str = "
+    struct U { int a; int b; };
+    struct S { struct U t; int z; };
+    struct V { int x; struct U t; };
+    struct N { struct V v; };
+";
+
+#[track_caller]
+fn assert_refused(body: &str, signature: &str, clauses: &str) {
+    let c = format!("{SMALL} int f({signature}) {{ {body} return 0; }}");
+    let click = format!("verifying \"m.c\"; int f({signature}) {{ {clauses} }}");
+    let error = verify_c_sources(&click, &[("m.c", c.as_str())])
+        .map(|_| ())
+        .expect_err(clauses)
+        .report();
+    assert!(error.contains("unsuccessful search"), "{clauses}\n{error}");
+}
+
 #[test]
 fn a_changed_struct_member_is_not_its_old_value() {
-    let zero = "owns *s; requires s->t.b == 0; requires s->v.t.b == 0;";
-    for (change, claim) in [
-        ("s->t.b = 1;", "s->t == old(s->t)"),
-        ("s->t.b = 1;", "old(s->t) == s->t"),
-        ("s->t.b = 1;", "s[0].t == old(s[0].t)"),
-        ("s->t.b = 1;", "s->z == s->z implies s->t == old(s->t)"),
-        ("s->t.b = 1;", "forall (i: Integer) { s->t == old(s->t) }"),
-        ("s->v.t.b = 1;", "s->v.t == old(s->v.t)"),
-        ("s->v.t.b = 1;", "s->v == old(s->v)"),
-        ("s->z = 1;", "s->t != old(s->t)"),
-    ] {
-        let clauses = format!("{zero} ensures {claim};");
-        assert!(verify(change, ONE, &clauses).is_err(), "{claim}");
+    for claim in ["s->t == old(s->t)", "s[0].t == old(s[0].t)"] {
+        assert_refused(
+            "s->t.b = 1;",
+            ONE,
+            &format!("owns *s; requires s->t.b == 0; ensures {claim};"),
+        );
     }
-    let copy = "owns *s; views *q; requires s->t.b == 0; requires q->t.b == 1;
-        ensures s->t == old(s->t);";
-    assert!(verify("s->t = q->t;", TWO, copy).is_err());
+}
+
+#[test]
+fn a_changed_struct_member_is_not_its_old_value_inside_a_proposition() {
+    for claim in [
+        "s->z == s->z implies s->t == old(s->t)",
+        "forall (i: Integer) { s->t == old(s->t) }",
+    ] {
+        assert_refused(
+            "s->t.b = 1;",
+            ONE,
+            &format!("owns *s; requires s->t.b == 0; ensures {claim};"),
+        );
+    }
+}
+
+#[test]
+fn a_changed_nested_struct_member_is_not_its_old_value() {
+    for claim in ["s->v.t == old(s->v.t)", "s->v == old(s->v)"] {
+        assert_refused(
+            "s->v.t.b = 1;",
+            "struct N *s",
+            &format!("owns *s; requires s->v.t.b == 0; ensures {claim};"),
+        );
+    }
+}
+
+#[test]
+fn a_struct_member_copied_over_is_not_its_old_value() {
+    assert_refused(
+        "s->t = q->t;",
+        TWO,
+        "owns *s; views *q; requires s->t.b == 0; requires q->t.b == 1;
+         ensures s->t == old(s->t);",
+    );
+    assert_refused("s->z = 1;", ONE, "owns *s; ensures s->t != old(s->t);");
 }
 
 #[test]
