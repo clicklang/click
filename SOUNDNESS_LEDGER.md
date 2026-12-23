@@ -184,6 +184,25 @@ step_by_proves_its_one_open_obligation, memcpy_record_pointer_parameter.
 Options: add the guard and update the fixtures and C++ interfaces, or keep
 accepting it and document the assumption.
 
+### 46. Folding hides uninitialized memory from a call
+
+```c
+int get(int *p) { return p[0]; }
+int top(void) { int a; return get(&a); }
+```
+```click
+resource Cell(p: int32*) { owns p[0..1]; }
+int32 get(int32* p) { owns Cell(p); ensures result == result; } by { unfold(Cell(p)); step_until(function.exit); fold(Cell(p)); }
+int32 top() { ensures result == result; } by { step(); fold(Cell(&a)); step(); unfold(Cell(&a)); }
+```
+
+Verifies although `get` reads the unwritten `a`. `call_input_initialization`
+skips composite and instance inputs. Options: (1) expand composite inputs at
+the call and require initialized bytes; (2) start a callee's composite memory
+unwritten unless a body fact says `defined(...)`. Either may stop true proofs
+that pass raw storage in a folded resource, and may need a way to write
+`uninitialized(...)` in a resource body.
+
 ## Other notes
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
