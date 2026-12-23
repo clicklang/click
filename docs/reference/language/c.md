@@ -1268,6 +1268,9 @@ Supported C surface includes:
   parameter occurrences. Character and string literal encoding prefixes are
   also preserved. Substituted arguments retain token boundaries, so
   adjacent operators such as `+` and `+` do not become `++`.
+  An invocation whose `(` lies on a later line, in another file, or after the
+  end of the replacement that names the macro is refused, and so is a
+  self-referential macro in an argument.
   Macro recursion, more than three
   parameters, empty arguments, stringification, and token pasting remain
   unsupported. Expansion is limited to depth 64 and one megabyte per expanded
