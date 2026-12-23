@@ -1908,13 +1908,7 @@ impl PureFactContext {
             return Some((true, Some(Proposition::condition_is(null_fact, true))));
         }
         let (base, displacement) = split_constant_displacement(&pointer.offset);
-        let intrinsic_block_alignment = match &pointer.base {
-            AddressBase::Heap(_) => Some(crate::kernel::primitives::HEAP_ALLOCATION_ALIGNMENT),
-            // A file-scope or static object's block is placed by the
-            // compiler at its type's alignment, recorded when the block was
-            // created.
-            block => crate::kernel::primitives::registered_block_alignment(block),
-        };
+        let intrinsic_block_alignment = pointer.base.intrinsic_alignment();
         let premise = if base.as_const() == Some(0)
             && intrinsic_block_alignment.is_some_and(|intrinsic| alignment <= intrinsic)
         {

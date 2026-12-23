@@ -18,7 +18,7 @@ theorem signed_words(p: int32*, i: int64, j: int64) {
 }
 theorem negative_byte(p: uint8*) {
     ensures separate(memory(p[-1]), memory(p[0])) by {
-        apply(separation::separate_elements(p, -1, 0));
+        apply(separation::separate_elements(p, (-1 : int32), 0));
         close();
     }
 }

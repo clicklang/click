@@ -8720,6 +8720,29 @@ impl ResourceContext {
         self.without_fact_incrementally_impl(fact, assumptions, None)
     }
 
+    /// Consume every clause in `facts`, the owners first. An owner supplies a
+    /// view without leaving the context, so a view checked before its owner
+    /// is taken would let one cell stand for both clauses. The error is the
+    /// clause that is missing and what was left when it was asked for.
+    pub fn without_facts_owners_first(
+        mut self,
+        facts: &[ResourceFact],
+        assumptions: &PureFactContext,
+    ) -> Result<Self, (usize, Self)> {
+        for owned in [true, false] {
+            for (index, fact) in facts.iter().enumerate() {
+                if fact.is_own() != owned {
+                    continue;
+                }
+                match self.clone().without_fact_incrementally(fact, assumptions) {
+                    Some(remaining) => self = remaining,
+                    None => return Err((index, self)),
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Commit split origins together with a successful persistent successor.
     pub(crate) fn without_fact_incrementally_with_origins(
         self,
@@ -13865,6 +13888,29 @@ fn exact_shifted_endpoint(
     )
     .expect("int32 addition");
     assumptions.decide_overflow_query(&query) == Some(false)
+}
+
+/// `[start, end)` moved by `delta`, when both ends are the sums and not their
+/// residues, so that they may be compared as positions. An exact start settles
+/// the end too: a range runs forward and is shorter than `2^32`, so an end
+/// that carried lies below the start.
+pub(in crate::kernel) fn exact_shifted_range(
+    delta: MachineOperandView<'_>,
+    [start, end]: [MachineOperandView<'_>; 2],
+    assumptions: &PureFactContext,
+) -> Option<[SharedMachineIntegerTerm; 2]> {
+    let shift =
+        |endpoint| crate::kernel::assumptions::index_binary(MachineBinaryOp::Add, delta, endpoint);
+    let shifted = [shift(start), shift(end)];
+    let runs_forward = || {
+        let [start, end] = shifted.each_ref().map(|end| end.operand_view());
+        let order =
+            crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end);
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    };
+    (exact_shifted_endpoint(delta, start, assumptions)
+        && (exact_shifted_endpoint(delta, end, assumptions) || runs_forward()))
+    .then_some(shifted)
 }
 
 /// The wide lookup key of an `Int32` range: its [`wide_normalization_form`],
