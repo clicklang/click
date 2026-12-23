@@ -5508,7 +5508,7 @@ pub(super) fn prepare_loop_top_state(
     // The locals whose address a body that writes memory may write through,
     // found once for the write set below and the head's havoc.
     let escaped = if include_mutable_summaries {
-        address_escaped_locals(entry_state, body)
+        address_escaped_locals(entry_state, body, assumptions)
     } else {
         Default::default()
     };
@@ -8697,11 +8697,13 @@ fn run_slots_clear_of_loop_summaries(
 }
 
 /// Locals whose storage may be reached by a pointer held at loop entry, or
-/// by an address held in an integer local that `body` names.
+/// by an address `body` can use: one an integer local holds, or one that
+/// `assumptions` equate with a pointer local.
 /// Interior pointers name their containing aggregate or array as well.
 pub(super) fn address_escaped_locals(
     state: &ExecutionState,
     body: &ProgramStatement,
+    assumptions: &PureFactContext,
 ) -> BTreeSet<BindingName> {
     let mut escaped = BTreeSet::new();
     collect_address_taken_locals(body, &mut escaped);
@@ -8751,22 +8753,62 @@ pub(super) fn address_escaped_locals(
     for value in state.memory().union_cells.values() {
         record_pointer(value.native(), &mut escaped);
     }
-    // An integer local can hold an address too. The body can write through
-    // it only by naming it, so visit the names in the body, not the frame.
+    // An integer local can hold an address too, and a fact can equate a
+    // pointer with a local's address. The body writes through either only by
+    // naming the local that holds it, so visit those names, not the frame.
     let mut named = BTreeSet::new();
-    for_each_statement_expression(body, IndirectCallees::Include, &mut |expression| {
-        collect_variable_names(expression, &mut named);
-    });
+    collect_locals_written_through(body, &mut named);
     for name in &named {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(value) = state.locals.get(name)
-            && value.is_pointer_integer()
-            && let ProgramValue::PointerInteger(word) = value.native().as_ref()
-        {
-            record_address(word.pointer.address(), &mut escaped);
+        let Some(value) = state.locals.get(name) else {
+            continue;
+        };
+        let integer = value.is_pointer_integer().then(|| value.native());
+        let address = match integer.as_deref() {
+            Some(ProgramValue::PointerInteger(word)) => word.pointer.address(),
+            _ => match value.pointer() {
+                Some(pointer) => pointer.address(),
+                None => continue,
+            },
+        };
+        record_address(address, &mut escaped);
+        for block in assumptions.equality_graph.local_slot_alias_blocks(address) {
+            let slot = Address::new(block, AddressOffset::constant(0));
+            record_address(&slot, &mut escaped);
         }
     }
     escaped
+}
+
+/// Locals whose value `statement` may use as an address to write: the ones it
+/// stores through, passes to a call, or copies to another local. A name it
+/// only reads through is left out. A write this misses is refused where the
+/// pass returns to the loop head.
+fn collect_locals_written_through(statement: &ProgramStatement, names: &mut BTreeSet<BindingName>) {
+    match statement {
+        ProgramStatement::Store { pointer, .. } | ProgramStatement::TypedStore { pointer, .. } => {
+            collect_variable_names(pointer, names)
+        }
+        ProgramStatement::CopyAggregate { target, .. }
+        | ProgramStatement::InitializeScalarArray { target, .. }
+        | ProgramStatement::Update { target, .. } => collect_variable_names(target, names),
+        ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallResult { arguments, .. }
+        | ProgramStatement::CallConstruct { arguments, .. } => {
+            for argument in arguments {
+                collect_variable_names(argument, names);
+            }
+        }
+        ProgramStatement::Assign {
+            expression: ProgramExpression::Variable(name),
+            ..
+        } => {
+            names.insert(name.clone());
+        }
+        _ => for_each_statement_child(statement, |child| {
+            collect_locals_written_through(child, names)
+        }),
+    }
 }
 
 /// The automatic objects, records and arrays, a loop body may write through
