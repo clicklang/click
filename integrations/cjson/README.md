@@ -29,6 +29,10 @@ It also verifies the static `parse_string` for these cases.
   tag, advances to offset four and returns a three-byte allocation with
   the decoded byte followed by NUL. Failure advances to offset one and
   preserves the item's type and string pointer.
+- [Unicode escape](cjson-parse-string-unicode.click) covers the quoted
+  `\u0041` escape at offset zero. Success sets the string tag, advances to
+  offset eight and returns a seven-byte allocation beginning with `A` and
+  NUL. Allocation failure leaves the cursor at offset one.
 - [Unknown escape](cjson-parse-string-invalid-escape.click) covers the same
   input shape with any selector other than a simple escape or `u`. The
   parser returns zero at offset one and preserves both item fields. If
