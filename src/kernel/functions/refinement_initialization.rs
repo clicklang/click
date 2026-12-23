@@ -1,0 +1,176 @@
+//! What a refinement owes about unwritten memory.
+//!
+//! A caller through a named contract supplies the memory that contract says
+//! is initialized, and relies on what it says comes back initialized. The
+//! implementation is checked as a call from such a caller: the contract's
+//! `uninitialized(...)` inputs start unwritten, the implementation's plain
+//! inputs must be initialized, and its outputs must leave every plain output
+//! of the contract initialized.
+
+use super::*;
+
+fn mentions_unwritten_memory(interface: &FunctionContractInterface) -> bool {
+    interface
+        .resource_requires()
+        .iter()
+        .chain(interface.resource_ensures())
+        .any(|resource| {
+            resource
+                .term()
+                .memory_segment()
+                .is_some_and(MemorySegment::is_uninitialized)
+        })
+}
+
+/// Whether `function` reads no memory `contract` leaves unwritten, and
+/// returns initialized everything `contract` promises initialized.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn refinement_preserves_initialization(
+    contract: &FunctionContractInterface,
+    function: &FunctionContractInterface,
+    contract_entry: &ExecutionState,
+    function_entry: &ExecutionState,
+    contract_post: &ExecutionState,
+    function_post: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    if !mentions_unwritten_memory(contract) && !mentions_unwritten_memory(function) {
+        return Ok(true);
+    }
+    let section = |interface: &FunctionContractInterface,
+                   specs: &[ResourceSpec],
+                   state: &ExecutionState,
+                   budget: &mut ExecutionBudget| {
+        evaluate_function_resource_context_with_metadata(
+            state,
+            specs,
+            interface.composite_resource_definitions(),
+            assumptions,
+            budget,
+        )
+    };
+
+    let Ok((_, supplied)) = section(
+        contract,
+        contract.resource_requires(),
+        contract_entry,
+        budget,
+    )?
+    else {
+        return Ok(false);
+    };
+    // Clauses of one section hold separate memory, so a range inside a plain
+    // input is initialized whatever the unwritten inputs' addresses are.
+    let mut supplied_written = Vec::new();
+    let mut supplied_unwritten = Vec::new();
+    let mut memory = contract_entry.memory().clone();
+    for (segment, range) in memory_clauses(contract.resource_requires(), &supplied) {
+        if !segment.is_uninitialized() {
+            supplied_written.push(range);
+        } else {
+            supplied_unwritten.push(range);
+            memory = memory.with_uninitialized_object(
+                range.start_pointer(),
+                range
+                    .constant_byte_count()
+                    .unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
+            );
+        }
+    }
+
+    let Ok((_, inputs)) = section(
+        function,
+        function.resource_requires(),
+        function_entry,
+        budget,
+    )?
+    else {
+        return Ok(false);
+    };
+    let covered = |ranges: &[&MemoryRange], required: &MemoryRange| {
+        ranges
+            .iter()
+            .any(|range| memory_range_covers(range, required, assumptions))
+    };
+    let entry = function_entry.clone().with_memory(memory);
+    if call_initialization::call_input_initialization(
+        &entry,
+        function,
+        inputs.iter().filter(|input| {
+            input
+                .memory_section()
+                .is_none_or(|(_, range)| !covered(&supplied_written, range))
+        }),
+        false,
+        assumptions,
+        false,
+    )
+    .is_err()
+    {
+        return Ok(false);
+    }
+
+    let mut returned = entry.clone();
+    if initialize_produced_memory(
+        function_entry,
+        function_post,
+        function,
+        &mut returned,
+        assumptions,
+        budget,
+        false,
+    )?
+    .is_err()
+    {
+        return Ok(false);
+    }
+    returned.complete_staged_memory();
+    let Ok((_, outputs)) = section(function, function.resource_ensures(), function_post, budget)?
+    else {
+        return Ok(false);
+    };
+    let initialized = memory_clauses(function.resource_ensures(), &outputs)
+        .filter(|(segment, _)| !segment.is_uninitialized())
+        .map(|(_, range)| range)
+        .collect::<Vec<_>>();
+    // What the contract supplied initialized stays so, unless the
+    // implementation may hand some of it back unwritten.
+    let returns_written_input_unwritten = outputs.iter().any(|output| {
+        output.role == ResourceTransferRole::Produce
+            && memory_clauses(function.resource_ensures(), std::slice::from_ref(output)).any(
+                |(segment, range)| {
+                    segment.is_uninitialized() && !covered(&supplied_unwritten, range)
+                },
+            )
+    });
+    let Ok((_, promised)) = section(contract, contract.resource_ensures(), contract_post, budget)?
+    else {
+        return Ok(false);
+    };
+    Ok(memory_clauses(contract.resource_ensures(), &promised)
+        .filter(|(segment, _)| !segment.is_uninitialized())
+        .all(|(segment, range)| {
+            // An output of unknown length leaves no initialization record.
+            covered(&initialized, range)
+                || (!returns_written_input_unwritten && covered(&supplied_written, range))
+                || memory_range_is_initialized(
+                    returned.memory(),
+                    &returned.memory_point(),
+                    range,
+                    segment.value_runs(),
+                    assumptions,
+                )
+        }))
+}
+
+/// The memory clauses of a resource section, each with its evaluated range.
+fn memory_clauses<'a>(
+    specs: &'a [ResourceSpec],
+    facts: &'a [CheckedResourceFact],
+) -> impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)> {
+    facts.iter().filter_map(|fact| {
+        let (index, range) = fact.memory_section()?;
+        Some((specs.get(index)?.term().memory_segment()?, range))
+    })
+}

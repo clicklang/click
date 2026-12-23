@@ -24520,6 +24520,7 @@ mod provisional_ensure_obligation_tests;
 mod reference_binding_holds_tests;
 
 mod call_initialization;
+mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
