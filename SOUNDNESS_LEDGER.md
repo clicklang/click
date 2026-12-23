@@ -34,7 +34,7 @@ finding has a row in the table, don't trace it again.
 | 107 | 12 |
 | 68 | 22; sizing, no PR |
 | 112 | 5; first thing after #7596 |
-| 114 | 18 |
+| 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -167,7 +167,7 @@ until it merges.
 | 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
 | 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | lane 5, PR after #7596 |
 | 113 | 24, 11 | Rust recursion through a function pointer plus a generic instance or trait call is not checked, so `1 == 0` verifies; still open with #7595 applied | unknown | lane 11 |
-| 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 18 |
+| 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 16, one rule with 56 |
 
 ## Large findings
 
