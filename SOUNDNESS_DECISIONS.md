@@ -9,7 +9,7 @@ for an ordinary program. Each group is in the order I'd take it. The full nightl
 | --- | --- | --- | --- | --- |
 | forget returned memory | 178, 214 | memory a call hands back keeps its old value | 309 lines, two manual rules; two kinds of proof need one more `have` line | #7746 |
 | refuse mixed moments | 103, 137, 140, 212 | a theorem or predicate over two pointers can mix two moments | about 630 lines | #7654, GitHub tests pass |
-| name the moment | 72 | "these don't overlap" outlives a change in what is covered | 546 lines, one manual paragraph, 11 proofs edited; a fact must be proved again if memory changes and changes back, and at the start of some loops | `claude/soundness-17-resource-moments` |
+| name the moment | 72 | "these don't overlap" outlives a change in what is covered | 546 lines, one manual paragraph, 11 proofs edited; after ANY write to memory, even an unrelated one, such a fact about a resource whose size is read from memory must be proved again or stated with `at(...)` | `claude/soundness-17-resource-moments` |
 | check callbacks | 142, 211 | a callback can recurse forever and still be proved to return | about 300 lines; no existing file breaks | patch sent to you, branch `claude/soundness-11-hp` not pushed |
 | fix slices | 156 | a function reading through a slice keeps its value after a store | 307 lines; needs a Rust rerun on the merged head | `claude/soundness-10-slice-points` |
 | mixed comparisons | 256 | a guard mixing signed and unsigned lets a resource speak about memory it doesn't own | 165 lines; C++ and Rust not run | `claude/soundness-13-guard-bounds` |
