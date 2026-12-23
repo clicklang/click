@@ -50,7 +50,7 @@ finding has a row in the table, don't trace it again.
 | the deadlock in Other notes, then 82 | 25 |
 | 155 | 5; prototype after its PRs, no PR |
 | 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
-| 151 | 10; after 141 and 143 |
+| 151, 156 | 10; after 141 and 143 |
 | 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
 | 148 | 17; after 73 |
@@ -197,7 +197,7 @@ local libc++ copy, which is not included.
 | 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/assumptions/memory_reasoning.rs` ~5912, `range_proven_disjoint_from_pointer`; same sum in `memory_history.rs`) | small | PR #7602 |
 | 99 | 28, 10 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | PR #7615 refuses it; true claims about unread fields need a written step |
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`); `vector_state` has the same gap, shown with a user-written `extern` contract (one design for both) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
-| 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | lane 24, after 49 |
+| 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | PR #7616 |
 | 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | unassigned; lane 4 after its PRs |
 | 103 | 28, 10 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | lane 28 prototyping |
 | 104 | 19 | a program's own `abs`, `isdigit` and similar are believed, but compilers call their builtin instead; Click proves 7, gcc and clang return 3 (`languages/c/syntax.rs`, `register_function_declaration`) | LARGE | needs user decision |
@@ -218,7 +218,7 @@ local libc++ copy, which is not included.
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, fix ready, after #7596 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
 | 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13: no false claim so far; one more test |
-| 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, after 101 |
+| 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, fixed, PR after #7616 |
 | 123 | 29 | C++: a default argument using `__builtin_LINE()` or similar is evaluated where it is written, not at the call; 3 at run time where 1 is proved; still open with #7588 applied | small | lane 21, with 70 |
 | 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
 | 125 | 12 | a loop can join the same thread on every pass, because the loop check never compares thread rights (`kernel/loops.rs` ~1023); undefined behavior, ThreadSanitizer aborts | expected small | lane 12, fix written, after #7609 |
@@ -247,11 +247,12 @@ local libc++ copy, which is not included.
 | 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits); also an unjoined thread and an unchecked `malloc` | about 30 lines | lane 17, small PR after 73 if the C++ and Rust fixtures pass unchanged |
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5 measuring with lane 1 |
 | 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | duplicate of 7 |
-| 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | being counted | lane 10, after 141 and 143 |
+| 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | refusal looks small | lane 10, after 141 and 143 |
 | 152 | 3 | the strict-aliasing check skips function-pointer members, so a store through one into a `long` is accepted; a two-function version returns 0 at -O0 and 1 at -O2, no false result proved (`effective_type.rs`, `CAccessClass::may_access`) | about 5 lines | lane 3, after 53, 81 and 6 |
 | 153 | 29 | with #7609 applied, a loop that writes a RANGE (`memset`, `memcpy`, a call) of a local array through a pointer equal to it only by a fact keeps the old value; 0 at run time where 1 is proved (`kernel/loops.rs`, `unabstracted_loop_write`) | expected small | lane 12, after #7609 |
 | 154 | 12 | SEVERE: a loop can write a global that its function's contract never mentions, if the function owns something else; the caller then keeps the old value (1 proved, 7 at run time) | about 15 lines | lane 12, after #7609 |
 | 155 | 5 | a function given `views *p` may read the struct's padding bytes, which its caller never had to initialize; 0 with clang -O1 and up where 1 is proved (`functions/call_initialization.rs`) | changes a documented rule | lane 5 prototyping, no PR; user decides |
+| 156 | 10 | SEVERE: a pure function that reads through a `Slice` is the same value before and after a store; proves `0 == 1`, also from a caller (`parameter_carries_click_memory_state`) | being sized | lane 10 |
 
 ## Large findings
 
