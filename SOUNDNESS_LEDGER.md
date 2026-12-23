@@ -47,6 +47,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 41 | 18 | facts about mutex-protected (or published) memory survive the first lock/acquire; wrong result seen in a compiled run (`mutexes/assumed_protocol.rs`, `publication.rs`) | size not settled | lane 18 trying a fix |
 | 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | lane 18 trying a fix |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old destination bytes it cannot carry (`functions/globals_and_aggregates.rs`, `copy_aggregate_fields_from`) | small | lane 5 fixing |
+| 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | root cause being traced | lane 6 |
 
 ## Large findings
 
