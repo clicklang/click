@@ -17,7 +17,7 @@ finding has a row in the table, don't trace it again.
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
-| 54, 55, 63, 111 (termination) | 11; PR #7595 covers 54 and 63 |
+| 54, 55, 63, 111, 113 (termination) | 11; PR #7595 covers 54 and 63 |
 | 40 (stale guard cells after a call) | done, PR #7589 |
 | 44 | 6: byte distance PR, then element index PR; 88 no PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
@@ -33,6 +33,8 @@ finding has a row in the table, don't trace it again.
 | 67 (C++ linking) | 22 |
 | 107 | 12 |
 | 68 | 22; sizing, no PR |
+| 112 | 5; first thing after #7596 |
+| 114 | 18 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -163,6 +165,9 @@ until it merges.
 | 109 | 18 | an atomic release store can publish a resource containing a caller's borrowed view, so the borrow outlives the call and a stale value is proved; no threads needed (`publication.rs`, `release_store`) | unknown | lane 18, measuring which payloads a refusal would break |
 | 110 | 9 | opening a `spec enum` quantifier leaves the binder inside a sequence equation of `Bool` or pointer elements, and proves a false theorem (`term_rewrite.rs` ~4853) | small | lane 9, after its current fix |
 | 111 | 11 | a Rust implementation marked `diverges` satisfies a trait method that promises to return, so unmarked callers prove `0 == 1`; same cause as 55 (`primitives/contracts.rs` never compares the marker) | small, about 100 lines | lane 11, one PR with 55 after #7595 |
+| 112 | 5 | SEVERE: a whole-struct copy drops the undefined-behavior path of its operands, so an out-of-bounds struct store verifies and false facts about inputs are provable (`eval/statements.rs`, `execute_program_aggregate_copy_paths`) | small | lane 5, PR after #7596 |
+| 113 | 24, 11 | Rust recursion through a function pointer plus a generic instance or trait call is not checked, so `1 == 0` verifies; still open with #7595 applied | unknown | lane 11 |
+| 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 18 |
 
 ## Large findings
 
