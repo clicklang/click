@@ -4458,15 +4458,13 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
-        let mut at_effect = post_state.clone();
-        at_effect.complete_staged_memory();
         // Binding a reference runs no program code: it only moves ownership
         // between the object's forms.
         let (memory, produced_effects) = if reference_binding.is_some() {
             (post_state.memory().clone(), Vec::new())
         } else {
             forget_produced_memory(
-                &at_effect,
+                &post_state,
                 caller_state,
                 &entry_contract_state,
                 interface,
@@ -9424,14 +9422,15 @@ pub(super) fn assumed_mutex_input_reservations(
 
 /// Retain the checked residual and share the definition table. An access
 /// chooses a folded owner by address before its argument-direct body opens.
-/// The memory of `at_effect`, a call's state before its return is
-/// published, with nothing known of what the callee hands back, and the
-/// ranges forgotten. The callee chose the contents of memory it did not take
+/// The memory of `post_state`, a call's state whose writes are staged, with
+/// nothing known of what the callee hands back, and the ranges forgotten.
+/// The memory still stages the call's own writes, so its effect point
+/// records them and the forgetting together. The callee chose the contents of memory it did not take
 /// from the caller, so no earlier value of it stands. Consumed memory is
 /// forgotten already, and a block the call created has no earlier value.
 #[allow(clippy::too_many_arguments)]
 fn forget_produced_memory(
-    at_effect: &ExecutionState,
+    post_state: &ExecutionState,
     caller_state: &ExecutionState,
     entry: &ExecutionState,
     interface: &FunctionContractInterface,
@@ -9441,7 +9440,7 @@ fn forget_produced_memory(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(SymbolicMemory, Vec<MemoryRange>)> {
-    let memory = at_effect.memory().clone();
+    let memory = post_state.memory().clone();
     if transfer
         .memory_effects
         .iter()
@@ -9449,7 +9448,9 @@ fn forget_produced_memory(
     {
         return Ok((memory, Vec::new()));
     }
-    let clauses = produced_memory_ranges(entry, at_effect, interface, assumptions, budget)?;
+    let mut at_effect = post_state.clone();
+    at_effect.complete_staged_memory();
+    let clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
     // A loaded pointer is a fixed value only when the caller had it before
     // the call: any other was read from memory the call may have changed.
     let loaded = |range: &MemoryRange| {
@@ -9525,7 +9526,7 @@ fn forget_produced_memory(
     if clauses.iter().any(|(plain, _)| *plain)
         && !produced.iter().any(MemoryRange::is_unnamed_footprint)
     {
-        let mut after = at_effect.clone();
+        let mut after = post_state.clone();
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
         let reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
