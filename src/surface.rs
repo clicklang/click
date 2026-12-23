@@ -7400,6 +7400,41 @@ impl SpecElaborationContext {
         }
     }
 
+    /// Ends every outer meaning of `name`, in every per-name map: call it
+    /// before binding `name` inside this context, so that a binder that
+    /// reuses a name inherits nothing from it.
+    fn shadow(&mut self, name: &binders::SurfaceBinder) {
+        let Self {
+            values,
+            integer_values,
+            algebraic_values,
+            array_refs,
+            resource_values,
+            array_points,
+            proof_local_values,
+            // Not keyed by name. A new map must be named here to compile.
+            current_point: _,
+            current_loop_entry: _,
+            function_contract: _,
+            at_function_entry: _,
+            reference_state: _,
+            call_result_point: _,
+            contract_result_in_scope: _,
+            at_exceptional_exit: _,
+            contract_result: _,
+            contract_exception_type: _,
+            checking_definedness: _,
+            hides_declarations: _,
+        } = self;
+        values.remove(name);
+        integer_values.remove(name);
+        algebraic_values.remove(name);
+        array_refs.remove(name);
+        resource_values.remove(name);
+        array_points.remove(name);
+        proof_local_values.remove(name);
+    }
+
     fn for_function_contract() -> Self {
         Self {
             function_contract: true,

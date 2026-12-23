@@ -1351,9 +1351,7 @@ impl AnnotationLowerer<'_> {
                 crate::surface::SurfaceLetValue::Integer(value) => {
                     let value = self.lower_surface_integer(value, environment)?;
                     let mut body_environment = environment.clone();
-                    body_environment.values.remove(name);
-                    body_environment.algebraic_values.remove(name);
-                    body_environment.array_refs.remove(name);
+                    body_environment.shadow(name);
                     body_environment.integer_values.insert(name.clone(), value);
                     self.lower_surface_native(body, &body_environment)
                 }
@@ -1576,6 +1574,8 @@ impl AnnotationLowerer<'_> {
             self.quantifier_producer,
         )?;
         let mut body_environment = environment.clone();
+        body_environment.shadow(accumulator);
+        body_environment.shadow(item);
         body_environment.integer_values.insert(
             accumulator.clone(),
             SpecIntegerExpression::Term(
@@ -1691,12 +1691,10 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::IntegerLet { name, value, body } => {
                 check_integer_lowering_work(1)?;
                 let mut body_environment = environment.clone();
+                body_environment.shadow(name);
                 match &**value {
                     crate::surface::SurfaceLetValue::Integer(value) => {
                         let value = self.lower_surface_integer(value, environment)?;
-                        body_environment.values.remove(name);
-                        body_environment.algebraic_values.remove(name);
-                        body_environment.array_refs.remove(name);
                         body_environment.integer_values.insert(name.clone(), value);
                     }
                     crate::surface::SurfaceLetValue::Native { term, click_type } => {
@@ -1704,16 +1702,10 @@ impl AnnotationLowerer<'_> {
                             self.lower_surface_native(term, environment)?,
                             click_type.as_ref(),
                         );
-                        body_environment.integer_values.remove(name);
-                        body_environment.algebraic_values.remove(name);
-                        body_environment.array_refs.remove(name);
                         body_environment.values.insert(name.clone(), value.into());
                     }
                     crate::surface::SurfaceLetValue::Algebraic(value) => {
                         let value = self.lower_surface_algebraic(value, environment)?;
-                        body_environment.integer_values.remove(name);
-                        body_environment.values.remove(name);
-                        body_environment.array_refs.remove(name);
                         body_environment
                             .algebraic_values
                             .insert(name.clone(), value);
@@ -2628,10 +2620,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecElaborationContext, String> {
         let mut body_environment = environment.clone();
-        body_environment.values.remove(name);
-        body_environment.integer_values.remove(name);
-        body_environment.algebraic_values.remove(name);
-        body_environment.array_refs.remove(name);
+        body_environment.shadow(name);
         match value {
             crate::surface::SurfaceLetValue::Integer(value) => {
                 let value = self.lower_surface_integer(value, environment)?;

@@ -2339,10 +2339,8 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     context.integer_values = integer_values.clone();
     // A proof local bound to a captured value shadows older bindings of any sort.
     for (name, value) in declarations.local_values.iter() {
+        context.shadow(name);
         context.values.insert(name.clone(), value.clone().into());
-        context.array_refs.remove(name);
-        context.algebraic_values.remove(name);
-        context.integer_values.remove(name);
     }
     context.proof_local_values = declarations.local_values;
     // Reserve captured values referenced by this proposition, including native
@@ -5548,10 +5546,7 @@ impl AnnotationLowerer<'_> {
             self.quantifier_producer,
         )?;
         let mut body_environment = environment.clone();
-        body_environment.integer_values.remove(name);
-        body_environment.values.remove(name);
-        body_environment.algebraic_values.remove(name);
-        body_environment.array_refs.remove(name);
+        body_environment.shadow(name);
         if *click_type == ClickType::Integer {
             body_environment.integer_values.insert(
                 name.clone(),
@@ -5733,6 +5728,7 @@ impl AnnotationLowerer<'_> {
         };
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.clone();
+        body_environment.shadow(item);
         body_environment
             .values
             .insert(item.clone(), item_value.clone().into());
@@ -6506,6 +6502,7 @@ impl AnnotationLowerer<'_> {
             ));
         }
         let mut body_environment = environment.clone();
+        body_environment.shadow(name);
         body_environment
             .algebraic_values
             .insert(name.clone(), value);
@@ -6545,6 +6542,7 @@ impl AnnotationLowerer<'_> {
         let reference_type = click_type
             .and_then(ClickType::interface_type)
             .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()));
+        body_environment.shadow(name);
         body_environment
             .values
             .insert(name, SpecBinding::Variable(reference_type));
@@ -6627,10 +6625,9 @@ impl AnnotationLowerer<'_> {
     ) -> Result<SpecElaborationContext, String> {
         let mut scope = environment.clone();
         for (binding, field_type) in bindings.iter().zip(field_types) {
+            scope.shadow(binding);
             match field_type {
                 AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _) => {
-                    scope.integer_values.remove(binding);
-                    scope.algebraic_values.remove(binding);
                     scope.values.insert(
                         binding,
                         SpecBinding::Variable(Some(InterfaceType::from(*ty))),
@@ -6646,8 +6643,6 @@ impl AnnotationLowerer<'_> {
                         }
                         _ => unreachable!(),
                     };
-                    scope.values.remove(binding);
-                    scope.integer_values.remove(binding);
                     scope.algebraic_values.insert(
                         binding,
                         SpecAlgebraicExpression {
@@ -6661,8 +6656,6 @@ impl AnnotationLowerer<'_> {
                         &mut self.next_quantifier_variable,
                         self.quantifier_producer,
                     )?;
-                    scope.values.remove(binding);
-                    scope.algebraic_values.remove(binding);
                     scope.integer_values.insert(
                         binding,
                         SpecIntegerExpression::Term(
@@ -6872,6 +6865,7 @@ impl AnnotationLowerer<'_> {
         }
         let mut body_environment = environment.clone();
         for name in [accumulator, item] {
+            body_environment.shadow(name);
             body_environment
                 .values
                 .insert(name, SpecBinding::Variable(Some(InterfaceType::Int32)));
