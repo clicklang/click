@@ -766,7 +766,8 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
 
 /// Visits each cell of one struct object at `element_pointer` with its
 /// type: every scalar leaf at its own offset, the fields of an embedded
-/// struct flattened to its scalar leaves, and each union field whole.
+/// struct flattened to its scalar leaves. A union field has no cell: which
+/// member its bytes hold, and so their type, is chosen by each read.
 pub(in crate::surface) fn visit_struct_object_cells(
     layout: &crate::languages::interface::RecordLayout,
     element_pointer: &Address,
@@ -781,23 +782,12 @@ pub(in crate::surface) fn visit_struct_object_cells(
             &mut visit,
         );
     }
-    for field in layout
-        .fields()
-        .values()
-        .filter(|field| field.interface_type().union_name().is_some())
-    {
-        memory = visit_typed_cells(
-            element_pointer.offset_by_bytes(field.offset_bytes()),
-            field.interface_type().to_kernel_type(),
-            memory,
-            &mut visit,
-        );
-    }
     memory
 }
 
 /// Visits the cells of one value of `field_type` at `field_pointer`: the
-/// value itself, or each element of an array.
+/// value itself, or the cells of each element of an array, whose elements
+/// can be arrays too.
 fn visit_typed_cells(
     field_pointer: Address,
     field_type: ProgramType,
@@ -808,14 +798,15 @@ fn visit_typed_cells(
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
-        memory = visit(
-            memory,
+        memory = visit_typed_cells(
             field_pointer.offset_by_bytes(
                 index
                     .checked_mul(element_type.byte_width())
                     .expect("validated array field stride must fit in the pointer offset"),
             ),
             element_type,
+            memory,
+            visit,
         );
     }
     memory

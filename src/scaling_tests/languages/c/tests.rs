@@ -274,3 +274,56 @@ fn aggregate_call_assignments_lower_to_linear_explicit_operations() {
         );
     }
 }
+
+/// Each loop is scanned for the addresses it takes up to its own end, and a
+/// label only up to the last `goto` back to it.
+#[test]
+fn scans_for_addresses_taken_in_loops_read_each_token_once() {
+    let source = |statement: &str, count: usize| {
+        let body = (0..count)
+            .map(|index| statement.replace('@', &index.to_string()))
+            .collect::<String>();
+        format!("int f(int x) {{ int i = 0; {body} return i; }}")
+    };
+    for statement in [
+        "while (i < 1) i++;",
+        "for (i = 0; i < 1; i++) if (x) i = 1; else i = 2;",
+        "do i++; while (i < 1);",
+        "while (i < 1) { i++; }",
+        "if (x) goto l@; i = 1; l@: i = 2;",
+    ] {
+        let work = [32usize, 64, 128].map(|count| {
+            let source = source(statement, count);
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_function(&source)
+            });
+            parsed.unwrap();
+            work
+        });
+        assert!(
+            work[2] - work[1] <= 2 * (work[1] - work[0]) + 64,
+            "{statement}: {work:?}"
+        );
+    }
+}
+
+/// A nested loop finds its end and its addresses in the body's index. An
+/// address is looked at once for each loop around it, and nothing else is.
+#[test]
+fn nested_loops_do_not_rescan_their_bodies() {
+    let work = |depth: usize, statements: usize| {
+        let source = format!(
+            "int f(int x) {{ int i = 0; {} {} {} return i; }}",
+            "while (i < 1) {".repeat(depth),
+            "i = i + 1;".repeat(statements),
+            "}".repeat(depth),
+        );
+        let (parsed, work) =
+            crate::instrumentation::measure_deterministic_work(|| syntax::parse_function(&source));
+        parsed.unwrap();
+        work
+    };
+    // The cost of 256 more innermost statements must not depend on depth.
+    let added = [4usize, 8, 16].map(|depth| work(depth, 320) - work(depth, 64));
+    assert_eq!(added, [added[0]; 3]);
+}

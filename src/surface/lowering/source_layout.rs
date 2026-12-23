@@ -272,6 +272,9 @@ impl NamedCalls {
 #[derive(Clone, Copy)]
 pub(in crate::surface) struct SourceStatementRegion {
     pub(in crate::surface) continuation_node: usize,
+    /// The index just after the last region nested in this one. Redirecting
+    /// a control successor moves `continuation_node` and never this.
+    end: usize,
     pub(in crate::surface) kind: SourceStatementKind,
 }
 
@@ -586,6 +589,7 @@ fn finish_loop_phase_regions(data: &mut SourceExecutionLayoutData) {
                 } else {
                     header
                 },
+                end: *region + 1,
             },
         );
         data.hidden_loop_tests.insert(*region, *loop_index);
@@ -877,6 +881,7 @@ impl SourceExecutionLayout {
                         statement_index,
                         SourceStatementRegion {
                             continuation_node,
+                            end: continuation_node,
                             kind: SourceStatementKind::If {
                                 then_statement_index,
                                 else_statement_index,
@@ -943,6 +948,7 @@ impl SourceExecutionLayout {
                         statement_index,
                         SourceStatementRegion {
                             continuation_node: *next_statement_index,
+                            end: *next_statement_index,
                             kind: SourceStatementKind::Loop { loop_index },
                         },
                     );
@@ -980,6 +986,7 @@ impl SourceExecutionLayout {
                         statement_index,
                         SourceStatementRegion {
                             continuation_node,
+                            end: continuation_node,
                             kind: SourceStatementKind::Try {
                                 try_statement_index,
                                 handler_statement_index,
@@ -1174,15 +1181,27 @@ impl SourceExecutionLayout {
                             arguments.iter().filter_map(kernel_argument_binding),
                         );
                     }
+                    // A call through a function-pointer variable is named by
+                    // that variable, as a direct call is by its function.
                     if let ProgramStatement::Call {
                         function_name,
                         reference_binding: None,
-                        callee: None,
+                        callee:
+                            None
+                            | Some(crate::kernel::Callee {
+                                pointer: ProgramExpression::Variable(_),
+                                ..
+                            }),
                         ..
                     }
                     | ProgramStatement::CallResult {
                         function_name,
-                        callee: None,
+                        callee:
+                            None
+                            | Some(crate::kernel::Callee {
+                                pointer: ProgramExpression::Variable(_),
+                                ..
+                            }),
                         ..
                     }
                     | ProgramStatement::CallConstruct { function_name, .. } = statement
@@ -1247,6 +1266,7 @@ impl SourceExecutionLayout {
                         statement_index,
                         SourceStatementRegion {
                             continuation_node: *next_statement_index,
+                            end: *next_statement_index,
                             kind: SourceStatementKind::Plain,
                         },
                     );
@@ -1599,12 +1619,22 @@ impl SourceExecutionLayout {
             }
             if let syntax::CStatement::Call {
                 function_name,
-                callee: None,
+                callee:
+                    None
+                    | Some(syntax::CCallee {
+                        pointer: syntax::CExpression::Variable(_),
+                        ..
+                    }),
                 ..
             }
             | syntax::CStatement::CallResult {
                 function_name,
-                callee: None,
+                callee:
+                    None
+                    | Some(syntax::CCallee {
+                        pointer: syntax::CExpression::Variable(_),
+                        ..
+                    }),
                 ..
             } = statement
             {
@@ -1666,6 +1696,7 @@ impl SourceExecutionLayout {
                             statement_index,
                             SourceStatementRegion {
                                 continuation_node,
+                                end: continuation_node,
                                 kind: SourceStatementKind::If {
                                     then_statement_index,
                                     else_statement_index,
@@ -1735,6 +1766,7 @@ impl SourceExecutionLayout {
                             statement_index,
                             SourceStatementRegion {
                                 continuation_node: self.next_statement_index,
+                                end: self.next_statement_index,
                                 kind: SourceStatementKind::Loop { loop_index },
                             },
                         );
@@ -1786,6 +1818,7 @@ impl SourceExecutionLayout {
                             statement_index,
                             SourceStatementRegion {
                                 continuation_node: self.next_statement_index,
+                                end: self.next_statement_index,
                                 kind: SourceStatementKind::Loop { loop_index },
                             },
                         );
@@ -1814,6 +1847,7 @@ impl SourceExecutionLayout {
                             header,
                             SourceStatementRegion {
                                 continuation_node: self.next_statement_index,
+                                end: self.next_statement_index,
                                 kind: SourceStatementKind::Switch,
                             },
                         );
@@ -1839,6 +1873,7 @@ impl SourceExecutionLayout {
                             statement_index,
                             SourceStatementRegion {
                                 continuation_node: self.next_statement_index,
+                                end: self.next_statement_index,
                                 kind: SourceStatementKind::Plain,
                             },
                         );
@@ -1903,6 +1938,7 @@ impl SourceExecutionLayout {
                 statement_index,
                 SourceStatementRegion {
                     continuation_node: builder.next_statement_index,
+                    end: builder.next_statement_index,
                     kind: SourceStatementKind::Loop { loop_index },
                 },
             );
@@ -2712,12 +2748,21 @@ impl SourceExecutionLayout {
             }) {
                 return *last;
             }
+            // The statement ends where its last own region does, or with the
+            // branch, switch or loop of its own that holds that region. An
+            // operand's branch, as `a && f(b)` makes, ends before it.
+            let last = regions
+                .iter()
+                .rev()
+                .find(|region| !data.hidden_loop_tests.contains_key(region))
+                .or(regions.last())
+                .expect("own regions are nonempty");
             let compound = regions.iter().find(|region| {
-                data.statements
-                    .get(region)
-                    .is_some_and(|statement| !matches!(statement.kind, SourceStatementKind::Plain))
+                data.statements.get(region).is_some_and(|statement| {
+                    !matches!(statement.kind, SourceStatementKind::Plain) && statement.end > *last
+                })
             });
-            return *compound.unwrap_or_else(|| regions.last().expect("own regions are nonempty"));
+            return *compound.unwrap_or(last);
         }
         let last_child = data
             .source_statements
@@ -3659,6 +3704,7 @@ mod source_execution_layout_tests {
                     index,
                     SourceStatementRegion {
                         continuation_node: index + 1,
+                        end: index + 1,
                         kind: SourceStatementKind::Plain,
                     },
                 )
