@@ -889,6 +889,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 18:56: #7772 (lane 1) repeats #7769 (lane 27), same rule in `cast_reading`; #7772 put back to draft, to be closed by lane 1. Lane 1's #51 prototype is ee74dd7d, one raise-lower difference left (uint8_pointer_distance_of_a_bounded_offset_uint64.md:14)
 - 18:53: the ten nightly Adler small-batch failures come from #7737 (lane 25): c038df4a passes, 7014346c fails; soundness-repro/lost/adler-7737. NOT lane 6's branch. A lost true proof; the fix's hole stays closed
 - 18:48: "reused addresses" ffac4ba52c (8, 34, 86, 166, 175): lane 11 finds nothing false past it; two live blocks with only the caller knowing `n >= 1` verify again; still loses sizes like `n * 4`, saved integer addresses, equal offsets into two blocks, addresses inside a block with no readable cells; shows 264 until #7758. Suite and Adler question pending with lane 6
 - `arithmetic operand` panic: PR #7769, auto-merge on. RERUN 272's reproduction on the next master build (release)
