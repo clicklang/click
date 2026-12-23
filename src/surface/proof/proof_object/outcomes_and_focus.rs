@@ -271,17 +271,15 @@ impl<'a> Proof<'a> {
                         .execution_start_state(&execution.core.state)
                 });
             let guard_post_state = match self.focused_outcome_state() {
-                Ok(FunctionOutcome::Return { state, .. }) => {
+                Ok(FunctionOutcome::Return { state, value }) => {
                     // Function exits restore caller locals. Rebind the
-                    // callee parameters before lowering a guard, whose
-                    // old-memory pointer still uses those names.
-                    program_function_entry_state(&state, function, context.arguments).ok_or_else(
-                        || {
-                            self.step_error(
-                                "could not bind function parameters for the resource guard",
-                            )
-                        },
-                    )?
+                    // callee parameters and the result before lowering a
+                    // guard, whose old-memory pointer still uses those names.
+                    let state = program_function_entry_state(&state, function, context.arguments)
+                        .ok_or_else(|| {
+                        self.step_error("could not bind function parameters for the resource guard")
+                    })?;
+                    crate::kernel::with_program_function_result(state, function, value)
                 }
                 _ => guard_state.clone(),
             };

@@ -23032,6 +23032,19 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     )))
 }
 
+/// `state`, a rebound function frame, with `result` naming the value the
+/// function returned.
+pub fn with_program_function_result(
+    mut state: ExecutionState,
+    function: &ProgramFunction,
+    value: StoredExecutionValue,
+) -> ExecutionState {
+    if function.return_type() != ProgramType::Void {
+        set_function_result(&mut state, function, value);
+    }
+    state
+}
+
 /// The block an `allocates(result, n)` call creates, when the call's result
 /// has the heap identity of a new block: its base and its stated size.
 fn fresh_result_claim(
