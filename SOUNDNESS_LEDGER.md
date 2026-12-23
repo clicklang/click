@@ -773,6 +773,9 @@ written and timed.
 
 ## Other notes
 
+- Both Clippy failures on master are repaired in #7634 (6e8acd3c). #7631 and
+  #7634 merged together pass all mdtests, examples and scaling tests; neither
+  is redundant. `star` was a third way into 163 and is closed too (lane 27).
 - Reviewer, 09:06 UTC: no bypass in #7626, #7638 or #7640. #7626: 2,229
   programs against gcc. #7640: the 12 of 146 dangling reads still accepted are
   bare blocks, row 57.
