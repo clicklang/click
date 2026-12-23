@@ -11,7 +11,7 @@ finding has a row in the table, don't trace it again.
 
 | Rows | Only this lane works on it |
 | --- | --- |
-| 8, 34, 74, 86, 130 (which addresses may be equal) | 8; one design, no PR. Lane 5 measures 130 |
+| 8, 34, 74, 86, 130, 136 (which addresses may be equal) | 8; one design, no PR. Lane 5 measures 130 |
 | 51, 35 (distances and wraparound) | 1 |
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
@@ -218,6 +218,7 @@ local libc++ copy, which is not included.
 | 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | lane 25 |
 | 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | either option changes documented behavior | needs user decision: require `-fno-finite-loops` (recommended) or refuse `loop diverges` in C++; lane 21 also checking C |
 | 135 | 15 | SEVERE: while a member of an authorized resource is open, its folded form can still be folded into a parent or lent under an equal spelling, so its memory is owned twice; 9 at run time where 7 is proved (`population_access.rs`, `functions.rs` ~7167) | expected small | lane 15, after 116 and 87 |
+| 136 | 20 | comparing a one-past-the-end pointer with another object is refused directly but accepted through a function's parameters; gcc -O2 gives 0 where 1 is proved, because it answers the pointer and integer comparisons differently | LARGE | needs user decision with 8; may be called a gcc deviation from C11 6.5.9p6 |
 
 ## Large findings
 
