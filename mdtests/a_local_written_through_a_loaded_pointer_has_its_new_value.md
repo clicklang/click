@@ -60,3 +60,7 @@ int32 f() {
     close();
 }
 ```
+
+```expect
+pass
+```

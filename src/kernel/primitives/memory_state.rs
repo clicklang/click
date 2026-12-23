@@ -2480,13 +2480,16 @@ impl LocalEnvironment {
     }
 
     pub(in crate::kernel) fn automatic_slots(&self) -> impl Iterator<Item = &Address> {
-        self.automatic_slots.keys()
+        self.automatic_slots.keys().map(|(_, slot)| slot)
     }
 
     /// The slots of the locals whose address the program takes, which are the
     /// only ones a pointer value can designate. Costs the slots returned.
     pub(in crate::kernel) fn pointer_reachable_slots(&self) -> impl Iterator<Item = &Address> {
-        self.pointer_reachable_slots.keys()
+        self.automatic_slots
+            .keys()
+            .take_while(|(never_taken, _)| !never_taken)
+            .map(|(_, slot)| slot)
     }
 
     pub(in crate::kernel) fn has_slot_in_block(&self, block: &AddressBase) -> bool {
@@ -3299,11 +3302,12 @@ fn can_designate_automatic_storage(slot: &Address) -> bool {
     slot.base.is_local_block() && !slot.base.starts_with("local:value-parameter:")
 }
 
-/// Whether a pointer value can designate the local at `slot`: its storage is
-/// automatic and the program takes its address. The declarations whose address
-/// is never taken are recorded before any local is bound.
-fn a_pointer_can_designate(slot: &Address) -> bool {
-    can_designate_automatic_storage(slot) && !block_is_never_address_taken_local(&slot.base)
+/// Where an automatic slot is filed in [`LocalEnvironment::automatic_slots`]:
+/// under whether the program never takes its local's address. Those
+/// declarations are recorded before any local is bound.
+fn automatic_slot_key(slot: &Address) -> Option<(bool, Address)> {
+    can_designate_automatic_storage(slot)
+        .then(|| (block_is_never_address_taken_local(&slot.base), slot.clone()))
 }
 
 impl LocalEnvironment {
@@ -3335,19 +3339,12 @@ impl LocalEnvironment {
         }
         let automatic_slots = slots
             .keys()
-            .filter(|slot| can_designate_automatic_storage(slot))
-            .map(|slot| (slot.clone(), ()))
-            .collect();
-        let pointer_reachable_slots = slots
-            .keys()
-            .filter(|slot| a_pointer_can_designate(slot))
-            .map(|slot| (slot.clone(), ()))
+            .filter_map(|slot| Some((automatic_slot_key(slot)?, ())))
             .collect();
         let mut result = Self {
             bindings,
             slots,
             automatic_slots,
-            pointer_reachable_slots,
             held_terms,
             pointer_objects_by_block,
             pointer_objects_by_address,
@@ -3392,16 +3389,14 @@ impl LocalEnvironment {
             && old_slot != slot
         {
             self.slots.remove(&old_slot);
-            if can_designate_automatic_storage(&old_slot) {
-                self.automatic_slots.remove(&old_slot);
-                self.pointer_reachable_slots.remove(&old_slot);
+            if let Some(key) = automatic_slot_key(&old_slot) {
+                self.automatic_slots.remove(&key);
             }
         }
-        if can_designate_automatic_storage(&slot) && !self.slots.contains_key(&slot) {
-            self.automatic_slots.insert(slot.clone(), ());
-            if a_pointer_can_designate(&slot) {
-                self.pointer_reachable_slots.insert(slot.clone(), ());
-            }
+        if let Some(key) = automatic_slot_key(&slot)
+            && !self.slots.contains_key(&slot)
+        {
+            self.automatic_slots.insert(key, ());
         }
         self.slots.insert(slot, name);
     }
@@ -3783,9 +3778,8 @@ impl LocalEnvironment {
         self.bindings.remove(&name);
         self.unindex_source_binding(&name);
         self.slots.remove(binding.slot());
-        if can_designate_automatic_storage(binding.slot()) {
-            self.automatic_slots.remove(binding.slot());
-            self.pointer_reachable_slots.remove(binding.slot());
+        if let Some(key) = automatic_slot_key(binding.slot()) {
+            self.automatic_slots.remove(&key);
         }
     }
 }
