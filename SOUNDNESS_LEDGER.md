@@ -309,6 +309,7 @@ local libc++ copy, which is not included.
 | 203 | 25 | after a bare block `{ int y = 5; }`, `at(point, y)` still names the dead inner `y`, so `at(statement(3).entry, y) == 5` verifies where the live `y` is 3, and the true claim is refused; not closed by the patch for 57 (`primitives/memory_state.rs`, `index_source_binding`) | expected small | lane 25, with 201 |
 | 204 | 11 | SEVERE: an endless loop on a proof path that is later refuted loses its loop rule, so the function counts as returning; `top()` proves `0 == 1` and never returns; also with an ordinary C `if` (`termination/loop_evidence.rs`, `PreparedLoopExits::completed`) | expected small | lane 11, own PR after #7648 |
 | 205 | 14, 16 | SEVERE: a loop body gets views of what the function owns, and `fold` can store one in a resource that outlives the loop, so the function frees the memory and reads it (`83/uaf_loop`, use after free under AddressSanitizer); no `views` clause needed; not closed by 83's rule or #7655 (`kernel/loops.rs` ~6229-6330, `with_loop_frame_resources`) | expected small; counting broken proofs first | lane 16, own PR after #7655 |
+| 206 | 13 | two blocks that may be empty are proved to have different addresses: with `allocates(result, n)` and `n >= 0`, `a == b` is proved 0, but an allocator may give every empty block one address (Linux `kmalloc(0)`); C needs an extern contract, Rust zero-sized boxes not confirmed (`pointer_comparison.rs:12`, `equality_value`) | expected a few lines | lane 13, with 199 |
 
 ## Large findings
 
