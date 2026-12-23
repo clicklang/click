@@ -16,6 +16,7 @@ finding has a row in the table, don't trace it again.
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
 | 22, 23 (typedefs and shadowed type names) | 4 |
+| 132 (`nonnull`, `const`, `restrict`) | 20; measuring, no PR |
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
 | 54, 55, 63, 111, 113 (termination) | 11; PR #7595 covers 54 and 63 |
 | 40 (stale guard cells after a call) | done, PR #7589 |
@@ -126,7 +127,7 @@ local libc++ copy, which is not included.
 | 45 | 12 | SEVERE: a loop with no `owns` clause can write memory gained after function entry (e.g. `malloc`) and Click keeps the pre-loop value (`functions.rs` ~10429; back-edge write check skipped for proof-driven loops) | about 140 lines, if no existing proof breaks | lane 12, fix written, full suites running, PR after #7584 |
 | 46 | 13 | a folded composite hides uninitialized bytes from the call's initialization check (`functions/call_initialization.rs`) | LARGE | needs user decision; lane 13 to measure option 1 |
 | 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, one PR with 31 and 32 |
-| 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | LARGE | needs user decision; lane 20 prototyping option (a) |
+| 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | one line in `span.interface.click`; one Rust-suite test may break | needs user decision; lane 20's prototype refuses the false claim |
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | small | PR #7591 |
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | PR #7586 |
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | library axiom: PR #7599; the rest needs user decision with 8 |
@@ -210,6 +211,7 @@ local libc++ copy, which is not included.
 | 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
 | 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision with 8; lane 5 counting what breaks |
 | 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | lane 23, with 79, 80 and 117 |
+| 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473) | LARGE; 9 mdtests use one of these | needs user decision; lane 20 measuring a refusal |
 
 ## Large findings
 
