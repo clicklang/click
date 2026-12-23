@@ -55,6 +55,20 @@ pub(super) fn literal_across_states(expression: &SyntaxTerm) -> bool {
     literals_only(expression, true)
 }
 
+/// Whether `expression` is an unsuffixed literal above the `int64` maximum,
+/// negated or not, looking through a change of observation point.
+pub(super) fn is_wide_literal(expression: &SyntaxTerm) -> bool {
+    match expression {
+        SyntaxTerm::IntegerLiteral(text) => text.parse::<i64>().is_err(),
+        SyntaxTerm::Negate(inner)
+        | SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } => is_wide_literal(inner),
+        _ => false,
+    }
+}
+
 fn literals_only(expression: &SyntaxTerm, through_states: bool) -> bool {
     match expression {
         SyntaxTerm::IntegerLiteral(_) => true,
