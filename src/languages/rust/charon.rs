@@ -480,22 +480,6 @@ fn dependency_name(
     Ok(Some(name))
 }
 
-/// The symbol `#[no_mangle]` or `#[export_name = "..."]` links an item under.
-fn unmangled_symbol(item: &a::ItemMeta) -> Option<&str> {
-    use charon_lib::ast::from_rustc::AttributeKind;
-    item.attr_info
-        .attributes
-        .iter()
-        .find_map(|attr| match attr {
-            a::Attribute::Builtin(AttributeKind::ExportName { name, .. }) => Some(name.as_str()),
-            a::Attribute::Builtin(AttributeKind::NoMangle(_)) => match item.name.name.last() {
-                Some(a::PathElem::Ident(name, _)) => Some(name.as_str()),
-                _ => None,
-            },
-            _ => None,
-        })
-}
-
 fn automatically_derived(imp: &a::TraitImpl) -> bool {
     imp.item_meta.attr_info.attributes.iter().any(|attr| {
         matches!(
@@ -3646,6 +3630,10 @@ pub(super) fn decode_with_interfaces(
     {
         return Err("Charon artifact differs from the locked compiler profile".into());
     }
+    match sources {
+        Some(files) => super::symbols::check_files(files)?,
+        None => super::symbols::check([(source, source_bytes)].into_iter())?,
+    }
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -3745,21 +3733,6 @@ pub(super) fn decode_with_interfaces(
         if files.len() != 1 || files[0].contents.as_deref().map(str::as_bytes) != Some(source_bytes)
         {
             return Err("Rust single-file import requires exactly one locked source file".into());
-        }
-    }
-    let items = krate
-        .fun_decls
-        .iter()
-        .map(|decl| &decl.item_meta)
-        .chain(krate.global_decls.iter().map(|decl| &decl.item_meta));
-    for item in items.filter(|item| item.is_local) {
-        if let Some(symbol) = unmangled_symbol(item)
-            && crate::languages::c::syntax::compiler_builtins::takes_unwritten_calls(symbol)
-        {
-            return Err(format!(
-                "{}: an item linked as `{symbol}` is not supported: the compiler and Rust's standard library use that symbol for the C library's or the runtime's own, so calls this crate does not write would reach the item, and the compiler may assume what a call to it does; link it under another name",
-                refusal_location(&krate, source, item.span, item.span)
-            ));
         }
     }
     let mut adapter = Adapter {

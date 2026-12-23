@@ -2514,6 +2514,31 @@ fn rust_items_linked_under_library_symbols_are_refused() {
     }
     let p = Project::new(&function("no_mangle", "checked_step"));
     p.refresh().unwrap();
+    // A crate import extracts only what its roots reach.
+    for (unreached, expected) in [
+        (
+            "#[no_mangle] pub fn abs(x: i32) -> i32 { x }",
+            Some("an item linked as `abs`"),
+        ),
+        (
+            "#[no_mangle] pub fn checked_step(x: i32) -> i32 { x }",
+            None,
+        ),
+    ] {
+        let p = Project::isolated(&format!("pub fn root(x: i32) -> i32 {{ x }}\n{unreached}"));
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::root"], "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        match (p.refresh(), expected) {
+            (Err(error), Some(expected)) => assert!(error.contains(expected), "{error}"),
+            (result, None) => drop(result.unwrap()),
+            (Ok(_), Some(_)) => panic!("accepted: {unreached}"),
+        }
+    }
 }
 
 #[test]
