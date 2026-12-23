@@ -1247,8 +1247,9 @@ In selected runtime function bodies, `__builtin_is_constant_evaluated()`
 returns false. Clang still selects manifestly constant `if constexpr` branches;
 this operation does not replace compile-time evaluation. Supported read-only
 scalar locals retain initialized storage, but their initializers cannot observe
-constant-evaluation context directly or through reachable callees. This checked
-boundary prevents a runtime `false` from standing in for a constant evaluation;
+constant-evaluation context directly or through reachable callees, including
+those of a project function trusted by its interface. `if consteval` is refused.
+This checked boundary prevents a runtime `false` from standing in for a constant evaluation;
 unrelated runtime observers remain supported.
 `__builtin_unreachable()` becomes a checked false assertion: its execution
 path must be proved unreachable.
