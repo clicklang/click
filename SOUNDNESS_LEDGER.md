@@ -752,6 +752,9 @@ written and timed.
 
 ## Other notes
 
+- Reviewer: no bypass in #7618 to #7622; every hunt PR up to #7622 is reviewed.
+- Crash (lane 23): `v = c ? *(p + k) : z;` with struct operands panics at
+  `primitives/program_point.rs:2329`, on a true program.
 - Crash (lane 26, sent to lane 4 with 102): reading a local
   `static const _Bool v0[1] = {-1};` panics at `primitives/contracts.rs:212`.
 - Independent rerun: all of 73-119 reproduce on 0cf8a7f8. On master 54e55150
