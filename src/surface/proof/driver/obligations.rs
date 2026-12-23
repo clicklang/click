@@ -240,16 +240,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         result
     }
 
-    /// Check the written proof immediately against the exact lowered goals.
-    /// The kernel owns the scope and retains its completed proof as bound
-    /// closure evidence; finalization validates it without reproving it.
-    /// Applies `step` with explicit proofs of its generated obligations.
-    /// A plain `by` (`entries` is
-    /// `None`) proves the one open obligation; `requires` entries each prove
-    /// the open obligation their proposition states. `prove` checks one proof
-    /// as a `have` at this pre-state, through whichever driver reads the
-    /// written body, and returns the joined Proof; `None` as its index means
-    /// the plain `by` body.
+    /// Open each written obligation as a `have` at the step's input.
+    /// A plain `by` proves the one open obligation. Each `requires` entry
+    /// matches an obligation by the lowered goal of its own scope.
+    /// `prove` checks that scope's body and returns the joined proof.
+    /// Its index selects the written entry, or is `None` for a plain `by`.
     ///
     /// Obligations without a written proof are handed to ordinary `close()`.
     pub(in crate::surface::proof) fn apply_step_with_obligation_proofs(
@@ -258,7 +253,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         entries: Option<&[(Option<String>, SyntaxProposition)]>,
         prove: &mut dyn FnMut(
             &Proof<'a>,
-            SyntaxProposition,
+            ProofScope<'a>,
+            &SyntaxProposition,
             Option<usize>,
         ) -> Result<Proof<'a>, ClickError>,
     ) -> Result<Proof<'a>, ClickError> {
@@ -342,7 +338,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     )));
                 };
                 let checkpoint = current.checkpoint();
-                current = prove(&current, surface, None)?;
+                let scope = current.driver().open_have_as_written(surface.clone())?;
+                current = prove(&current, scope, &surface, None)?;
                 StepProofCertificate::By(Box::new(retained_have_body(
                     &current.certificate_since(&checkpoint)?,
                 )?))
@@ -351,11 +348,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let mut claimed: Vec<Option<usize>> = vec![None; open.len()];
                 let mut proved = Vec::with_capacity(entries.len());
                 for (index, (label, proposition)) in entries.iter().enumerate() {
-                    let written = crate::surface::printing::source_click_proposition(proposition);
-                    let lowered = current.lower_surface_goal(proposition, "`requires` entry")?;
+                    // Match and prove the goal of the same scope. Each entry
+                    // lowers at the frontier extended by earlier proofs, with
+                    // its introduction order retained for the written body.
+                    let scope = current.begin_have(proposition.clone(), HaveForm::Requirement)?;
+                    let lowered = scope
+                        .goal()
+                        .expect("a written requirement opens a proposition");
                     let Some(slot) = open.iter().position(|requirement| {
-                        driver_proof.written_states_requirement(&lowered, requirement)
+                        driver_proof.written_states_requirement(lowered, requirement)
                     }) else {
+                        let written =
+                            crate::surface::printing::source_click_proposition(proposition);
                         let open_now = if open.is_empty() {
                             "it leaves none open".to_string()
                         } else {
@@ -366,6 +370,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         )));
                     };
                     if let Some(earlier) = claimed[slot] {
+                        let written =
+                            crate::surface::printing::source_click_proposition(proposition);
                         return Err(driver_proof.step_error(format!(
                             "`requires {written}` proves the same obligation as `requires` entry {}",
                             earlier + 1
@@ -373,7 +379,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     }
                     claimed[slot] = Some(index);
                     let checkpoint = current.checkpoint();
-                    current = prove(&current, proposition.clone(), Some(index))?;
+                    current = prove(&current, scope, proposition, Some(index))?;
                     proved.push(StepRequirementCertificate {
                         label: label.clone(),
                         proposition: proposition.clone(),

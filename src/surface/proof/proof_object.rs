@@ -451,6 +451,14 @@ fn derive_execution_join_continuation(
     None
 }
 
+/// How the nested proposition is stated at its point of use.
+#[derive(Clone, Copy)]
+pub(super) enum HaveForm {
+    Written,
+    Observed,
+    Requirement,
+}
+
 /// One nested proposition proof owned by an audited scope operation.
 #[derive(Clone)]
 pub(super) struct ProofScope<'a> {

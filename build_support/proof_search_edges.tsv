@@ -76,7 +76,7 @@ src/surface/proof/driver/execution.rs	driver	::advance_preservation_region	drive
 src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	driver	4
 src/surface/proof/driver/execution.rs	driver	::source_application	driver	1
 src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	try_execute_to_exit	1
-src/surface/proof/driver/execution.rs	driver	::apply_source_step_proofs	driver	3
+src/surface/proof/driver/execution.rs	driver	::apply_source_step_proofs	driver	2
 src/surface/proof/driver/execution.rs	driver	::apply_written_theorem	driver	1
 src/surface/proof/driver/execution.rs	driver	::defer_return_control	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	driver	1
@@ -85,7 +85,7 @@ src/surface/proof/driver/execution.rs	driver	::solve_nested_have	driver	3
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	try_solve_closure	2
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_close_invariants_body	driver	3
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_execution_statement_step	driver	1
-src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_step_with_obligation_proofs	driver	1
+src/surface/proof/driver/obligations.rs	driver	ProofDriver::apply_step_with_obligation_proofs	driver	2
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::close_bundle_member_by_solve	try_solve_closure	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::close_scope_with_body_fact_proof	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::discharge_entry_requirements	driver	1
@@ -146,16 +146,17 @@ src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_generated_linear_script	driver	1
 src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_inner	driver	3
 src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_since	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_named_have_step	driver	2
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_named_have_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_at	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_then_close	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_ordinary_transport_steps	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_with_origin_inner	driver	15
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_with_origin_inner	driver	13
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	apply_arithmetic_using	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping_after_wide	driver	3
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_theorem_at_returned_outcome	driver	2
+src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_have_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::spell_applied_conclusions	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_selected_theorem_application	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_range_fold_steps	driver	2

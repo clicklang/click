@@ -858,7 +858,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn begin_have(
         &self,
         proposition: SyntaxProposition,
-        observed_spelling: bool,
+        form: HaveForm,
     ) -> Result<ProofScope<'a>, ClickError> {
         #[cfg(test)]
         let _fast_operation = crate::kernel::search::FastOperationScope::enter("begin_have");
@@ -879,9 +879,13 @@ impl<'a> Proof<'a> {
                 );
             }
         }
+        let description = match form {
+            HaveForm::Requirement => "`requires` entry",
+            HaveForm::Written | HaveForm::Observed => "`have` proposition",
+        };
         let (kernel, kernel_introductions) =
-            self.lower_surface_goal_recording_introductions(&proposition, "`have` proposition")?;
-        let proposition = if observed_spelling {
+            self.lower_surface_goal_recording_introductions(&proposition, description)?;
+        let proposition = if matches!(form, HaveForm::Observed) {
             crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &proposition)
         } else {
             proposition
