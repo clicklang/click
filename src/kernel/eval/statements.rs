@@ -1849,7 +1849,7 @@ fn execute_program_aggregate_copy_paths(
             refresh_scalar_local_after_memory_store(
                 &mut state,
                 target_pointer.address(),
-                layout.size_bytes(),
+                layout.size().extent(),
                 &copy_assumptions,
             );
             paths.push(StatementExecutionPath::new(
@@ -7044,12 +7044,15 @@ fn begin_aggregate_construction(
 /// uninitialized object stays uninitialized; other overlaps use a symbolic
 /// read of the current slot. Separate bytes leave the binding alone.
 ///
+/// A copy of an object of abstract size has no byte count. It is apart from
+/// the local only by a separation fact, and otherwise counts as overlapping.
+///
 /// Bounded: one slot lookup keyed by the written block, then the shared byte
 /// comparison against that one object. No scan of the frame.
 pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     state: &mut ExecutionState,
     pointer: &Address,
-    byte_width: u32,
+    bytes: impl Into<crate::kernel::AccessExtent>,
     assumptions: &PureFactContext,
 ) {
     let slot = pointer.with_offset(AddressOffset::constant(0));
@@ -7061,7 +7064,7 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     };
     let overlap = crate::kernel::reasoning::memory_resolution::access_byte_overlap(
         pointer,
-        byte_width,
+        bytes,
         &slot,
         program_type.byte_width(),
         assumptions,

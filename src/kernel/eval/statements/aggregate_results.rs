@@ -326,3 +326,153 @@ fn statement_truth_tests_keep_symbolic_match_guards_retained() {
         before
     );
 }
+
+/// `struct Cell<T> { value: T, reads: int }`, whose size and second offset
+/// are terms over `T`, with both fields of a local `source` written.
+fn generic_fixture() -> (ExecutionState, ProgramExpression, AggregateLayout) {
+    let parameter = TypeParameterName::intern("T");
+    let fields = [
+        ("value", ProgramType::Parameter(parameter)),
+        ("reads", ProgramType::Int32),
+    ];
+    let name = crate::kernel::SymbolicLayoutName::intern(
+        "CopiedCell<T>",
+        fields
+            .iter()
+            .map(|(name, ty)| (name.to_string(), *ty))
+            .collect(),
+    );
+    let layout = AggregateLayout::new(
+        crate::kernel::LayoutSize::Of(name),
+        8,
+        fields
+            .iter()
+            .enumerate()
+            .map(|(index, (field, ty))| {
+                AggregateField::new(
+                    *field,
+                    crate::kernel::LayoutOffset::Field(name, index as u32),
+                    *ty,
+                )
+            })
+            .collect(),
+    );
+    let source = SymbolicMemory::local_pointer("source");
+    let mut memory = SymbolicMemory::new().with_block(source.base.clone(), layout.size());
+    for (index, field) in layout.fields().iter().enumerate() {
+        memory = memory.store(
+            source.offset_by_layout(field.offset()),
+            crate::kernel::functions::symbolic_call_result(
+                field.program_type(),
+                Variable(9_841_000 + index as u64),
+            ),
+        );
+    }
+    (
+        ExecutionState::new().with_memory(memory),
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            source,
+            ProgramType::UInt8.ptr(),
+        )),
+        layout,
+    )
+}
+
+/// A copy of a struct whose size is a term carries every field, and forgets
+/// a cell the destination may overlap at an address it cannot place.
+#[test]
+fn a_generic_struct_copy_carries_its_fields_and_forgets_overlapped_cells() {
+    let _session = VerificationSession::enter();
+    let (state, source, layout) = generic_fixture();
+    let target = Address::symbolic(Variable(9_841_100));
+    let elsewhere = Address::symbolic(Variable(9_841_101));
+    let memory = state
+        .memory()
+        .clone()
+        .store(elsewhere.clone(), int32(7))
+        .with_block(target.base.clone(), layout.size());
+    let state = state.with_memory(memory.clone());
+    let copied = crate::kernel::functions::copy_aggregate_fields_checked_at(
+        &state,
+        &state.program_point(),
+        &SymbolicMemory::local_pointer("source"),
+        &target,
+        &layout,
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    for field in layout.fields() {
+        assert!(
+            copied
+                .known_value(&target.offset_by_layout(field.offset()))
+                .is_some(),
+            "{} was copied",
+            field.name()
+        );
+    }
+    assert!(memory.known_value(&elsewhere).is_some());
+    assert!(copied.known_value(&elsewhere).is_none());
+
+    // The whole statement takes the same step, for a local destination.
+    let target = SymbolicMemory::local_pointer("destination");
+    let state = state.with_memory(memory.with_block(target.base.clone(), layout.size()));
+    let paths = execute_program_aggregate_copy_paths(
+        &state,
+        &state.program_point(),
+        &ProgramExpression::value(ProgramValue::typed_pointer(
+            target,
+            ProgramType::UInt8.ptr(),
+        )),
+        &source,
+        &layout,
+        AggregateCopyDestination::ResultTemporary,
+        &PureFactContext::new(),
+        &mut ExecutionBudget::for_new_execution(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 1);
+    assert!(
+        matches!(paths[0].outcome, StatementOutcome::Normal(_)),
+        "{:?}",
+        paths[0].outcome
+    );
+}
+
+/// The false claim: a scalar local still holding its old value after an
+/// object of unknown size was written at its address.
+#[test]
+fn a_generic_struct_copy_over_a_scalar_local_leaves_no_old_value() {
+    let _session = VerificationSession::enter();
+    let (_, _, layout) = generic_fixture();
+    let slot = SymbolicMemory::local_pointer("x");
+    let mut state = ExecutionState::new().with_memory(
+        SymbolicMemory::new()
+            .with_declared_scalar_block(slot.base.clone(), 4, ProgramType::Int32)
+            .store(slot.clone(), int32(7)),
+    );
+    state.locals.set_uninitialized_with_all_qualifiers(
+        "x",
+        ProgramType::Int32,
+        slot.clone(),
+        false,
+        false,
+        false,
+        false,
+    );
+    refresh_scalar_local_from_memory(&mut state, &slot, &PureFactContext::new());
+    let old = state.locals.binding("x").cloned();
+    assert!(matches!(old, Some(LocalBinding::Object { .. })), "{old:?}");
+    let memory = state.memory().clone().store_invalidating_with_context(
+        slot.clone(),
+        int32(9),
+        &PureFactContext::new(),
+    );
+    state.set_memory(memory);
+    refresh_scalar_local_after_memory_store(
+        &mut state,
+        &slot,
+        layout.size().extent(),
+        &PureFactContext::new(),
+    );
+    assert_ne!(state.locals.binding("x").cloned(), old);
+}
