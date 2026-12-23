@@ -7284,7 +7284,7 @@ pub(in crate::surface) fn composite_resource_definitions(
             sources.insert(definition.name().to_owned(), source);
         }
     }
-    crate::kernel::propagate_population_reach(&mut definitions);
+    crate::kernel::propagate_body_reach(&mut definitions);
     if let Some(sources) = fold_sources {
         let _ = resource_environment.fold_sources.set(sources);
     }
