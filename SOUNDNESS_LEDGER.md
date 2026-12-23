@@ -346,6 +346,7 @@ local libc++ copy, which is not included.
 | 240 | 22 | low, C++: a `static` `extern "C"` function in a namespace, marked `used`, takes the symbol of a declared `extern "C"` function of that name under g++ -O2 (2 where 1 is proved; clang gives 1); also definitions spelled `_Z1gv` (a reserved name) | small | lane 22, after 236 and 237 |
 | 241 | 13 | SEVERE: a range moved by nearly 2^31 elements wraps in int32: a call may read a cell its caller holds as unwritten (`241`), and a loop keeps a cell its body overwrites, 1 proved where 9 is returned (`241/loop`, both reproduced on a0f4ce70); needs a block of 2 GB or more (`unwritten_overlap.rs` `proven_apart`; `loops.rs` ~7843 `loop_effect_segment_contains_range`) | small | lane 13, one PR for all forms, after #7702 |
 | 242 | 15 | SEVERE: opening a whole iterated clause turns n cells into one range without the 4 GB length check, so with 8-byte elements 1 is proved where 0 is returned (`242`, reproduced on a0f4ce70; `iterated.rs:533`); also through `fold` and `produces` | small, ~20 lines | lane 15, PR after #7707 |
+| 243 | 25 | Rust: once a `let` hides a parameter, its name in a proof still reads the parameter, so `at(statement(2).entry, x) == 1` is proved where x is 2 (documented otherwise; `rust/lowering.rs:935`, `memory_state.rs:1811`); lane 25's run, not rerun here; no false claim about a result | small | lane 25, own commit with or after 203/219 |
 
 ## Large findings
 
