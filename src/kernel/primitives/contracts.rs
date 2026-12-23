@@ -3372,14 +3372,17 @@ impl MemoryRange {
         }
     }
 
-    /// The address of the range's first element, in its own index kind.
-    pub fn start_pointer(&self) -> Address {
+    pub(in crate::kernel) fn starts_at_base(&self) -> bool {
         let start = self.start_bound.operand_view().written_input_view();
-        let zero = match self.kind {
+        match self.kind {
             RangeIndexKind::Int32 => start.written_word32() == Some(0),
             RangeIndexKind::UInt64 => start.uint64_constant() == Some(0),
-        };
-        if zero {
+        }
+    }
+
+    /// The address of the range's first element, in its own index kind.
+    pub fn start_pointer(&self) -> Address {
+        if self.starts_at_base() {
             return self.base.clone();
         }
         self.pointer_at_bound(&self.start_bound)

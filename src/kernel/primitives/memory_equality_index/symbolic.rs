@@ -183,20 +183,25 @@ pub(super) struct RangeSupports {
     object_classes: PersistentMap<Address, u64>,
 }
 impl RangeSupports {
-    pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) {
-        graph.address_class(range.base());
-        graph.address_class(&range.start_pointer());
-        if Self::symbolic(range) {
-            graph.footprint_class(range);
-        }
-    }
-    pub(super) fn register_object(&mut self, range: &MemoryRange, graph: &EqualityGraph) {
+    pub(super) fn register(&mut self, range: &MemoryRange, graph: &EqualityGraph) -> RangeClasses {
         let object = range.base().object_identity();
-        if !self.object_classes.contains_key(&object)
-            && let Some(class) = graph.address_class(&object)
-        {
-            self.object_classes.insert(object, class);
+        if self.object_classes.contains_key(&object) {
+            return graph.range_classes(range);
         }
+        // A distinct object is registered before the base, as on removal.
+        // The base itself already has a class in the range registration.
+        let same = &object == range.base();
+        let separate = if same {
+            None
+        } else {
+            graph.address_class(&object)
+        };
+        let classes = graph.range_classes(range);
+        let object_class = if same { classes.base } else { separate };
+        if let Some(id) = object_class {
+            self.object_classes.insert(object, id);
+        }
+        classes
     }
     fn symbolic(range: &MemoryRange) -> bool {
         range.has_symbolic_bounds()
@@ -207,6 +212,7 @@ impl RangeSupports {
         insert: bool,
         fact: &ResourceFact,
         graph: &EqualityGraph,
+        classes: RangeClasses,
     ) {
         let Some(range) = fact.memory_range() else {
             return;
@@ -223,7 +229,8 @@ impl RangeSupports {
                 self.symbolic_objects.update(entry, insert, class, graph);
             }
         }
-        if let Some(class) = graph.address_class(range.base()) {
+        if let Some(class) = classes.base {
+            let class = graph.address_class_root(class);
             self.bases.update(entry, insert, class, graph);
             if let Some((start, end)) = Self::constant_span(range) {
                 let intervals = if fact.is_own() {
@@ -241,18 +248,17 @@ impl RangeSupports {
                 }
             }
         }
-        if Self::symbolic(range) {
-            let start = range.start_pointer();
-            if let Some(class) = graph.address_class(&start) {
-                self.read_starts.update(entry, insert, class, graph);
-                if fact.is_own() {
-                    self.owned_starts.update(entry, insert, class, graph);
-                }
+        if Self::symbolic(range)
+            && let Some(class) = classes.start
+        {
+            let class = graph.address_class_root(class);
+            self.read_starts.update(entry, insert, class, graph);
+            if fact.is_own() {
+                self.owned_starts.update(entry, insert, class, graph);
             }
         }
-        if Self::symbolic(range)
-            && let Some(class) = graph.footprint_class(range)
-        {
+        if let Some(class) = classes.footprint {
+            let class = graph.address_class_root(class);
             self.footprints.update(entry, insert, class, graph);
             if fact.is_own() {
                 self.owned_footprints.update(entry, insert, class, graph);
