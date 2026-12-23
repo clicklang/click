@@ -886,6 +886,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- REGRESSION from #7713 (merged): `v = z;` after a call that viewed `v.x` is refused, "missing resource fact owns v" (`lost/struct_assign_after_view`; verifies on c93806a2, refused on db0936f8); lane 5 fixing first
+- #182 part 4 is built on #83 (lane 16, local 7440e982, gate until ~18:05); stack: #83, then 56/114 or 182-4
 - Rerun at c038df4a (17:37 UTC): 238 newly refused, nothing fixed came back; does not contain #7737 or #7740
 - `Box<T>` regression from #7694: fix is #7749 (50 lines), auto-merge once the named Rust test passes
 - #7702 (ebc0c4e8, +347): CI green, lane 11 clear; waits only for the user's yes at its new size. 256 (b594b2bd) ready to open after a yes
