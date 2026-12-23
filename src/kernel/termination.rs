@@ -4023,6 +4023,14 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
     }
 }
 
+/// The functions whose addresses the initial values of `storage` hold, as a
+/// callback table's entries do.
+pub fn static_storage_function_addresses(storage: &ProgramFunction) -> BTreeSet<String> {
+    let mut taken = BTreeSet::new();
+    static_storage_address_taken(storage, &mut taken);
+    taken
+}
+
 /// Every function whose address `function` takes: in its body, and in the
 /// initial values of the static storage it links, which is where a `const`
 /// callback table names its entries. These are all the ways a function in
@@ -4033,6 +4041,10 @@ fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<Strin
         IndirectCallees::Skip,
         &mut |expression| expression_function_addresses(expression, taken),
     );
+    static_storage_address_taken(function, taken);
+}
+
+fn static_storage_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
     let scalars = function
         .global_variables()
         .iter()

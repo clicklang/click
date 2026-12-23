@@ -911,6 +911,11 @@ impl LoopFinalExitCandidate {
 pub struct LoopBackEdges {
     pub(super) head: std::sync::Arc<super::loops::LoopHead>,
     pub(super) states: Vec<ExecutionState>,
+    /// Some checked pass may leave at a false guard whose state the head's
+    /// invariant summary covers. The rule must then export the head's
+    /// guard-false exit, even when the guard is true at loop entry and other
+    /// passes leave through exits of their own.
+    pub(super) exits_at_head: bool,
     /// The fresh-variable counter after the head was built: identities
     /// below it may belong to the head.
     pub(super) next_kernel_variable: u64,
@@ -1188,11 +1193,13 @@ mod loop_exit_sharing_tests {
 
 impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to
-    /// the head, for the loop rule.
-    pub fn back_edges(&self, states: Vec<ExecutionState>) -> LoopBackEdges {
+    /// the head, for the loop rule. `exits_at_head` says whether some pass
+    /// may leave at a false guard and has no exit candidate of its own.
+    pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
+            exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
         }
     }

@@ -299,6 +299,13 @@ pub(in crate::surface) fn validate_module_definitions(
         )?;
     }
 
+    // A predicate cycle cannot cross the acyclic import boundary.
+    reject_predicate_cycles(
+        bodies
+            .into_iter()
+            .flat_map(ClickFile::predicate_definitions),
+    )?;
+
     // Only an array-reference argument can distinguish applications at
     // different memory states. Pointers nested in algebraic values carry
     // just their address and provenance, even when a match extracts them.
