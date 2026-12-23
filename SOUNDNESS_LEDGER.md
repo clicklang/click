@@ -40,7 +40,7 @@ finding has a row in the table, don't trace it again.
 | 112, 119 | 5; first thing after #7596 |
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 70, 123, 115, 129 | 21; in that order |
-| 116 | 15; before 87 |
+| 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | 23 |
 | 133 | 25 |
 | 118 | 10 |
@@ -51,7 +51,7 @@ finding has a row in the table, don't trace it again.
 | 126, 110, 85 | 9; in that order |
 | 105 | 28 |
 | 108 | 12 |
-| 98 | 27 |
+| 98 | done, PR #7602 |
 | 101, 122 | 24 |
 | 102 | 4, after its PRs |
 
@@ -180,7 +180,7 @@ local libc++ copy, which is not included.
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
 | 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | lane 14, with 64 and 65 |
-| 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/assumptions/memory_reasoning.rs` ~5912, `range_proven_disjoint_from_pointer`; same sum in `memory_history.rs`) | small | lane 27 fixing |
+| 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/assumptions/memory_reasoning.rs` ~5912, `range_proven_disjoint_from_pointer`; same sum in `memory_history.rs`) | small | PR #7602 |
 | 99 | 28, 10 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | lane 28, refusal first |
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`); `vector_state` has the same gap, shown with a user-written `extern` contract (one design for both) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | lane 24, after 49 |
@@ -217,6 +217,7 @@ local libc++ copy, which is not included.
 | 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473); compiler import at -O0 also accepts `const` and `noreturn`, which gcc acts on even there, contrary to `capture.md` (small in code) | LARGE; 9 mdtests use one of these | needs user decision; lane 20 measuring a refusal |
 | 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | lane 25 |
 | 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | either option changes documented behavior | needs user decision: require `-fno-finite-loops` (recommended) or refuse `loop diverges` in C++; lane 21 also checking C |
+| 135 | 15 | SEVERE: while a member of an authorized resource is open, its folded form can still be folded into a parent or lent under an equal spelling, so its memory is owned twice; 9 at run time where 7 is proved (`population_access.rs`, `functions.rs` ~7167) | expected small | lane 15, after 116 and 87 |
 
 ## Large findings
 
