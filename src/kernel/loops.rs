@@ -6239,7 +6239,11 @@ fn loop_declared_and_withheld_resources(
         }
     };
     let mut withheld = entry_state.resources().clone();
-    for fact in declared.facts() {
+    // An owner supplies a view without leaving the context, so the owners go
+    // first: a view must be supplied by something the loop does not own, or
+    // the body would write the memory it also holds a stable view of.
+    let (owners, views): (Vec<_>, Vec<_>) = declared.facts().iter().partition(|fact| fact.is_own());
+    for fact in owners.into_iter().chain(views) {
         let Some(remaining) = withheld
             .clone()
             .without_fact_incrementally(fact, assumptions)
