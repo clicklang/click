@@ -7325,6 +7325,10 @@ struct SpecElaborationContext {
     /// The shared index before entering this term's lexical bindings.
     /// A qualified program reference still reads the selected state's name.
     program_values: Option<PersistentBinderMap<SpecBinding>>,
+    /// The names a specification `let`, match arm or C-valued fold around
+    /// this term binds by name when the kernel evaluates it. Such a binder
+    /// captures a program variable that is lowered to its bare name.
+    captured_names: PersistentBinderMap<()>,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
@@ -7378,6 +7382,7 @@ impl Default for SpecElaborationContext {
         Self {
             values: PersistentBinderMap::default(),
             program_values: None,
+            captured_names: PersistentBinderMap::default(),
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
@@ -7407,6 +7412,12 @@ impl SpecElaborationContext {
             inner.program_values = Some(self.values.clone());
         }
         inner
+    }
+
+    /// Bind `name` as a binder the kernel evaluates by name.
+    fn bind_by_name(&mut self, name: &SurfaceBinder, ty: Option<InterfaceType>) {
+        self.values.insert(name, SpecBinding::Variable(ty));
+        self.captured_names.insert(name, ());
     }
 
     fn with_current_point(current_point: SpecPoint) -> Self {
@@ -7467,6 +7478,7 @@ impl SpecElaborationContext {
             return Ok(Self {
                 values: self.values.clone(),
                 program_values: self.program_values.clone(),
+                captured_names: self.captured_names.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
@@ -7498,6 +7510,15 @@ impl SpecElaborationContext {
             })
             .collect::<BinderMap<_>>();
 
+        // `program::name` reads the entry's own bindings, without the binders
+        // around it.
+        let program_values = self.program_values.is_some().then(|| {
+            values
+                .iter()
+                .map(|(name, value)| (name, value.clone()))
+                .collect()
+        });
+
         // A `let` name the proof holds as an expression reads the same at
         // the entry. A name the entry records is a local, and a parameter's
         // binding in a proof is that local, not its argument: letting it win
@@ -7518,7 +7539,8 @@ impl SpecElaborationContext {
                 .iter()
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
-            program_values: None,
+            program_values,
+            captured_names: self.captured_names.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
