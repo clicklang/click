@@ -1,0 +1,1 @@
+{"units":{"u":{"language":"c++","args":["-O2","-funsigned-char","-nostdinc","-nostdinc++","-isystem","inc"],"sources":{"t.cpp":{"functions":["probe"]}}}}}

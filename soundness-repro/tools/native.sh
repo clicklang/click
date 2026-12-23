@@ -11,6 +11,7 @@ while IFS=$'\t' read -r c k <&3; do
     P=(-w -include "$R/tools/prelude.h" "$T/m.c" -lm -pthread)
     for o in 0 1 2; do one "gcc-O$o" gcc -O$o "${P[@]}"; done; one clang-O0 clang -O0 "${P[@]}"; one clang-O2 clang -O2 "${P[@]}"
     one gcc-asan+ub gcc -O0 -g -fsanitize=address,undefined "${P[@]}"
+    one clang19-msan $LL/clang -O0 -g -fsanitize=memory "${P[@]}"
   elif [ -f "$D/main.cc" ]; then
     { echo '#include <cstdio>'; echo '#include "'$D'/t.cpp"'; cat "$D/main.cc"; } > "$T/m.cc"
     if grep -q '<span>' "$D/t.cpp"; then for o in 0 2; do one "g++-O$o" g++ -std=c++20 -w -O$o "$T/m.cc"; done

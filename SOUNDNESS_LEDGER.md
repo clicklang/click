@@ -748,6 +748,14 @@ written and timed.
 
 ## Other notes
 
+- Independent rerun: all of 73-119 reproduce on 0cf8a7f8. On master 54e55150
+  every merged fix refuses its row, except variants already in the ledger as
+  116 and 118. Not checked: 30-32, 43 (merged later), 37, 58-61, 71 (need a
+  new exporter), and 15, whose false case now fails for another reason.
+- #7589 loses a true claim: a helper clears a guard cell while that element is
+  open and the caller folds it back (`soundness-repro/40/c_true_control`).
+- `soundness-repro/48` and `/100` need a captured `libcxx` folder that is not
+  committed here.
 - Reviewer: no bypass in #7612, #7614, #7615, #7616 or #7617. #7616 says
   nothing about a default method's contract that no root reaches (being
   compared with ordinary functions).

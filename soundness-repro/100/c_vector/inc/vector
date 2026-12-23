@@ -1,0 +1,14 @@
+#pragma clang system_header
+namespace std {
+template<class T> struct allocator;
+template<class T, class A = allocator<T>> class vector {
+    A* allocator;
+    T* storage;
+    T* finish;
+public:
+    ~vector() noexcept;
+    unsigned long size() const noexcept;
+    bool empty() const noexcept;
+    const T* data() const noexcept;
+};
+}
