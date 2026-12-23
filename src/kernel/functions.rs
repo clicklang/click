@@ -24737,7 +24737,7 @@ pub(super) fn apply_verified_contract_resource_transition(
 /// `unread` holds the locals whose cell the body removed. A local without a
 /// cell on entry shows no change, so the others come from the writes the
 /// memory history records for the body: work is the body's own steps and the
-/// locals its written addresses are known to reach.
+/// locals its written addresses may reach.
 fn reread_locals_an_inline_body_wrote(
     caller_state: &mut ExecutionState,
     entry: &crate::kernel::program_point::PathLink,
@@ -24750,45 +24750,36 @@ fn reread_locals_an_inline_body_wrote(
     returned.complete_staged_memory();
     let writes = crate::kernel::RecordedWrites::between(entry, returned.path_link())
         .filter(|writes| !writes.unbounded_loop);
-    let locals = caller_state.locals();
     match &writes {
         Some(writes) => {
             let written = writes
                 .accesses
                 .iter()
                 .map(|(pointer, _)| pointer)
-                .chain(writes.ranges.iter().map(|(range, _)| range.base()));
-            let mut blocks = BTreeSet::new();
+                .chain(writes.ranges.iter().map(|(range, _)| range.base()))
+                .collect::<BTreeSet<_>>();
             for pointer in written {
                 crate::instrumentation::record_deterministic_work(1);
                 if pointer.base.is_local_block() {
-                    blocks.insert(pointer.base.clone());
+                    slots.insert(pointer.with_offset(AddressOffset::constant(0)));
                 } else {
-                    slots.extend(crate::kernel::eval::locals_a_pointer_may_reach(
+                    crate::kernel::eval::refresh_locals_a_pointer_may_reach(
                         caller_state,
                         pointer,
                         assumptions,
-                    ));
+                    );
                 }
-            }
-            for block in &blocks {
-                slots.extend(
-                    locals
-                        .names_with_slot_in(block)
-                        .into_iter()
-                        .filter_map(|name| locals.slot(name).cloned()),
-                );
             }
         }
         // The history does not say what the body wrote, so any local may have
         // changed. No program is known to reach this: an inline body's path
         // starts at its caller's, and a loop in it that cannot be bounded is
         // refused at the call.
-        None => slots.extend(locals.automatic_slots().cloned()),
+        None => slots.extend(caller_state.locals().automatic_slots().cloned()),
     }
     for slot in slots {
         if caller_state.memory().known_value(&slot).is_none() {
-            crate::kernel::eval::reread_scalar_local_after_store(caller_state, &slot, assumptions);
+            crate::kernel::eval::refresh_scalar_local_from_memory(caller_state, &slot, assumptions);
         }
     }
 }
