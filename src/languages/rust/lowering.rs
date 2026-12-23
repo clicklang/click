@@ -572,6 +572,16 @@ fn slice_program_type(t: &Type) -> Result<Option<ProgramType>, String> {
     Ok(slice_interface_type(t)?.map(InterfaceType::to_kernel_type))
 }
 
+/// Gives a scalar or slice declaration its type. A proof may have to name the
+/// declaration by its selector, which is read back at this type.
+fn initialize_declared_type(id: &LocalBindingId, declared: &Type) {
+    if let Ok(Some(slice)) = slice_program_type(declared) {
+        id.initialize_program_type(slice);
+    } else if let Ok(value_type) = scalar_type(declared) {
+        id.initialize_program_type(value_type.to_kernel_type());
+    }
+}
+
 fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
     match t {
         Type::Enum { name } => Ok(InterfaceType::Parameter(EnumTypes::get(name)?)),
@@ -929,9 +939,25 @@ fn lower_function(
     let mut kernel_parameters = Vec::new();
     let mut locals = BTreeSet::new();
     let mut places = BTreeMap::new();
+    // A parameter whose spelling a `let` takes over is a declaration, as in C,
+    // so that the `let` hides it: a proof's `x` is then the live local, while
+    // the MIR's own reads of the parameter keep naming the parameter.
+    let mut parameter_bindings = BTreeMap::new();
+    let local_spellings = f
+        .mir
+        .iter()
+        .flat_map(|mir| mir.spellings.values())
+        .collect::<BTreeSet<_>>();
     for (position, p) in f.parameters.iter().enumerate() {
-        let spelling = || p.name.source_name().ok_or("unnamed Rust parameter");
         let binding = match &p.name {
+            MirLocalId::Source(name) if local_spellings.contains(name) => {
+                let ordinal = u32::try_from(position).map_err(|_| "too many Rust parameters")?;
+                owner.record_declaration_spelling(name, true);
+                let id = LocalBindingId::new(owner.clone(), true, ordinal, Some(name.clone()));
+                initialize_declared_type(&id, &p.value_type);
+                parameter_bindings.insert(p.name.clone(), BindingName::from(id.clone()));
+                BindingName::from(id)
+            }
             MirLocalId::Source(name) => BindingName::from(name.clone()),
             MirLocalId::PositionalParameter { position: slot }
                 if f.external && instance_of.is_none() && *slot == position =>
@@ -968,13 +994,10 @@ fn lower_function(
         if p.value_type.is_function_pointer() {
             let signature = fn_pointer_signature(&p.value_type)?;
             kernel_parameters.push(program_parameter(
-                binding,
+                binding.clone(),
                 signature.pointer_type().to_kernel_type(),
             ));
-            parameters.push(ImportedParameter::function_pointer(
-                spelling()?.to_owned(),
-                signature,
-            ));
+            parameters.push(ImportedParameter::function_pointer(binding, signature));
             continue;
         }
         let interface_type = scalar_type(&p.value_type)?;
@@ -1060,11 +1083,7 @@ fn lower_function(
         .filter_map(|(ordinal, local)| {
             let id = if local.name == mir.return_place {
                 let id = LocalBindingId::return_place(owner.clone());
-                if let Ok(Some(slice)) = slice_program_type(&local.value_type) {
-                    id.initialize_program_type(slice);
-                } else if let Ok(value_type) = scalar_type(&local.value_type) {
-                    id.initialize_program_type(value_type.to_kernel_type());
-                }
+                initialize_declared_type(&id, &local.value_type);
                 id
             } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
                 let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
@@ -1118,15 +1137,12 @@ fn lower_function(
                     Type::Record { name } => {
                         id.initialize_program_type(ProgramType::struct_type(name))
                     }
-                    other => {
-                        if let Ok(value_type) = scalar_type(other) {
-                            id.initialize_program_type(value_type.to_kernel_type());
-                        }
-                    }
+                    other => initialize_declared_type(&id, other),
                 }
             }
             Some((local.name.clone(), BindingName::from(id)))
         })
+        .chain(parameter_bindings)
         .collect();
     let mut cx = Context {
         literals: BTreeMap::new(),

@@ -1,5 +1,7 @@
 use super::*;
-use crate::surface::integer_inference::{is_bare_numeral, is_literal_expression, numeral_default};
+use crate::surface::integer_inference::{
+    is_bare_numeral, is_literal_expression, native_numeral_type,
+};
 use crate::surface::parser::algebraic_field_c_type_supported;
 use crate::surface::scoped_names::Scope;
 
@@ -2003,7 +2005,7 @@ impl AlgebraicValidator<'_> {
         }
         Ok(variables
             .argument_type(operand, self.click_functions, self.context)?
-            .or_else(|| numeral_default(operand)))
+            .or_else(|| native_numeral_type(operand)))
     }
 
     /// Retain the whole result type for static observations. Callers
@@ -3480,8 +3482,10 @@ impl GenericValidator<'_> {
                 Ok(Some(ClickType::type_value()))
             }
             SyntaxTerm::TypeValue(_) => Ok(Some(ClickType::type_value())),
-            SyntaxTerm::Negate(_) if is_bare_numeral(expression) => Ok(numeral_default(expression)),
-            term @ SyntaxTerm::IntegerLiteral(_) => Ok(numeral_default(term)),
+            SyntaxTerm::Negate(_) if is_bare_numeral(expression) => {
+                Ok(native_numeral_type(expression))
+            }
+            term @ SyntaxTerm::IntegerLiteral(_) => Ok(native_numeral_type(term)),
             SyntaxTerm::Negate(inner) => Ok(match self.expression(inner, variables)? {
                 Some(ClickType::Program(ty)) => {
                     arithmetic_result_type(Some(ty), Some(ty)).map(ClickType::Program)

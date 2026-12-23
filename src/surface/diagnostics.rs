@@ -1922,6 +1922,9 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::IndeterminatePointeeType => {
             "pointer operation has no known pointee type".to_string()
         }
+        crate::kernel::RuntimeError::ElementAddressDefinedness => {
+            crate::kernel::RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
+        }
         crate::kernel::RuntimeError::ThinPointerRequired { operation } => {
             crate::kernel::RuntimeError::thin_pointer_required_message(operation)
         }
@@ -8263,7 +8266,9 @@ pub(super) fn describe_execution_statement_head(statement: &ProgramStatement) ->
             format!("value {};", describe_program_expression(expression))
         }
         ProgramStatement::AssertSeparate { label, .. } => format!("assert {label}"),
-        ProgramStatement::Assert { condition, label } => format!(
+        ProgramStatement::Assert {
+            condition, label, ..
+        } => format!(
             "assert{}({});",
             label
                 .as_ref()
