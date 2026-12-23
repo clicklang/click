@@ -1079,6 +1079,11 @@ fn loop_state_components_match_at_back_edge_inner(
         aggregate_destination: _,
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
+        // Set by the head for every visit and lowered only by an exit.
+        loops_withholding: _,
+        // Which views opened resources held: provenance, and every pass
+        // starts from the head's.
+        opened_resource_views: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -3596,6 +3601,9 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
+        loops_withholding,
+        // Provenance, like the mint log below.
+        opened_resource_views: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -3679,6 +3687,7 @@ fn loop_exit_state_difference(
     }
     component!(borrow_ledger, "stable-view borrow authority");
     component!(borrow_participant, "stable-view borrow participant");
+    component!(loops_withholding, "loops withholding resources", values);
     if left.borrow_bindings() != right.borrow_bindings() {
         differences.push("stable-view occurrence bindings".to_string());
     }
@@ -5361,8 +5370,12 @@ pub(crate) fn restore_loop_exit_state(
     frame: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    let outside = |mut state: ExecutionState| {
+        state.loops_withholding = state.loops_withholding.saturating_sub(1);
+        state
+    };
     if state.resources() == body {
-        return state.clone().with_resource_context(frame.clone());
+        return outside(state.clone().with_resource_context(frame.clone()));
     }
     let Some(resources) = state
         .resources()
@@ -5372,7 +5385,7 @@ pub(crate) fn restore_loop_exit_state(
         // conflicting exchange. Exit obligations still see the actual state.
         return state.clone();
     };
-    state.clone().with_resource_context(resources)
+    outside(state.clone().with_resource_context(resources))
 }
 
 /// Every composite resource definition this environment's functions declare,
@@ -5972,7 +5985,7 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
-    let body_state = with_selected_arm_views(
+    let mut body_state = with_selected_arm_views(
         &body_state,
         &top_state,
         &entry_state,
@@ -5994,6 +6007,11 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    // A body that holds what the head holds has nothing withheld from it, and
+    // its exits restore no frame (`LoopHead::narrows_resources`).
+    if body_state.resources() != top_state.resources() {
+        body_state.loops_withholding = top_state.loops_withholding + 1;
+    }
     Ok(LoopHead {
         top: top_state,
         body: body_state,

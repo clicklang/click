@@ -56,11 +56,11 @@
         "sources": {
           "shapes.cpp": {
             "artifact": {
-              "bytes": 21352,
+              "bytes": 21659,
               "path": ".click/captures/fixture/shapes.cpp.click-cpp.json",
-              "sha256": "8927f629e05e95dce28277da387abfcb2245c871d55f9eb6c92f799d1bd92aa3"
+              "sha256": "e5d598eff7599b7e7bafe6759098b4a1d637579606aef88dede69f7330f71b0c"
             },
-            "identity": "01af4df8d20b6edb15244d435bb947210c395af8067aa78dcd78751b71425aad",
+            "identity": "f9644caacb590a047666b6adca1aa86e17a73d5b7632d7ab131a79f77263c459",
             "inputs": {
               "$unit/shapes.cpp": "3e0911e05757ce58545746190ce26bf4661f8910618fa08e56bc33b13ae1c510"
             }

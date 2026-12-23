@@ -8984,6 +8984,7 @@ impl SymbolicMemory {
                 .into_iter()
                 .map(|(pointer, ty, value)| (pointer, ty, value.into()))
                 .collect(),
+            &PureFactContext::new(),
         )
     }
 
@@ -8992,13 +8993,12 @@ impl SymbolicMemory {
         written_pointer: Address,
         written_bytes: u32,
         views: Vec<(Address, ProgramType, ExecutionValue)>,
+        assumptions: &PureFactContext,
     ) -> Self {
         let diagnostic_base = self.clone();
-        let mut memory = self.without_possible_aliasing_cells(
-            &written_pointer,
-            written_bytes,
-            &PureFactContext::new(),
-        );
+        let mut memory =
+            self.without_possible_aliasing_cells(&written_pointer, written_bytes, assumptions);
+        let base = intern_derivation_base(&mut memory);
         let mut initialized = Vec::new();
         for (pointer, value_type, value) in views {
             std::sync::Arc::make_mut(&mut memory.union_cells)
@@ -9016,6 +9016,16 @@ impl SymbolicMemory {
                 record.record(&pointer, width);
             }
         }
+        // The step names every written byte, so no read of the union, through
+        // any member or alias, keeps the value it had before.
+        record_memory_derivation(
+            &mut memory,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer: written_pointer.clone(),
+                bytes: written_bytes,
+            },
+        );
         memory.record_diagnostic_transform(
             "replace union views",
             vec![diagnostic_base],
@@ -10422,7 +10432,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10448,6 +10458,10 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
+            ),
+            (
+                "the loops withholding resources",
+                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",

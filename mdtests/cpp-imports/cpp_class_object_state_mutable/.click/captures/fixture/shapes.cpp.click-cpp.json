@@ -1213,7 +1213,11 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void set(int half) noexcept = 0",
+        "virtual void grow(int delta) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1271,7 +1275,11 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "void set(int half) noexcept override {\n    this->side = half + half;\n}\n",
+        "void grow(int delta) noexcept override {\n    this->side = this->side + delta;\n}\n"
+      ]
     }
   ],
   "schema": 62

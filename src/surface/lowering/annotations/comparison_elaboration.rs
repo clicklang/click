@@ -2975,20 +2975,11 @@ impl Elaborator<'_> {
                 value,
                 body,
             } if !self.contract_expression_is_integer(&value, typing) => {
-                let declared = click_type
-                    .clone()
-                    .or_else(|| self.contract_expression_click_type(&value, typing));
-                match (declared, self.native_operand(&value, typing)) {
-                    (declared, Some(term)) => SurfaceTerm::IntegerLet {
+                match self.native_operand(&value, typing) {
+                    Some(term) => SurfaceTerm::IntegerLet {
                         body: Box::new(self.integer_surface_term(
                             *body,
-                            &match declared.or_else(|| native_literal_click_type(&term)) {
-                                Some(declared) => typing.with_declared(name.clone(), declared),
-                                // Lowering binds the C value though its type
-                                // is not known here, so the name is not
-                                // unbound.
-                                None => typing.with_bound_value(name.clone()),
-                            },
+                            &self.let_body_typing(&name, click_type.as_ref(), &value, typing),
                         )),
                         value: Box::new(crate::surface::SurfaceLetValue::Native {
                             term,
@@ -2998,12 +2989,12 @@ impl Elaborator<'_> {
                     },
                     // Lowering lowers the value as a C value, which refuses
                     // an algebraic or a sequence value.
-                    (_, None) if let Some(message) = native_value_refusal(&value) => {
+                    None if let Some(message) = native_value_refusal(&value) => {
                         SurfaceTerm::Refused {
                             message: message.to_string(),
                         }
                     }
-                    (_, None) => unelaborated("`let`"),
+                    None => unelaborated("`let`"),
                 }
             }
             // An Integer `match` over a scrutinee of a known algebraic type,
@@ -3484,17 +3475,9 @@ impl Elaborator<'_> {
             };
             return match self.native_let_value(&value, click_type.as_ref(), typing) {
                 Some((bound, declared)) => SurfaceTerm::NativeLet {
-                    body: Box::new(match declared {
-                        Some(declared) => self.native_surface_term(
-                            *body,
-                            &typing.with_declared(name.clone(), declared),
-                        ),
-                        // Lowering binds the value though its type is not
-                        // known here, so the name is not unbound.
-                        None => {
-                            self.native_surface_term(*body, &typing.with_bound_value(name.clone()))
-                        }
-                    }),
+                    body: Box::new(
+                        self.native_surface_term(*body, &typing.with_local_type(&name, declared)),
+                    ),
                     name,
                     click_type,
                     value: Box::new(bound),
@@ -4522,11 +4505,9 @@ impl Elaborator<'_> {
         }
     }
 
-    /// The value a native `let` binds, as lowering decides, and the type
-    /// its body reads the name at where the `let` declares one: an
-    /// algebraic or a native value. An Integer value, which lowering refuses
-    /// in a native operand, has none. The value's own type is not read:
-    /// where it is known depends on the scope elaboration runs in.
+    /// Elaborate a let in a native operand and recover the local type
+    /// used for its body. An Integer binding can occur in an Integer
+    /// subterm of that body.
     fn native_let_value(
         &self,
         value: &SyntaxTerm,
@@ -4562,15 +4543,10 @@ impl Elaborator<'_> {
             ));
         }
         let term = self.native_operand(value, typing)?;
-        // The body sees the name at its stated type, or else at its C
-        // value's, as an algebraic `let`'s body does.
-        let declared = click_type
-            .cloned()
-            .or_else(|| {
-                self.contract_expression_click_type(value, typing)
-                    .filter(|click_type| click_type.interface_type().is_some())
-            })
-            .or_else(|| native_literal_click_type(&term));
+        let declared = self
+            .let_binding_type(click_type, value, typing)
+            .ok()
+            .flatten();
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
@@ -4664,11 +4640,10 @@ impl Elaborator<'_> {
                 integer_mode: crate::kernel::IntegerCastMode::CConversion,
             };
         }
-        // As in a native body, make an inferred local's type available
-        // to the static operand of type_of and the payload of pack.
-        let declared = click_type
-            .cloned()
-            .or_else(|| self.infer_value_type(value, typing).ok().flatten());
+        let declared = self
+            .let_binding_type(click_type, value, typing)
+            .ok()
+            .flatten();
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
@@ -6296,20 +6271,16 @@ impl Elaborator<'_> {
                 unreachable!("matched above");
             };
             return match self.algebraic_let_value(&value, click_type.as_ref(), typing) {
-                Some((bound, declared)) => SurfaceTerm::AlgebraicLet {
-                    body: Box::new(match declared {
-                        Some(declared) => self.algebraic_surface_term(
+                Some((bound, declared)) => {
+                    SurfaceTerm::AlgebraicLet {
+                        body: Box::new(self.algebraic_surface_term(
                             *body,
-                            &typing.with_declared(name.clone(), declared),
-                        ),
-                        // Lowering binds the value though its type is not
-                        // known here, so the name is not unbound.
-                        None => self
-                            .algebraic_surface_term(*body, &typing.with_bound_value(name.clone())),
-                    }),
-                    name,
-                    value: Box::new(bound),
-                },
+                            &typing.with_local_type(&name, declared),
+                        )),
+                        name,
+                        value: Box::new(bound),
+                    }
+                }
                 // Lowering lowers the value as a C value, which refuses a
                 // sequence value.
                 None => match native_value_refusal(&value) {
@@ -6837,17 +6808,6 @@ impl Elaborator<'_> {
 /// The refusal of an Integer binder read as a C value, which has none.
 fn integer_binding_as_c_value(name: &str) -> String {
     format!("Integer binding `{name}` is not valid in a C-valued expression")
-}
-
-/// The type C gives a native literal, from its value alone, in any scope.
-fn native_literal_click_type(term: &SurfaceTerm) -> Option<ClickType> {
-    match term {
-        SurfaceTerm::IntegerLiteral {
-            ty: LeafType::Program(ty),
-            ..
-        } => Some(ClickType::Program(InterfaceType::from(*ty))),
-        _ => None,
-    }
 }
 
 /// A field read through the record result of a call, from the program's

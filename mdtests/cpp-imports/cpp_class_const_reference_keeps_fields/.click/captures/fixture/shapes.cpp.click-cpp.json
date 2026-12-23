@@ -1128,7 +1128,11 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual ~Shape() noexcept = default",
+        "virtual int area(int scale) const noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1219,7 +1223,11 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "~Square() noexcept override {\n    *this->log = this->side;\n}\n",
+        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n"
+      ]
     }
   ],
   "schema": 62
