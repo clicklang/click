@@ -23242,9 +23242,11 @@ fn fresh_result_claim(
     };
     // The size may be one the call writes, `allocates(result, *n)`. Read it
     // where those writes are complete: the claim itself is still to come, and
-    // changes no content.
+    // changes no content. A new heap block dates every read through a pointer
+    // of unknown provenance here, so a temporary the call received, which is
+    // older, would add nothing.
     let mut written = effect.clone();
-    written.complete_staged_memory_as_call_effect(Some(&base.base));
+    written.complete_staged_memory_as_call_effect(Some(&base.base), &[]);
     for resource in interface.resource_ensures() {
         if resource.role() != ResourceTransferRole::Produce
             || !matches!(resource.term(), ResourceTerm::Token { name, .. } if name == "allocation")
