@@ -3,7 +3,8 @@ use super::*;
 const SIDECAR: &str =
     include_str!("../../design/charon-trial/expression-temporaries/temporaries.click");
 
-/// A value no one reads is still evaluated, so its panic checks are owed; and
+/// A value no one reads, or that only an `expect` message holds, is still
+/// evaluated, so its panic checks are owed; and
 /// an argument keeps the slice it borrowed when a later argument assigns the
 /// variable again. Each changed claim drops a check's requirement or names
 /// the later slice.
@@ -24,6 +25,7 @@ fn charon_expression_temporaries_keep_their_checks_and_values() {
             "requires n <= 5u32;",
             "requires n <= 6u32;",
         ),
+        ("checked_message", "    requires b <= a;\n", ""),
         (
             "reassigned_argument",
             "result == xs[0];",

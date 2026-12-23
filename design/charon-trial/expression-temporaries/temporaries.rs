@@ -33,3 +33,8 @@ pub fn reassigned_argument(xs: &[u8], ys: &[u8]) -> u8 {
         0
     })
 }
+
+pub fn checked_message(o: Option<u32>, a: u32, b: u32) -> u32 {
+    let message = ("a value", a - b);
+    o.expect(message.0)
+}

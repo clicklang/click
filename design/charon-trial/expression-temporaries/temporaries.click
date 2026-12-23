@@ -33,3 +33,9 @@ fn reassigned_argument(xs: &[u8], ys: &[u8]) -> u8 {
     requires ys.len() > 0u64;
     ensures result == xs[0];
 }
+
+fn checked_message(o: Option<u32>, a: u32, b: u32) -> u32 {
+    requires o != Option<u32>::None;
+    requires b <= a;
+    ensures o == Option<u32>::Some(result);
+}
