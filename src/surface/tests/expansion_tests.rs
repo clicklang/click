@@ -31133,6 +31133,9 @@ fn an_unsigned_long_field_read_raises_at_its_field_after_a_call() {
             } by { step_until(function.exit); close(); }
             void caller(struct node* n) {
                 owns n->word;
+                // The null test can close directly from the address word.
+                // Keep an arithmetic claim that needs the generated field rewrite.
+                ensures n->word + 2u64 == 3u64;
                 ensures ((n->word & ~3) as (struct node *)) == 0;
             } by {
                 step_until(function.exit);
