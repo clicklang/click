@@ -7006,6 +7006,8 @@ struct Parser {
     /// function. A call can only change an automatic scalar through such an
     /// escaped address; static-storage scalars are handled separately.
     address_taken_variables: BTreeSet<BindingName>,
+    /// The last `goto` to each label of the function being parsed.
+    last_gotos: BTreeMap<String, usize>,
     /// Taking the address later would invalidate the recorded sequencing argument.
     value_only_parameters: BTreeMap<BindingName, &'static str>,
     next_static_binding: u32,
@@ -7475,6 +7477,7 @@ impl Parser {
             next_local_binding: 0,
             out_of_scope_names: BTreeSet::new(),
             address_taken_variables: BTreeSet::new(),
+            last_gotos: BTreeMap::new(),
             value_only_parameters: BTreeMap::new(),
             next_static_binding: 0,
             file_static_bindings: BTreeMap::new(),
@@ -7609,66 +7612,103 @@ impl Parser {
         }
     }
 
-    /// The end of the loop whose keyword, or whose header inside
-    /// `open_parens` parentheses, is at `self.position`. A loop without a
-    /// braced body has no cheap end, so this returns the end of the file.
-    fn loop_end(&self, open_parens: usize) -> usize {
-        let is_do = self.peek_ident() == Some("do");
-        let mut depth = open_parens;
-        let mut in_body = is_do;
-        for position in self.position + 1..self.tokens.len() {
-            match &self.tokens[position] {
-                Token::LBrace if in_body && depth == 0 => {
-                    depth = 1;
-                    for (offset, token) in self.tokens[position + 1..].iter().enumerate() {
-                        match token {
-                            Token::LBrace => depth += 1,
-                            Token::RBrace => depth -= 1,
-                            _ => {}
-                        }
-                        if depth == 0 && (!is_do || *token == Token::Semicolon) {
-                            return position + 1 + offset;
-                        }
-                    }
-                    break;
-                }
-                _ if in_body => break,
-                Token::LParen => depth += 1,
-                Token::RParen => {
-                    depth -= 1;
-                    in_body = depth == 0;
+    /// The position after the bracket that closes the one at `open`.
+    fn after_matching_bracket(&self, open: usize) -> usize {
+        let mut depth = 0usize;
+        for (position, token) in self.tokens.iter().enumerate().skip(open) {
+            match token {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    depth = depth.saturating_sub(1);
                 }
                 _ => {}
+            }
+            if depth == 0 {
+                crate::instrumentation::record_deterministic_work(position + 1 - open);
+                return position + 1;
             }
         }
         self.tokens.len()
     }
 
-    /// Records the visible names whose address is taken in the statement at
-    /// `self.position`, which control can reach again: a loop or a label.
-    /// The address outlives the pass that takes it, so on a later pass a call
-    /// anywhere in the statement may write the name. Names declared in the
-    /// body are new objects on each pass.
-    ///
-    /// The scan stops at token `end` or the end of the enclosing block.
-    fn mark_addresses_taken_before(&mut self, end: usize) {
-        let mut braces = 0usize;
-        for position in self.position..end {
-            match &self.tokens[position] {
-                Token::LBrace => braces += 1,
-                Token::RBrace if braces == 0 => break,
-                Token::RBrace => braces -= 1,
-                Token::Amp => {
-                    let operand = self.tokens[position + 1..]
-                        .iter()
-                        .find(|token| **token != Token::LParen);
-                    if let Some(Token::Ident(name)) = operand
-                        && let Some((_, binding)) = self.visible_bindings.get(name.as_str())
-                    {
-                        self.address_taken_variables.insert(binding.clone());
+    /// The position after the statement that starts at `start`, found from
+    /// its keywords and brackets alone. It reads each token once.
+    fn statement_end(&self, start: usize) -> usize {
+        match self.tokens.get(start) {
+            None => self.tokens.len(),
+            Some(Token::LBrace) => self.after_matching_bracket(start),
+            Some(Token::Ident(word)) => match word.as_str() {
+                "while" | "for" | "switch" => {
+                    self.statement_end(self.after_matching_bracket(start + 1))
+                }
+                "if" => {
+                    let end = self.statement_end(self.after_matching_bracket(start + 1));
+                    match self.tokens.get(end) {
+                        Some(Token::Ident(word)) if word == "else" => self.statement_end(end + 1),
+                        _ => end,
                     }
                 }
-                _ => {}
+                // The condition's parentheses, then the semicolon.
+                "do" => self.after_matching_bracket(self.statement_end(start + 1) + 1) + 1,
+                _ if self.tokens.get(start + 1) == Some(&Token::Colon) => {
+                    self.statement_end(start + 2)
+                }
+                _ => self.simple_statement_end(start),
+            },
+            Some(_) => self.simple_statement_end(start),
+        }
+    }
+
+    fn simple_statement_end(&self, start: usize) -> usize {
+        let mut position = start;
+        while let Some(token) = self.tokens.get(position) {
+            match token {
+                Token::Semicolon => return position + 1,
+                Token::LParen | Token::LBracket | Token::LBrace => {
+                    position = self.after_matching_bracket(position);
+                }
+                _ => {
+                    crate::instrumentation::record_deterministic_work(1);
+                    position += 1;
+                }
+            }
+        }
+        position
+    }
+
+    /// The last `goto` to each label in the function body at `self.position`.
+    fn last_gotos(&self) -> BTreeMap<String, usize> {
+        let end = self.after_matching_bracket(self.position);
+        self.tokens[self.position..end.min(self.tokens.len())]
+            .windows(2)
+            .enumerate()
+            .filter_map(|(offset, pair)| match pair {
+                [Token::Ident(word), Token::Ident(label)] if word == "goto" => {
+                    Some((label.clone(), self.position + offset))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Records the visible names whose address is taken from here to `end`,
+    /// which control can run again: a loop, or a label up to the last `goto`
+    /// back to it. The address outlives the pass that takes it, so on a later
+    /// pass a call anywhere in that code may write the name. Names declared
+    /// inside are new objects on each pass.
+    fn mark_addresses_taken_before(&mut self, end: usize) {
+        crate::instrumentation::record_deterministic_work(end.saturating_sub(self.position));
+        for position in self.position..end.min(self.tokens.len()) {
+            if self.tokens[position] != Token::Amp {
+                continue;
+            }
+            let operand = self.tokens[position + 1..]
+                .iter()
+                .find(|token| **token != Token::LParen);
+            if let Some(Token::Ident(name)) = operand
+                && let Some((_, binding)) = self.visible_bindings.get(name.as_str())
+            {
+                self.address_taken_variables.insert(binding.clone());
             }
         }
     }
@@ -8961,6 +9001,8 @@ impl Parser {
             header.return_pointee_constant,
         );
         let previous_address_taken_variables = std::mem::take(&mut self.address_taken_variables);
+        let last_gotos = self.last_gotos();
+        let previous_last_gotos = std::mem::replace(&mut self.last_gotos, last_gotos);
         let previous_value_only_parameters = std::mem::take(&mut self.value_only_parameters);
         let previous_callback_sources = std::mem::take(&mut self.callback_statement_sources);
         let previous_source_regions = std::mem::replace(
@@ -8993,6 +9035,7 @@ impl Parser {
         } else {
             self.parse_block_statement_with_end_scope()
         };
+        self.last_gotos = previous_last_gotos;
         self.function_has_compound_literals = previous_literal_flag;
         self.function_has_goto = previous_goto_flag;
         self.goto_scope_start = previous_goto_scope_start;
@@ -11446,7 +11489,9 @@ impl Parser {
                 let position = self.here();
                 let name = self.expect_ident("label")?;
                 self.expect(Token::Colon)?;
-                self.mark_addresses_taken_before(self.tokens.len());
+                if let Some(goto) = self.last_gotos.get(&name).copied() {
+                    self.mark_addresses_taken_before(goto);
+                }
                 let direct_function_body =
                     self.function_block_depth == 1 && self.controlled_statement_depth == 0;
                 self.controlled_statement_depth += 1;
@@ -11517,7 +11562,7 @@ impl Parser {
                     })
                 }
                 Some("while") => {
-                    self.mark_addresses_taken_before(self.loop_end(0));
+                    self.mark_addresses_taken_before(self.statement_end(self.position));
                     self.loop_source_bindings.insert(
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -11555,7 +11600,7 @@ impl Parser {
                     })
                 }
                 Some("do") => {
-                    self.mark_addresses_taken_before(self.loop_end(0));
+                    self.mark_addresses_taken_before(self.statement_end(self.position));
                     self.loop_source_bindings.insert(
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -11591,7 +11636,7 @@ impl Parser {
                     // consecutive loops may each declare `int32 i`.
                     self.push_scope();
                     let init = self.parse_for_initializer()?;
-                    self.mark_addresses_taken_before(self.loop_end(1));
+                    self.mark_addresses_taken_before(self.statement_end(loop_start));
                     self.loop_source_bindings.insert(
                         loop_start,
                         std::sync::Arc::new(self.visible_bindings.clone()),
