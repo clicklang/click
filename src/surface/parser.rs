@@ -26,7 +26,7 @@ mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
 pub(in crate::surface) use spec_arithmetic::{
-    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic,
+    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, wide_literal_results,
 };
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
