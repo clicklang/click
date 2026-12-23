@@ -23603,6 +23603,10 @@ fn function_outcome_from_body_with_resource_transfer(
         && reestablish_population_invariants
         && function.return_aggregate_layout().is_some()
     {
+        if let Some(refusal) = aggregate_return_read_refusal(&state, function, &value, assumptions)
+        {
+            return Ok((refusal, obligations, None));
+        }
         match complete_aggregate_return(&mut state, function, value.into_native()) {
             Ok(value) => value.into(),
             Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -24906,6 +24910,11 @@ pub(super) fn function_outcome_from_body(
                 );
             };
             let value = if function.return_aggregate_layout().is_some() {
+                if let Some(refusal) =
+                    aggregate_return_read_refusal(&state, function, &value, assumptions)
+                {
+                    return (refusal, obligations);
+                }
                 match complete_aggregate_return(&mut state, function, value.into_native()) {
                     Ok(value) => value.into(),
                     Err(AggregateReturnRefusal::UninitializedRead) => {
