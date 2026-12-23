@@ -5821,8 +5821,8 @@ fn evaluate_static_integer_comparison(
     right: &CExpression,
     predicate: fn(std::cmp::Ordering) -> bool,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
-    let left = evaluate_static_integer_expression(left)?;
-    let right = evaluate_static_integer_expression(right)?;
+    let left = evaluate_static_integer_operand(left)?;
+    let right = evaluate_static_integer_operand(right)?;
     let (kind, bits) = static_integer_common_kind(left, right);
     let left = convert_static_integer_for_comparison(left, kind, bits)?;
     let right = convert_static_integer_for_comparison(right, kind, bits)?;
@@ -5904,6 +5904,21 @@ fn convert_static_integer_modulo(value: StaticIntegerValue, signed: bool, bits: 
     }
 }
 
+/// An operand of an arithmetic, bitwise, shift or comparison operator, after
+/// the integer promotions: a narrower type becomes `int`, which represents
+/// each of its values (C11 6.3.1.1p2).
+fn evaluate_static_integer_operand(
+    expression: &CExpression,
+) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
+    match evaluate_static_integer_expression(expression)? {
+        StaticIntegerValue::Signed { value, bits } if bits < 32 => checked_static_signed(value, 32),
+        StaticIntegerValue::Unsigned { value, bits } if bits < 32 => {
+            checked_static_signed(value as i128, 32)
+        }
+        value => Ok(value),
+    }
+}
+
 fn evaluate_static_integer_expression(
     expression: &CExpression,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
@@ -5924,7 +5939,7 @@ fn evaluate_static_integer_expression(
             static_integer_boolean(!static_integer_is_true(value))
         }
         CExpression::BitwiseNot(expression) => {
-            let value = evaluate_static_integer_expression(expression)?;
+            let value = evaluate_static_integer_operand(expression)?;
             match value {
                 StaticIntegerValue::Signed { value, bits } => checked_static_signed(!value, bits),
                 StaticIntegerValue::Unsigned { value, bits } => {
@@ -5933,26 +5948,26 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::Add(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_add,
             |left, right| Some(left.wrapping_add(right)),
         ),
         CExpression::Subtract(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_sub,
             |left, right| Some(left.wrapping_sub(right)),
         ),
         CExpression::Multiply(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             i128::checked_mul,
             |left, right| Some(left.wrapping_mul(right)),
         ),
         CExpression::Divide(left, right) | CExpression::Remainder(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
+            let left = evaluate_static_integer_operand(left)?;
+            let right = evaluate_static_integer_operand(right)?;
             if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
                 || matches!(right, StaticIntegerValue::Unsigned { value: 0, .. })
             {
@@ -5965,8 +5980,8 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::ShiftLeft(left, right) | CExpression::ShiftRight(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
+            let left = evaluate_static_integer_operand(left)?;
+            let right = evaluate_static_integer_operand(right)?;
             let shift =
                 match right {
                     StaticIntegerValue::Signed { value, .. } => u32::try_from(value)
@@ -6007,20 +6022,20 @@ fn evaluate_static_integer_expression(
             }
         }
         CExpression::BitwiseAnd(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left & right),
             |left, right| Some(left & right),
         ),
         CExpression::BitwiseOr(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left | right),
             |left, right| Some(left | right),
         ),
         CExpression::BitwiseXor(left, right) => evaluate_static_integer_binary(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
+            evaluate_static_integer_operand(left)?,
+            evaluate_static_integer_operand(right)?,
             |left, right| Some(left ^ right),
             |left, right| Some(left ^ right),
         ),
@@ -16632,7 +16647,21 @@ impl Parser {
 
         if self.peek() == Some(&Token::Plus) {
             self.position += 1;
-            return self.parse_unary();
+            // The result has the promoted type (C11 6.5.3.3p2), which
+            // `sizeof` and `typeof` observe.
+            let operand = self.parse_unary()?;
+            let operand_type = self.source_expression_type(&operand);
+            return Ok(match operand_type.and_then(integer_promotion_type) {
+                Some(promoted) if operand_type != Some(promoted) => CExpression::Cast {
+                    expression: Box::new(operand),
+                    interface_type: promoted,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                },
+                _ => operand,
+            });
         }
         if self.peek() == Some(&Token::Minus) {
             self.position += 1;
