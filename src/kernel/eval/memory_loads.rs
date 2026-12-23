@@ -4579,7 +4579,7 @@ fn with_read_over_write_source<T>(
 }
 
 /// The value a comparison read is replaced by: the selected stored operand,
-/// as a machine term.
+/// as a machine term. A float is none.
 fn read_over_write_replacement(
     operand: MachineOperandView<'_>,
     kind: LoadKind,
@@ -4587,10 +4587,7 @@ fn read_over_write_replacement(
     if !matches!(kind.byte_width(), 1 | 2 | 4 | 8 | 16) {
         return None;
     }
-    Some(
-        StoredMachineTerm::from_operand(operand)
-            .expect("a selected stored operand is a machine word"),
-    )
+    StoredMachineTerm::from_operand(operand)
 }
 
 fn with_selected_read_over_write<T>(
