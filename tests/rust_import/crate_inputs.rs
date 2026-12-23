@@ -620,3 +620,39 @@ fn cargo_feature_configuration_is_checked_without_cargo() {
     }
     assert!(load(serde_json::json!({"language":"rust","sources":{"src/lib.rs":{}},"default_features":false})).is_err());
 }
+
+// A crate named `Box` has its own `Box::new<T>`. An instance of it is named
+// as the library's is, so it would take the library's contract unproved.
+#[test]
+fn charon_a_crate_function_does_not_take_a_library_methods_contract() {
+    let capture = |name: &str| {
+        let p = Project::isolated("");
+        fs::create_dir(p.root.join("src")).unwrap();
+        fs::write(
+            p.root.join("src/lib.rs"),
+            "pub fn new<T>(x: T) -> std::boxed::Box<T> { panic!(\"no\") }\npub fn other<T>(x: T) -> std::boxed::Box<T> { std::boxed::Box::new(x) }\npub fn t() -> i32 { let b = new(1); *b }\n",
+        )
+        .unwrap();
+        fs::write(p.config(), serde_json::to_vec(&serde_json::json!({
+            "schema":4,"language":"rust","target":"x86_64-unknown-linux-gnu",
+            "source":"src/lib.rs","exporter":std::env::var("CLICK_CHARON").unwrap(),"artifact":"crate.ullbc",
+            "crate":{"name":name,"edition":"2021","features":[],
+                "roots":[format!("{name}::t"),format!("{name}::new"),format!("{name}::other")],
+                "files":["src/lib.rs"]}
+        })).unwrap()).unwrap();
+        p.adopt_config();
+        let result = p.refresh();
+        (p, result)
+    };
+    let error = capture("Box").1.unwrap_err().to_string();
+    assert!(error.contains("colliding proof function names"), "{error}");
+    // Under another name the call has no contract until one is written.
+    let (p, result) = capture("other");
+    result.unwrap();
+    let sidecar = "verifying \"src/lib.rs\";\nfn other::t() -> i32 { ensures result == 1; }";
+    let error = ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+        .map(|_| ())
+        .unwrap_err()
+        .report();
+    assert!(error.contains("states no contract for it"), "{error}");
+}
