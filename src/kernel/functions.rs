@@ -23182,9 +23182,10 @@ pub(in crate::kernel) fn function_exit_memory(
 /// Checks allocation support using a resource context that a caller has
 /// already lowered and checked. Both produced resources and returned borrows
 /// come from those claims, preserving the entry values the borrow used.
+/// `value` is the returned value, or `None` when a throw leaves the function.
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
@@ -23203,7 +23204,9 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
         ));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     if output_state
@@ -23357,10 +23360,12 @@ pub(crate) fn check_fresh_result(
     ))
 }
 
+/// Checks allocation support at an exit whose resource claims are not all
+/// checked. `value` is the returned value, or `None` when a throw leaves.
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -23393,7 +23398,9 @@ pub(crate) fn unreturned_allocation_at_function_exit(
         return Ok(Err(RuntimeError::TypeMismatch));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     let (partition, entry_clauses) = match evaluate_function_resource_context_with_metadata(
@@ -23606,6 +23613,10 @@ fn function_outcome_from_body_with_resource_transfer(
         && reestablish_population_invariants
         && function.return_aggregate_layout().is_some()
     {
+        if let Some(refusal) = aggregate_return_read_refusal(&state, function, &value, assumptions)
+        {
+            return Ok((refusal, obligations, None));
+        }
         match complete_aggregate_return(&mut state, function, value.into_native()) {
             Ok(value) => value.into(),
             Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -24977,6 +24988,11 @@ pub(super) fn function_outcome_from_body(
                 );
             };
             let value = if function.return_aggregate_layout().is_some() {
+                if let Some(refusal) =
+                    aggregate_return_read_refusal(&state, function, &value, assumptions)
+                {
+                    return (refusal, obligations);
+                }
                 match complete_aggregate_return(&mut state, function, value.into_native()) {
                     Ok(value) => value.into(),
                     Err(AggregateReturnRefusal::UninitializedRead) => {

@@ -4932,34 +4932,25 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
         }],
         None => {
             let condition = reading.unwrap_or(condition);
-            let mut true_facts = facts.clone();
-            add_path_fact(
-                &mut true_facts,
-                assumptions,
-                Proposition::condition_is(condition.clone(), true),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            let mut false_facts = facts;
-            add_path_fact(
-                &mut false_facts,
-                assumptions,
-                Proposition::condition_is(condition, false),
-            )
-            .expect("unknown comparison fact should be consistent");
-
-            vec![
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(true)),
-                    facts: true_facts,
-                    obligations: obligations.clone(),
-                },
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value(false)),
-                    facts: false_facts,
-                    obligations,
-                },
-            ]
+            // `add_path_fact` refuses an outcome only when its opposite is
+            // proved, from the operands' types alone or from the held facts.
+            // That outcome is not reachable.
+            [true, false]
+                .into_iter()
+                .filter_map(|holds| {
+                    let mut facts = facts.clone();
+                    add_path_fact(
+                        &mut facts,
+                        assumptions,
+                        Proposition::condition_is(condition.clone(), holds),
+                    )?;
+                    Some(ExpressionPath {
+                        outcome: ExpressionOutcome::Value(value(holds)),
+                        facts,
+                        obligations: obligations.clone(),
+                    })
+                })
+                .collect()
         }
     }
 }

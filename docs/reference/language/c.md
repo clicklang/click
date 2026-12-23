@@ -233,6 +233,11 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
+A global with external linkage may not be named after one of these functions, one
+that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
+would bind another file's use of the library's symbol to the object
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is the program's
+own.
 The same refusal covers an external definition with the name and type of
 another library function that GCC or Clang knows, such as `abs`, `isdigit`,
 `isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
@@ -1397,7 +1402,9 @@ Supported C surface includes:
   their offsets
   (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
   distance must be a whole number of elements, which such a subtraction owes
-  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`).
+  Subtracting two struct pointers is not modeled and is refused
+  (`mdtests/a_struct_pointer_difference_is_not_an_integer_offset.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -1692,7 +1699,9 @@ within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
 constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
-or the address of a declared scalar object. Address constants retain the target's stable
+or the address of a declared scalar object. An array plus a nonnegative
+constant, `a + 4`, is the address of that element, `&a[4]`.
+<!-- verified-example: mdtests/a_static_pointer_to_an_array_plus_an_offset_counts_elements.md --> Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
