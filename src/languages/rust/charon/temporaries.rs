@@ -2002,9 +2002,9 @@ fn unchanged_locals(
 
 /// Removes the temporaries of `temporaries` the body never uses: those no
 /// statement or terminator names apart from their storage markers and their
-/// writes of pure values, and a `()` temporary that is only a call's
-/// destination, which the call never writes. Their storage markers and
-/// writes go with them.
+/// writes of pure values that cannot panic, and a `()` temporary that is only
+/// a call's destination, which the call never writes. Their storage markers
+/// and writes go with them.
 pub(super) fn remove_unused(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
