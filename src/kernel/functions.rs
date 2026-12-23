@@ -22974,15 +22974,19 @@ fn retire_automatic_lifetime_blocks(
     after
 }
 
+/// An inline body's own automatic objects end with its frame. A block the
+/// caller's memory lacks is one of them even under the plain `local:<name>`
+/// identity, which a frame called from one without locals hands out.
 fn end_inline_frame_automatic_lifetimes(
     state: &ExecutionState,
+    caller: &SymbolicMemory,
 ) -> Result<AutomaticLifetimeEnd, RuntimeError> {
     let memory = &state.memory();
     let mut blocks = Vec::new();
     let mut selected = BTreeSet::new();
     for slot in state.locals.automatic_slots() {
         crate::instrumentation::record_deterministic_work(1);
-        if !block_is_frame_scoped_automatic_object(&slot.base) {
+        if !block_is_frame_scoped_automatic_object(&slot.base) && caller.has_block(&slot.base) {
             continue;
         }
         if !memory.has_block(&slot.base) {
@@ -23098,8 +23102,9 @@ fn end_function_body_automatic_lifetimes(
     })
 }
 
-/// Whether this block is an automatic object a call frame minted for itself,
-/// rather than the outermost frame's `local:<name>` or a pseudo-slot.
+/// Whether this block's identity alone shows that a call frame minted it for
+/// itself. A plain `local:<name>` belongs to the outermost frame, or to one
+/// called while no frame above it held locals.
 fn block_is_frame_scoped_automatic_object(block: &AddressBase) -> bool {
     block.starts_with("local:lifetime:") || block.starts_with("local:frame:")
 }
@@ -24722,7 +24727,7 @@ pub(super) fn function_outcome_from_body(
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
         let retirement = if function.has_inline_body() {
-            end_inline_frame_automatic_lifetimes(&state)
+            end_inline_frame_automatic_lifetimes(&state, incoming_memory)
         } else {
             end_function_body_automatic_lifetimes(
                 &state,

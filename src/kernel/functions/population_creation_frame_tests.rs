@@ -91,7 +91,7 @@ fn ended_automatic_storage_retires_creation_evidence() {
             memory,
             retired_local_blocks,
         } in [
-            end_inline_frame_automatic_lifetimes(&state).unwrap(),
+            end_inline_frame_automatic_lifetimes(&state, &SymbolicMemory::new()).unwrap(),
             end_function_body_automatic_lifetimes(&state, &function, &SymbolicMemory::new(), None)
                 .unwrap(),
         ] {
