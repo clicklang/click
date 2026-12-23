@@ -1840,56 +1840,103 @@ pub(super) fn owe_boolean_byte(
     paths: &mut [ExecutionValuePath],
     assumptions: &PureFactContext,
 ) {
-    if point
-        .indexed_typed_version(pointer, ProgramType::Bool)
-        .is_some_and(|version| version.indexed_stored_value().is_some())
-    {
-        return;
-    }
-    let read =
-        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
-    let byte = MachineIntegerType::UInt8;
     for path in paths {
         let ExpressionOutcome::Value(value) = &path.outcome else {
             continue;
         };
-        let word = if value.native().as_ref() == &ProgramValue::of_stored_bool(read.clone()) {
-            let word =
-                ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
-            let Some((_, word)) = word.machine() else {
-                continue;
-            };
-            word.clone()
-        } else {
-            // A value kept from an earlier point is still that point's byte
-            // test, so the read owes the same of that byte.
-            let Some(word) = value.boolean().and_then(|truth| tested_byte(&truth)) else {
-                continue;
-            };
-            word
-        };
-        let one = crate::kernel::KernelMachineLiteral::constant_term(
-            crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
-        );
-        let valid = KernelTerm::boolean_comparison_raw(
-            byte,
-            crate::kernel::CompareRelation::LessEqual,
-            [word, one],
-        );
-        let owed = add_proof_obligation_with_context(
+        if !owe_boolean_value(
+            point,
+            pointer,
+            value,
             &mut path.obligations,
             assumptions,
-            Proposition::condition_is(
-                StoredConditionTerm::from_root(valid).expect("byte comparison"),
-                true,
-            ),
-            Some("undefined behavior: read of a `_Bool` whose byte may not be 0 or 1"),
-        );
-        if owed.is_none() {
-            // The facts already show the byte is neither.
+        ) {
             path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
         }
     }
+}
+
+/// A struct copy stores each `_Bool` member as the truth value of its source
+/// byte, so it owes of each what a read of that member would. False when the
+/// facts already show a byte is neither 0 nor 1.
+pub(super) fn owe_copied_booleans(
+    point: &ProgramPoint,
+    source: &Address,
+    layout: &AggregateLayout,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let seen = point.seen_memory();
+    layout.fields().iter().all(|field| {
+        let ty = field.program_type();
+        let (element, count) = ty.flat_array_parts().unwrap_or((ty, 1));
+        element != ProgramType::Bool
+            || (0..count).all(|index| {
+                let cell = source
+                    .offset_by_layout(field.offset())
+                    .offset_by_bytes(index);
+                let value = seen
+                    .memory()
+                    .known_retained_value(&cell)
+                    .unwrap_or_else(|| {
+                        ProgramValue::of_stored_bool(StoredConditionTerm::boolean_cell_read(
+                            point.clone().for_exact_read(),
+                            cell.clone(),
+                        ))
+                        .into()
+                    });
+                owe_boolean_value(point, &cell, &value, obligations, assumptions)
+            })
+    })
+}
+
+/// Owe that the byte behind `value`, a `_Bool` read of `pointer` at `point`,
+/// is 0 or 1. False when the facts already show it is neither.
+fn owe_boolean_value(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: &ExecutionValue,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if point
+        .indexed_typed_version(pointer, ProgramType::Bool)
+        .is_some_and(|version| version.indexed_stored_value().is_some())
+    {
+        return true;
+    }
+    let read =
+        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
+    let word = if value.native().as_ref() == &ProgramValue::of_stored_bool(read) {
+        let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+        word.machine().map(|(_, word)| word.clone())
+    } else {
+        // A value kept from an earlier point is still that point's byte
+        // test, so the read owes the same of that byte.
+        value.boolean().and_then(|truth| tested_byte(&truth))
+    };
+    let Some(word) = word else {
+        return true;
+    };
+    let byte = MachineIntegerType::UInt8;
+    let one = crate::kernel::KernelMachineLiteral::constant_term(
+        crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
+    );
+    let valid = KernelTerm::boolean_comparison_raw(
+        byte,
+        crate::kernel::CompareRelation::LessEqual,
+        [word, one],
+    );
+    add_proof_obligation_with_context(
+        obligations,
+        assumptions,
+        Proposition::condition_is(
+            StoredConditionTerm::from_root(valid).expect("byte comparison"),
+            true,
+        ),
+        Some("undefined behavior: read of a `_Bool` whose byte may not be 0 or 1"),
+    )
+    .is_some()
 }
 
 /// The byte `word` of a truth value written `word != 0`.

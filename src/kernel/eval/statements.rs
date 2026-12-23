@@ -2067,6 +2067,20 @@ fn execute_program_aggregate_copy_paths(
                         .with_context("struct assignment between partially overlapping objects"),
                 );
             }
+            if !super::memory_loads::owe_copied_booleans(
+                &site,
+                source_pointer.address(),
+                layout,
+                &mut obligations,
+                &copy_assumptions,
+            ) {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
