@@ -1567,22 +1567,18 @@ fn candidate_memory_ranges_proven_separate(
     }
     let separate_in_frame = |anchor: &MemoryRange, other: &MemoryRange| {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(base_delta) = other
-            .base()
-            .shared_element_index_from_base_with_width(anchor.base(), anchor.element_width())
+        let Some([other_start, other_end]) = assumptions
+            .exact_element_index_from_base(other.base(), anchor.base(), anchor.element_width())
+            .and_then(|delta| {
+                crate::kernel::primitives::exact_shifted_range(
+                    delta.operand_view(),
+                    [other.start_operand(), other.end_operand()],
+                    assumptions,
+                )
+            })
         else {
             return false;
         };
-        let other_start = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.start_operand(),
-        );
-        let other_end = crate::kernel::assumptions::index_binary(
-            MachineBinaryOp::Add,
-            base_delta.operand_view(),
-            other.end_operand(),
-        );
         assumptions.decide_boolean_operand(
             crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
