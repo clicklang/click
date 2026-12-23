@@ -2606,12 +2606,12 @@ impl AnnotationLowerer<'_> {
                     .spec_definitions
                     .resources
                     .and_then(|resources| resources.compiled_definitions.get())
-                    .and_then(|definitions| {
-                        definitions
-                            .iter()
-                            .find(|definition| definition.name() == name.as_str())
-                    })
-                    .is_none_or(|definition| definition.footprint_reads_memory());
+                    .is_none_or(|definitions| {
+                        crate::kernel::CompositeResourceDefinition::footprint_names_state(
+                            definitions,
+                            name,
+                        )
+                    });
                 let moment = reads_memory.then(|| {
                     if environment.at_function_entry {
                         SpecPoint::FunctionEntry

@@ -55,6 +55,14 @@ descriptor at that point. It accepts memory, named instances, resource parameter
 and resource constructors using the same grammar. Parentheses only group:
 `at(point, resource)` and `(at(point, resource))` mean the same thing.
 
+A `separate(...)` or `contains(...)` fact about a named resource whose extent
+is read from memory, such as `owns d[0..*n]` or a recursive list, speaks of the
+state it was proved in. After any change to memory it no longer proves the
+plain spelling; name the earlier state with `at(point, resource)`, or prove the
+fact again
+(`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
+`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
+
 `at(...)` reads locals as well as memory at the selected point. Inside
 `at(...)`, reassigned parameters and declared scalar, pointer, and array
 locals resolve to their values at that point. Outside `at(...)`,

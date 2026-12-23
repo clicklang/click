@@ -2541,6 +2541,21 @@ impl CompositeResourceDefinition {
         self.footprint_reads_memory
     }
 
+    /// Whether a fact about the resource `name` names a memory state: its
+    /// footprint is read from memory, or `definitions`, sorted by name, do
+    /// not define it.
+    pub fn footprint_names_state(definitions: &[Self], name: &str) -> bool {
+        let first = definitions.partition_point(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name() < name
+        });
+        let mut named = definitions[first..]
+            .iter()
+            .take_while(|definition| definition.name() == name)
+            .peekable();
+        named.peek().is_none() || named.any(Self::footprint_reads_memory)
+    }
+
     /// Whether this definition's owned footprint reaches memory no clause
     /// instance names (`owned_footprint_reach`).
     pub(crate) fn owned_footprint_reaches_unnamed_memory(&self) -> bool {

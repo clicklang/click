@@ -6399,6 +6399,23 @@ impl RecordedStates {
             .then_some((selector, state))
     }
 
+    /// A recorded point in the state a resource is described in: the point it
+    /// was described at, or else where that memory first occurred. Two hash
+    /// lookups.
+    fn point_describing(
+        &self,
+        moment: &crate::kernel::ResourceMoment,
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
+        moment
+            .point_id()
+            .and_then(|id| self.recorded_point_holding(id))
+            .filter(|(_, state)| moment.is_of(state.memory()))
+            .or_else(|| {
+                self.point_holding_shared_memory(moment.shared_memory())
+                    .filter(|(_, state)| moment.is_of(state.memory()))
+            })
+    }
+
     /// The recorded point a memory first occurred at, when it has a name.
     fn point_holding_shared_memory(
         &self,

@@ -9893,16 +9893,10 @@ pub(super) fn synthesize_surface_resource_subject(
                 );
             }
             let recorded = SYNTHESIS_RECORDED_POINTS.with(|slot| {
-                let points = slot.borrow();
-                points
+                slot.borrow()
                     .as_ref()?
-                    .iter_newest_first()
-                    .find_map(|(selector, recorded)| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        moment
-                            .is_of(recorded.memory())
-                            .then(|| (selector.clone(), recorded.clone()))
-                    })
+                    .point_describing(moment)
+                    .map(|(selector, recorded)| (selector.clone(), recorded.clone()))
             });
             let Some((selector, recorded)) = recorded else {
                 crate::surface::proof::raise_lower_audit::note_reason(|| {

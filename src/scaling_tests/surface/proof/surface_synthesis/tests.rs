@@ -1771,3 +1771,58 @@ fn a_wide_written_read_is_named_without_walking_colliding_reads() {
         "naming a wide written read walked the colliding reads: {costs:?}"
     );
 }
+
+/// A resource described in an earlier state is raised at that state's point
+/// by the point's identity, not by a search of the recorded points.
+#[test]
+fn an_earlier_resource_description_is_raised_by_its_own_point() {
+    use crate::kernel::{Address, Resource, ResourceFieldValues, SymbolicMemory};
+    let mut samples = Vec::new();
+    for size in [16u64, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut points = RecordedStates::new();
+        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new();
+        let mut described = None;
+        for index in 0..size {
+            memory = memory.store(
+                Address::symbolic(Variable(740_000 + index)),
+                t::int32_literal_value(1),
+            );
+            state = state.with_memory(memory.clone());
+            points.insert(
+                ProgramPointSelector::test_entry(format!("point_{index}")),
+                state.clone(),
+            );
+            if index == 1 {
+                described = Some(
+                    Resource::Composite {
+                        name: "held".into(),
+                        arguments: ResourceFieldValues::default(),
+                    }
+                    .described_in(&[], state.memory(), &state.memory_point()),
+                );
+            }
+        }
+        let described = described.unwrap();
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_surface_resource_subject(
+                &described,
+                ParameterBinding::default(),
+                &state,
+                &BTreeMap::new(),
+            )
+        });
+        let Some(ResourceSubject::At { selector, .. }) = raised else {
+            panic!("the earlier description was not raised at its point");
+        };
+        assert_eq!(selector, ProgramPointSelector::test_entry("point_1".into()));
+        samples.push(work);
+    }
+    assert!(samples[0] > 0);
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "raising a description visited unrelated points: {samples:?}"
+    );
+}

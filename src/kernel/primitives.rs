@@ -13665,7 +13665,8 @@ impl MutexIdentity {
 impl Resource {
     /// This resource as a `contains` or `separate` fact about `memory` names
     /// it: a named resource whose footprint is read from memory records the
-    /// state, and any other is unchanged. One definition lookup per operand.
+    /// state, and any other is unchanged. One indexed definition lookup per
+    /// operand; `definitions` is sorted by name.
     pub fn described_in(
         &self,
         definitions: &[CompositeResourceDefinition],
@@ -13679,10 +13680,7 @@ impl Resource {
             ),
             Self::Composite { name, arguments }
                 if arguments.moment().is_none()
-                    && definitions
-                        .iter()
-                        .find(|definition| definition.name() == name)
-                        .is_none_or(CompositeResourceDefinition::footprint_reads_memory) =>
+                    && CompositeResourceDefinition::footprint_names_state(definitions, name) =>
             {
                 self.with_moment(Some(ResourceMoment {
                     memory: intern_memory_ref(memory),

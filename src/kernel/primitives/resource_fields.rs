@@ -216,6 +216,12 @@ impl ResourceMoment {
     pub fn memory(&self) -> &SymbolicMemory {
         self.memory.memory()
     }
+    pub fn shared_memory(&self) -> &SharedMemory {
+        &self.memory
+    }
+    pub fn point_id(&self) -> Option<super::program_point::ProgramPointId> {
+        self.point.id()
+    }
 }
 #[derive(Clone)]
 enum FieldStorage {
