@@ -37,8 +37,9 @@ resource pool_state(pool: struct pool*) {
 resource pool_slot(s: struct slot*) {
     field at: int32;
     field end: int32;
+    field data: int32*;
     owns *s;
-    owns s->pool->data[at..end];
+    owns data[at..end];
     fact s->at == at;
     fact s->end == end;
     fact 0 <= at;
@@ -53,9 +54,9 @@ int32 peek(struct slot* s) {
     owns *s;
 } by {
     let { live: n } = unfold(st);
-    let { at: a, end: e } = unfold(r);
+    let { at: a, end: e, data: d } = unfold(r);
     step_until(function.exit);
-    let r = fold(pool_slot(s), { at: a, end: e });
+    let r = fold(pool_slot(s), { at: a, end: e, data: d });
     let st = fold(pool_state(s->pool), { live: n });
     close();
 }

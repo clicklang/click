@@ -32,8 +32,9 @@ import click::separation;
 resource pool_slot(s: struct slot*, pool: struct pool*) {
     field at: int32;
     field end: int32;
+    field data: int32*;
     owns *s;
-    owns pool->data[at..end];
+    owns data[at..end];
     fact s->at == at;
     fact 0 <= at;
     fact at < end;
@@ -44,12 +45,15 @@ verifying "transport_carries_a_kept_slot_cell_across_a_call.c";
 void put(struct pool* pool, struct slot* s, int32 value) {
     owns *pool;
     owns r: pool_slot(s, pool);
+    requires r.data == pool->data;
+    ensures r.data == old(r.data);
     ensures r.at == old(r.at);
     ensures r.end == old(r.end);
     ensures pool->data == old(pool->data);
     ensures pool->data[s->at] == value;
 } by {
-    let { at: a, end: e } = unfold(r);
+    let { at: a, end: e, data: d } = unfold(r);
+    have pool->data == d;
     have to_integer(a + 1) <= to_integer(e);
     have s->at == a by {
         close();
@@ -58,8 +62,11 @@ void put(struct pool* pool, struct slot* s, int32 value) {
         rewrite(s->at, a);
         close();
     }
+    have separate(memory(pool->data[s->at]), memory(*s)) by { close(); }
+    have separate(memory(pool->data[s->at]), memory(pool->data)) by { close(); }
     step_until(function.exit);
-    let r = fold(pool_slot(s, pool), { at: a, end: e });
+    have s->at == a by { close(); }
+    let r = fold(pool_slot(s, pool), { at: a, end: e, data: d });
     close();
 }
 
@@ -67,11 +74,14 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
     owns *pool;
     owns a: pool_slot(first, pool);
     owns b: pool_slot(second, pool);
+    requires a.data == pool->data;
+    requires b.data == pool->data;
     ensures pool->data[first->at] == 11;
 } by {
     step(put, { r: a });
     have pool->data[first->at] == 11;
-    let { at: first_at, end: first_end } = unfold(a);
+    let { at: first_at, end: first_end, data: first_data } = unfold(a);
+    have pool->data == first_data;
     have separate(memory(*pool), memory(*first)) by { close(); }
     have separate(b, memory(*first)) by { close(); }
     apply(separation::separate_star(memory(*pool), b, memory(*first)));
@@ -106,7 +116,7 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
         rewrite(pool->data, at(statement(1).entry, pool->data));
         close();
     }
-    let a = fold(pool_slot(first, pool), { at: first_at, end: first_end });
+    let a = fold(pool_slot(first, pool), { at: first_at, end: first_end, data: first_data });
 }
 ```
 
