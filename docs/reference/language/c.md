@@ -1397,7 +1397,9 @@ Supported C surface includes:
   their offsets
   (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
   distance must be a whole number of elements, which such a subtraction owes
-  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`).
+  Subtracting two struct pointers is not modeled and is refused
+  (`mdtests/a_struct_pointer_difference_is_not_an_integer_offset.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete

@@ -16744,6 +16744,15 @@ impl Parser {
         let Some(InterfaceType::Struct(tag)) = result_type.and_then(InterfaceType::pointee) else {
             return Ok(constructor(Box::new(pointer), Box::new(offset)));
         };
+        // Only an integer is scaled. `p - q` of two pointers is their distance
+        // in elements, which the kernel computes from the pointers.
+        if self
+            .source_expression_type(&offset)
+            .map(decay_to_pointer)
+            .is_some_and(InterfaceType::is_pointer)
+        {
+            return Ok(constructor(Box::new(pointer), Box::new(offset)));
+        }
         let struct_name = tag.name();
         let pointee_volatile = self.expression_pointee_is_volatile(&pointer);
         let pointee_constant = self.expression_pointee_is_constant(&pointer);
