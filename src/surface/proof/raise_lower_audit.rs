@@ -2317,23 +2317,36 @@ void check(struct link* node, struct sized* other) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: check the attempted frame proofs after a pointer overwrite"]
     fn a_preserved_pointer_field_counts_cells_of_the_field_type() {
-        let records = round_trip_records(
-            "stored_pointer_identity_rejects_overwrite_after_call.md",
-            include_str!(
-                "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+        // Both proofs refuse to frame a read across an overwrite. Even
+        // unsuccessful search must name the field's storage in both relations.
+        for (name, text, field) in [
+            (
+                "stored_pointer_identity_rejects_overwrite_after_call.md",
+                include_str!(
+                    "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+                ),
+                "memory(r->next)",
             ),
-        );
-        // The final equality is false. Even the unsuccessful search must
-        // spell the eight-byte field with its original width and carrier.
-        assert!(
-            records.iter().any(|row| {
-                row[2] == "ResourceSeparate"
-                    && row[5] == "smart"
-                    && row[6].contains("memory(r->next)")
-            }),
-            "{records:#?}"
-        );
-        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+            (
+                "a_store_to_a_retained_child_read_is_not_framed.md",
+                include_str!("../../../mdtests/a_store_to_a_retained_child_read_is_not_framed.md"),
+                "memory(n->right)",
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            for relation in ["ResourceSeparate", "ResourceContains"] {
+                assert!(
+                    records.iter().any(|row| {
+                        row[2] == relation && row[5] == "smart" && row[6].contains(field)
+                    }),
+                    "{name}: missing {relation} for {field}: {records:#?}"
+                );
+            }
+            assert!(
+                records.iter().all(|row| row[0] == "same"),
+                "{name}: {records:#?}"
+            );
+        }
     }
 
     #[test]
