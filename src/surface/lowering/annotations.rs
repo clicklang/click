@@ -6767,10 +6767,26 @@ impl AnnotationLowerer<'_> {
                 }
                 crate::surface::SurfaceArgument::Native(argument) => {
                     let value = self.lower_surface_native(argument, environment)?;
-                    Ok(object_pointer_argument(
-                        parameter,
-                        native_parameter_argument(parameter, value),
-                    ))
+                    let lowered = native_parameter_argument(parameter, value);
+                    // The body reads through a slice at the state where the
+                    // application is evaluated, whatever state its address
+                    // and count were read at.
+                    let lowered = match (slice_parameter_view(parameter), lowered) {
+                        (
+                            Some(element_type),
+                            crate::kernel::SpecPureFunctionArgument::Value(pointer),
+                        ) => crate::kernel::SpecPureFunctionArgument::ArrayRef {
+                            point: (!self
+                                .spec_definitions
+                                .functions
+                                .is_memory_independent(definition.name()))
+                            .then(|| environment.current_point.clone()),
+                            pointer,
+                            element_type,
+                        },
+                        (_, lowered) => lowered,
+                    };
+                    Ok(object_pointer_argument(parameter, lowered))
                 }
             }
         }))
@@ -8465,6 +8481,9 @@ pub(in crate::surface) fn click_function_signature(
             {
                 return Ok(K::ArrayRef(element));
             }
+            if let Some(view) = slice_parameter_view(p) {
+                return Ok(K::ArrayRef(view));
+            }
             value_type(ty)
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -8791,6 +8810,13 @@ pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) arrays_at_different_states: bool,
     /// The state the clause reads, when it is not the lowering state.
     pub(in crate::surface) read_point: Option<SpecPoint>,
+}
+
+/// The unsized target of a slice parameter, which its argument views at a
+/// state as an array argument views its elements.
+fn slice_parameter_view(parameter: &FunctionParameter) -> Option<ProgramType> {
+    let ty = parameter.click_type().interface_type()?.to_kernel_type();
+    ty.is_slice_pointer().then(|| ty.pointee()).flatten()
 }
 
 /// A lowered argument as its parameter takes it: an object pointer's with
