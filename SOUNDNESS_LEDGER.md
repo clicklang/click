@@ -305,7 +305,7 @@ local libc++ copy, which is not included.
 | 199 | 13 | SEVERE: whether a call returns a new block can be decided by another clause's `if`, so a result that may be null is taken as a fresh block; proves 0 where 1 is returned when `malloc` fails (`primitives/contracts.rs` ~804, `fresh_result_allocation_guard`) | likely small | lane 13, after 20 |
 | 200 | 13, 26 | SEVERE (raised): a named contract may promise less than the function does, and what is left over is dropped unseen: a returned allocation leaks (4 bytes under LeakSanitizer), and an undeclared counted member keeps the old count, so 5 is proved where 6 is returned (`contract_refinement.rs`, `framed_resource_transition_refines`) | one check on the leftover, being sized | lane 13, after 199, before 158 |
 | 201 | 25 | when a statement contains `&&`, `\|\|` or `?:` whose operand calls a function, `at(statement(n).exit, e)` reads the state right after the operator, before the statement acts; the true claim is refused (`surface/lowering/source_layout.rs` ~2706, `source_statement_exit`) | small, a few lines | PR #7670 open |
-| 202 | 26 | SEVERE: a helper may create a member of an authorized resource without its contract saying so, and the caller keeps the old count; proves `1 == 2` (6 at run time where 5 is proved); the exit check forgets a leftover member (`kernel/functions.rs`, `contract_exit_outcome_with_boundary_transfer`) | about 100 lines, written; what it breaks is not measured | lane 26, after 186 |
+| 202 | 26 | SEVERE: a helper may create a member of an authorized resource without its contract saying so, and the caller keeps the old count; proves `1 == 2` (6 at run time where 5 is proved); the exit check forgets a leftover member (`kernel/functions.rs`, `contract_exit_outcome_with_boundary_transfer`); wider: with fields, declaring one member covers creating two, 6 proved where 7 is returned (`202/fields`) | about 100 lines, written; what it breaks is not measured | lane 26, on `claude/soundness-26-undeclared-members`; must equal in total and per member; full runs in progress |
 | 203 | 25 | after a bare block `{ int y = 5; }`, `at(point, y)` still names the dead inner `y`, so `at(statement(3).entry, y) == 5` verifies where the live `y` is 3, and the true claim is refused; not closed by the patch for 57 (`primitives/memory_state.rs`, `index_source_binding`) | expected small | lane 25, after #7670 |
 | 204 | 11 | SEVERE: an endless loop on a proof path that is later refuted loses its loop rule, so the function counts as returning; `top()` proves `0 == 1` and never returns; also with an ordinary C `if` (`termination/loop_evidence.rs`, `PreparedLoopExits::completed`) | expected small | PR #7669 open |
 | 205 | 14, 16 | SEVERE: a loop body gets views of what the function owns, and `fold` can store one in a resource that outlives the loop, so the function frees the memory and reads it (`83/uaf_loop`, use after free under AddressSanitizer); no `views` clause needed; also without a loop, through a `with` scope around the store (`205/with`); not closed by 83's rule or #7655 (`kernel/loops.rs` ~6229-6330, `with_loop_frame_resources`) | expected small; counting broken proofs first | lane 16, own PR after #7655 |
@@ -816,6 +816,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Diagnostic, not a hole: `authority(tk(o))` for a member with fields inside a
+  control resource a function `owns` ends in "internal error: control import
+  refused, the resource is not a member of a population" (lane 26).
 - A float local changed in a loop loses its invariant at the loop exit, so true
   claims are refused; the same at 8f808ba0, not from the hunt (lane 19).
 - `soundness-repro/held-patches/`: finished patches that wait for the user.
