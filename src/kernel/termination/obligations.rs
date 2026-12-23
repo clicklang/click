@@ -16,6 +16,10 @@ pub(super) enum TerminationCallObligation {
         callee: String,
         recursive: bool,
     },
+    /// A dispatching declaration on a cycle of calls, which nothing ranks.
+    RecursiveDispatch {
+        callee: String,
+    },
 }
 
 #[derive(Debug)]
@@ -75,6 +79,7 @@ impl TerminationObligations {
             heights,
             assumed_terminating,
             &BTreeSet::new(),
+            &TerminationDispatch::new(),
             declared_diverging,
             diverging_contracts,
             allow_unused_recursive_measure,
@@ -91,6 +96,7 @@ impl TerminationObligations {
         heights: &BTreeMap<String, usize>,
         assumed_terminating: &BTreeSet<String>,
         cpp_virtual_terminating: &BTreeSet<String>,
+        dispatch: &TerminationDispatch,
         declared_diverging: &BTreeSet<String>,
         diverging_contracts: &BTreeSet<String>,
         allow_unused_recursive_measure: bool,
@@ -98,6 +104,7 @@ impl TerminationObligations {
     ) -> Result<Self, TerminationError> {
         let partial_rules = &inputs.rules;
         let (functions, calls) = termination_call_graph(partial_rules, inline_bodies);
+        let recursive_dispatch = recursive_dispatch(&calls, dispatch);
         charge_termination_work(plan_entries.len());
         let mut plans = plan_entries
             .iter()
@@ -164,6 +171,12 @@ impl TerminationObligations {
                     CallDependency::Named(callee) => callee,
                 };
                 if callee == MODELED_REALLOC {
+                    continue;
+                }
+                if recursive_dispatch.contains(callee) {
+                    requirements.push(TerminationCallObligation::RecursiveDispatch {
+                        callee: callee.clone(),
+                    });
                     continue;
                 }
                 if let Some(object) = callee.strip_suffix("#indirect") {

@@ -3775,7 +3775,12 @@ fn execute_program_loop_exit_paths(
         Some(condition) => loop_condition_feasibility(state, condition, assumptions)?,
     };
     let initial_may_continue = initial_test.may_continue();
-    let initial_may_exit = initial_test.may_exit();
+    // A guard that is true at entry rules out only the exit before the first
+    // pass. A later pass may still leave at the head, unless the checked back
+    // edges say that every false guard after a pass has its own candidate.
+    let initial_may_exit = initial_test.may_exit()
+        || (condition.is_some()
+            && (back_edges.is_empty() || back_edges.iter().any(|edges| edges.exits_at_head)));
     let mut paths = Vec::new();
     paths.append(&mut final_exit_paths);
     // Every `return` a checked preservation proof reached is one more way
