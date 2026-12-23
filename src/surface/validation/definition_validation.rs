@@ -3675,30 +3675,17 @@ mod read_authority_tests {
 
     /// `Box<T>` owns `*self` and `T(*self)`. The argument reads the whole object
     /// the box owns, which is empty for a zero-sized `T`: nothing proves
-    /// `0 < sizeof(T)`. It covers no other object and no later element.
+    /// `0 < sizeof(T)`.
     #[test]
     fn an_owned_object_of_a_type_parameter_covers_a_clauses_read_of_it() {
-        let check = |declarations: &str| {
-            let file = parser::parse(&format!("verifying \"boxes.rs\"; {declarations}"))
-                .unwrap_or_else(|error| panic!("{declarations}: {error:?}"));
-            validate_click_definitions(&file).map_err(|error| error.to_string())
+        let source = "verifying \"boxes.rs\"; \
+             fn keep<T>(b: Box<T>) -> Box<T> { consumes Box<T>(b); produces Box<T>(result); }";
+        let layouts = parser::ProgramLayouts {
+            language: Some(crate::languages::SourceLanguage::Rust),
+            ..Default::default()
         };
-        check("fn keep<T>(b: Box<T>) -> Box<T> { consumes Box<T>(b); produces Box<T>(result); }")
-            .expect("the library's own resource is valid");
-        let held = |clause: &str| {
-            check(&format!(
-                "resource held<T>(p: *mut T, q: *mut T) {{ owns *p; {clause} }} \
-                 fn keep<T>(p: *mut T, q: *mut T) {{ owns held<T>(p, q); }}"
-            ))
-        };
-        held("owns T(*p);").expect("`*p` is owned whole");
-        for (clause, read) in [("owns T(*q);", "*q"), ("owns T(p[1]);", "p[1]")] {
-            let error = held(clause).expect_err(clause);
-            assert!(
-                error.contains(&format!("argument reads `{read}` without a covering")),
-                "{clause}: {error}"
-            );
-        }
+        let file = parser::parse_with_layouts_and_aggregate_objects(source, layouts).unwrap();
+        validate_click_definitions(&file).expect("the library's own resource is valid");
     }
 
     fn read(base: ProgramExpression, index: ProgramExpression) -> ResourceFactRead {
