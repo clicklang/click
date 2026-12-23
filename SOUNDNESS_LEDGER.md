@@ -94,11 +94,14 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 88 | 6 | same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`) | LARGE for now | lane 6 tracing |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | size not settled | lane 22 |
-| 91 | 26 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | lane 26 |
+| 91 | 26, 29 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | lane 26 |
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, next PR |
 | 93 | 13 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
+| 96 | 14 | a quantified variable that reuses a resource parameter's name borrows that parameter's read authority (`definition_validation.rs`) | small if separable from 62 | lane 14, with 64 and 65 |
+| 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | lane 14, with 64 and 65 |
+| 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/memory_history.rs` ~2856) | small | lane 27 fixing |
 
 ## Large findings
 
@@ -402,6 +405,14 @@ int f(int *m) {
 `owns m[0..3]; ensures result == 1;` verifies; gcc returns 2. One whole-struct
 copy step, lowered to `CopyAggregate`, could fix both (not tried). It would
 shift statement selectors in existing proofs.
+
+### Lane 5's trace for 8
+
+`Address::addresses_proven_distinct` (`kernel/primitives/term_operations.rs:2631`)
+decides from block identity alone. It ignores offsets (one past the end) and
+whether both objects were alive together (reuse after `free`, or a loop-body
+local). Deciding properly needs lifetime evidence from the state, because a
+term carries none. It and `blocks_proven_distinct` have about 60 references.
 
 ## Other notes
 
