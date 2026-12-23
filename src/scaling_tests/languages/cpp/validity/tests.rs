@@ -14,7 +14,9 @@ fn metadata_work_scales_with_nodes_and_aliases_without_outer_environments() {
             check_function(&function, "fixture.cpp", &sources)
         });
         result.unwrap();
-        assert_eq!(work, 4 + 16 * size);
+        // Two of these are the nested call's inputs and its sibling, read to
+        // decide whether their order matters.
+        assert_eq!(work, 4 + 18 * size);
     }
     // Type wrappers and aliases are structural; widths and pointee support
     // are left to the semantic validator. Alias origin still matters.
@@ -61,4 +63,35 @@ fn pointer_qualification_metadata_costs_only_its_explicit_nodes() {
         result.unwrap();
         assert!(work >= size && work <= 24 * size + 16, "{size}: {work}");
     }
+}
+
+#[test]
+fn argument_order_check_reads_each_sibling_and_exposure_once() {
+    let sources = BTreeSet::from(["fixture.cpp".into()]);
+    let place = |name: String| json!({"declaration_id":name.clone(),"name":name,"span":span()});
+    let mut per_statement = Vec::new();
+    for size in [4, 32, 256, 1024] {
+        // `g(loaded, h(&exposed))`, over distinct locals.
+        let body = (0..size)
+            .map(|index| {
+                let loaded = json!({"kind":"load","place":place(format!("loaded{index}")),"value_type":ty(),"span":span()});
+                let exposed = json!({"kind":"reference","place":place(format!("exposed{index}"))});
+                json!({"kind":"return_call","callee":reference(),"arguments":[
+                    {"kind":"value","value":loaded},
+                    {"kind":"call","callee":reference(),"arguments":[exposed],"value_type":ty(),"span":span()}
+                ],"value_type":ty(),"cleanups":[],"span":span()})
+            })
+            .collect::<Vec<_>>();
+        let function = fixture(Value::Array(body));
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            check_function(&function, "fixture.cpp", &sources)
+        });
+        result.unwrap();
+        assert_eq!((work - 4) % size, 0, "{size}: {work}");
+        per_statement.push((work - 4) / size);
+    }
+    assert!(
+        per_statement.windows(2).all(|pair| pair[0] == pair[1]),
+        "{per_statement:?}"
+    );
 }
