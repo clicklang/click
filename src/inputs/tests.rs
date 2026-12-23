@@ -683,3 +683,44 @@ fn click_module_loader_rejects_cycles_before_parsing_proofs() {
     assert!(error.contains("a.click -> b.click -> a.click"), "{error}");
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Plain `char` is unsigned in kernel mode, so what a sidecar proves there
+/// does not hold of the same text in user space.
+#[test]
+fn an_import_verified_for_another_c_target_is_refused() {
+    let root = std::env::temp_dir().join(format!("click-import-target-{}", std::process::id()));
+    fs::create_dir_all(root.join("sub")).unwrap();
+    let config = |mode: &str| format!(r#"{{"target":"x86_64-unknown-linux-gnu"{mode}}}"#);
+    let kernel = config(r#","mode":"kernel""#);
+    fs::write(root.join("click.project.json"), config("")).unwrap();
+    let theorem = "verifying \"a.c\";\n\
+        theorem t(p: struct s*) { ensures p->a >= 0 by { close(); } }\n";
+    let contract = "verifying \"a.c\";\nint32 k() { ensures result == 255; }\n";
+    let entry = "import \"sub/a.click\";\nverifying \"sub/a.c\";\nint32 go() { ensures true; }\n";
+    fs::write(
+        root.join("sub/a.c"),
+        "struct s { char a; };\nint k(void) { char c = -1; return c; }\nint go(void) { return k(); }\n",
+    )
+    .unwrap();
+    fs::write(root.join("b.click"), entry).unwrap();
+    for library in [theorem, contract] {
+        fs::write(root.join("sub/a.click"), library).unwrap();
+        for (inner, refused) in [(kernel.clone(), true), (config(""), false)] {
+            fs::write(root.join("sub/click.project.json"), inner).unwrap();
+            match read_click_project(&root.join("b.click"), entry) {
+                Ok(_) => assert!(!refused, "{library}"),
+                Err(error) => assert!(
+                    refused && error.contains("`sub/a.click` is verified for the C target"),
+                    "{library}: {error}"
+                ),
+            }
+        }
+    }
+    // A sidecar's own directives select its target too.
+    fs::write(root.join("sub/click.project.json"), "{}").unwrap();
+    fs::write(root.join("click.project.json"), "{}").unwrap();
+    let directives = format!("target \"x86_64-unknown-linux-gnu\";\nmode \"kernel\";\n{entry}");
+    let error = read_click_project(&root.join("b.click"), &directives).unwrap_err();
+    assert!(error.contains("cannot import it"), "{error}");
+    fs::remove_dir_all(root).unwrap();
+}

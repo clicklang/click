@@ -138,11 +138,14 @@ What a sidecar proves holds of its own sources' declarations. An import is
 refused when a plain C source the imported sidecar verifies, and one the
 importing sidecar verifies, declare a struct, union, typedef or global object of
 one name differently (`an_import_is_refused_when_its_sources_declare_a_type_differently`).
-Sources in a project unit, C++ and Rust included, are not compared this way.
+Sources in units of one project, C++ and Rust included, are not compared this
+way; an import is refused when units of another project file, or none, compile
+the imported sidecar's sources. It is also refused when that sidecar, verified by
+itself, has another C target or mode
+(`an_import_verified_for_another_c_target_is_refused`).
 
 A contract belongs to the definition it was proved for. An imported one applies
-to a definition in a source both sidecars verify, under the same project file if
-units compile it. It applies to a definition of
+to a definition in a source both sidecars verify. It applies to a definition of
 that name in another C source only if Click can show that it is the same one,
 as with a `static inline` function of a shared header: the same lowered body,
 reaching the same functions. Otherwise the import is refused, naming

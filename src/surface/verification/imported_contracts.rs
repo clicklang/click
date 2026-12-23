@@ -55,10 +55,7 @@ pub(super) fn check(
         let Some(origin) = &block.signature().origin else {
             continue;
         };
-        let project = |module: &str| c_sources.unit_projects.get(module);
-        if origin.shared.contains(source)
-            && project(&origin.module) == project(file.entry_module().unwrap_or_default())
-        {
+        if origin.shared.contains(source) {
             continue;
         }
         if let Err(reason) = same_definition(file, c_sources, block, origin, source, name) {
@@ -79,6 +76,18 @@ fn check_declarations(
     file: &ClickFile,
     c_sources: &ProgramSourceContext<'_>,
 ) -> Result<(), ClickError> {
+    // Two project files can give their units different compiler options.
+    let project = |module: &str| c_sources.unit_projects.get(module);
+    let ours = project(file.entry_module().unwrap_or_default());
+    if let Some(origin) = (file.imported_sidecars.iter())
+        .find(|origin| !file.verifying_sources.is_empty() && project(&origin.module) != ours)
+    {
+        return Err(ClickError::new(format!(
+            "`{}` cannot be imported here: its sources are not compiled by the same `click.project.json` as this sidecar's, so its declarations can have another meaning",
+            origin.module
+        ))
+        .with_proof_refusal(ProofRefusal::Contract));
+    }
     let ProgramSource::Bundle(bundle) = &c_sources.source else {
         return Ok(());
     };

@@ -440,15 +440,8 @@ fn read_click_project_at_root_with_offset(
     let project = ClickProject::new(identity(&entry)?, modules);
     // The project file is the nearest one at or above the sidecar: the
     // sidecar's project root.
-    let directory = entry.parent().expect("a canonical sidecar has a parent");
-    let profile = match crate::project::Project::root_of(directory)? {
-        Some(project_root) => read_c_project_profile(&project_root, &project_root)?,
-        None => None,
-    };
-    let project = match profile {
-        Some(profile) => project.with_c_profile(profile),
-        None => project,
-    };
+    let project = with_c_project_profile(project, &entry)?;
+    check_imported_targets(&root, &project)?;
     let projects = (project.modules().iter())
         .filter_map(|module| {
             let identity = module.identity();
@@ -465,6 +458,58 @@ fn read_click_project_at_root_with_offset(
     Ok(project
         .with_imported_c_sources(sources)
         .with_unit_projects(projects))
+}
+
+fn with_c_project_profile(project: ClickProject, sidecar: &Path) -> Result<ClickProject, String> {
+    let directory = sidecar.parent().expect("a canonical sidecar has a parent");
+    let profile = match crate::project::Project::root_of(directory)? {
+        Some(project_root) => read_c_project_profile(&project_root, &project_root)?,
+        None => None,
+    };
+    Ok(match profile {
+        Some(profile) => project.with_c_profile(profile),
+        None => project,
+    })
+}
+
+/// Refuses an import that is proved for another target than the entry's. The
+/// target decides the sign of `char` and the size of `long`, so the same text
+/// states something else there.
+fn check_imported_targets(root: &Path, project: &ClickProject) -> Result<(), String> {
+    let target = |project: &ClickProject| {
+        crate::surface::selected_project_c_target(project).map_err(|error| error.report())
+    };
+    let ours = target(project)?;
+    for module in project.modules() {
+        if module.identity() == project.entry() {
+            continue;
+        }
+        // The module as the entry of its own verification.
+        let mut reached = std::collections::BTreeSet::from([module.identity()]);
+        let mut pending = vec![module];
+        while let Some(module) = pending.pop() {
+            for import in module.imports() {
+                if reached.insert(import) {
+                    pending.extend(project.modules().iter().find(|m| m.identity() == import));
+                }
+            }
+        }
+        let modules = (project.modules().iter())
+            .filter(|module| reached.contains(module.identity()))
+            .cloned();
+        let own = ClickProject::new(module.identity(), modules);
+        let theirs = target(&with_c_project_profile(own, &root.join(module.identity()))?)?;
+        if theirs != ours {
+            return Err(format!(
+                "`{}` is verified for the C target `{}`, so `{}`, which is verified for `{}`, cannot import it",
+                module.identity(),
+                theirs.name(),
+                project.entry(),
+                ours.name()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Reads the C sources the imported modules verify, with their local

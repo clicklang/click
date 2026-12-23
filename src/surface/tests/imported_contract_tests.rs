@@ -258,7 +258,7 @@ fn an_imported_contract_does_not_apply_to_another_projects_build_of_its_source()
                 refused
                     && error
                         .message()
-                        .contains("was not proved for the definition"),
+                        .contains("not compiled by the same `click.project.json`"),
                 "{}",
                 error.message()
             ),
