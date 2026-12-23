@@ -819,6 +819,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 11:06 UTC: no bypass in #7660 (21 false claims), #7673 (89), #7661
+  (27; proof `match` joins not tried) or #7676 (53). #7660 loses a true claim
+  its text doesn't name: after a write through a pointer a call returned, a
+  `calloc` block's zeros are forgotten even when the pointers are proved
+  separate. Not held; lane 5 to restore it. #7676 loses
+  `fact (let p = q; p[0]) == 0` when `p` reuses a resource parameter's name.
 - Lane 21, not holes, both also in plain C, one PR after #7672: a proof that
   never ends (`c - c / b`, mixed signedness; the equality graph keeps building
   conversions, `machine_relations.rs`), and an internal error on
