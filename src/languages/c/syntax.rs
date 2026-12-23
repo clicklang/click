@@ -11555,8 +11555,8 @@ impl Parser {
                 }
                 Some(other) => {
                     let is_call = self.peek_next() == Some(&Token::LParen);
-                    if is_call && let Some(signature) = self.pointer_hiding_allocator(&other) {
-                        let function = CExpression::Variable(self.resolve_name(&other));
+                    if is_call && let Some(signature) = self.pointer_hiding_allocator(other) {
+                        let function = CExpression::Variable(self.resolve_name(other));
                         let position = self.positions.get(self.position).cloned();
                         self.position += 1;
                         let arguments = self.parse_function_pointer_call_arguments(&signature)?;
@@ -11570,8 +11570,8 @@ impl Parser {
                         })
                     } else if is_call
                         && other == allocator::FREE
-                        && !self.names_object(&other)
-                        && self.call_target(&other) == allocator::FREE
+                        && !self.names_object(other)
+                        && self.call_target(other) == allocator::FREE
                     {
                         self.position += 1;
                         let arguments = self.parse_call_arguments(Some(allocator::FREE))?;
