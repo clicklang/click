@@ -43,6 +43,7 @@ pub(super) fn take_pointer_fact_merge_visits() -> usize {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::kernel::equality_graph) enum PointerFactKey {
     AddressSeparation,
+    PointerDistance,
     Predicate(u64),
     PredicateShape(String, usize, usize, crate::kernel::ProgramType),
     FunctionContracts,

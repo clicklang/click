@@ -2936,24 +2936,27 @@ pub(in crate::kernel) fn pointer_object_is_null_condition(
     pointer_is_null_condition(pointer.object_base())
 }
 
-/// Whether `defined(left - right)` follows without being stated: the pair
-/// shares an allocation, and an exact spelling of the two pointers either has
-/// one origin and explicit offsets in range, or displaces a pair whose
-/// distance is stated in the same direction: the opposite of a distance of
-/// `PTRDIFF_MIN` does not fit. Reads the two pointers' alias classes and proposes no
-/// other pointer.
+/// Whether `defined(left - right)` is stated for equal pointers or follows
+/// from what is stated: the pair shares an allocation, and either has one
+/// origin and explicit offsets whose difference is in range, or displaces two
+/// origins whose distance is stated in the same direction. The opposite
+/// direction is a different claim, since the opposite of a distance of
+/// `PTRDIFF_MIN` does not fit.
+///
+/// Reads the two written addresses and the one spelling the equality graph
+/// retains for each address class, so at most four pairs, and looks each
+/// stated distance up by the pair's address classes.
 pub(in crate::kernel) fn pointer_distance_follows(
     assumptions: &PureFactContext,
     left: &Pointer,
     right: &Pointer,
 ) -> bool {
-    let stated = |a: &Pointer, b: &Pointer| {
-        assumptions
-            .equality_graph
-            .knows_pointer_predicate(&pointer_distance_proposition(a, b))
-    };
     if !assumptions.knows_same_allocation(left, right) {
         return false;
+    }
+    let graph = &assumptions.equality_graph;
+    if graph.states_pointer_distance(left.address(), right.address()) {
+        return true;
     }
     let holds = |guards: Vec<PointerFormationGuard>| {
         guards
@@ -2962,33 +2965,65 @@ pub(in crate::kernel) fn pointer_distance_follows(
     };
     let width = pointer_value_step_width(left, left.program_type().pointee_width())
         .filter(|width| *width > 0);
-    let lefts = assumptions.pointer_equality_component(left.address());
-    let rights = assumptions.pointer_equality_component(right.address());
-    lefts.iter().any(|(a, _)| {
-        rights.iter().any(|(b, _)| {
-            crate::instrumentation::record_deterministic_work(1);
-            let (from, to) = (a.object_base(), b.object_base());
-            if from == to {
-                let Some((a, b)) = pointer_difference_offsets(a, b) else {
-                    return false;
-                };
-                let mut guards = Vec::new();
-                return a.into_iter().chain(b).all(|offset| {
-                    exact_pointer_index_i64_with_guards(offset, Some(1), &mut guards).is_some()
-                }) && holds(guards);
-            }
-            if (&from, &to) == (a, b) && (a, b) == (left.address(), right.address()) {
-                return false;
-            }
-            let origins = (
-                left.clone().with_address(from),
-                right.clone().with_address(to),
-            );
-            stated(&origins.0, &origins.1)
-                && width
-                    .is_some_and(|width| displaced_distance_guards(a, b, width).is_some_and(holds))
-        })
-    })
+    let follows = |a: &Address, b: &Address| {
+        let (from, to) = (a.object_base(), b.object_base());
+        if from == to {
+            return common_origin_distance_guards(a, b).is_some_and(holds);
+        }
+        (&from, &to) != (a, b)
+            && graph.states_pointer_distance(&from, &to)
+            && width.is_some_and(|width| displaced_distance_guards(a, b, width).is_some_and(holds))
+    };
+    let (a, b) = (left.address(), right.address());
+    if follows(a, b) {
+        return true;
+    }
+    let (x, y) = graph.numeric_address_spellings(a, b);
+    [(&x, b), (a, &y), (&x, &y)]
+        .into_iter()
+        .filter(|pair| *pair != (a, b))
+        .any(|(a, b)| follows(a, b))
+}
+
+/// The bounds that keep the byte distance of two addresses of one origin in
+/// `ptrdiff_t`: each offset is an exact signed index, and so is every partial
+/// sum of `left`'s offsets less `right`'s. Offsets that fit separately can be
+/// farther apart than `ptrdiff_t` holds.
+fn common_origin_distance_guards(
+    left: &Address,
+    right: &Address,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::machine_integer::Operation;
+    let (left, right) = pointer_difference_offsets(left, right)?;
+    let mut guards = Vec::new();
+    let mut distance: Option<SharedMachineIntegerTerm> = None;
+    let signed = left
+        .into_iter()
+        .map(|offset| (offset, false))
+        .chain(right.into_iter().map(|offset| (offset, true)));
+    for (offset, negated) in signed {
+        let index = exact_pointer_index_i64_with_guards(offset, Some(1), &mut guards)?;
+        let index = if negated {
+            exact_offset_operation(
+                Operation::Multiply,
+                index.operand_view(),
+                MachineOperandView::Shared(&int64_literal(-1)),
+                &mut guards,
+            )
+        } else {
+            index
+        };
+        distance = Some(match distance {
+            Some(distance) => exact_offset_operation(
+                Operation::Add,
+                distance.operand_view(),
+                index.operand_view(),
+                &mut guards,
+            ),
+            None => index,
+        });
+    }
+    Some(guards)
 }
 
 /// Whether C's subtraction precondition for this pair is the retained fact

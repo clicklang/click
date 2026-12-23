@@ -5331,11 +5331,21 @@ fn synthesize_surface_atomic_proposition(
         })?,
     );
     if observed.get() {
-        for expression in [&mut surface_left, &mut surface_right] {
+        for (term, expression) in [(left, &mut surface_left), (right, &mut surface_right)] {
             if !is_integer_observation(expression) {
+                let observed = if format == MachineIntegerType::Int64 {
+                    synthesize_signed_wide_operand(
+                        term.root(),
+                        expression.clone(),
+                        parameter_binding,
+                        state,
+                    )?
+                } else {
+                    expression.clone()
+                };
                 *expression = SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![expression.clone()].into(),
+                    arguments: vec![observed].into(),
                 };
             }
         }
@@ -6188,8 +6198,15 @@ fn raise_kernel_term_unaudited(
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             let expression = inputs.term(child)?;
-            if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
-                synthesize_signed_wide_operand(expression, parameter_binding, state)
+            // A shift count keeps its own type; every other operand of a signed
+            // operation is read signed, whatever format produced its word.
+            if *format == MachineIntegerType::Int64
+                && !matches!(
+                    operator,
+                    MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+                )
+            {
+                synthesize_signed_wide_operand(child, expression, parameter_binding, state)
             } else {
                 Some(expression)
             }
@@ -9090,13 +9107,28 @@ fn spelled_declared_type(
     }
 }
 
-/// Retain the signed interpretation of a word named by an unsigned binding.
+/// Retain the signed interpretation of a word named by an unsigned binding or
+/// computed by an unsigned operation.
 fn synthesize_signed_wide_operand(
+    term: &crate::kernel::KernelTerm,
     expression: SyntaxTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    if spelled_declared_type(&expression, parameter_binding, state) == Some(ProgramType::UInt64) {
+    use crate::kernel::KernelTermNode as Node;
+    let unsigned_operation = matches!(
+        term.node(),
+        Node::MachineBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } | Node::MachineUnary {
+            format: MachineIntegerType::UInt64,
+            ..
+        }
+    );
+    if unsigned_operation
+        || spelled_declared_type(&expression, parameter_binding, state) == Some(ProgramType::UInt64)
+    {
         synthesize_observation_operand(expression, ProgramType::Int64)
     } else {
         Some(expression)

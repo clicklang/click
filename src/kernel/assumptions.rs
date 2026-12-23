@@ -16240,6 +16240,11 @@ mod same_allocation_scaling_tests {
     include!("../scaling_tests/kernel/assumptions/same_allocation_tests.rs");
 }
 
+#[cfg(test)]
+mod pointer_distance_scaling_tests {
+    include!("../scaling_tests/kernel/assumptions/pointer_distance_tests.rs");
+}
+
 /// The truth-index condition and value of an algebraic equation
 /// `a == b` or disequality `!(a == b)`.
 fn algebraic_equation_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {

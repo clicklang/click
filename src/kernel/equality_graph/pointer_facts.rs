@@ -203,7 +203,9 @@ impl EqualityGraph {
     ) {
         use crate::kernel::{FunctionContract, ProgramValue, Proposition, Term};
         let proposition = source.proposition();
-        if self.adjust_address_separation_source(source, insert) {
+        if self.adjust_address_separation_source(source, insert)
+            || self.adjust_pointer_distance_source(source, insert)
+        {
             return;
         }
         let mut keys = Self::object_type_keys(proposition);
