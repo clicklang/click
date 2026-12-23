@@ -889,6 +889,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 19:12: Adler repair is PR #7775 (proof only, joins six adjacent invariants; explicit steps did not help). Verified here on 65596de6: 161 proofs, 21 s. Auto-merge after its 15 tests
+- SLOWDOWN for the user: since #7737 the implicit loop closer costs about 2.5 times more per invariant (lane 24, measured on the Adler loop); loops with many invariants may run out of budget
 - 19:10 rerun on 65596de6: newly refused 138, 158, 200, 206, 270, 272; nothing fixed came back; #7759 and #7764 merged since
 - 18:58: CI memory: `--ci-prepare` with CARGO_BUILD_JOBS=2 compiled everything in 750 s with at least 4.5 GB of 15 free; with the default 4 jobs it left 1.1 GB and was killed. The end failed only because zstd is missing here. One line in .github/workflows/tests.yml, step "Build exporters and test archive"; needs the user's yes
 - 18:56: #7772 (lane 1) repeats #7769 (lane 27), same rule in `cast_reading`; #7772 put back to draft, to be closed by lane 1. Lane 1's #51 prototype is ee74dd7d, one raise-lower difference left (uint8_pointer_distance_of_a_bounded_offset_uint64.md:14)
