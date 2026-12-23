@@ -574,6 +574,8 @@ private:
            "and non-variadic");
       return std::nullopt;
     }
+    if (method != nullptr && !supported_receiver_qualifiers(method))
+      return std::nullopt;
     std::optional<Json> virtual_method;
     if (ordinary_method && method->isVirtual()) {
       virtual_method = lower_virtual_method(method);
@@ -1147,6 +1149,9 @@ private:
           supported_pointer_element(pointer->getPointeeType())) ||
          (!parameter->getType().isConstQualified() &&
           !parameter->getType().isVolatileQualified() &&
+          // A declaration such as `memcpy`'s only states an interface; in a
+          // definition Clang trusts `__restrict`.
+          (opaque != nullptr || !parameter->getType().isRestrictQualified()) &&
           supported_void_pointee(pointer->getPointeeType())));
     const bool by_value_integer =
         !parameter->getType().hasQualifiers() &&
@@ -1312,8 +1317,9 @@ private:
         target->getPointeeType()->getAs<clang::EnumType>()->getDecl()->getQualifiedNameAsString() == "std::byte";
   }
 
+  // A `_BitInt(N)` wraps at `N` bits, which its storage size does not show.
   bool supported_integer_type(clang::QualType type) const {
-    return type->isIntegerType() &&
+    return type->isIntegerType() && !type->isBitIntType() &&
         (context_.hasSameType(type.getUnqualifiedType(), context_.UnsignedCharTy) ||
          context_.hasSameType(type.getUnqualifiedType(), context_.CharTy) ||
          context_.getTypeSize(type) == 32 || context_.getTypeSize(type) == 64 ||
@@ -1427,9 +1433,45 @@ private:
     return Json(std::move(result));
   }
 
+  // Whether `const` is the only qualifier. The artifact records no other, so
+  // `volatile`, `__restrict` and an address space must be refused, not lost.
+  static bool at_most_const(clang::Qualifiers qualifiers) {
+    qualifiers.removeConst();
+    return qualifiers.empty();
+  }
+
+  // `this` is `__restrict` in a method declared so: Clang then assumes that
+  // no parameter aliases the object.
+  bool supported_receiver_qualifiers(const clang::CXXMethodDecl *method) {
+    if (at_most_const(method->getMethodQualifiers()))
+      return true;
+    fail(method->getLocation(),
+         "a C++ method may be qualified only by const; `volatile`, "
+         "`__restrict` and address spaces are not modeled");
+    return false;
+  }
+
+  // Click takes an object's alignment from its canonical type, so an alias
+  // that changes it, `typedef int packed_int __attribute__((aligned(1)))`,
+  // names a type the artifact cannot state.
+  bool canonical_alignment(clang::QualType type, clang::SourceLocation location) {
+    if (type->isVoidType() || type->isFunctionType() || type->isReferenceType() ||
+        type->isIncompleteType() || type->isDependentType() ||
+        context_.getTypeAlign(type) == context_.getTypeAlign(type.getCanonicalType()))
+      return true;
+    fail(location, "a C++ type alias that changes its type's alignment is not modeled");
+    return false;
+  }
+
   std::optional<Json> lower_referent(clang::QualType type,
                                     clang::SourceLocation location,
                                     const clang::TypedefNameDecl *source_alias) {
+    if (!at_most_const(type.getQualifiers())) {
+      fail(location,
+           "a C++ pointer's or reference's object may be qualified only by "
+           "const; `volatile`, `__restrict` and address spaces are not modeled");
+      return std::nullopt;
+    }
     if (const auto *record = layout_free_referent(type)) {
       if (!remember_layout_free_record(record))
         return std::nullopt;
@@ -1446,8 +1488,16 @@ private:
   std::optional<Json>
   lower_type(clang::QualType type, clang::SourceLocation location,
              const clang::TypedefNameDecl *source_alias = nullptr) {
+    if (type->isReferenceType() && type.hasQualifiers()) {
+      fail(location,
+           "a `__restrict` C++ reference is an unchecked promise that its "
+           "object has no alias");
+      return std::nullopt;
+    }
     if (std_function_prototype(type) != nullptr)
       return lower_function_pointer_type(type, location);
+    if (!canonical_alignment(type, location))
+      return std::nullopt;
     if (type->isVoidType()) {
       llvm::json::Object result;
       result["kind"] = type.isConstQualified() ? "const_void" : "void";
@@ -2826,6 +2876,20 @@ private:
     if (local == nullptr || !local->hasLocalStorage() || local->isStaticLocal()) {
       fail(statement->getBeginLoc(),
            "the supported C++ local must have automatic storage");
+      return std::nullopt;
+    }
+    // An attribute can run code at the scope's end (`cleanup`), or change the
+    // object's alignment or initial value. Accept only those that do not.
+    for (const clang::Attr *attribute : local->attrs()) {
+      if (attribute->isImplicit() ||
+          llvm::isa<clang::UnusedAttr, clang::UsedAttr, clang::DeprecatedAttr,
+                    clang::AnnotateAttr>(attribute) ||
+          (llvm::isa<clang::AlignedAttr>(attribute) &&
+           context_.getDeclAlign(local) >= context_.getTypeAlignInChars(local->getType())))
+        continue;
+      fail(attribute->getLocation(),
+           std::string("the `") + attribute->getSpelling() +
+               "` attribute on a C++ local is not modeled");
       return std::nullopt;
     }
     if (!remember_local_declaration(function, local)) {
@@ -5299,6 +5363,16 @@ private:
              "C++ default arguments require an integral constant expression");
         return std::nullopt;
       }
+      // The call evaluates its default argument at run time, where
+      // `__builtin_is_constant_evaluated()` is false.
+      clang::Expr::EvalResult runtime;
+      if (!value->EvaluateAsInt(runtime, context_, clang::Expr::SE_NoSideEffects,
+                                /*InConstantContext=*/false) ||
+          runtime.Val.getInt() != evaluated.Val.getInt()) {
+        fail(defaulted->getUsedLocation(),
+             "a C++ default argument cannot depend on constant-evaluation context");
+        return std::nullopt;
+      }
       auto value_type = lower_type(defaulted->getType(), defaulted->getUsedLocation());
       if (!value_type)
         return std::nullopt;
@@ -7196,6 +7270,8 @@ private:
                "` must be noexcept; throwing contracts are not modeled");
       return std::nullopt;
     }
+    if (method != nullptr && !supported_receiver_qualifiers(method))
+      return std::nullopt;
     std::optional<Json> return_type;
     llvm::json::Object function_kind;
     const clang::CXXRecordDecl *record =

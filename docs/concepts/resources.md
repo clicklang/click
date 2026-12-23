@@ -27,12 +27,13 @@ memory accesses must be covered by the current resource context:
   ordinary local access uses it without additional proof annotations,
 - ordinary record declarations and construction destinations create ownership
   of their complete byte size, including padding, without initializing fields;
-- legacy automatic arrays retain implicit local access.
+- automatic array declarations create ownership of the whole array.
 
-Scalar allocation ownership is independent of initialization. It can be lent to
+Allocation ownership is independent of initialization. It can be lent to
 an ordinary helper contract and is retired when storage leaves its scope or is
 re-declared. Folding or transferring the permission does not leave a second
-implicit capability for direct local access.
+implicit capability for a direct store, to an automatic object or to one with
+static storage.
 
 ## Resource context and families
 
@@ -204,7 +205,7 @@ adds the pure postconditions. It does not execute the callee body. The callee
 must therefore have a contract in the sidecar, as a function the sidecar
 verifies (in any order) or as an `extern` declaration; otherwise Click reports
 that the sidecar states no contract for it. A viewed range rooted in a caller
-local is borrowed from the caller frame's implicit ownership; external ranges
+local is borrowed from the caller frame's ownership of it; external ranges
 still require explicit resource facts.
 
 Postconditions are the caller's only knowledge of changes made by an opaque

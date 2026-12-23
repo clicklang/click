@@ -923,7 +923,10 @@ declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
 at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 `u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. At a struct, `exchange<T: Copy>(left: &mut T, right:
+calling generic code. A struct whose drop runs the crate's code, one with an
+`impl Drop` or a box field, is refused as a type argument, and so is a box of
+one: generic code drops a `T` by the abstract drop, whose contract states no
+effect on memory. At a struct, `exchange<T: Copy>(left: &mut T, right:
 &mut T)` called with two `&mut generic_struct_values::Pair` is the instance
 `exchange<generic_struct_values::Pair>`, and its `ensures *left ==
 old(*right)` compares two struct values: every field of one equal to the
@@ -2822,6 +2825,14 @@ of the argument even when checked Rust arithmetic introduces a MIR temporary.
 The next measure must be nonnegative and strictly smaller. An unchanged
 argument is refused. This uses the same call-ranked expression measure for
 `i32` and `i64` parameters.
+
+A call through a trait method's interface may execute any implementation of
+it, and a call of a generic function's instance, `ping::<u32>(0)`, executes the
+generic function. Recursion through either is refused, since no measure ranks
+such a call: an implementation of `Shape::area` that calls `total(self)`, where
+`total` calls `area` through its bound, has no termination evidence. The check
+follows the interface and not the receiver, so an implementation that calls the
+same interface on another type's value is refused too.
 
 `tests/fixtures/rust-verification/recursive-countdown/r.click` verifies the
 unchanged `countdown(n - 1)` functions at both widths;
