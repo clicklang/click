@@ -17759,8 +17759,7 @@ impl Parser {
             CExpression::BuiltinConstantP { .. } | CExpression::Int32Literal(_) => {
                 Some(InterfaceType::Int32)
             }
-            // A character constant, which has type `int` (C11 6.4.4.4p10).
-            CExpression::UInt8Literal(_) => Some(InterfaceType::Int32),
+            CExpression::UInt8Literal(_) => Some(InterfaceType::UInt8),
             CExpression::UInt32Literal(_) => Some(InterfaceType::UInt32),
             CExpression::Int64Literal(_, rank) => Some(InterfaceType::Int64(*rank)),
             CExpression::UInt64Literal(_, rank) => Some(InterfaceType::UInt64(*rank)),
