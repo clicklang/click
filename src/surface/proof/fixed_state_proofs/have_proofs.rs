@@ -315,6 +315,9 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// The bound arrays stand at different states and `bound_array_memories`
     /// names each one's, so a read through any other pointer is refused.
     pub(in crate::surface) arrays_at_different_states: bool,
+    /// The state every read of the proposition uses, when that is not the
+    /// lowering state: a theorem applied to arrays of one earlier state.
+    pub(in crate::surface) read_point: Option<&'a SpecPoint>,
     /// Click functions that stay applications: the proof unfolds them itself.
     pub(in crate::surface) opaque_click_functions: Option<&'a BTreeSet<String>>,
     /// The facts the lowering's obligations are checked against, when they
@@ -518,6 +521,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         local_values,
         bound_array_memories,
         arrays_at_different_states,
+        read_point,
         opaque_click_functions,
         obligation_assumptions,
         assumed_interface,
@@ -559,6 +563,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
             resource_values: resource_values.cloned().unwrap_or_default(),
             local_values: local_values.cloned().unwrap_or_default(),
             arrays_at_different_states,
+            read_point: read_point.cloned(),
         },
         elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;

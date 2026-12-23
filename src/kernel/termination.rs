@@ -3455,13 +3455,21 @@ fn verified_loop_ranking_measures(
     BTreeMap<usize, Vec<LoopTerminationMeasure>>,
     BTreeSet<usize>,
 ) {
+    summarized_loop_ranking_measures(rules.iter().filter_map(|rule| rule.loop_evidence.as_ref()))
+}
+
+/// The measures of the summarized loops that every summary ranks, and the
+/// loops that some summary leaves unranked.
+fn summarized_loop_ranking_measures<'a>(
+    summarized: impl Iterator<Item = &'a loop_evidence::LoopEvidence>,
+) -> (
+    BTreeMap<usize, Vec<LoopTerminationMeasure>>,
+    BTreeSet<usize>,
+) {
     let mut certified: BTreeMap<usize, Vec<LoopTerminationMeasure>> = BTreeMap::new();
     let mut unranked = BTreeSet::new();
-    for rule in rules {
+    for evidence in summarized {
         charge_termination_work(1);
-        let Some(evidence) = &rule.loop_evidence else {
-            continue;
-        };
         match &evidence.measure {
             Some(measure) => certified
                 .entry(evidence.index)

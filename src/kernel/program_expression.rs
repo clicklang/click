@@ -94,7 +94,7 @@ child_visitor!(pub try_for_each_child, &'a ProgramExpression);
 child_visitor!(pub(crate) try_for_each_child_mut, &'a mut ProgramExpression);
 
 /// Visit direct children mutably in source order.
-pub(crate) fn for_each_child_mut(
+pub fn for_each_child_mut(
     expression: &mut ProgramExpression,
     mut visit: impl FnMut(&mut ProgramExpression),
 ) {

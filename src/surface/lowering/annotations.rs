@@ -2336,6 +2336,9 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
     context.arrays_at_different_states = declarations.arrays_at_different_states;
+    if let Some(point) = declarations.read_point {
+        context.current_point = point;
+    }
     context.resource_values = declarations.resource_values;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
@@ -8742,6 +8745,8 @@ pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) local_values: PersistentBinderMap<SpecExpression>,
     /// See [`SpecElaborationContext::arrays_at_different_states`].
     pub(in crate::surface) arrays_at_different_states: bool,
+    /// The state the clause reads, when it is not the lowering state.
+    pub(in crate::surface) read_point: Option<SpecPoint>,
 }
 
 /// A lowered argument as its parameter takes it: an object pointer's with
