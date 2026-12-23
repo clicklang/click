@@ -7008,6 +7008,20 @@ fn prepare_verified_function_call<'a>(
             )));
         }
     };
+    if let Some(undefined_behavior) = argument_values.native_values().and_then(|values| {
+        stale_pointer_contract_argument(
+            caller_state,
+            contract_interface.parameters(),
+            values,
+            &path_assumptions,
+        )
+    }) {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::UndefinedBehavior(undefined_behavior),
+            facts,
+            argument_obligations,
+        )));
+    }
     let callee_identity_state = entry_state.clone();
     // A locked call from a proof that holds only a typed `mutex_use` share
     // enters the escrowed population there first, as a lock would: a fresh
