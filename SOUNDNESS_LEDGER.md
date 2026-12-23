@@ -816,8 +816,13 @@ generated in resource bodies. Speed not measured.
 
 - Nightly, not from the hunt: `mdtests/forall_viewable_range.md` fails on
   d45483ed and 34a5f578, passes on 213e9857 ("ambiguous arithmetic in theorem
-  `contains_subrange` argument for `I`"); probably #7604
-  (`codex/explicit-arithmetic-inference`). A refused true claim.
+  `contains_subrange` argument for `I`"), and so does
+  `c_named_function_contract_accepts_symbolic_mutable_subrange.md`; #7604
+  (`codex/explicit-arithmetic-inference`). Refused true claims. User told.
+- Nightly-only mdtests (lane 19): 1,208 pass at 8f808ba0; 4 fail at defd9708:
+  the two above, the #7590 one (lane 14), and
+  `a_store_below_an_owned_global_range_is_refused.md` (#7601 changed the
+  message; still refused; lane 19 updates the text). No false claim accepted.
 - Lost controls (lane 12): `15/b_true_control` was accepted only through 15;
   it verifies with no written proof, or with `otherwise { finish(); ... }`.
   The refusal asks for `0 <= <unnamed A>` instead of saying that the loop
