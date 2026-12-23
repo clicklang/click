@@ -6365,6 +6365,7 @@ pub(super) fn apply_program_equality(
                     // for the shared address-class lookup, not for all owners.
                     facts.push(ExecutionPureFact::new(separation));
                 }
+                let unmerged = literal_and_writable_object(state, &left, &right);
                 let (compared_left, compared_right) = (left.clone(), right.clone());
                 apply_pointer_adjacency_guard(
                     state,
@@ -6373,7 +6374,14 @@ pub(super) fn apply_program_equality(
                     facts,
                     obligations,
                     assumptions,
-                    move |facts, obligations| {
+                    move |mut facts, obligations| {
+                        // The guard has excluded one past an object's end.
+                        if unmerged {
+                            facts.push(ExecutionPureFact::new(Proposition::condition_is(
+                                StoredConditionTerm::numeric_pointer_address_equal(&left, &right),
+                                false,
+                            )));
+                        }
                         condition_as_program_int32_paths_valued(
                             program_pointer_comparison_condition(left, right),
                             facts,
@@ -6666,8 +6674,8 @@ pub(super) fn evaluate_program_logical_paths(
 /// keeps the facts it had. A written proof keeps the placement condition
 /// even when the facts decide it.
 ///
-/// Only a pair whose blocks are proven distinct is examined; any other pair
-/// is already an undecided condition. Null comparisons and same-block
+/// Only a pair whose blocks are proven distinct is examined, or a literal and
+/// a writable object; any other pair is already an undecided condition. Null comparisons and same-block
 /// comparisons are unaffected. A pointer at its object's start is never
 /// taken for its one-past end, so two objects' starts stay decided; the
 /// kernel's objects are nonempty.
@@ -6680,7 +6688,9 @@ fn apply_pointer_adjacency_guard(
     assumptions: &PureFactContext,
     apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    if !left.addresses_proven_distinct(right) || left.is_in_null_block() || right.is_in_null_block()
+    if !left.addresses_proven_distinct(right) && !literal_and_writable_object(state, left, right)
+        || left.is_in_null_block()
+        || right.is_in_null_block()
     {
         return apply(facts, obligations);
     }
@@ -6745,6 +6755,21 @@ fn apply_pointer_adjacency_guard(
     };
     paths.extend(apply(facts, obligations));
     paths
+}
+
+/// Whether one pointer is into a string literal and the other into an object
+/// with external linkage that the state records as writable. A compiler can
+/// store a literal and a constant once, but never a literal and an object the
+/// program may write. Their names alone do not tell the two apart.
+fn literal_and_writable_object(state: &ExecutionState, left: &Address, right: &Address) -> bool {
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(literal, object)| {
+            matches!(literal.base, AddressBase::StringLiteral { .. })
+                && matches!(&object.base, AddressBase::Concrete(name) if AddressBase::is_global_name(name))
+                && state.memory().has_block(&object.base)
+                && !state.memory().is_read_only_block(&object.base)
+        })
 }
 
 /// The pointer's displacement from its object's base: its offset for a block
