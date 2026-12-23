@@ -602,7 +602,8 @@ impl KernelTerm {
         let KernelType::Program(source) = pointer.ty() else {
             return None;
         };
-        if !source.is_object_pointer() {
+        let slice = source.is_slice_pointer();
+        if !source.is_object_pointer() && !slice {
             return None;
         }
         // A null array views no memory, so the state it was formed at would
@@ -612,6 +613,7 @@ impl KernelTerm {
         let null = matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
             && matches!(address.offset().node(), KernelAddressOffset::Constant(0));
         if !null
+            && !(slice && source.pointee() == Some(element_type))
             && source.pointee_type() != Some(element_type)
             && !source.pointer_types_compatible(element_type.ptr())
         {

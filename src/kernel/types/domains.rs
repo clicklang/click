@@ -43,7 +43,8 @@ impl KernelType {
     /// referenced object may be a whole record or row, even though only
     /// individual cells of that storage can be read as program values.
     pub fn array_reference(element: ProgramType) -> Option<Self> {
-        (element.is_value() || element.is_aggregate()).then_some(Self::ArrayRef(element))
+        (element.is_value() || element.is_aggregate() || element.ptr().is_slice_pointer())
+            .then_some(Self::ArrayRef(element))
     }
 
     pub fn array_reference_element(&self) -> Option<ProgramType> {
