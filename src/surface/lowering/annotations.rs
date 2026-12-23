@@ -7428,6 +7428,15 @@ impl AnnotationLowerer<'_> {
                 ProgramExpression::Variable(name),
             )),
             Some(SpecBinding::Expression(value)) => Ok(value.clone()),
+            // The name is the local's from its declaration on, so it does not
+            // fall back to a global the local hides.
+            None if environment
+                .reference_state
+                .as_ref()
+                .is_some_and(|state| state.locals().is_uninitialized_object(&name)) =>
+            {
+                Err(format!("local `{name}` has no value at that point"))
+            }
             None if environment
                 .reference_state
                 .as_ref()
@@ -9110,6 +9119,16 @@ fn point_environment(
             .iter_retained()
             .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone()).into())),
     );
+    // A local that hides a parameter at that state takes its name even
+    // before it holds a value.
+    let hidden_parameters = entry_values
+        .iter_retained()
+        .map(|(name, _)| name)
+        .filter(|name| state.locals().hides_parameter(name))
+        .collect::<Vec<_>>();
+    for name in &hidden_parameters {
+        values.remove(name.as_str());
+    }
     if let Some(names) = &capture_referenced_names {
         for name in names.iter() {
             check_integer_lowering_work(1)?;
@@ -9178,6 +9197,9 @@ fn point_environment(
             )
         })
         .collect::<BTreeMap<_, _>>();
+    for name in &hidden_parameters {
+        array_refs.remove(&SurfaceBinder::from(name.as_str()));
+    }
     if let Some(names) = &capture_referenced_names {
         for name in names.iter() {
             check_integer_lowering_work(1)?;
