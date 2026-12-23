@@ -1031,7 +1031,9 @@ fn instantiate_generic_theorem_application_definition(
             .into());
         }
     }
-    if pure_theorems::kernel_law_index_types(definition.name()).is_none() {
+    if definition.kind != TheoremKind::Axiom
+        && pure_theorems::kernel_law_index_types(definition.name()).is_none()
+    {
         check_element_sizes(definition, &substitution, spec_definitions)?;
     }
     spec_definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
@@ -1058,7 +1060,8 @@ fn instantiate_generic_theorem_application_definition(
 
 /// A generic theorem was proved with every `T*` stepping by the stand-in
 /// width. Its use at elements of another size needs a statement that no size
-/// changes. The laws the kernel proves at each use's own width are exempt.
+/// changes. The laws the kernel proves at each use's own width are exempt, and
+/// so are the library's axioms, which are stated for elements of every size.
 fn check_element_sizes(
     definition: &TheoremDefinition,
     substitution: &generics::TypeSubstitution,

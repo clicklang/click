@@ -227,7 +227,7 @@ mod tests {
             "ensures same(p) == p;",
             "ensures same<T>(p) == same(q) implies p == q;",
             "requires 0 <= i; ensures contains(memory(p[0..i]), memory(p[1..3]));",
-            "ensures separate(memory(p[0..1]) * memory(p[1..2]), memory(p[i]));",
+            "ensures separate(memory(p[0..1]) * memory(p[1..2]), memory(p[i..4]));",
         ] {
             assert!(holds(statement), "{statement}");
         }
@@ -245,6 +245,8 @@ mod tests {
             // The product of a 64-bit bound and the element size can wrap.
             "ensures contains(memory(p[0..n]), memory(p[0..1]));",
             "ensures contains(memory(p[0..2147483648]), memory(p[0..1]));",
+            "ensures contains(memory(p[0..i]), memory(p[i]));",
+            "ensures p + 1 == q + 1;",
             // How far apart two pointers lie is not a number of elements.
             "ensures separate(memory(p[0..1]), memory(q[0..1]));",
             "ensures contains(r, memory(p[0..1]));",

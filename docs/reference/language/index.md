@@ -1574,8 +1574,8 @@ on that size: it compares `T*` values with `==` or `!=`, or relates by
 `contains` and `separate` the ranges of one pointer, whose bounds are `int32`
 parameters or literals
 ([`a_generic_theorem_about_any_element_size.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_about_any_element_size.md)).
-State any other theorem for the concrete element type. The `click::separation`
-laws over `T*` apply at every size. In a C++ template or a generic Rust function
+State any other theorem for the concrete element type. The laws of
+`click::separation` apply at every size. In a C++ template or a generic Rust function
 a `T*` has no step, in its contract or in C++ code
 ([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
 
