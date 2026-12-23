@@ -94,6 +94,8 @@ pub struct ImportedFunction {
     /// The interface function a crate trait method's implementation
     /// implements, whose contract its own must refine.
     pub(super) trait_interface: Option<String>,
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub(super) pure_cpp_override: bool,
     /// The generic function this declaration is an instance of, verified
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
@@ -938,6 +940,16 @@ impl ImportedFunction {
         self
     }
 
+    pub(crate) fn with_pure_cpp_override(mut self, pure: bool) -> Self {
+        self.pure_cpp_override = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method that overrides another.
+    pub fn is_pure_cpp_override(&self) -> bool {
+        self.pure_cpp_override
+    }
+
     /// The interface function this function implements, when it is a crate
     /// trait method's implementation.
     pub fn trait_interface(&self) -> Option<&str> {
@@ -1090,6 +1102,7 @@ impl ImportedFunction {
             positional_parameters: false,
             closure_captures: 0,
             trait_interface: None,
+            pure_cpp_override: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,

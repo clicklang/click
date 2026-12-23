@@ -868,10 +868,8 @@ fn advance_execution_proof_statement(
                     if let ProgramStatement::Loop {
                         test: loop_test, ..
                     } = statement
+                        && let Some(condition) = loop_test.entry_condition()
                     {
-                        let Some(condition) = loop_test.entry_condition() else {
-                            continue;
-                        };
                         let exit_condition =
                             SyntaxProposition::Not(Box::new(surface_program_condition(
                                 condition,

@@ -2815,9 +2815,11 @@ pub enum CExpression {
     StatementExpression {
         /// True for the place produced by a block-scope compound literal.
         aggregate_lvalue: bool,
-        /// Effects of a literal initializer, retained for enclosing C order checks.
+        /// Effects of a literal initializer or a body, retained for enclosing C order checks.
         initializer_call: Option<SourcePosition>,
         initializer_assignment: Option<SourcePosition>,
+        /// The outer names a GNU statement expression's body assigns.
+        assigned: Vec<BindingName>,
         /// Objects owned by a GNU expression's inner block, retired after its value.
         scope_lifetimes: Vec<BindingName>,
         body: Box<CStatement>,
@@ -9035,6 +9037,7 @@ impl Parser {
             positional_parameters: false,
             closure_captures: 0,
             trait_interface: None,
+            pure_cpp_override: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
@@ -11330,7 +11333,19 @@ impl Parser {
                     && self.peek_n(4) == Some(&Token::LParen) =>
             {
                 self.position += 3;
+                let position = self.positions.get(self.position).cloned();
                 let function_name = self.expect_ident("function name after `(void)`")?;
+                if let Some(signature) = self.function_pointer_object(&function_name) {
+                    let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                    self.expect(Token::Semicolon)?;
+                    return Ok(CStatement::IndirectCall {
+                        function: CExpression::Variable(self.resolve_name(&function_name)),
+                        signature,
+                        arguments,
+                        position,
+                        site: CSite::NONE,
+                    });
+                }
                 let arguments = self.parse_call_arguments(Some(&function_name))?;
                 self.expect(Token::Semicolon)?;
                 Ok(CStatement::Call {
@@ -11598,7 +11613,7 @@ impl Parser {
                 }
                 Some(other) => {
                     let is_call = self.peek_next() == Some(&Token::LParen);
-                    if is_call && let Some(signature) = self.pointer_hiding_allocator(other) {
+                    if is_call && let Some(signature) = self.function_pointer_object(other) {
                         let function = CExpression::Variable(self.resolve_name(other));
                         let position = self.positions.get(self.position).cloned();
                         self.position += 1;
@@ -14141,8 +14156,7 @@ impl Parser {
                 // The call goes through the pointer itself, named as the
                 // source writes it.
                 let function_name = callee_source_text(&function);
-                self.callback_statement_sources
-                    .insert((function_name.clone()).into(), function.clone());
+                self.record_callback_source(&function_name, &function);
                 prefix.push(CStatement::Call {
                     function_name,
                     arguments,
@@ -15005,7 +15019,16 @@ impl Parser {
         let Some(position) = first_assignment_position(expression) else {
             return Ok(());
         };
-        if Self::compound_literal_storage_address(expression) {
+        if Self::compound_literal_storage_address(expression)
+            // Its body and value are full expressions, complete before the read.
+            || matches!(
+                expression,
+                CExpression::StatementExpression {
+                    aggregate_lvalue: false,
+                    ..
+                }
+            )
+        {
             return Ok(());
         }
         let Some(targets) = assignment_chain_targets(expression) else {
@@ -15734,8 +15757,7 @@ impl Parser {
         // The call goes through the pointer itself, named as the source
         // writes it; the rest of the expression reads its result.
         let function_name = callee_source_text(&function);
-        self.callback_statement_sources
-            .insert((function_name.clone()).into(), function.clone());
+        self.record_callback_source(&function_name, &function);
         let call = self.next_call_result;
         self.next_call_result = self.next_call_result.saturating_add(1);
         let (interface_type, pointee_constant) =
@@ -16228,14 +16250,22 @@ impl Parser {
             .contains_key(&self.resolve_name(source_name))
     }
 
-    /// The function pointer a call to `source_name` calls, when an object
-    /// hides the allocator function of that name. Later stages recognize an
-    /// allocator call by its name, so such a call keeps its pointer.
-    fn pointer_hiding_allocator(&self, source_name: &str) -> Option<CallbackInterface> {
-        allocator::named(source_name)?;
+    /// The signature of the function-pointer object that `source_name` names,
+    /// if any. An object hides a function of its name, and later stages find
+    /// a direct callee by name, so a call through the object keeps its pointer.
+    fn function_pointer_object(&self, source_name: &str) -> Option<CallbackInterface> {
         self.variable_types
             .callback(&self.resolve_name(source_name))
             .cloned()
+    }
+
+    /// Keeps the expression a call's callee text stands for. A variable's own
+    /// name needs no entry, unless it could be taken for an allocator's.
+    fn record_callback_source(&mut self, text: &str, function: &CExpression) {
+        if !matches!(function, CExpression::Variable(_)) || allocator::named(text).is_some() {
+            self.callback_statement_sources
+                .insert(text.into(), function.clone());
+        }
     }
 
     /// Whether the next tokens call a function by its name.
@@ -16245,7 +16275,7 @@ impl Parser {
                 !matches!(
                     name,
                     "sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof"
-                ) && self.pointer_hiding_allocator(name).is_none()
+                ) && self.function_pointer_object(name).is_none()
             })
     }
 
@@ -17257,7 +17287,7 @@ impl Parser {
                             ));
                         }
                     };
-                    if let Some(signature) = self.pointer_hiding_allocator(&source_name) {
+                    if let Some(signature) = self.function_pointer_object(&source_name) {
                         let arguments = self.parse_function_pointer_call_arguments(&signature)?;
                         expression = CExpression::IndirectCall {
                             function: Box::new(expression),
@@ -18494,6 +18524,7 @@ impl Parser {
     /// expression is kept separate from the compound body until the ordinary
     /// expression-lowering pass can materialize its value in a temporary.
     fn parse_statement_expression(&mut self) -> Result<CExpression, CSyntaxError> {
+        let start = self.here();
         self.expect(Token::LParen)?;
         self.expect(Token::LBrace)?;
         self.push_scope();
@@ -18547,12 +18578,14 @@ impl Parser {
                     ));
                 }
                 let body = self.lower_call_expressions(body)?;
+                let (calls, assigned) = statement_outer_effects(&body);
                 let (body, scope_lifetimes) = self.compound_literal_block_storage(body);
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
-                    initializer_call: None,
-                    initializer_assignment: None,
+                    initializer_call: start.clone().filter(|_| calls),
+                    initializer_assignment: start.filter(|_| !assigned.is_empty()),
+                    assigned,
                     scope_lifetimes,
                     body: Box::new(body),
                     value: Box::new(value),
@@ -19671,6 +19704,9 @@ fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool
                 ..
             } => names.push(name.clone()),
             CExpression::Assignment { .. } => only_names = false,
+            CExpression::StatementExpression { assigned, .. } => {
+                names.extend(assigned.iter().cloned());
+            }
             _ => {}
         }
         super::address_taken::child_expressions(expression, &mut expressions, &mut statements);
@@ -19682,6 +19718,68 @@ fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool
     only_names
 }
 
+/// Whether a statement expression's lowered body can change memory, and the
+/// names declared outside it that it assigns.
+fn statement_outer_effects(body: &CStatement) -> (bool, Vec<BindingName>) {
+    fn stored_object(mut place: &CExpression) -> Option<&BindingName> {
+        loop {
+            place = match place {
+                CExpression::Variable(name) => return Some(name),
+                CExpression::AddressOf(place)
+                | CExpression::Cast {
+                    expression: place, ..
+                }
+                | CExpression::PointerOffsetBytes { pointer: place, .. }
+                | CExpression::Subobject { pointer: place, .. }
+                | CExpression::AggregateAddress { pointer: place, .. }
+                | CExpression::UnionAddress { pointer: place, .. }
+                | CExpression::Add(place, _) => place,
+                _ => return None,
+            };
+        }
+    }
+    let mut declared = BTreeMap::new();
+    let mut assigned = Vec::new();
+    let mut stored = Vec::new();
+    let mut memory = false;
+    let mut pending = vec![body];
+    while let Some(statement) = pending.pop() {
+        match statement {
+            CStatement::Declare {
+                name,
+                interface_type,
+                ..
+            } => {
+                declared.insert(name.binding(), interface_type.is_pointer());
+            }
+            CStatement::DeclareStructValue { name, .. } => {
+                declared.insert(name.binding(), false);
+            }
+            CStatement::Assign { name, .. } => assigned.push(name),
+            CStatement::HeapAllocate { target, .. } => {
+                assigned.push(target);
+                memory = true;
+            }
+            CStatement::Store { pointer, .. } => stored.push(stored_object(pointer)),
+            CStatement::AggregateCopy { target, .. } => stored.push(stored_object(target)),
+            CStatement::Call { .. }
+            | CStatement::CallResult { .. }
+            | CStatement::IndirectCall { .. }
+            | CStatement::HeapFree { .. }
+            | CStatement::SequentialStore { .. }
+            | CStatement::Update { .. } => memory = true,
+            _ => {}
+        }
+        super::address_taken::child_statements(statement, &mut Vec::new(), &mut pending);
+    }
+    // A store through a declared pointer leaves the body's own objects.
+    memory |= stored
+        .into_iter()
+        .any(|object| object.and_then(|name| declared.get(name)) != Some(&false));
+    assigned.retain(|name| !declared.contains_key(name));
+    (memory, assigned.into_iter().cloned().collect())
+}
+
 /// The names a chain of simple assignments `a = b = value` assigns, when
 /// `expression` is such a chain and `value` holds no further assignment.
 fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>> {
@@ -19689,6 +19787,15 @@ fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>
     // cell. This permits unrelated scalar accumulators in `sum += *p++`.
     match expression {
         CExpression::ScalarUpdate { name, .. } => return Some(vec![name.clone()]),
+        CExpression::StatementExpression {
+            aggregate_lvalue: false,
+            assigned,
+            value,
+            ..
+        } => {
+            return (!assigned.is_empty() && first_assignment_position(value).is_none())
+                .then(|| assigned.clone());
+        }
         CExpression::Load(pointer, _)
         | CExpression::Cast {
             expression: pointer,
