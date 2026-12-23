@@ -300,6 +300,10 @@ its signature says `diverges`. See [C termination](#c-termination). Checked
 undefined behavior, resource authority, and declared write footprints remain
 safety properties of every finite execution prefix, including prefixes of an
 execution that never returns, which is what a `diverges` contract keeps.
+A verified C++ function cannot be declared `diverges`: C++ makes an endless
+loop or recursion without I/O, volatile access or synchronization undefined
+behavior, and Clang and GCC delete such loops at `-O2`. An `extern` contract in
+a C++ project may carry the marker, but no verified C++ function can call it.
 
 ### Exceptional results
 

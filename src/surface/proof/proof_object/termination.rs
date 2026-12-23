@@ -86,6 +86,15 @@ impl<'a> Proof<'a> {
             .termination_diagnostics
             .failure(self.state.termination_scope()?, self.goal()?)
     }
+    pub(in crate::surface::proof) fn termination_is_cpp(&self) -> bool {
+        match self.context.as_ref() {
+            ProofContext::Pure(context) => context
+                .spec_definitions
+                .termination_source_names
+                .is_some_and(|names| names.is_cpp()),
+            _ => false,
+        }
+    }
     pub(in crate::surface::proof) fn termination_tactic_names(&self) -> &BTreeSet<String> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             unreachable!("termination is a proposition proof")

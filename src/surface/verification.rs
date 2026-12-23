@@ -2262,6 +2262,8 @@ fn verify_program_in_context(
             .with_execution_names(&termination_kernel_names)
             .with_reference_bindings(&file.binding_contracts.written),
     );
+    refuse_diverging_cpp_functions(&file)?;
+    let cpp = file.source_language() == crate::languages::SourceLanguage::Cpp;
     let (termination_plans, requested_termination) = program_function_termination_plans(
         &file,
         selected_functions.as_ref(),
@@ -3010,7 +3012,9 @@ fn verify_program_in_context(
             diverging_contracts: &diverging_contracts,
             has_unselected_functions: !unselected_executing_names.is_empty(),
         })
-        .map_err(|failure| program_contract_failure(failure, &declared_diverging, &tactic_names))?;
+        .map_err(|failure| {
+            program_contract_failure(failure, &declared_diverging, &tactic_names, cpp)
+        })?;
     let termination_source_names = Arc::new(
         super::proof::program_termination::TerminationSourceNames::new(
             parsed_sources.values().map(|(_, function)| function),
@@ -4511,6 +4515,7 @@ fn termination_refusal_report(
     declared_diverging: &BTreeSet<String>,
     unsuitable_callback: Option<&UnsuitableCallback>,
     tactics: &BTreeSet<String>,
+    cpp: bool,
 ) -> (String, TerminationRefusalKind) {
     use TerminationRefusalKind as Kind;
 
@@ -4535,6 +4540,10 @@ fn termination_refusal_report(
                         "{shown}; rank tactic `{owner}` with an expression `decreases` over its \
                          parameters or its binders' models, since a tactic may not diverge"
                     ));
+                } else if cpp {
+                    report.push_str(&format!(
+                        "{shown}; rank it with function-level `decreases` clauses"
+                    ));
                 } else {
                     report.push_str(&format!(
                         "{shown}; rank it with function-level `decreases` clauses, or declare `{owner}` `diverges`"
@@ -4543,15 +4552,23 @@ fn termination_refusal_report(
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::UnrankedLoop { .. } => {
-                report.push_str(&format!(
-                    "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
-                ));
+                report.push_str(&if cpp {
+                    format!("{current}; give it one")
+                } else {
+                    format!(
+                        "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
+                    )
+                });
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::DivergingContract { .. } => {
-                report.push_str(&format!(
-                    "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
-                ));
+                report.push_str(&if cpp {
+                    format!("{current}; require a contract without the marker")
+                } else {
+                    format!(
+                        "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
+                    )
+                });
                 return (report, Kind::Contract);
             }
             TerminationRefusal::IndirectCall { .. } => {
@@ -4575,9 +4592,11 @@ fn termination_refusal_report(
         };
         report.push_str(&shown.to_string());
         if declared_diverging.contains(callee) {
-            report.push_str(&format!(
-                ": it is declared `diverges`; declare `{owner}` `diverges` too"
-            ));
+            report.push_str(&if cpp {
+                ": it is declared `diverges`, so no verified C++ function may call it".to_string()
+            } else {
+                format!(": it is declared `diverges`; declare `{owner}` `diverges` too")
+            });
             return (report, Kind::Contract);
         }
         let Some(next) = refusals.get(callee).filter(|_| visited.insert(callee)) else {
@@ -4806,6 +4825,34 @@ pub(in crate::surface) fn function_recursion_resource_requirement(
         )).with_proof_refusal(ProofRefusal::Contract)
     })?;
     Ok(Some(index))
+}
+
+/// Refuses a verified C++ function declared `diverges`.
+///
+/// C++ lets a compiler assume that an execution makes progress, so an endless
+/// loop or recursion without I/O, volatile access or synchronization is
+/// undefined behavior, and an optimizing build may return from it. What
+/// partial correctness proves about the return state is then false. An
+/// `extern` contract keeps the marker: its body is not verified here.
+fn refuse_diverging_cpp_functions(file: &ClickFile) -> Result<(), ClickError> {
+    if file.source_language() != crate::languages::SourceLanguage::Cpp {
+        return Ok(());
+    }
+    match file
+        .function_blocks()
+        .iter()
+        .find(|function| !function.is_external() && function.signature().diverges())
+    {
+        Some(function) => {
+            let name = function.signature().name();
+            Err(ClickError::new(format!(
+                "C++ function `{name}` requires a terminating contract: C++ makes an endless loop or recursion undefined behavior, and an optimizing compiler may return from one, so remove `diverges` and rank its loops with `decreases`"
+            ))
+            .at_declaration(name)
+            .with_proof_refusal(crate::surface::ProofRefusal::Contract))
+        }
+        None => Ok(()),
+    }
 }
 
 pub(in crate::surface) fn program_function_termination_plans(
@@ -9506,6 +9553,7 @@ pub(in crate::surface) fn program_contract_failure(
     failure: crate::kernel::ProgramContractFailure,
     declared_diverging: &BTreeSet<String>,
     tactic_names: &BTreeSet<String>,
+    cpp: bool,
 ) -> ClickError {
     use crate::kernel::{ProgramContractFailure, ProgramContractGoal};
     use crate::surface::ProofRefusal;
@@ -9551,6 +9599,7 @@ pub(in crate::surface) fn program_contract_failure(
                                 declared_diverging,
                                 None,
                                 tactic_names,
+                                cpp,
                             )
                         },
                     );
@@ -9578,6 +9627,7 @@ pub(in crate::surface) fn program_contract_failure(
                         declared_diverging,
                         verdicts.unsuitable_callbacks.first(),
                         tactic_names,
+                        cpp,
                     );
                     cause.classify(
                         ClickError::new(format!(

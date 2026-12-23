@@ -6140,6 +6140,13 @@ impl Parser {
                     .collect_termination_loop_clauses(&mut loop_clauses);
             }
             if let Some(clause) = loop_clauses.iter().find(|clause| clause.diverges()) {
+                if self.language == SourceLanguage::Cpp {
+                    return Err(self.error(format!(
+                        "{} in `{}` is declared `diverges`, but a C++ function requires a terminating contract: C++ makes an endless loop undefined behavior, so rank the loop with `decreases`",
+                        loop_clause_description(clause.label()),
+                        signature.name()
+                    )));
+                }
                 return Err(self.error(format!(
                     "{} in `{}` is declared `diverges`, so `{}` must be declared `diverges` too",
                     loop_clause_description(clause.label()),
