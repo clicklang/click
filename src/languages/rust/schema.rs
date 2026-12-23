@@ -313,7 +313,7 @@ pub enum Destructor {
 /// `spec enum` of the same name, which the import declares for the sidecar.
 /// An instance of a generic enum, `Option<u32>`, names the `spec enum`
 /// `generic` at `arguments`, and its variants' fields are at those arguments.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Enum {
     pub name: String,
@@ -323,7 +323,7 @@ pub struct Enum {
     pub arguments: Vec<Type>,
     pub variants: Vec<Variant>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
     pub name: String,

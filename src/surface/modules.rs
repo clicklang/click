@@ -678,6 +678,51 @@ fn merge_imports(
     Ok(merged)
 }
 
+/// The captures of the sources each imported module verifies in project
+/// units, by module.
+#[derive(Clone, Debug, Default)]
+pub(in crate::surface) struct ImportedCaptures(
+    std::sync::Arc<BTreeMap<String, Result<crate::project::UnitSelection, String>>>,
+);
+
+impl ImportedCaptures {
+    pub(in crate::surface) fn new(
+        captures: impl IntoIterator<Item = (String, Result<crate::project::UnitSelection, String>)>,
+    ) -> Self {
+        Self(std::sync::Arc::new(captures.into_iter().collect()))
+    }
+
+    pub(in crate::surface) fn get(
+        &self,
+        module: &str,
+    ) -> Option<&Result<crate::project::UnitSelection, String>> {
+        self.0.get(module)
+    }
+
+    /// Text that differs when any capture does.
+    pub(in crate::surface) fn identities(&self) -> impl Iterator<Item = (&str, &str)> {
+        use crate::project::UnitSelection;
+        self.0.iter().flat_map(|(module, capture)| {
+            let parts = match capture {
+                Ok(UnitSelection::Program(program)) => vec![program.identity()],
+                Ok(UnitSelection::C(imports)) => {
+                    imports.iter().map(|import| import.identity()).collect()
+                }
+                Err(error) => vec![error.as_str()],
+            };
+            parts.into_iter().map(|part| (module.as_str(), part))
+        })
+    }
+}
+
+impl PartialEq for ImportedCaptures {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.identities().eq(other.identities())
+    }
+}
+
+impl Eq for ImportedCaptures {}
+
 /// The sidecar an imported contract comes from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct ContractOrigin {

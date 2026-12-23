@@ -1245,7 +1245,7 @@ impl ImportedFunction {
     /// Whether `self` and `other` are the same definition apart from how
     /// their callers use them: whether a caller observes a call inside an
     /// expression, which requires a read-only contract.
-    pub(crate) fn same_definition_apart_from_uses(&self, other: &Self) -> bool {
+    pub fn same_definition_apart_from_uses(&self, other: &Self) -> bool {
         let mut other = other.clone();
         other.requires_read_only_contract = self.requires_read_only_contract;
         other.cpp_virtual = self.cpp_virtual;
@@ -1258,7 +1258,7 @@ impl ImportedFunction {
     /// Whether `self` and `other` are one C++ function of a linked program: a
     /// function with internal linkage is its own source's, whatever another
     /// source declares under its name.
-    pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+    pub fn declares_same_cpp_function(&self, other: &Self) -> bool {
         self.cpp_declaration == other.cpp_declaration
     }
 
@@ -1266,7 +1266,7 @@ impl ImportedFunction {
     /// through either binds, whatever each names its parameters. Two
     /// translation units of one project may each declare a function in
     /// their own words.
-    pub(crate) fn declares_same_interface(&self, other: &Self) -> bool {
+    pub fn declares_same_interface(&self, other: &Self) -> bool {
         let unnamed = |parameters: &[ImportedParameter]| {
             parameters
                 .iter()

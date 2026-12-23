@@ -458,9 +458,58 @@ fn read_click_project_at_root_with_offset(
         })
         .collect::<BTreeMap<_, _>>();
     let sources = read_imported_c_sources(&root, &project, &projects);
+    let captures = load_imported_captures(&root, &project, &projects);
     Ok(project
         .with_imported_c_sources(sources)
-        .with_unit_projects(projects))
+        .with_unit_projects(projects)
+        .with_imported_captures(captures))
+}
+
+/// Loads the captures of the sources each imported module verifies in units
+/// of the entry's project file. An imported module of another project file is
+/// refused without them, and one that verifies the entry's sources needs none.
+fn load_imported_captures(
+    root: &Path,
+    project: &ClickProject,
+    unit_projects: &BTreeMap<String, String>,
+) -> Vec<(String, Result<crate::project::UnitSelection, String>)> {
+    let Some(ours) = unit_projects.get(project.entry()) else {
+        return Vec::new();
+    };
+    let interfaces = project.interface_candidates();
+    let select = |module: &ClickModuleSource| {
+        project_unit_selection(&root.join(module.identity()), module.source())
+    };
+    let paths = |requested: &[(String, Option<PathBuf>)]| {
+        (requested.iter())
+            .map(|(_, path)| path.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let entry = (project.modules().iter())
+        .find(|module| module.identity() == project.entry())
+        .and_then(|module| select(module).ok().flatten())
+        .map(|(_, requested)| paths(&requested));
+    let mut captures = Vec::new();
+    for module in project.modules() {
+        if module.identity() == project.entry() || unit_projects.get(module.identity()) != Some(ours)
+        {
+            continue;
+        }
+        let capture = select(module).and_then(|selection| {
+            let Some((mut units, requested)) = selection else {
+                return Ok(None);
+            };
+            if Some(paths(&requested)) == entry {
+                return Ok(None);
+            }
+            units.set_interfaces(interfaces.clone());
+            units.prepared_sources(&requested)
+        });
+        if let Some(capture) = capture.transpose() {
+            captures.push((module.identity().to_owned(), capture));
+        }
+    }
+    captures
 }
 
 fn with_c_project_profile(project: ClickProject, sidecar: &Path) -> Result<ClickProject, String> {
@@ -543,7 +592,11 @@ fn read_imported_c_sources(
     roots
         .into_iter()
         .filter_map(|source| {
-            load_c_source_bundle(vec![source], target, read, |error| error.to_string()).ok()
+            let is_symlink = |name: &str| root.join(name).is_symlink();
+            load_c_source_bundle(vec![source], target, read, is_symlink, |error| {
+                error.to_string()
+            })
+            .ok()
         })
         .flatten()
         .collect()

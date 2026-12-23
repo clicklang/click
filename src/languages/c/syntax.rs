@@ -4808,6 +4808,27 @@ pub fn parse_translation_unit_for_comparison(
     parser.parse_translation_unit()
 }
 
+/// [`parse_translation_unit_for_comparison`] of a compiler import, parsed as
+/// the file `source_identity`.
+pub fn parse_import_for_comparison(
+    import: &super::compiler_import::PreparedCImport,
+    source_identity: &str,
+    interfaces: &BTreeSet<String>,
+    variadic_types: super::variadic::Resolver,
+) -> Result<CTranslationUnit, CSyntaxError> {
+    let mut parser = Parser::new_with_source_identity_and_map(
+        import.source(),
+        import.target().abi(),
+        Some(source_identity),
+        import.source_map(),
+    )?
+    .with_interfaces(interfaces, variadic_types)
+    .with_target(import.target());
+    parser.refuse_promises = import.promise_attributes() == PromiseAttributes::Refuse;
+    parser.for_comparison = true;
+    parser.parse_translation_unit()
+}
+
 /// Parses compiler-preprocessed C while retaining original file/line
 /// locations from validated line markers. `source_identity` remains the
 /// translation-unit linkage identity and is deliberately independent of the

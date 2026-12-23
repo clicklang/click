@@ -1060,6 +1060,8 @@ pub struct ClickProject {
     /// The project file whose units compile a module's sources, by module.
     /// Two project files can compile one source to different programs.
     unit_projects: std::sync::Arc<BTreeMap<String, String>>,
+    /// The captures of the sources each imported module verifies in units.
+    imported_captures: modules::ImportedCaptures,
 }
 
 /// One project-wide C implementation selection. Files loaded without a
@@ -1082,6 +1084,7 @@ impl ClickProject {
             c_source_containers: BTreeMap::new(),
             imported_c_sources: Default::default(),
             unit_projects: Default::default(),
+            imported_captures: Default::default(),
         }
     }
 
@@ -1099,6 +1102,16 @@ impl ClickProject {
     /// Supplies the project file whose units compile each module's sources.
     pub(crate) fn with_unit_projects(mut self, projects: BTreeMap<String, String>) -> Self {
         self.unit_projects = std::sync::Arc::new(projects);
+        self
+    }
+
+    /// Supplies the captures of the sources each imported module verifies in
+    /// project units, or why they cannot be read.
+    pub fn with_imported_captures(
+        mut self,
+        captures: impl IntoIterator<Item = (String, Result<crate::project::UnitSelection, String>)>,
+    ) -> Self {
+        self.imported_captures = modules::ImportedCaptures::new(captures);
         self
     }
 

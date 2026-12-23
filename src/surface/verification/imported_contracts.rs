@@ -2,8 +2,13 @@
 //! declares a contract proved it for a definition in the sources it verifies.
 //! Another definition of the same name can do something else.
 
+mod programs;
+
 use super::*;
+use crate::languages::PreparedProgram;
+use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::interface::ImportedFunction;
+use crate::project::UnitSelection;
 use crate::surface::modules::{ContractOrigin, project_relative_source};
 
 /// The source text's address, its path, and the path it is parsed as.
@@ -16,7 +21,14 @@ pub(super) fn check(
     c_sources: &ProgramSourceContext<'_>,
     functions: &BTreeMap<String, (String, ImportedFunction)>,
 ) -> Result<(), ClickError> {
-    check_declarations(file, c_sources)?;
+    if file.imported_sidecars.is_empty()
+        && !(file.function_blocks().iter()).any(FunctionBlock::is_external)
+    {
+        return Ok(());
+    }
+    let comparison = Comparison::new(file, c_sources);
+    check_declarations(&comparison)?;
+    let mut compared = programs::Compared::default();
     let mut blocks = BTreeMap::<&str, Vec<&FunctionBlock>>::new();
     for block in file.function_blocks() {
         blocks
@@ -26,11 +38,8 @@ pub(super) fn check(
     }
     for (source, function) in functions.values() {
         // A C++ or Rust source also lists the functions it only declares.
-        if matches!(c_sources.source, ProgramSource::Program { .. })
-            && function.prelowered_kernel_function().is_none()
-        {
-            continue;
-        }
+        let declared_only = matches!(c_sources.source, ProgramSource::Program { .. })
+            && function.prelowered_kernel_function().is_none();
         let name = function.source_name();
         let Some(block) = blocks
             .get(name)
@@ -41,6 +50,9 @@ pub(super) fn check(
             continue;
         };
         if block.is_external() {
+            if declared_only {
+                continue;
+            }
             if file.interface_owner(name).is_none()
                 && function.name() != name
                 && standard_library_function_block(name)?.as_ref() != Some(*block)
@@ -58,7 +70,19 @@ pub(super) fn check(
         if origin.shared.contains(source) {
             continue;
         }
-        if let Err(reason) = same_definition(file, c_sources, block, origin, source, name) {
+        let same = if let ProgramSource::Program { execution, .. } = &c_sources.source {
+            comparison.captured(origin).and_then(|theirs| match theirs {
+                UnitSelection::Program(theirs) => {
+                    compared.same_function(execution, &origin.module, theirs, function)
+                }
+                UnitSelection::C(_) => {
+                    Err("Click does not compare definitions in two languages".into())
+                }
+            })
+        } else {
+            same_definition(&comparison, block, origin, source, name)
+        };
+        if let Err(reason) = same {
             return Err(ClickError::new(format!(
                 "the contract of `{name}` imported from `{}` was not proved for the definition in `{source}`: {reason}; verify `{name}` here instead of importing its contract, or define it once in a file both sources include",
                 origin.module
@@ -69,130 +93,269 @@ pub(super) fn check(
     Ok(())
 }
 
+/// The C sources of this sidecar, or of the sidecars it imports, by path:
+/// their text with local headers, or the captures of project units.
+struct CInputs<'a> {
+    text: BTreeMap<&'a str, &'a str>,
+    captures: BTreeMap<String, &'a PreparedCImport>,
+}
+
+impl CInputs<'_> {
+    fn has_captures(&self) -> bool {
+        !self.captures.is_empty()
+    }
+}
+
+/// What the sources of the importing and the imported sidecars are compared
+/// from.
+struct Comparison<'a> {
+    file: &'a ClickFile,
+    c_sources: &'a ProgramSourceContext<'a>,
+    ours: CInputs<'a>,
+    theirs: CInputs<'a>,
+}
+
+impl<'a> Comparison<'a> {
+    fn new(file: &'a ClickFile, c_sources: &'a ProgramSourceContext<'a>) -> Self {
+        let ours = match &c_sources.source {
+            ProgramSource::Bundle(bundle) => CInputs {
+                text: bundle.clone(),
+                captures: BTreeMap::new(),
+            },
+            ProgramSource::PreparedC { imports, .. } => CInputs {
+                text: BTreeMap::new(),
+                captures: (imports.iter())
+                    .map(|import| (import.logical_source().to_owned(), import))
+                    .collect(),
+            },
+            ProgramSource::Program { .. } => CInputs {
+                text: BTreeMap::new(),
+                captures: BTreeMap::new(),
+            },
+        };
+        let mut captures = BTreeMap::new();
+        for origin in &file.imported_sidecars {
+            if let Some(Ok(UnitSelection::C(imports))) =
+                c_sources.imported_captures.get(&origin.module)
+            {
+                for import in imports {
+                    let path = project_relative_source(&origin.module, import.logical_source());
+                    captures.insert(path, import);
+                }
+            }
+        }
+        let theirs = CInputs {
+            text: (c_sources.imported_c_sources.iter())
+                .map(|(path, source)| (path.as_str(), source.as_str()))
+                .collect(),
+            captures,
+        };
+        Self {
+            file,
+            c_sources,
+            ours,
+            theirs,
+        }
+    }
+
+    /// Whether this sidecar and `origin` verify the same sources, or one
+    /// verifies all the other's.
+    fn shares_sources(&self, origin: &ContractOrigin) -> bool {
+        origin.shared.len() == origin.sources.len()
+            || origin.shared.len() == self.file.verifying_sources.len()
+    }
+
+    /// The captures of `origin`'s sources, when this sidecar's are captured.
+    fn captured(&self, origin: &ContractOrigin) -> Result<&'a UnitSelection, String> {
+        match self.c_sources.imported_captures.get(&origin.module) {
+            Some(Ok(selection)) => Ok(selection),
+            Some(Err(error)) => Err(format!("its sources have no current capture: {error}")),
+            None => Err("no project unit captures its sources".into()),
+        }
+    }
+
+    fn our_unit(&self, path: &str) -> Result<Arc<syntax::CTranslationUnit>, String> {
+        self.unit(&self.ours, path, path)
+    }
+
+    /// Parses an imported sidecar's `path` as this sidecar's file `ours`, so
+    /// that declarations local to either file have the same identities and
+    /// equality decides.
+    fn their_unit(&self, path: &str, ours: &str) -> Result<Arc<syntax::CTranslationUnit>, String> {
+        self.unit(&self.theirs, path, ours)
+    }
+
+    fn unit(
+        &self,
+        inputs: &CInputs<'_>,
+        path: &str,
+        logical_path: &str,
+    ) -> Result<Arc<syntax::CTranslationUnit>, String> {
+        let capture = inputs.captures.get(path);
+        let address = match capture {
+            Some(import) => Some(import.source().as_ptr() as usize),
+            None => inputs.text.get(path).map(|text| text.as_ptr() as usize),
+        };
+        // The importing sidecar's file and an imported one can share a path.
+        let key = (address, path.to_owned(), logical_path.to_owned());
+        let units = &self.c_sources.comparable_units;
+        if let Some(unit) = units.borrow().get(&key) {
+            return Ok(Arc::clone(unit));
+        }
+        let interfaces = &self.c_sources.interface_candidates;
+        let variadic_types = crate::surface::validation::variadic_types;
+        let unit = match capture {
+            Some(import) => {
+                syntax::parse_import_for_comparison(import, logical_path, interfaces, variadic_types)
+            }
+            None => {
+                let target = self.file.selected_c_target();
+                let expanded = crate::languages::c::source::expand_includes_for_target(
+                    path,
+                    &inputs.text,
+                    target,
+                )
+                .map_err(|error| error.to_string())?;
+                syntax::parse_translation_unit_for_comparison(
+                    expanded.source(),
+                    logical_path,
+                    expanded.line_map(),
+                    target,
+                    interfaces,
+                    variadic_types,
+                )
+            }
+        }
+        .map(Arc::new)
+        .map_err(|error| format!("`{path}` does not parse: {error}"))?;
+        units.borrow_mut().insert(key, Arc::clone(&unit));
+        Ok(unit)
+    }
+}
+
 /// Refuses an imported sidecar whose sources declare a type or object
 /// differently from this sidecar's. Its theorems, definitions and contracts
 /// were proved with its own declarations and are read here with these.
-fn check_declarations(
-    file: &ClickFile,
-    c_sources: &ProgramSourceContext<'_>,
-) -> Result<(), ClickError> {
+fn check_declarations(comparison: &Comparison<'_>) -> Result<(), ClickError> {
+    let Comparison {
+        file, c_sources, ..
+    } = comparison;
+    if file.verifying_sources.is_empty() {
+        return Ok(());
+    }
     // Two project files can give their units different compiler options.
     let project = |module: &str| c_sources.unit_projects.get(module);
-    let ours = project(file.entry_module().unwrap_or_default());
-    if let Some(origin) = (file.imported_sidecars.iter())
-        .find(|origin| !file.verifying_sources.is_empty() && project(&origin.module) != ours)
-    {
-        return Err(ClickError::new(format!(
-            "`{}` cannot be imported here: its sources are not compiled by the same `click.project.json` as this sidecar's, so its declarations can have another meaning",
-            origin.module
-        ))
-        .with_proof_refusal(ProofRefusal::Contract));
-    }
-    let ProgramSource::Bundle(bundle) = &c_sources.source else {
-        return Ok(());
-    };
-    if file.imported_sidecars.is_empty() || file.verifying_sources.is_empty() {
-        return Ok(());
-    }
-    let target = file.selected_c_target();
-    let imported = imported_bundle(c_sources);
+    let entry = file.entry_module().unwrap_or_default();
     for origin in &file.imported_sidecars {
-        // A project unit's declarations are in its capture.
-        if c_sources.unit_projects.contains_key(&origin.module) {
+        if project(&origin.module) != project(entry) {
+            return Err(ClickError::new(format!(
+                "`{}` cannot be imported here: its sources are not compiled by the same `click.project.json` as this sidecar's, so its declarations can have another meaning",
+                origin.module
+            ))
+            .with_proof_refusal(ProofRefusal::Contract));
+        }
+        if comparison.shares_sources(origin) {
             continue;
         }
-        let refuse = |reason: String| {
+        declares_alike(comparison, origin).map_err(|reason| {
             ClickError::new(format!(
                 "`{}` cannot be imported here: {reason}; what it proves holds of its own declarations",
                 origin.module
             ))
             .with_proof_refusal(ProofRefusal::Contract)
+        })?;
+    }
+    Ok(())
+}
+
+fn declares_alike(comparison: &Comparison<'_>, origin: &ContractOrigin) -> Result<(), String> {
+    let theirs = match &comparison.c_sources.source {
+        ProgramSource::Bundle(_) => None,
+        _ => Some(comparison.captured(origin)?),
+    };
+    if let ProgramSource::Program { import, execution } = &comparison.c_sources.source {
+        return match theirs {
+            Some(UnitSelection::Program(program)) => {
+                programs::declare_alike(import, execution, program)
+            }
+            _ => mixed_languages(import, execution, |path| comparison.their_unit(path, path), origin),
         };
-        for ours in &file.verifying_sources {
-            let left = comparable_unit(ours, ours, bundle, c_sources, target).map_err(refuse)?;
-            for theirs in &origin.sources {
-                if origin.shared.contains(ours)
-                    && project_relative_source(file.entry_module().unwrap_or_default(), ours)
-                        == *theirs
-                {
-                    continue;
-                }
-                let right =
-                    comparable_unit(theirs, ours, &imported, c_sources, target).map_err(refuse)?;
-                if let Some(name) = differing_declaration(&left, &right) {
-                    return Err(refuse(format!(
-                        "`{theirs}` and `{ours}` declare `{name}` differently"
-                    )));
-                }
+    }
+    if let Some(UnitSelection::Program(program)) = theirs {
+        let execution = program.prepare_execution()?;
+        for ours in &comparison.file.verifying_sources {
+            let unit = comparison.our_unit(ours)?;
+            no_shared_record(program, &execution, &unit)?;
+        }
+        return Ok(());
+    }
+    let entry = comparison.file.entry_module().unwrap_or_default();
+    for ours in &comparison.file.verifying_sources {
+        let left = comparison.our_unit(ours)?;
+        for theirs in &origin.sources {
+            if origin.shared.contains(ours) && project_relative_source(entry, ours) == *theirs {
+                continue;
+            }
+            let right = comparison.their_unit(theirs, ours)?;
+            if let Some(name) = differing_declaration(&left, &right) {
+                return Err(format!(
+                    "`{theirs}` and `{ours}` declare `{name}` differently"
+                ));
             }
         }
     }
     Ok(())
 }
 
-fn imported_bundle<'a>(c_sources: &'a ProgramSourceContext<'_>) -> BTreeMap<&'a str, &'a str> {
-    (c_sources.imported_c_sources.iter())
-        .map(|(path, source)| (path.as_str(), source.as_str()))
-        .collect()
+fn mixed_languages(
+    program: &PreparedProgram,
+    execution: &crate::languages::PreparedExecution,
+    unit: impl Fn(&str) -> Result<Arc<syntax::CTranslationUnit>, String>,
+    origin: &ContractOrigin,
+) -> Result<(), String> {
+    (origin.sources.iter())
+        .try_for_each(|path| no_shared_record(program, execution, unit(path)?.as_ref()))
 }
 
-/// Parses `path` as the file `logical_path`, to compare its definitions.
-fn comparable_unit(
-    path: &str,
-    logical_path: &str,
-    bundle: &BTreeMap<&str, &str>,
-    c_sources: &ProgramSourceContext<'_>,
-    target: CTarget,
-) -> Result<Arc<syntax::CTranslationUnit>, String> {
-    // The importing sidecar's file and an imported one can share a path.
-    let key = (
-        bundle.get(path).map(|source| source.as_ptr() as usize),
-        path.to_owned(),
-        logical_path.to_owned(),
-    );
-    if let Some(unit) = c_sources.comparable_units.borrow().get(&key) {
-        return Ok(Arc::clone(unit));
+/// Refuses a record that a C++ program and a C file both declare. Their
+/// layouts are recorded in different forms. A Rust record's name holds its
+/// crate, so no C record has it.
+fn no_shared_record(
+    program: &PreparedProgram,
+    execution: &crate::languages::PreparedExecution,
+    unit: &syntax::CTranslationUnit,
+) -> Result<(), String> {
+    if program.language() == crate::languages::SourceLanguage::Rust {
+        return Ok(());
     }
-    let expanded = crate::languages::c::source::expand_includes_for_target(path, bundle, target)
-        .map_err(|error| error.to_string())?;
-    let unit = syntax::parse_translation_unit_for_comparison(
-        expanded.source(),
-        logical_path,
-        expanded.line_map(),
-        target,
-        &c_sources.interface_candidates,
-        crate::surface::validation::variadic_types,
-    )
-    .map(Arc::new)
-    .map_err(|error| format!("`{path}` does not parse: {error}"))?;
-    (c_sources.comparable_units.borrow_mut()).insert(key, Arc::clone(&unit));
-    Ok(unit)
+    match (unit.structs.keys())
+        .chain(unit.unions.keys())
+        .chain(unit.head_typedefs.keys())
+        .find(|name| execution.layouts.contains_key(*name))
+    {
+        Some(name) => Err(format!("C and C++ sources both declare `{name}`")),
+        None => Ok(()),
+    }
 }
 
 /// Shows that `name` in this sidecar's `source` is the definition that
 /// `origin` proved its contract for: the same body, reaching the same
 /// functions, with every declaration a body or contract could name the same.
 fn same_definition(
-    file: &ClickFile,
-    c_sources: &ProgramSourceContext<'_>,
+    comparison: &Comparison<'_>,
     block: &FunctionBlock,
     origin: &ContractOrigin,
     source: &str,
     name: &str,
 ) -> Result<(), String> {
-    let ProgramSource::Bundle(bundle) = &c_sources.source else {
-        return Err(
-            "Click compares the definitions of two files only for C sources without a project unit"
-                .into(),
-        );
-    };
-    let target = file.selected_c_target();
-    let imported = imported_bundle(c_sources);
-    let our_unit = |path: &str| comparable_unit(path, path, bundle, c_sources, target);
-    // Parsed under one of our files' names, declarations local to either file
-    // have the same identities, so equality decides.
-    let their_unit =
-        |path: &str, ours: &str| comparable_unit(path, ours, &imported, c_sources, target);
+    let file = comparison.file;
+    if comparison.ours.has_captures()
+        && let UnitSelection::Program(_) = comparison.captured(origin)?
+    {
+        return Err("Click does not compare definitions in two languages".into());
+    }
+    let our_unit = |path: &str| comparison.our_unit(path);
+    let their_unit = |path: &str, ours: &str| comparison.their_unit(path, ours);
 
     let selected = (block.signature().c_source.as_deref())
         .map(|path| project_relative_source(&origin.module, path));
