@@ -10855,6 +10855,19 @@ impl ExecutionState {
         self
     }
 
+    /// Whether a loop back edge reaching this state returns the population
+    /// counts and member custody of `head`, which the next visit reads.
+    pub(in crate::kernel) fn returns_populations_of(&self, head: &Self) -> bool {
+        match (
+            self.population_effects.creation.as_ref(),
+            head.population_effects.creation.as_ref(),
+        ) {
+            (Some(next), Some(head)) => next.returns_populations_of(head),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// Equality that also identifies two creation ledgers recording nothing.
     /// Separately built entry states for one contract differ only in their
     /// fresh ledger names, which nothing else in the state refers to.

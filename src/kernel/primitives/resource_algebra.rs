@@ -5140,7 +5140,8 @@ impl ResourceContext {
     /// describe, not a write, so it keeps the fact; the loop rule frames out
     /// a fact its body does not hold (`loops.rs`). A call return supplies the
     /// `caller` partition the call was made from: a fact whose guard cells it
-    /// owns apart from every range the call wrote is kept. The walk visits the
+    /// owns apart from every range the call wrote is kept, and so is one the
+    /// call wrote only at a hole. The walk visits the
     /// derivation steps between the two states and, per step, only the
     /// facts whose cells may lie in the written block.
     pub(crate) fn invalidate_iterated_facts(
@@ -5250,6 +5251,10 @@ impl ResourceContext {
                                     owned.proves_owned_resources_separate(
                                         &Resource::Memory(range.clone()),
                                         &Resource::Memory(iterated.guard_range()),
+                                        assumptions,
+                                    ) || crate::kernel::iterated::writes_guard_cell_at_hole(
+                                        iterated,
+                                        range,
                                         assumptions,
                                     )
                                 })
