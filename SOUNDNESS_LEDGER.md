@@ -48,7 +48,7 @@ finding has a row in the table, don't trace it again.
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | done, PR #7614 |
 | the deadlock in Other notes, then 82 | 25 |
-| 153 | 12; after #7609, before 125 |
+| 154, 153, then 125 | 12; one PR after #7609, 154 alone if the others are slow |
 | 151 | 10; after 141 and 143 |
 | 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
@@ -249,6 +249,7 @@ local libc++ copy, which is not included.
 | 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | being counted | lane 10, after 141 and 143 |
 | 152 | 3 | the strict-aliasing check skips function-pointer members, so a store through one into a `long` is accepted; a two-function version returns 0 at -O0 and 1 at -O2, no false result proved (`effective_type.rs`, `CAccessClass::may_access`) | about 5 lines | lane 3, after 53, 81 and 6 |
 | 153 | 29 | with #7609 applied, a loop that writes a RANGE (`memset`, `memcpy`, a call) of a local array through a pointer equal to it only by a fact keeps the old value; 0 at run time where 1 is proved (`kernel/loops.rs`, `unabstracted_loop_write`) | expected small | lane 12, after #7609 |
+| 154 | 12 | SEVERE: a loop can write a global that its function's contract never mentions, if the function owns something else; the caller then keeps the old value (1 proved, 7 at run time) | about 15 lines | lane 12, after #7609 |
 
 ## Large findings
 
