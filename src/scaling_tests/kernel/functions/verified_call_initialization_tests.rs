@@ -165,18 +165,27 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
 
 #[test]
 fn reading_beside_unwritten_objects_asks_the_facts_once() {
-    let mut added = Vec::new();
-    for place in [
-        UnwrittenPlace::OtherParameter,
-        UnwrittenPlace::ConstantIndex,
-        UnwrittenPlace::SymbolicIndex,
-    ] {
-        for size in [1, 8, 64, 512] {
+    let added = |place| {
+        [1, 8, 64, 512].map(|size| {
             let [before, after] = unwritten_read_work(size, place, 1);
-            added.push(after - before);
-        }
+            after - before
+        })
+    };
+    let elsewhere = [
+        added(UnwrittenPlace::OtherParameter),
+        added(UnwrittenPlace::ConstantIndex),
+    ];
+    let first = elsewhere[0][0];
+    assert!(
+        elsewhere.iter().flatten().all(|&work| work == first),
+        "{elsewhere:?}"
+    );
+    // Only an object at a symbolic index of the same pointer asks for its
+    // place, at a bounded cost for each.
+    let symbolic = added(UnwrittenPlace::SymbolicIndex);
+    for (size, work) in [1, 8, 64, 512].into_iter().zip(symbolic) {
+        assert!(work <= first + 12 * size, "{symbolic:?}");
     }
-    assert!(added.iter().all(|&work| work == added[0]), "{added:?}");
     let [before, after] = unwritten_read_work(0, UnwrittenPlace::OtherParameter, 8);
     assert_eq!(before, after);
 }

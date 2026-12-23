@@ -8908,9 +8908,11 @@ impl SymbolicMemory {
         if self.has_initialized_bytes_at_spelling_under(pointer, byte_width, assumptions) {
             return true;
         }
-        // Constructor storage retains its identity under argument aliases.
+        // Constructor storage and a `malloc` block keep their identity under
+        // argument aliases and returned pointers.
         // Query only this pointer's indexed equality class, never all facts.
-        !self.heap.uninitialized_objects.is_empty()
+        !(self.heap.uninitialized_objects.is_empty()
+            && self.heap.uninitialized_allocations.is_empty())
             && assumptions
                 .equality_graph
                 .pointer_spellings(pointer)
