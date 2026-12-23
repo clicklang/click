@@ -744,6 +744,7 @@ fn foreign_footprint(
     foreign: &ResourceFact,
     definitions: &[crate::kernel::CompositeResourceDefinition],
     assumptions: &PureFactContext,
+    kept: Option<&crate::kernel::primitives::CallKeptOwnership>,
     budget: &mut crate::kernel::ExecutionBudget,
 ) -> Result<Vec<crate::kernel::MemoryRange>, &'static str> {
     use crate::kernel::MemoryRange;
@@ -764,7 +765,7 @@ fn foreign_footprint(
             variable,
             &ranges,
             assumptions,
-            None,
+            kept,
         ));
         if footprint(&forgotten)? == ranges {
             return Ok(ranges);
@@ -801,6 +802,7 @@ pub(in crate::kernel) fn mutex_use_footprint(
         &ResourceFact::own(Resource::Instance(instance)),
         definitions,
         assumptions,
+        None,
         budget,
     )?)
 }
@@ -823,29 +825,29 @@ pub(in crate::kernel) fn forget_foreign_memory(
     ),
     &'static str,
 > {
-    let ranges = foreign_footprint(reads, foreign, definitions, assumptions, budget)?;
+    // What this thread owns is not foreign. The ownership index finds those
+    // cells without a pass over them, however the two footprints are spelled.
+    let kept =
+        crate::kernel::functions::call_kept_ownership(&state.resources, definitions, assumptions);
+    let ranges = foreign_footprint(
+        reads,
+        foreign,
+        definitions,
+        assumptions,
+        Some(&kept),
+        budget,
+    )?;
     if ranges.is_empty() {
         return Ok((state.memory().clone(), ranges));
     }
-    let kept = ranges
-        .iter()
-        .any(crate::kernel::MemoryRange::is_unnamed_footprint)
-        .then(|| {
-            crate::kernel::functions::call_kept_ownership(
-                &state.resources,
-                definitions,
-                assumptions,
-            )
-        });
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "forgetting protected memory exceeded its budget")?;
-    let memory = state.memory().clone().with_call_memory_havoc(
-        variable,
-        &ranges,
-        assumptions,
-        kept.as_ref(),
-    );
+    let memory =
+        state
+            .memory()
+            .clone()
+            .with_call_memory_havoc(variable, &ranges, assumptions, Some(&kept));
     Ok((memory, ranges))
 }
 
