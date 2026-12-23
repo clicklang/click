@@ -395,6 +395,7 @@ public:
   // or section name into its assembly as it stands, so one may not hold more
   // than a name.
   bool VisitDeclaratorDecl(clang::DeclaratorDecl *declaration) {
+    record_plain_symbol(declaration);
     auto is_name = [](llvm::StringRef text) {
       return llvm::all_of(text, [](char c) {
         return llvm::isAlnum(c) || llvm::StringRef("_.$-@").contains(c);
@@ -420,6 +421,36 @@ public:
       fail(declaration->getLocation(), "a C++ `asm` label or section name may hold only a name: "
                                        "GCC writes the rest into its assembly");
     return true;
+  }
+
+  // GCC gives a `static` function of C language linkage its plain name in any
+  // namespace. A use of another function or variable with that symbol in this
+  // file then reaches the `static` one, whether or not anything calls it.
+  void record_plain_symbol(const clang::DeclaratorDecl *declaration) {
+    if (declaration->getIdentifier() == nullptr)
+      return;
+    const llvm::StringRef name = declaration->getName();
+    const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+    const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+    if (function != nullptr && !function->isExternallyVisible() &&
+        function->isInExternCContext())
+      static_symbols_.try_emplace(name, function->getLocation());
+    else if ((function != nullptr && function->isExternC()) ||
+             (variable != nullptr && variable->isExternallyVisible() &&
+              (variable->isExternC() || variable->getDeclContext()
+                                            ->getEnclosingNamespaceContext()
+                                            ->isTranslationUnit())))
+      external_symbols_.insert(name);
+  }
+
+  void check_plain_symbols() {
+    for (const auto &entry : static_symbols_)
+      // A C++ function's own symbol starts with `_Z`.
+      if (entry.getKey().starts_with("_Z") || external_symbols_.contains(entry.getKey()))
+        fail(entry.getValue(),
+             "a `static` function in an `extern \"C\"` block is not modeled when another "
+             "declaration has the symbol `" + entry.getKey().str() +
+                 "`: GCC gives both that symbol, and a use of the other reaches this one");
   }
 
   bool VisitTranslationUnitDecl(clang::TranslationUnitDecl *scope) {
@@ -459,6 +490,7 @@ public:
   }
 
   void finish() {
+    check_plain_symbols();
     if (exception_behavior_ != "normal_only" &&
         !context_.getLangOpts().CXXExceptions) {
       fail({}, exception_behavior_ == "ios_failure"
@@ -7628,16 +7660,6 @@ private:
   // an implicit attribute, for `#pragma redefine_extname`. A system header
   // may label its own functions; project code may not label any.
   bool check_symbol_binding(const clang::FunctionDecl *declaration) {
-    // GCC gives a `static` function of C language linkage its plain name even
-    // inside a namespace, so a call of that name in this source runs it.
-    if (!is_axiom(declaration) && !declaration->isExternallyVisible() &&
-        declaration->isInExternCContext() &&
-        !declaration->getDeclContext()->getEnclosingNamespaceContext()->isTranslationUnit()) {
-      fail(declaration->getLocation(),
-           "a `static` function in an `extern \"C\"` block inside a namespace is not modeled: "
-           "GCC gives it the symbol of another function of its name");
-      return false;
-    }
     for (const clang::FunctionDecl *redeclaration : declaration->redecls())
       for (const auto *label : redeclaration->specific_attrs<clang::AsmLabelAttr>()) {
         if (is_axiom(declaration) && source_manager_.isInSystemHeader(
@@ -8256,6 +8278,8 @@ private:
   const clang::VarDecl *active_catch_binding_ = nullptr;
   ExportState &state_;
   std::map<std::string, std::vector<clang::FunctionDecl *>> matches_;
+  llvm::StringMap<clang::SourceLocation> static_symbols_;
+  llvm::StringSet<> external_symbols_;
   std::unordered_set<const clang::FunctionDecl *> known_functions_;
   std::vector<const clang::FunctionDecl *> reachable_definitions_;
   std::unordered_set<const clang::CXXRecordDecl *> known_records_;

@@ -8008,11 +8008,17 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
         ),
         (
-            // GCC gives `N::g` the symbol `g`, so the last call runs it.
-            "namespace N { extern \"C\" { static int g() noexcept { return 2; } } }\nextern \"C\" int g() noexcept;\nint f() noexcept { int a = N::g(); return g(); }",
-            "a `static` function in an `extern \"C\"` block inside a namespace is not modeled",
+            // GCC gives `N::g` the symbol `g`, so the call runs it.
+            "namespace N { extern \"C\" { [[maybe_unused]] static int g() noexcept { return 2; } } }\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "a `static` function in an `extern \"C\"` block is not modeled when another declaration has the symbol `g`",
             "namespace N { static int g() noexcept { return 2; } }\nextern \"C\" int g() noexcept;\nint f() noexcept { int a = N::g(); return g(); }",
             "int32 N::g() { ensures result == 2; }\nextern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            "extern \"C\" { [[maybe_unused]] static int g() noexcept { return 2; } }\nnamespace N { extern \"C\" int g() noexcept; }\nint f() noexcept { return N::g(); }",
+            "a `static` function in an `extern \"C\"` block is not modeled when another declaration has the symbol `g`",
+            "namespace N { extern \"C\" { static int h() noexcept { return 2; } } extern \"C\" int g() noexcept; }\nint f() noexcept { int a = N::h(); return N::g(); }",
+            "int32 N::h() { ensures result == 2; }\nextern int32 N::g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
         ),
         (
             // and this one.
