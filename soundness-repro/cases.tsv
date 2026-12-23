@@ -394,7 +394,7 @@
 126/b_conditional_pointer	false
 126/c_integer_cells	refuse
 126/d_true_control	control
-126/e_true_claim_refused	refuse
+126/e_true_claim_refused	control
 127/a	false
 127/b_let	false
 127/c_other_name	refuse
