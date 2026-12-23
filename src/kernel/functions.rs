@@ -16028,27 +16028,31 @@ pub fn select_opened_instance(
     opened
 }
 
-/// The identities a fold recorded for the children of `outer`, on the children
-/// an opening of it exposes, in clause order.
+/// The child an opening of `outer` exposes at clause `index`, as the instance a
+/// fold put there. When no fold on this stretch of the path did, the instance
+/// is the one that place in `outer` has: `outer` is opened once, so every
+/// reading of its body means the same child.
 pub(super) fn identify_nested_instance(
     outer: InstanceMark,
     index: usize,
     child: ResourceFact,
     state: &ExecutionState,
 ) -> ResourceFact {
-    let nested = outer
+    let Some(outer) = outer
         .identity
-        .and_then(|outer| state.path_link().nested_instance(outer, index));
-    match nested {
-        Some(identity) => {
-            let mark = child.instance_mark();
-            child.with_instance_mark(InstanceMark {
-                identity: Some(identity),
-                ..mark
-            })
-        }
-        None => child,
-    }
+        .filter(|_| matches!(child.resource(), Resource::Composite { .. }))
+    else {
+        return child;
+    };
+    let identity = state
+        .path_link()
+        .nested_instance(outer, index)
+        .unwrap_or_else(|| outer.inside(index));
+    let mark = child.instance_mark();
+    child.with_instance_mark(InstanceMark {
+        identity: Some(identity),
+        ..mark
+    })
 }
 
 /// Begin a `fold` of `composite` at `state`: return the new instance it makes,
@@ -23261,7 +23265,11 @@ fn unreturned_allocation_from_projection(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Result<Option<(ResourceFact, Option<ResourceFact>)>, RuntimeError> {
-    let mut checked_return_frontier = returned_resources.clone();
+    // What is returned is what is held, so its bodies are those instances'.
+    let mut checked_return_frontier = returned_resources
+        .clone()
+        .supplied_by(actual_state.resources());
+    let returned_resources = &checked_return_frontier.clone();
     {
         for fact in returned_resources.facts() {
             let Resource::Composite { name, .. } = fact.resource() else {

@@ -82,7 +82,13 @@ pub(super) fn expand_composite_resource_tree(
         Some(at),
         assumptions,
     )?;
-    if expanded.facts().contains(composite) {
+    // The body stayed closed when this very instance is still held; an equal
+    // one beside it says nothing about this one.
+    let still_closed = match composite.owned_held_instance() {
+        Some(instance) => expanded.holds_instance(instance),
+        None => expanded.facts().contains(composite),
+    };
+    if still_closed {
         return Ok(expanded);
     }
     composites.push(composite.clone());

@@ -3089,16 +3089,52 @@ impl ResourceContext {
             Some(entries) if entries.len() == 1 => *entries.iter().next().expect("one entry"),
             _ => return self,
         };
-        let before = self.fact(entry).owned_held_instance();
+        self.set_instance_of_entry(entry, identity);
+        self
+    }
+
+    fn set_instance_of_entry(&mut self, entry: ResourceEntryId, identity: HeldInstance) {
+        let before = self.fact(entry).clone();
+        let mark = InstanceMark {
+            identity: Some(identity),
+            ..before.instance_mark()
+        };
         let mut storage = (*self.storage).clone();
-        storage.facts = storage.facts.with_inserted(entry, folded.clone());
-        if let Some(before) = before {
+        if let Some(before) = before.owned_held_instance() {
             storage.index.held_instances = storage.index.held_instances.without_key(&before);
         }
+        storage.facts = storage
+            .facts
+            .with_inserted(entry, before.with_instance_mark(mark));
         storage.index.held_instances =
             storage.index.held_instances.with_inserted(identity, entry);
         storage.materialized = std::sync::OnceLock::new();
         self.storage = std::sync::Arc::new(storage);
+    }
+
+    /// This context, lowered from clauses that `held` supplies, with each
+    /// composite made the instance that supplies it. Equal clauses are
+    /// supplied by different instances.
+    pub(in crate::kernel) fn supplied_by(mut self, held: &Self) -> Self {
+        let mut taken = BTreeSet::new();
+        let wanted = self
+            .storage
+            .index
+            .held_instances
+            .iter()
+            .map(|(_, entry)| *entry)
+            .collect::<Vec<_>>();
+        for entry in wanted {
+            crate::instrumentation::record_deterministic_work(1);
+            let clause = self.fact(entry).clone().without_held_instance();
+            if let Some(supplier) = held
+                .held_instance_of(&clause, &taken)
+                .and_then(ResourceFact::owned_held_instance)
+            {
+                taken.insert(supplier);
+                self.set_instance_of_entry(entry, supplier);
+            }
+        }
         self
     }
 

@@ -1818,7 +1818,8 @@ fn program_function_contract_entry_facts(
             "could not construct the contract entry partition",
             &error,
         )
-    })?;
+    })?
+    .supplied_by(entry_state.resources());
     // The entry partition: a transferred clause and a borrowed `views`
     // clause of this contract denote disjoint memory. The proof side spells
     // the same facts from the same clause list

@@ -220,6 +220,19 @@ impl HeldInstance {
         let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self(std::num::NonZeroU64::new(next).expect("instance identities exhausted"))
     }
+
+    /// The instance at clause `index` of this one's body. It is a hash, like
+    /// the names it goes into, with the top bit set, which no counted identity
+    /// reaches.
+    pub(in crate::kernel) fn inside(self, index: usize) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self, index).hash(&mut hasher);
+        Self(
+            std::num::NonZeroU64::new(hasher.finish() | (1 << 63))
+                .expect("the top bit is set"),
+        )
+    }
 }
 struct FieldData {
     values: FieldStorage,
