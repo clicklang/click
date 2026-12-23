@@ -36,6 +36,7 @@ finding has a row in the table, don't trace it again.
 | 124 | 11; first after #7595 |
 | 107, 125 | 12 |
 | 68 | 22; sizing, no PR |
+| 134 | 21; measuring, no PR |
 | 112, 119 | 5; first thing after #7596 |
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 70, 123, 115, 129 | 21; in that order |
@@ -215,6 +216,7 @@ local libc++ copy, which is not included.
 | 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | lane 23, with 79, 80 and 117 |
 | 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473); compiler import at -O0 also accepts `const` and `noreturn`, which gcc acts on even there, contrary to `capture.md` (small in code) | LARGE; 9 mdtests use one of these | needs user decision; lane 20 measuring a refusal |
 | 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | lane 25 |
+| 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | either option changes documented behavior | needs user decision: require `-fno-finite-loops` (recommended) or refuse `loop diverges` in C++; lane 21 also checking C |
 
 ## Large findings
 
