@@ -3074,6 +3074,15 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
+        if super::memory_loads::has_pending_reallocation_for_pointer(state.memory(), &old_pointer) {
+            paths.push(StatementExecutionPath::new(
+                StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
+                facts,
+                obligations,
+            ));
+            continue;
+        }
+
         let Some(old_bytes) = state.memory().live_heap_block_size(&old_pointer).cloned() else {
             let error = if state
                 .memory()
@@ -3398,7 +3407,10 @@ fn execute_program_realloc_result_paths(
                         retirement_separation,
                     },
                 );
-            let pending_state = state.clone().with_memory(pending_memory);
+            // The old block may already be gone, so nothing may use it until the
+            // result is compared with null. A null result gives it back.
+            let mut pending_state = state.clone().with_memory(pending_memory);
+            pending_state.resources = resources;
             let assigned = AllocationDestination::Value(target_type).finish(
                 &pending_state,
                 ProgramValue::typed_pointer(pending_pointer, target_type),
@@ -3784,34 +3796,22 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
                 .expect("collected pending reallocation should still exist");
             state.stage_memory(memory);
             rebase_allocation_locals(&mut state, &base, &resolved_base);
-            if !is_null {
-                let old_memory = ResourceFact::own_memory(
-                    heap_block_range(
-                        pending_reallocation.old_pointer.clone(),
-                        &pending_reallocation.old_bytes,
-                        element_width,
-                    )
-                    .0,
-                );
-                let old_allocation = ResourceFact::own_heap_allocation(
+            // The call took the old block's resources: a successful resize
+            // retired it, and a failed one gives it back unchanged.
+            let (held, held_bytes) = if is_null {
+                (
                     pending_reallocation.old_pointer,
-                    &pending_reallocation.old_bytes,
-                );
-                state.resources = state
-                    .resources
-                    .clone()
-                    .without_fact(&old_allocation, assumptions)
-                    .expect("validated realloc allocation resource should remain available")
-                    .without_fact(&old_memory, assumptions)
-                    .expect("validated realloc memory resource should remain available")
-                    .unchecked_with_fact(ResourceFact::own_heap_allocation(
-                        resolved_base.clone(),
-                        &bytes,
-                    ))
-                    .unchecked_with_fact(ResourceFact::own_memory(
-                        heap_block_range(resolved_base, &bytes, element_width).0,
-                    ));
-            }
+                    pending_reallocation.old_bytes,
+                )
+            } else {
+                (resolved_base, bytes)
+            };
+            state.resources = state
+                .resources
+                .unchecked_with_fact(ResourceFact::own_heap_allocation(held.clone(), &held_bytes))
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    heap_block_range(held, &held_bytes, element_width).0,
+                ));
             continue;
         }
         let (memory, bytes, resolved_base) = state
