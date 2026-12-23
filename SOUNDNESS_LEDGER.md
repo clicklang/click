@@ -348,6 +348,7 @@ local libc++ copy, which is not included.
 | 242 | 15 | SEVERE: opening a whole iterated clause turns n cells into one range without the 4 GB length check, so with 8-byte elements 1 is proved where 0 is returned (`242`, reproduced on a0f4ce70; `iterated.rs:533`); also through `fold` and `produces` | small, ~20 lines | lane 15, PR after #7707 |
 | 243 | 25 | Rust: once a `let` hides a parameter, its name in a proof still reads the parameter, so `at(statement(2).entry, x) == 1` is proved where x is 2 (documented otherwise; `rust/lowering.rs:935`, `memory_state.rs:1811`); lane 25's run, not rerun here; no false claim about a result | small | lane 25, own commit with or after 203/219 |
 | 244 | 9 | SEVERE: `ensures defined(&q[3])` is proved for a pointer with unknown bounds and is false for null, a freed block or a short array, so any claim follows: `result == 7` for `return 0`, by a plain call with no written proof (`244`) or by a theorem (`244/theorem`), both reproduced on a0f4ce70 (`eval/operators.rs` ~3700, `spec/operation_defined.rs`) | expected small | lane 9, first priority |
+| 245 | 20 | C++: a program's own replacement `operator new` is accepted without mention, so a broken one (one static buffer) makes `first(a, b) == a` false (1 proved, 2 returned by g++ and clang++); lane 20's run | policy: name it in the assumptions, or refuse | user decision with 227 and 246 |
 
 ## Large findings
 
