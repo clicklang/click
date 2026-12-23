@@ -22,6 +22,17 @@ pub(super) use arithmetic::Site;
 use super::*;
 use crate::surface::generics::{TypeSubstitution, unify_click_type};
 use crate::surface::scoped_names::Scope;
+use std::borrow::Cow;
+
+/// A Rust tuple in a program signature carries the same component types
+/// as a specification tuple. Use them both when building a tuple and when
+/// binding the fields of the match that implements a projection.
+fn constructor_application(ty: &ClickType) -> Option<Cow<'_, AlgebraicTypeApplication>> {
+    match ty {
+        ClickType::Algebraic(application) => Some(Cow::Borrowed(application)),
+        _ => crate::surface::tuples::application(ty).map(Cow::Owned),
+    }
+}
 
 /// The signature of a pure function, predicate or theorem, as inference
 /// reads it.
@@ -495,7 +506,7 @@ impl ConstructorTypes {
         if !self.generic_datatypes {
             return Ok(());
         }
-        let ClickType::Algebraic(expected_application) = expected else {
+        let Some(expected_application) = constructor_application(expected) else {
             return Ok(());
         };
         match expression {
@@ -853,7 +864,7 @@ impl ConstructorTypes {
         arity: usize,
     ) -> Vec<Option<ClickType>> {
         let unknown = || vec![None; arity];
-        let Some(ClickType::Algebraic(application)) = scrutinee else {
+        let Some(application) = scrutinee.and_then(constructor_application) else {
             return unknown();
         };
         let Some(definition) = self.datatypes.get(&application.name) else {
@@ -864,7 +875,7 @@ impl ConstructorTypes {
         };
         fields
             .iter()
-            .map(|field| instantiate_field_type(definition, application, field).ok())
+            .map(|field| instantiate_field_type(definition, &application, field).ok())
             .collect()
     }
 
