@@ -3976,7 +3976,9 @@ convert to pointers (`mdtests/user_tactic_accepts_null_pointer_arguments.md`).
 A tactic may not take the name of a built-in tactic
 or a C function, may not declare `diverges`, `throws`, or `constructs`, and
 applies only itself and tactics declared before it, in the module that
-declares it. An application runs at an execution frontier before the function
+declares it. A theorem may not rest on itself through a tactic
+(`mdtests/theorem_resting_on_itself_through_a_tactic_is_refused.md`). An
+application runs at an execution frontier before the function
 exits. See [User-defined tactics (design)](../../internals/user-defined-tactics.md)
 for the kernel rule.
 
