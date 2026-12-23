@@ -1,0 +1,4 @@
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_bi.py').read().split("nd='struct")[0])
+O='7691c'
+def pr(n,d,s,sig): two('F_'+n,'int hits;\n'+d+'\n','#include <stdio.h>\nextern int hits;\nint f(void) { hits = 0; printf("%s"); return hits; }\n'%s,'import click::c::stdio::{stream};\n'+sig+'\nint32 f() { owns out: stream(stdout); owns hits; ensures result == 0; } by { step_until(statement(1).call(printf, 0).entry); step(printf); step_until(function.exit); close(); }\n')
+pr('pcv','void putchar(int c) { hits = 1; }','a','void putchar(int32 c) { owns hits; ensures hits == 1; }'); pr('puv','void puts(char *c) { hits = 1; }','a\\n','void puts(char* c) { owns hits; ensures hits == 1; }'); pr('pul','long puts(long c) { hits = 1; return 0; }','a\\n','int64 puts(int64 c) { owns hits; ensures hits == 1; }'); pr('pu3','int puts(int c) { hits = 1; return 0; }','a\\n','int32 puts(int32 c) { owns hits; ensures hits == 1; }')

@@ -1,0 +1,1 @@
+o=$1/out; echo "$(wc -l <$o) cases"; echo BYPASS; grep "^F.*pr=0" $o | cut -c1-130; echo LOST; grep "^T.*base=0 pr=[^0]" $o | cut -c1-260; echo "master accepts F:"; grep "^F.*base=0" $o | cut -d' ' -f1,4- | cut -c1-90; echo "T ok on PR: $(grep -c '^T.*pr=0' $o)"; grep "^T.*pr=[^0]" $o | cut -d'|' -f1-2 | sed 's/base=//;s/pr=//' | cut -c1-190 | head -${2:-40}

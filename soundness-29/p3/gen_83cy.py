@@ -1,0 +1,7 @@
+s=open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_83cx.py').read()
+s=s.replace('83cx/','83cy/')
+s=s.replace("R='resource slot(z: int32**) { owns *z; views **z; }\\nresource pair(p: int32*, q: int32*) { owns *p; views *q; }\\nresource cell1(q: int32*) { owns *q; }\\nresource czz(z: const int32**) { owns *z; views **z; }\\n'","R='resource slot(z: Z*) { owns z->q; views z->q[0..1]; }\\nresource pair(p: int32*, q: int32*) { owns *p; views *q; }\\nresource cell1(q: int32*) { owns *q; }\\nresource czz(z: CZ*) { owns z->q; views z->q[0..1]; }\\n'")
+s=s.replace("```cpp filename=o.cpp function=%s profile=normal_only\\n%s","```cpp filename=o.cpp function=%s profile=normal_only\\nstruct Z { int* q; };\\nstruct CZ { const int* q; };\\n%s")
+s=s.replace("args='int** z',cargs='int32** z'","args='Z* z',cargs='Z* z'").replace("args='const int** z'","args='CZ* z'").replace("cargs='const int32** z'","cargs='CZ* z'").replace("args='const int** z, const int x',cargs='const int32** z, int32 x'","args='CZ* z, const int x',cargs='CZ* z, int x'").replace("*z = ","z->q = ").replace("cargs='const int32** z, int32 x'","cargs='CZ* z, int x'")
+s=s.replace("struct K { int** z;","struct K { Z* z;").replace("K(int** s)","K(Z* s)").replace("int f(int** z)","int f(Z* z)").replace("return **z;","return *z->q;").replace("int f(int* q) noexcept { int* s = q; return *s; }","int f(int* q) noexcept { Z s{q}; return *s.q; }").replace("int g(int** z)","int g(Z* z)")
+open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_83cy_.py','w').write(s); exec(s)

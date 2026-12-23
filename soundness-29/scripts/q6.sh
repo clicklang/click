@@ -1,0 +1,1 @@
+bash /tmp/claude-0/s/559362094638/scratchpad/build.sh master5; until grep -q 'ok master5' /tmp/claude-0/s/559362094638/scratchpad/build.log; do sleep 5; done; bash /tmp/claude-0/s/559362094638/scratchpad/corpt.sh master2 master5

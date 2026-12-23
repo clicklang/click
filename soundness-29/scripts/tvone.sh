@@ -1,0 +1,1 @@
+S=/tmp/claude-0/s/559362094638/scratchpad; cd $S/p3/$1; for b in master6 b16v; do [ "$b" = b16v ] && [ "$r" != 0 ] && [ -n "$r" ] && break; timeout 30 $S/bin/click-$b verify p.click > $S/tvo/$(echo $1 | tr / _).$b 2>&1; r=$?; o="$o $r"; done; echo $1 $o

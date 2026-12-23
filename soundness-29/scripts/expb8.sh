@@ -1,0 +1,1 @@
+S=/tmp/claude-0/s/559362094638/scratchpad; cd /home/user/cx88; for n in 7734; do git checkout -q -f --detach refs/review/$n && nice bash scripts/build-cpp-exporter.sh > $S/expb-$n.log 2>&1; echo "$n $?" >> $S/expb.log; cp target/cpp-exporter/click-cpp-exporter $S/exp/$n; done

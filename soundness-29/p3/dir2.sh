@@ -1,0 +1,2 @@
+S=/tmp/claude-0/s/559362094638/scratchpad; W=$S/p3/7656; mkdir -p $W; cd $W
+for d in */; do d=${d%/}; case $d in *_ext) continue;; esac; echo "== $d"; for b in master2 7656; do for t in . f.click; do (cd $d; timeout 60 $S/bin/click-$b verify $t > ../$d.$b.$(basename $t).out 2>&1; echo "  $b $t $? $(grep -v '^$' ../$d.$b.$(basename $t).out | grep -iE 'assum|error|fail|import|unverif' | head -2 | cut -c1-150 | tr '\n' '|')"); done; done; done

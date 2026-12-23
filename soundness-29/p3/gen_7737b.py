@@ -1,0 +1,25 @@
+src=open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_7737.py').read().split('# two ways out')[0].replace("D='7737a'","D='7737b'"); exec(src)
+Lb='loop { invariant 0 <= i and i <= n; decreases n - i; maintain by { %s } }'
+A='at(loop(0).statement(%s).%s, %s)'
+c('F','two2','for (;;) { if (i == n) { if (c == 1) { r = 1; break; } r = 2; break; } i = i + 1; } return r;',[A%('0).statement(0).statement(0','exit','r')+' == result',A%('0).statement(1','exit','r')+' == result',A%('0).statement(1','exit','r')+' == 2'])
+c('F','elsebr','for (;;) { if (i == n) { if (c == 1) { r = 1; } else { r = 2; } break; } i = i + 1; } return r;',[A%('0).statement(0).statement(0','exit','r')+' == result',A%('0).statement(0).statement(0','exit','r')+' == 1',A%('0).statement(0).statement(1','exit','r')+' == 2'])
+c('T','elsebr','for (;;) { if (i == n) { if (c == 1) { r = 1; } else { r = 2; } break; } i = i + 1; } return r;',[A%('0).statement(0','exit','r')+' == result',A%('0).statement(1','entry','r')+' == result'])
+c('F','arm','for (;;) { if (c == 1) { r = 5; } if (i == n) break; i = i + 1; } return r;',[A%('0).statement(0','exit','r')+' == 5',A%('0).statement(0','entry','r')+' == 0',A%('0','exit','r')+' == 5',A%('0','entry','r')+' == result',A%('0','entry','r')+' == 0'])
+c('T','arm','for (;;) { if (c == 1) { r = 5; } if (i == n) break; i = i + 1; } return r;',[A%('0','exit','r')+' == result',A%('1','entry','r')+' == result'])
+c('F','first','for (;;) { r = r + 1; if (i == n) break; i = i + 1; } return i;',[A%('0','entry','r')+' == 0',A%('0','exit','r')+' == 1',A%('0','entry','i')+' == 0'],loops='loop { invariant 0 <= i and i <= n and r == i; decreases n - i; }')
+c('T','first','for (;;) { r = r + 1; if (i == n) break; i = i + 1; } return i;',[A%('0','entry','r')+' == result',A%('0','exit','r')+' == result + 1'],loops='loop { invariant 0 <= i and i <= n and r == i; decreases n - i; }',req='0 <= n and n < 100')
+c('F','rt','for (;;) { if (i == n) break; if (i == c) return 7; i = i + 1; } return i;',[A%('0','entry','i')+' == result',A%('0','entry','i')+' == n',A%('1','entry','i')+' == c'])
+c('F','rtw','while (i < n) { if (i == c) return 7; i = i + 1; } return i;',[A%('0','entry','i')+' == c',A%('0','exit','i')+' == result'])
+c('F','orb','for (;;) { if (i == n || i == c) break; i = i + 1; } return i;',[A%('0','entry','i')+' == n',A%('0','entry','i')+' == c'])
+c('T','orb','for (;;) { if (i == n || i == c) break; i = i + 1; } return i;',[A%('0','entry','i')+' == result'])
+c('F','andg','while (i < n && c != 0) { if (i == c) break; i = i + 1; } return i;',[A%('0','entry','i')+' == result',A%('0','entry','i')+' < n',A%('0','entry','c')+' != 0'])
+c('F','orw','while (i < n || c == 5) { if (i == n) break; i = i + 1; } return i;',[A%('0','entry','i')+' == result',A%('0','entry','i')+' == n'])
+c('F','w1f','while (n != 0) { if (i == n) break; i = i + 1; } return i;',[A%('0','entry','i')+' == result',A%('0','entry','i')+' == n',A%('0','entry','n')+' != 0'])
+c('T','w1','while (1) { if (i == n) break; i = i + 1; } return i;',[A%('0','entry','i')+' == result'])
+c('F','dwz','do { r = 4; if (i == n) break; i = i + 1; } while (i < c); return i;',[A%('1','entry','i')+' == result',A%('1','entry','i')+' == n',A%('0','exit','i')+' == result'])
+c('F','dw0','do { if (i == n) break; r = 1; } while (0); return r;',[A%('0','entry','r')+' == result',A%('0','entry','i')+' == n'])
+c('F','swb','for (;;) { r = i; switch (c) { case 1: r = 9; break; default: r = 8; } if (i == n) break; i = i + 1; } return r;',[A%('1','exit','r')+' == 8',A%('1','exit','r')+' == 9',A%('1','entry','r')+' == result'])
+c('F','innr','for (;;) { r = 0; while (r < 2) { if (r == c) break; r = r + 1; } if (i == n) break; i = i + 1; } return r;',['at(loop(1).statement(0).entry, r) == result','at(loop(1).statement(0).entry, r) == c','at(loop(0).statement(1).entry, r) == result','at(loop(1).exit, r) == 2'],loops=Lb%'step(); loop { invariant 0 <= r and r <= 2; decreases 2 - r; } step_until(loop(0).back_edge); close();')
+# no loop proof: unrolled
+for nm,b,cl in (('u1','while (i < 2) { if (i == c) break; i = i + 1; } return i;',[A%('0','entry','i')+' == result',A%('0','entry','i')+' == c',A%('0','entry','i')+' < 2',A%('0','exit','i')+' == 1',A%('1','exit','i')+' == result']),('u2','while (i < 1) { r = 3; if (c == 1) break; i = i + 1; } return r;',[A%('0','entry','r')+' == 3',A%('1','entry','r')+' == 0']),('u3','for (int k = 0; k < 2; k++) { if (k == c) break; r = r + 1; } return r;',[A%('0','entry','r')+' == result',A%('0','entry','r')+' == 1'])):
+  c('F',nm,b,cl,loops='',pre='')

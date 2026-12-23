@@ -1,0 +1,2 @@
+export S=/tmp/claude-0/s/559362094638/scratchpad B1=$1 B2=$2; cd $S/p3
+xargs -P4 -I{} sh -c 't=$(mktemp -d); cp {}/p.c* $t 2>/dev/null; cd $t; timeout 60 $S/bin/click-$B1 verify p.click >/dev/null 2>&1; a=$?; b=-; if [ $a = 0 ]; then timeout 60 $S/bin/click-$B2 verify p.click >$t/o 2>&1; b=$?; fi; echo "{} $a $b $([ "$b" = 0 ] || grep -m2 "resource\|reads" $t/o 2>/dev/null | tr "\n" "|" | cut -c1-200)"' < $S/$3 > $S/$4

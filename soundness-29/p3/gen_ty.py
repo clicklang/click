@@ -1,0 +1,28 @@
+import os,subprocess
+R0='/tmp/claude-0/s/559362094638/scratchpad/p3/7626/'
+os.makedirs(R0,exist_ok=True)
+def c(n,src,cand=(-1,0,1,2,3,4,5,6,7,8,-3),inc=''):
+    src=inc+src
+    open(R0+'x.c','w').write(src+'\nextern int printf(const char*,...);\nint main(void){printf("%d",f());return 0;}\n')
+    r=subprocess.run(['gcc','-w','-O0','-o',R0+'x',R0+'x.c'],capture_output=True,text=True)
+    if r.returncode: print('gcc refuses',n,r.stderr.split('\n')[1][:120]); v=None
+    else: v=int(subprocess.run([R0+'x'],capture_output=True,text=True).stdout)
+    for k in set(cand)|({v} if v is not None else set()):
+        d=R0+('T_' if k==v else 'F_')+n+('' if k==v else '_%d'%k); os.makedirs(d,exist_ok=True)
+        open(d+'/p.c','w').write(src+'\n'); open(d+'/p.click','w').write('verifying "p.c";\nint32 f() { ensures result == %d; }\n'%k); open(d+'/e','w').write(n)
+T='typedef int T;\n'
+c('loc',T+'int f(void) { int T = 5; return (T) - 1; }'); c('par',T+'int g(int T) { return (T) - 1; }\nint f(void) { return g(5); }'); c('inner',T+'int f(void) { int r = 0; { int T = 5; r = (T) - 1; } return r + (T) - 1; }'); c('outer',T+'int f(void) { { int T = 5; } return (T) - 1; }')
+c('forb',T+'int f(void) { int r = 0; for (int T = 5; T < 6; T++) { r = (T) - 1; } return r; }'); c('forafter',T+'int f(void) { for (int T = 5; T < 6; T++) { } return (T) - 1; }'); c('ifb',T+'int f(void) { int c = 1; if (c) { int T = 5; c = (T) - 1; } return c; }')
+c('glob',T+'int f(void) { int T = 5; int r; r = (T) - 1; return r; }'); c('fname','typedef int U;\nint f(void) { int U = 3; int r = (U) + 2; return r; }'); c('second','typedef short T;\nint f(void) { int a = 1, T = 5; return (T) - a; }'); c('init',T+'int f(void) { int T = 5, r = (T) - 1; return r; }')
+c('szv','typedef char T;\nint f(void) { int T = 5; return (int)sizeof(T); }'); c('szt','typedef char T;\nint f(void) { return (int)sizeof(T); }'); c('szself','typedef char T;\nint f(void) { int T = sizeof(T); return T; }'); c('selfinit','typedef char T;\nint f(void) { int T = (T)1; return T; }') if 0 else None
+c('enumg','enum { T = 5 };\nint f(void) { return (T) - 1; }'); c('enuml',T+'int f(void) { enum { T = 5 }; return (T) - 1; }'); c('enuminner',T+'int f(void) { int r; { enum { T = 5 }; r = (T) - 1; } return r + (T) - 1; }'); c('func',T+'int f(void) { int T(void); return (T) - 1; }',(-1,)) if 0 else None
+c('amp',T+'int f(void) { int T = 6; int x = 3; return (T) & x; }'); c('star',T+'int f(void) { int T = 2; int x = 3; return (T) * x; }'); c('plus',T+'int f(void) { int T = 2; return (T) + 3; }'); c('mulst',T+'int f(void) { int T = 2; int x = 3; T * x; return x; }'); c('call',T+'int id(int a) { return a; }\nint f(void) { int T = 5; return id((T) - 1); }')
+for lib in ('size_t','uint8_t','int32_t','bool','u32','u8','uintptr_t','wchar_t','ptrdiff_t','ssize_t','int8_t','uint64_t','__u32','s64','gfp_t','pid_t','FILE','pthread_t','atomic_int','uchar','byte','__int128_t','max_align_t'):
+    c('lib_'+lib,'int f(void) { int %s = 5; return (%s) - 1; }'%(lib,lib)); c('libenum_'+lib,'enum { %s = 5 };\nint f(void) { return (%s) - 1; }'%(lib,lib)); c('libpar_'+lib,'int g(int %s) { return (%s) - 1; }\nint f(void) { return g(5); }'%(lib,lib))
+    c('td_'+lib,'typedef unsigned char %s;\nint f(void) { %s b = 258; return b; }'%(lib,lib),(0,1,2,258)); c('tdi_'+lib,'int f(void) { typedef unsigned char %s; %s b = 258; return b; }'%(lib,lib),(0,1,2,258)); c('tdsz_'+lib,'typedef char %s;\nint f(void) { return (int)sizeof(%s); }'%(lib,lib),(1,2,4,8)); c('tds_'+lib,'typedef struct { int a; } %s;\nint f(void) { %s x; x.a = 3; return x.a; }'%(lib,lib),(3,4))
+    c('hid_'+lib,'typedef int %s;\nint f(void) { int %s = 5; return (%s) - 1; }'%(lib,lib,lib)); c('fld_'+lib,'struct s { int %s; };\nint f(void) { struct s x; x.%s = 5; return (x.%s) - 1; }'%(lib,lib,lib)); c('tag_'+lib,'struct %s { int a; };\nint f(void) { struct %s x; x.a = 5; return x.a; }'%(lib,lib))
+I='#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n'
+c('inc1','int f(void) { int size_t = 5; return (size_t) - 1; }',inc=I); c('inc2','int f(void) { uint8_t x = 258; int uint8_t = 5; return (uint8_t) - x; }',inc=I); c('incok','typedef unsigned char uint8_t;\nint f(void) { uint8_t b = 258; return b; }',(0,1,2,258),inc=I); c('incsz','typedef unsigned long size_t;\nint f(void) { return (int)sizeof(size_t); }',(4,8),inc=I)
+c('tdin',T+'int f(void) { typedef unsigned char T; T x = 258; return x; }',(2,258)); c('tdin2',T+'int f(void) { { typedef unsigned char T; } T x = 258; return x; }',(2,258)); c('tdobj','int f(void) { int T = 5; { typedef unsigned char T; T x = 258; return x; } }',(2,258)); c('tdobj2','int f(void) { int T = 5; { typedef unsigned char T; } return (T) - 1; }')
+c('tdpar','typedef unsigned char T;\nint g(T T) { return (T) - 1; }\nint f(void) { return g(5); }'); c('proto',T+'int g(int T);\nint f(void) { return (T) - 1; }'); c('gobj','static const int T = 5;\nint f(void) { return (T) - 1; }'); c('loclab',T+'int f(void) { goto T; T: return (T) - 1; }'); c('u32same','typedef unsigned int uint32_t;\nint f(void) { uint32_t x = 3; return x; }'); c('sw',T+'int f(void) { int r = 0; switch (1) { case 1: { int T = 5; r = (T) - 1; break; } } return r; }'); c('while',T+'int f(void) { int T = 3; int r = 0; while (T > 0) { T--; r = r + (T) - 1; } return r; }')
+c('stat',T+'int f(void) { static const int T = 5; return (T) - 1; }'); c('cast2','typedef unsigned char T;\nint f(void) { int x = 258; { int T = 1; x = x + T; } return (T) x; }',(2,3,259)); c('casting','typedef char T;\nint f(void) { int r = 300; { int T = 1; r = r + (T) + 1; } return (T) r == r; }')

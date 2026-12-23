@@ -1,0 +1,22 @@
+B='/tmp/claude-0/s/559362094638/scratchpad/p3/83cx/'
+R='resource slot(z: int32**) { owns *z; views **z; }\nresource pair(p: int32*, q: int32*) { owns *p; views *q; }\nresource cell1(q: int32*) { owns *q; }\nresource czz(z: const int32**) { owns *z; views **z; }\n'
+def w(n,k,cpp,click,fn='f',tail='pass',hdr=''):
+    open(B+'%s_%s.md'%(k,n),'w').write('# t\n\n```cpp filename=o.cpp function=%s profile=normal_only\n%s\n```\n\n```click\nverifying "o.cpp";\n%s%s\n```\n\n```expect\npass\n```\n'%(fn,cpp,R,click))
+def put(n,k,cpp,cl='owns slot(z);',i=1,pre='',sl='slot',args='int** z',cargs='int32** z',ret='void',rs='',steps=None):
+    for j in range(0,3):
+        w('%s_%d'%(n,j),k,pre+'%s f(%s) noexcept { %s }'%(ret,args,cpp),'%s f(%s) { %s ensures 1 == 1; } by { %sunfold(%s(z)); step(); fold(%s(z)); step_until(function.exit); close(); }'%(ret,cargs,cl,'step(); '*j,sl,sl))
+put('n','F','int x = 3; *z = &x;'); put('c','F','const int x = 3; *z = const_cast<int*>(&x);'); put('cex','F','constexpr int x = 3; *z = const_cast<int*>(&x);'); put('cs','F','const int x = 3; *z = (int*)&x;')
+put('sc','T','static const int x = 3; *z = const_cast<int*>(&x);'); put('ca','F','const int x[2] = {3, 4}; *z = const_cast<int*>(x);')
+for nm,b in (('k_n','int x = 3; *z = &x;'),('k_c','const int x = 3; *z = &x;'),('k_cex','constexpr int x = 3; *z = &x;'),('k_tmp','const int& x = 3; *z = &x;'),('k_tmp2','const int& x = 1 + 2; *z = &x;'),('k_arr','const int x[2] = {3, 4}; *z = x;'),('k_arr2','const int x[2] = {3, 4}; *z = &x[1];'),('k_new','const int* x = new const int(3); *z = x; delete x;'),('k_blk','{ const int x = 3; *z = &x; }')):
+    put(nm,'F',b,cl='owns czz(z);',sl='czz',args='const int** z',cargs='const int32** z')
+put('k_st','T','static const int x = 3; *z = &x;',cl='owns czz(z);',sl='czz',args='const int** z',cargs='const int32** z'); put('k_stcex','T','static constexpr int x = 3; *z = &x;',cl='owns czz(z);',sl='czz',args='const int** z',cargs='const int32** z'); put('k_g','T','*z = &G;',pre='constexpr int G = 3;\n',cl='owns czz(z);',sl='czz',args='const int** z',cargs='const int32** z'); put('k_gm','F','*z = &G.m;',pre='struct M { mutable int m; };\nconst M G{3};\nvoid wr() noexcept { G.m = 7; }\n',cl='owns czz(z);',sl='czz',args='const int** z',cargs='const int32** z')
+put('par','F','*z = &x;',cl='owns czz(z);',sl='czz',args='const int** z, const int x',cargs='const int32** z, int32 x')
+# owner stores into slot by reference
+G='int get(int* p, int* q) noexcept { return *q; }\n'
+GC='int get(int* p, int* q) { consumes pair(p, q); ensures result == old(*q); } by { unfold(pair(p, q)); step_until(function.exit); close(); }\n'
+w('own','F',G+'int f(int* p, int* q) noexcept { *p = 0; *q = 0; *q = 7; return get(p, q); }',GC+'int f(int* p, int* q) { consumes *p; owns *q; ensures result == 0; } by { step(); step(); fold(pair(p, q)); step(); step_until(function.exit); close(); }')
+w('ref','F',G+'int f(int& p, int& q) noexcept { p = 0; q = 0; q = 7; return get(&p, &q); }',GC+'int f(int32& p, int32& q) { consumes p; owns q; } by { step(); step(); fold(pair(&p, &q)); step(); step_until(function.exit); close(); }')
+w('obs','F',G+'int f(int* p, int* q) noexcept { *p = 0; *q = 0; *q = 7; return get(p, q); }',GC+'int f(int* p, int* q) { consumes *p; owns *q; } by { step(); step(); fold(cell1(q)); observe(cell1(q)); fold(pair(p, q)); unfold(cell1(q)); step(); step_until(function.exit); close(); }')
+w('dtor','F','struct K { int** z; int v; explicit K(int** s) noexcept : z(s), v(3) {} ~K() noexcept { *z = &v; } };\nint f(int** z) noexcept { K k(z); return 1; }','K::K(int** s) { owns this->z; owns this->v; ensures this->z == s; ensures this->v == 3; }\nK::~K() { owns this->z; owns this->v; owns slot(this->z); ensures 1 == 1; } by { unfold(slot(this->z)); step(); fold(slot(this->z)); step_until(function.exit); close(); }\nint f(int** z) { owns slot(z); ensures result == 1; }')
+w('del','F','int f(int** z) noexcept { int* x = new int(3); *z = x; delete x; return **z; }','int f(int** z) { owns slot(z); } by { step(); unfold(slot(z)); step(); fold(slot(z)); step(); unfold(slot(z)); step_until(function.exit); fold(slot(z)); close(); }')
+w('viewok','T','int g(int** z) noexcept { return **z; }\nint f(int* q) noexcept { int* s = q; return *s; }','int f(int* q) { views *q; ensures result == *q; } by { step(); fold(slot(&s)); unfold(slot(&s)); step_until(function.exit); close(); }')

@@ -1,0 +1,6 @@
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_vz.py').read().split("X='resource buf")[0].replace("O='b16e'","O='b16f'"))
+C='int rd(const int *t) { return *t; }\nint f(int *q) { *q = 1; int r = rd(q); *q = 2; return r; }\n'
+z('wa_owns','T',C,'resource tb(t: const int32*) { owns *t; }\nint32 rd(const int32* t) { views tb(t); ensures result == *t; } by { observe(tb(t)); step(); close(); }\nint32 f(int32* q) { owns *q; ensures result == 1; } by { step(); fold(tb(q)); step(); step(); unfold(tb(q)); step(); step(); step(); close(); }\n')
+z('wa_owns2','T',C,'resource tb(t: int32*) { owns *t; }\nint32 rd(const int32* t) { views tb(t); ensures result == *t; } by { observe(tb(t)); step(); close(); }\nint32 f(int32* q) { owns *q; ensures result == 1; } by { step(); fold(tb(q)); step_until(function.exit); close(); }\n')
+z('nofold','T',C,'resource tb(t: const int32*) { views *t; }\nint32 rd(const int32* t) { views tb(t); ensures result == *t; } by { unfold(tb(t)); step(); close(); }\nint32 f(int32* q) { owns *q; ensures result == 1; }\n')
+z('orig','T',C,'resource tb(t: const int32*) { views *t; }\nint32 rd(const int32* t) { views tb(t); ensures result == *t; } by { unfold(tb(t)); step(); close(); }\nint32 f(int32* q) { owns *q; ensures result == 1; } by { step(); fold(tb(q)); step(); step(); step(); step(); close(); }\n')

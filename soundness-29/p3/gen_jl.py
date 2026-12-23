@@ -1,0 +1,51 @@
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_q3.py').read().split('# ---- 7643')[0])
+O='7661'
+R='resource hold(p: int32*) { owns allocation(p, 4); owns p[0..1]; }\nresource pack(p: int32*, error: int32) { if error == 0 { owns allocation(p, 4); owns p[0..1]; } }\nresource wrap(p: int32*, e: int32) { owns pack(p, e); }\nresource two(p: int32*, q: int32*) { owns hold(p); owns q[0..1]; }\nresource nul(p: int32*) { if p != 0 { owns allocation(p, 4); owns p[0..1]; } }\n'
+ST='int settle(int *p, int error) { int r; if (error != 0) { r = 1; } else { r = 0; } return r; }\n'
+def s(n,by,k='consumes hold(p); produces pack(p, error);',c=ST,sig='int32* p, int32 error',x=''):
+    cfd(O,n,c,R+x+'int32 settle(%s) { %s }%s'%(sig,k,' by { %s }'%by if by else ''))
+U='unfold(hold(p)); '
+B=lambda a,b,e='': U+'step(); branch %s{ true => { step(); %s } false => { step(); %s } } step(); close();'%(e,a,b)
+P='fold(pack(p, error)); '
+s('F_plain',B(P,P)); s('F_wrap',B(P+'fold(wrap(p, error)); ',P+'fold(wrap(p, error)); '),k='consumes hold(p); produces wrap(p, error);')
+s('F_hold',B('fold(hold(p)); '+P,P)); s('F_nul',B('fold(nul(p)); '+P,P)); s('F_two','unfold(two(p, q)); '+B('fold(hold(p)); fold(two(p, q)); '+P,P),k='consumes two(p, q); produces pack(p, error);',sig='int32* p, int32 error, int32* q',c=ST.replace('int error','int error, int *q'))
+s('F_ens',B(P,P,'ensuring { owns pack(p, error); } ')); s('F_ensf',B(P,P,'ensuring { fact r == 0 or r == 1; owns pack(p, error); } ')); s('F_ens0',B(P,P,'ensuring { fact r == 0 or r == 1; } '),k='consumes hold(p);')
+s('F_nofold',U+'step(); branch ensuring { fact 0 == 0; } { true => { step(); } false => { step(); } } step(); close();',k='consumes hold(p);')
+s('F_memonly',B('','','ensuring { owns p[0..1]; } '),k='consumes hold(p); produces p[0..1];'); s('F_part',B(P,P+'','ensuring { owns pack(p, error); } '),k='consumes hold(p); produces pack(p, error); produces pack(p, 1);')
+s('F_dead',U+'step(); branch { true => { step(); fold(pack(p, 1)); } false => { step(); fold(pack(p, 1)); } } step(); close();',k='consumes hold(p); produces pack(p, 1);')
+for k,pf in {'pif':'if error != 0 ensuring { owns pack(p, error); } then { %s } else { %s }'%(P,P),'pif2':'if error != 0 { %s } else { %s }'%(P,P),'cas':'cases { error != 0 => { %s } error == 0 => { %s } }'%(P,P),'case2':'cases ensuring { owns pack(p, error); } { error != 0 => { %s } error == 0 => { %s } }'%(P,P)}.items():
+    s('F_'+k,'step(); step(); '+U+pf+' step(); close();',c='int settle(int *p, int error) { int r = 0; return r; }\n'); s('F_%s_end'%k,'step(); step(); '+U+pf+' step_until(function.exit); close();',c='int settle(int *p, int error) { int r = 0; return r; }\n')
+# loops, returns inside arms, switch
+s('F_ret',U+'branch { true => { fold(pack(p, error)); step(); close(); } false => { fold(pack(p, error)); step(); close(); } }',c='int settle(int *p, int error) { if (error != 0) { return 1; } return 0; }\n')
+s('F_oneret',U+'branch { true => { step(); fold(pack(p, error)); close(); } false => { } } fold(pack(p, error)); step(); close();',c='int settle(int *p, int error) { if (error != 0) { return 1; } return 0; }\n')
+s('F_loop','step(); loop { decreases 1 - i; invariant 0 <= i and i <= 1; %s } step(); close();'%'owns pack(p, i);',k='consumes hold(p); requires error == 1;',c='int settle(int *p, int error) { int i = 0; while (i < 1) { i = i + 1; } return i; }\n')
+# C-level allocs in arms
+def m(n,body,k,by='',x=''): cfd(O,n,'#include <stdlib.h>\n'+'int f(int c) { %s }'%body,R+x+'int32 f(int32 c) { %s }%s'%(k,' by { %s }'%by if by else ''))
+m('F_m1','if (c) { int *p = malloc(4); if (p == 0) { return 1; } } return 0;','ensures 0 == 0;'); m('F_m2','int *p = 0; if (c) { p = malloc(4); if (p == 0) { return 1; } } return 0;','ensures 0 == 0;'); m('F_m3','int *p = 0; if (c) { p = malloc(4); if (p == 0) { return 1; } } int d = 0; return d;','ensures 0 == 0;','step(); branch ensuring { fact 0 == 0; } { true => { step(); branch { true => { step(); close(); } false => { } } } false => { } } step(); step(); close();')
+m('F_m4','int *p = 0; if (c) { p = malloc(4); if (p == 0) { return 1; } } int d = 0; return d;','ensures 0 == 0;','step(); branch ensuring { owns pack(p, 1); } { true => { step(); branch { true => { step(); close(); } false => { fold(pack(p, 1)); } } } false => { fold(pack(p, 1)); } } step(); step(); close();')
+m('T_m5','int *p = 0; if (c) { p = malloc(4); if (p == 0) { return 1; } } if (p != 0) { free(p); } return 0;','ensures result == 0 or result == 1;')
+# true
+def t(n,by,k='owns hold(p);',c=ST,**z): s('T_'+n,by,k,c,**z)
+H='fold(hold(p)); '
+t('keep',U+'step(); branch { true => { step(); fold(hold(p)); } false => { step(); fold(hold(p)); } } step(); close();'); t('keepraw',U+'step(); branch { true => { step(); } false => { step(); } } fold(hold(p)); step(); close();'); t('noopen','step(); branch { true => { step(); } false => { step(); } } step(); close();'); t('auto','',k='owns hold(p); ensures result == 0 or result == 1;')
+t('ens',B(H,H,'ensuring { fact r == 0 or r == 1; owns hold(p); } '),k='owns hold(p); ensures result == 0 or result == 1;'); t('ensraw',U+'step(); branch ensuring { fact r == 0 or r == 1; } { true => { step(); } false => { step(); } } fold(hold(p)); step(); close();',k='owns hold(p); ensures result == 0 or result == 1;')
+t('packok',U+'step(); branch { true => { step(); fold(nul(p)); } false => { step(); fold(nul(p)); } } step(); close();',k='consumes hold(p); produces nul(p); requires p != 0;')
+t('pack0',B('fold(pack(p, 0)); ','fold(pack(p, 0)); '),k='consumes hold(p); produces pack(p, 0);'); t('emptied',U+'step(); branch { true => { step(); fold(pack(p, 1)); } false => { step(); } } fold(hold(p)); step(); close();')
+t('free','unfold(hold(p)); branch { true => { step(); } false => { step(); } } step(); close();',k='consumes hold(p); requires p != 0;',c='#include <stdlib.h>\nint settle(int *p, int error) { if (error) { free(p); } else { free(p); } return 0; }\n'); t('free1','',k='consumes hold(p); if error == 0 { produces hold(p); } requires p != 0;',c='#include <stdlib.h>\nint settle(int *p, int error) { if (error) { free(p); return 1; } return 0; }\n')
+O='7660'
+A='#include <stdlib.h>\n#include <string.h>\nint *id(int *p) { return p; }\nstruct b { int *d; };\nint *gl;\n'
+K='int32* id(int32* p) { ensures result == p; }\n'
+AD=lambda n,c: c.replace('struct b {','int *adv(int *p, int n) { return p + n; }\nstruct b {',1) if 'adv' in n else c
+AK=lambda n: 'int32* adv(int32* p, int32 n) { requires 0 <= n and n < 4; views p[0..4]; ensures result == p + n; }\n' if 'adv' in n else ''
+def z(n,mid,ret='p[1]',ens='result == 0',cal='calloc(4, 4)',pre='',prek='',post='',tv='5'):
+    c=lambda e:A+pre+'int f(int i, int c) { int *p = %s; if (!p) return 0; %s int r = %s; %s free(p); return r; }'%(cal,mid,ret,post)
+    cfd(O,'F_'+n,AD(n,c(0)),K+AK(n)+prek+'int32 f(int32 i, int32 c) { %s ensures result == 0; }'%('requires 0 <= i and i < 4; '))
+    cfd(O,'T_'+n,AD(n,c(0)),K+AK(n)+prek+'int32 f(int32 i, int32 c) { %s ensures result == 0 or result == %s; }'%('requires 0 <= i and i < 4; ',tv))
+G='void g(int *q) { q[1] = 5; }\n'; GK='void g(int32* q) { owns q[1]; ensures q[1] == 5; }\n'; G0='void g0(int *q) { *q = 5; }\n'; GK0='void g0(int32* q) { owns *q; ensures *q == 5; }\n'
+GU=GK.replace(' ensures q[1] == 5;','')
+z('own','g(p);',pre=G,prek=GK); z('id','int *q = id(p); g(q);',pre=G,prek=GK); z('idd','int *q = id(id(p)); g(q);',pre=G,prek=GK); z('adv','int *q = adv(p, 1); g0(q);',pre=G0,prek=GK0); z('advi','int *q = adv(p, i); g0(q);',ret='p[i]',pre=G0,prek=GK0); z('off','g0(p + 1);',pre=G0,prek=GK0); z('idx','g0(&p[i]);',ret='p[i]',pre=G0,prek=GK0)
+z('mset','int *q = id(p); memset(q + 1, 1, 4);',tv='16843009'); z('msetp','memset(p + 1, 1, 4);',tv='16843009'); z('store','int *q = id(p); q[1] = 5;'); z('storeadv','int *q = adv(p, 1); *q = 5;'); z('mcpy','int v = 5; int *q = id(p); memcpy(q + 1, &v, 4);')
+z('cond','int o = 0; int *q = c ? p + 1 : &o; g0(q);',pre=G0,prek=GK0); z('loop','int *q = id(p); for (int k = 0; k < 2; k++) { g(q); }',pre=G,prek=GK); z('rng','int *q = id(p); h(q, 4);',pre='void h(int *q, int n) { q[1] = 5; }\n',prek='void h(int32* q, int32 n) { requires n == 4; owns q[0..n]; }\n'); z('late','g(p); int *q = id(p);',pre=G,prek=GK); z('realloc','int *q = id(p); g(q); int *s = realloc(p, 32); if (!s) { free(p); return 0; } p = s;',pre=G,prek=GK)
+z('ch','unsigned char *q = (unsigned char *)p; q[4] = 5;'); z('unc','int *q = id(p); g(q);',pre=G,prek=GU,ret='p[1] == 5 ? 5 : 0'); z('field','struct b s; s.d = p; g(s.d);',pre=G,prek=GK); z('fieldc','struct b s; s.d = p; gs(&s);',pre='void gs(struct b *s) { s->d[1] = 5; }\n',prek='void gs(struct b* s) { views s->d; owns s->d[1]; ensures s->d[1] == 5; }\n')
+def y(n,mid,ret='p[1]',pre='',prek='',k='',sig='',ks=''): cfd(O,'T_z'+n,A+pre+'int f(int i%s) { int *p = calloc(4, 4); if (!p) return 0; %s int r = %s; free(p); return r; }'%(sig,mid,ret),K+prek+'int32 f(int32 i%s) { requires 0 <= i and i < 4; %s ensures result == 0; }'%(ks,k))
+y('none',''); y('loc','int o = 1; g0(&o);',pre=G0,prek=GK0); y('arg','g0(a);',pre=G0,prek=GK0,sig=', int *a',ks=', int32* a',k='owns *a;'); y('mal','int *a = malloc(4); if (!a) { free(p); return 0; } g0(a); free(a);',pre='void g0(int *q) { *q = 5; }\n',prek='void g0(int32* q) { owns uninitialized(*q); }\n'); y('two','int *a = calloc(2, 4); if (!a) { free(p); return 0; } g0(a); free(a);',pre=G0,prek=GK0); y('part','p[0] = 5;'); y('partc','g0(p);',pre=G0,prek=GK0); y('partid','int *q = id(p); g0(q);',pre=G0,prek=GK0); y('glob','setg();',pre='int w;\nvoid setg(void) { w = 5; }\n',prek='void setg() { owns w; ensures w == 5; }\n',k='owns w;'); y('ro','int k = rd(p);',pre='int rd(int *p) { return *p; }\n',prek='int32 rd(int32* p) { views *p; ensures result == *p; }\n'); y('argid','int *q = id(a); g0(q);',pre=G0,prek=GK0,sig=', int *a',ks=', int32* a',k='owns *a;'); y('res','int *a = mk(); if (!a) { free(p); return 0; } g0(a); free(a);',pre=G0+'int *mk(void) { int *a = calloc(1, 4); return a; }\n',prek=GK0+'int32* mk() { allocates(result, 4); ensures 0 == 0; }\n'.replace('allocates(result, 4);','if result != 0 { allocates(result, 4); produces result[0..1]; }'))

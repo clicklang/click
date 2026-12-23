@@ -1,0 +1,11 @@
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_sb.py').read().split("s('T_ok',A)")[0].replace("p3/7672/","p3/7672b/"))
+ASMI='asm(".set g, k2");'
+s('F_inl',A+'inline void d() noexcept { %s }\nint q() noexcept { d(); return 0; }\n'%ASMI); s('F_dtor',A+'struct D { D() noexcept { %s } };\nD x;\n'%ASMI); s('F_dflt',A+'int q(int a = ({ %s 1; })) noexcept { return a; }\nint r() noexcept { return q(); }\n'%ASMI); s('F_varinit','int z = ({ %s 1; });\n'%ASMI+A); s('F_sel','int f() noexcept;\nextern "C" int g() noexcept;\nint f() noexcept { %s return g(); }\n'%ASMI); s('F_after',A,b='void d() noexcept;\nvoid d() noexcept { %s }\n'%ASMI); s('F_section',A,b='void d() noexcept;\nvoid d() noexcept { asm(".text\\n.globl zzz\\nzzz: ret"); }\n'); s('F_lm','# 1 "x.h" 1 3\nasm(".set g, k2");\n# 1 "a.cpp" 2\n'+A); s('F_lm2','#line 1 "x.h"\nasm(".set g, k2");\n#line 1 "a.cpp"\n'+A); s('T_ok',A)
+s('F_unself','extern "C" int g() noexcept;\nint f() noexcept { return g(); }\nint other() noexcept { %s return 0; }\n'%ASMI)
+cfn={}
+FB={'ffs':('int','8','int32'),'ffsl':('long','8','int64'),'toascii':('int','200','int32'),'isascii':('int','53','int32'),'bcmp':None,'exit':None,'index':None,'abs':('int','-3','int32'),'labs':('long','-3','int64'),'llabs':('long long','-3','int64'),'isalpha':('int','65','int32'),'tolower':('int','65','int32'),'toupper':('int','97','int32'),'isxdigit':('int','65','int32'),'isblank':('int','32','int32'),'ispunct':('int','33','int32'),'imaxabs':('long','-3','int64'),'popcount':('int','7','int32'),'ffsll':('long long','8','int32'),'fls':('int','8','int32'),'flsl':('long','8','int32'),'putchar':('int','65','int32'),'atoi':None}
+for nm,x in FB.items():
+    if not x: continue
+    t,a,ct=x; ret='int' if nm not in('labs','llabs','imaxabs') else t; rc='int32' if ret=='int' else 'int64'
+    d='%s %s(%s a) noexcept'%(ret,nm,t)
+    for tag,ar in {'h':(),'o':('-O2',)}.items(): w('F_bi_%s_%s'%(nm,tag),{'a.cpp':'extern "C" %s;\nint f() noexcept { return %s(%s) == 7; }\n'%(d,nm,a) if rc=='int32' else 'extern "C" %s;\nint f() noexcept { return (int)%s(%s); }\n'%(d,nm,a),'b.cpp':'extern "C" %s;\nextern "C" %s { return 7; }\n'%(d,d)},'%s %s(%s a) { ensures result == 7; }\nint32 f() { ensures result == %d; }\n'%(rc,nm,ct,1 if rc=='int32' else 7),{'a.cpp':['f'],'b.cpp':[nm]},args=ar)

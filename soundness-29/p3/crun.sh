@@ -1,0 +1,2 @@
+# crun.sh dir : compile p.c with several compilers; print f()
+cd /tmp/claude-0/s/559362094638/scratchpad/p3/$1; for d in F_* T_*; do [ -d $d ] || continue; o=""; for c in "gcc -O0" "gcc -O2" "clang -O0" "clang -O2"; do echo 'extern int f(void); int printf(const char*,...); int main(void){ printf("%d",f()); return 0; }' > $d/m_.c; o="$o $( (cd $d; $c -std=gnu11 -w p.c m_.c -o m_ 2>/dev/null && (timeout 5 ./m_ 2>/dev/null; echo "/$?")) 2>/dev/null || echo NC)"; done; echo "$d$o"; done 2>/dev/null

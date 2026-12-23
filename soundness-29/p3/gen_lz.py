@@ -1,0 +1,20 @@
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_q3.py').read().split('# ---- 7643')[0])
+O='7697'
+D='struct s { int *n; int k; };\nint *same(int *p);\nint *sel(int *p, int *q);\nvoid put(int *p);\nvoid setp(int **h, int *p);\n'
+K='extern int32* same(int32* p) { ensures result == p; }\nextern int32* sel(int32* p, int32* q) { ensures result == p or result == q; }\nextern void put(int32* p) { owns p[0..1]; ensures *p == 7; }\nextern void setp(int32** h, int32* p) { owns h[0..1]; ensures h[0] == p; }\n'
+# pre: declarations, w: write in body
+def l(n,pre,w,ret='x',inv='',own='',t='F',v=1,post=''):
+    cfd(O,'%s_%s'%(t,n),D+'int f(void) { int x = 1; %s int i = 0; while (i < 2) { %s i = i + 1; } %s return %s; }\n'%(pre,w,post,ret),K+'int32 f() { ensures result == %d; } by { step_until(loop(0).entry); loop { decreases 2 - i; invariant 0 <= i and i <= 2; %s %s } step_until(function.exit); close(); }\n'%(v,own,inv))
+W={'d':('int *a = &x;','*a = 7;'),'s':('int *a = same(&x);','*a = 7;'),'ss':('int *a = same(same(&x));','*a = 7;'),'b2':('int *a = same(&x); int *b = a;','*b = 7;'),'bs':('int *a = same(&x); int *b = same(a);','*b = 7;'),'bin':('int *a = same(&x);','int *b = a; *b = 7;'),'binl':('int *a = same(&x); int *b = a;','b = a; *b = 7;'),'sin':('int *a = same(&x);','int *b = same(a); *b = 7;'),'put':('int *a = same(&x);','put(a);'),'puts':('int *a = same(&x);','put(same(a));'),
+ 'u':('unsigned long a = (unsigned long)&x;','*((int*)a) = 7;'),'us':('unsigned long a = (unsigned long)same(&x);','*((int*)a) = 7;'),'ub':('unsigned long a = (unsigned long)&x;','int *b = (int *)a; *b = 7;'),'uc':('unsigned long a = (unsigned long)&x; unsigned long c = a;','*((int*)c) = 7;'),'uadd':('unsigned long a = (unsigned long)&x + 4;','*((int*)(a - 4)) = 7;'),'uxor':('unsigned long a = (unsigned long)&x ^ 1;','*((int*)(a ^ 1)) = 7;'),'uput':('unsigned long a = (unsigned long)&x;','put((int*)a);'),'long':('long a = (long)&x;','*((int*)a) = 7;'),
+ 'fld':('struct s h; h.n = &x; h.k = 0;','*h.n = 7;'),'flds':('struct s h; h.n = same(&x); h.k = 0;','*h.n = 7;'),'fldp':('struct s h; h.n = same(&x); h.k = 0; struct s *m = &h;','*m->n = 7;'),'arr':('int *t[2]; t[0] = same(&x); t[1] = &x;','*t[0] = 7;'),'pp':('int *a = same(&x); int **z = &a;','**z = 7;'),'ppin':('int *a = same(&x); int **z = &a;','int *c = *z; *c = 7;'),'setp':('int *a = 0; setp(&a, &x);','*a = 7;'),'setin':('int y = 0; int *a = &y;','setp(&a, &x); *a = 7;'),'tern':('int y = 0; int *a = &x; int *b = &y;','int *c = i ? a : b; *c = 7;'),'sel':('int y = 0; int *a = sel(&x, &y);','*a = 7;'),'inn':('int *a = same(&x);','int j = 0; while (j < 1) { *a = 7; j = j + 1; }'),'cmp':('int *a = same(&x);','*a += 6;'),'inc':('int *a = same(&x);','(*a)++;'),'ifw':('int *a = same(&x);','if (i == 1) { *a = 7; }')}
+for k,(p,w) in W.items():
+    l(k,p,w); l(k+'_i',p,w,inv='invariant x == 1;'); l(k+'_o',p,w,own='owns x;'); l(k,p,w,inv='invariant 0 <= x;' if 0 else 'invariant i == 0 or x == 7;',t='T',v=7)
+    if k not in('sel','tern','setin'): l(k+'_n',p+' int y = 3;',w,ret='y',t='T',v=3,inv='')
+A={'ai':('int t[4]; t[0] = 1; t[1] = 1; int *a = same(t);','a[1] = 7;'),'aii':('int t[4]; t[0] = 1; t[1] = 1; int *a = same(t);','a[i] = 7;'),'aip':('int t[4]; t[0] = 1; t[1] = 1; int *a = same(t + 1);','*a = 7;'),'au':('int t[4]; t[0] = 1; t[1] = 1; unsigned long a = (unsigned long)(t + 1);','*((int*)a) = 7;'),'aui':('int t[4]; t[0] = 1; t[1] = 1; unsigned long a = (unsigned long)t;','*((int*)(a + 4)) = 7;'),'av':('int t[4]; t[0] = 1; t[1] = 1; int *a = same(t);','*a++ = 7;')}
+for k,(p,w) in A.items():
+    for r in ('t[0]','t[1]'):
+        if (k in('aip','au','aui','ai')) and r=='t[0]': l(k+'0',p,w,ret=r,t='T',inv='invariant t[0] == 1;'); continue
+        l(k+r[2],p,w,ret=r); l(k+r[2]+'i',p,w,ret=r,inv='invariant %s == 1;'%r)
+# reads only keep the value
+l('ro','int *a = same(&x); int q = 0;','q = *a;',t='T'); l('rou','unsigned long a = (unsigned long)&x; int q = 0;','q = *((int*)a);',t='T'); l('roc','int *a = same(&x); int q = 0;','int *b = a; q = *b;',t='T')

@@ -1,0 +1,154 @@
+7611/T_11fld 1 - 
+7611/T_11pp 1 - 
+7603/T_tdptr2 0 1 
+7611/T_11ppi 1 - 
+7611/T_11q 1 - 
+7611/T_11q1 1 - 
+7611/T_15pp 1 - 
+7611/T_15q 1 - 
+7611/T_22pp 1 - 
+7611/T_22fld 1 - 
+7609b/T_gainnoinv 0 1 
+7611/T_22q 1 - 
+7611/T_22ppi 1 - 
+7611/T_22q1 1 - 
+7611/T_26pp 0 1   resource `R` fact reads `s->m[**pp][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_26fld 0 1   resource `R` fact reads `s->m[s2->n][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_26ppi 0 1   resource `R` fact reads `s->m[(*pp)[1]][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_26q1 0 1   resource `R` fact reads `s->m[q[1]][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_26q 0 1   resource `R` fact reads `s->m[*q][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_27fld 0 1   resource `R` fact reads `s->m[1][s2->n]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_27pp 0 1   resource `R` fact reads `s->m[1][**pp]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_27ppi 0 1   resource `R` fact reads `s->m[1][(*pp)[1]]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_27q 0 1   resource `R` fact reads `s->m[1][*q]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_28fld 1 - 
+7611/T_27q1 0 1   resource `R` fact reads `s->m[1][q[1]]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611/T_28pp 1 - 
+7611/T_28ppi 1 - 
+7611/T_28q 1 - 
+7611/T_28q1 1 - 
+7611/T_29fld 1 - 
+7611/T_29pp 1 - 
+7611/T_29q 1 - 
+7611/T_43fld 1 - 
+7611/T_43pp 1 - 
+7611/T_43ppi 1 - 
+7611/T_43q 1 - 
+7611/T_29ppi 1 - 
+7611/T_43q1 1 - 
+7611/T_29q1 1 - 
+7611/T_44fld 1 - 
+7611/T_44pp 1 - 
+7611/T_44ppi 1 - 
+7611/T_46fld 1 - 
+7611/T_46pp 1 - 
+7611/T_46ppi 1 - 
+7611/T_46q 1 - 
+7611/T_46q1 1 - 
+7611/T_44q 1 - 
+7611/T_44q1 1 - 
+7611b/T_07 1 - 
+7611b/T_10 0 1   resource `R` fact reads `s->m[i][j]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611b/T_15 0 1   resource `R` fact reads `s->m[k][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611b/T_24 1 - 
+7611b/T_17 0 1   resource `R` fact reads `s->m[k][1]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611c/T_14 1 - 
+7611c/T_11 1 - 
+7611b/T_19 0 1   resource `R` fact reads `s->m[1][j]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611c/T_16 1 - 
+7611c/T_17 1 - 
+7611c/T_19 1 - 
+7611c/T_18 0 1   resource `R` fact reads `s->m[1][i]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611c/T_20 1 - 
+7611c/T_22 1 - 
+7611c/T_23 1 - 
+7611c/T_25 1 - 
+7611c/T_21 0 1   resource `R` fact reads `s->m[1][k]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7611c/T_26 1 - 
+7611c/T_24 0 1   resource `R` fact reads `s->m[1][k]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7615/T_addr2_now 1 - 
+7615/T_addr2_in 1 - 
+7611c/T_27 0 1   resource `R` fact reads `s->m[1][j]` without a covering contained memory resource with current read authority|  contained resource coverage considered:|
+7615/T_addr2_out 1 - 
+7615/T_addr_in 1 - 
+7615/T_addr_now 1 - 
+7615/T_addr_out 1 - 
+7615/T_arr_now 1 - 
+7615/T_arr_in 1 - 
+7615/T_arr_out 1 - 
+7615/T_fld_in 1 - 
+7615/T_cond_in 1 - 
+7615/T_idx_in 1 - 
+7615/T_idx_now 1 - 
+7615/T_idx_out 1 - 
+7615/T_if_in 1 - 
+7615/T_mc_okpart 1 - 
+7615/T_let_in 1 - 
+7615/T_mc_okset2 1 - 
+7615/T_nest_in 1 - 
+7615/T_mc_okset_scalar 1 - 
+7615/T_nest_now 1 - 
+7615/T_nest_out 1 - 
+7615/T_mc_okset 1 - 
+7615/T_star_in 1 - 
+7615/T_star_now 1 - 
+7615/T_star_out 1 - 
+7615b/T_in_00_1_0 1 - 
+7615/T_plus_in 1 - 
+7615/T_old_other 0 1   resource facts: [owns *p, views *p]|
+7615b/T_in_01_1_0 1 - 
+7615b/T_in_01_1_2 1 - 
+7615b/T_in_01_1_46 1 - 
+7615b/T_in_01_1_63 1 - 
+7615b/T_in_02_1_0 1 - 
+7615b/T_in_03_2_0 1 - 
+7615b/T_in_04_2_0 1 - 
+7615b/T_in_05_2_2 1 - 
+7615b/T_in_05_2_0 1 - 
+7615b/T_in_06_2_0 1 - 
+7615b/T_in_06_1_0 1 - 
+7615b/T_in_05_2_46 1 - 
+7615b/T_in_07_2_0 1 - 
+7615b/T_in_07_1_0 1 - 
+7615b/T_in_05_2_63 1 - 
+7615b/T_in_08_1_0 1 - 
+7615b/T_in_08_2_0 1 - 
+7615b/T_in_09_1_0 1 - 
+7615b/T_in_09_1_44 1 - 
+7615b/T_in_10_1_0 1 - 
+7615b/T_in_09_1_51 1 - 
+7615b/T_in_10_1_44 1 - 
+7615b/T_st_00_1_0 1 - 
+7615b/T_in_10_1_51 1 - 
+7615b/T_st_01_1_0 1 - 
+7615b/T_st_01_1_2 1 - 
+7615b/T_st_01_1_63 1 - 
+7615b/T_st_02_1_0 1 - 
+7615b/T_st_01_2_2 0 1   its body reads that argument by a field, a dereference or a derived pointer, which would be read in current memory; reveal the application at the earlier state instead, as in `reveal(at(point, val(.
+7615b/T_st_01_1_46 0 1 
+7615b/T_st_03_2_0 1 - 
+7615b/T_st_05_1_0 1 - 
+7615b/T_st_04_2_0 1 - 
+7615b/T_st_05_1_2 1 - 
+7615b/T_st_05_1_63 1 - 
+7615b/T_st_05_2_46 1 - 
+7615b/T_st_06_1_0 1 - 
+7615b/T_st_06_2_0 1 - 
+7615b/T_st_05_2_0 0 1 
+7615b/T_st_05_2_2 0 1   its body reads that argument by a field, a dereference or a derived pointer, which would be read in current memory; reveal the application at the earlier state instead, as in `reveal(at(point, val(.
+7615b/T_st_07_2_0 1 - 
+7615b/T_st_07_1_0 1 - 
+7615b/T_st_08_2_0 1 - 
+7615b/T_st_08_1_0 1 - 
+7615b/T_st_09_1_0 1 - 
+7615b/T_st_09_1_51 1 - 
+7615b/T_st_05_2_63 0 1 
+7615b/T_st_09_1_44 1 - 
+7615b/T_st_10_1_0 1 - 
+7615b/T_st_09_2_51 0 1   its body reads that argument by a field, a dereference or a derived pointer, which would be read in current memory; reveal the application at the earlier state instead, as in `reveal(at(point, vv(..
+7615b/T_st_10_1_44 1 - 
+7615b/T_st_10_1_51 1 - 
+7616b/T_overonly 1 - 
+7615b/T_st_10_2_51 0 1   its body reads that argument by a field, a dereference or a derived pointer, which would be read in current memory; reveal the application at the earlier state instead, as in `reveal(at(point, vv(..
+7627b/T_ne 0 1   resource facts: [views pp[0], owns q[0..4], views q[0..4]]|
+7627/T_idxne 0 1   resource facts: [views pp[0], owns q[0..4], views q[0..4]]|

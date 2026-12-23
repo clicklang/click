@@ -1,0 +1,11 @@
+s=open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_rb5.py').read().replace("'7694d'","'7694e'").replace('p3/7694d/','p3/7694e/')
+exec(s)
+def rt(n,res,pre,uf,ff,t='F'):
+    _r(n,res,t=t,pre=pre)
+    p='/tmp/claude-0/s/559362094638/scratchpad/p3/7694e/%s_%s/p.click'%(t,n); q=open(p).read().replace('unfold(arr(n, buf));','unfold(arr(n, buf)); '+uf).replace('fold(arr(&n, b));',ff+' fold(arr(&n, b));'); open(p,'w').write(q)
+U='unfold(hh(n, buf));'; G='fold(hh(&n, b));'
+for n,h in dict(vw='views *n;',cond='if buf != 0 { owns *n; }',ccl='owns buf[1..1]; if buf == 0 { owns *n; }',rng='owns n[0..0];',rng1='owns n[1..1];',fa='forall (k: int32) where 0 <= k and k < 0 { owns n[k..k + 1]; }',oth='owns buf[0..0];',opq='owns tok(n);').items():
+    rt('h_'+n,'owns hh(n, buf); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { %s }\n'%h if n!='opq' else 'abstract resource tok(n: int32*);\nresource hh(n: int32*, buf: int32*) { %s }\n'%h,U,G)
+rt('d2vw','owns hh(n, buf); owns buf[0..*n];','resource h0(n: int32*) { views *n; }\nresource hh(n: int32*, buf: int32*) { owns h0(n); }\n',U,G); rt('d2own','owns hh(n, buf); owns buf[0..*n];','resource h0(n: int32*) { owns *n; }\nresource hh(n: int32*, buf: int32*) { views h0(n); }\n',U,G)
+rt('vhh','views hh(n, buf); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { owns *n; }\n',U,G); rt('zero','owns 0 of hh(n, buf); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { owns *n; }\n',U,G); rt('swap','owns hh(buf, n); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { owns *n; }\n','','' ); rt('cap','owns hh(buf, n); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { owns h0(n); }\nresource h0(buf: int32*) { owns *buf; }\n','',''); rt('lenarg','owns hh(n, *n); owns buf[0..*n];','resource hh(n: int32*, k: int32) { owns n[0..k]; }\n','unfold(hh(n, 1));','fold(hh(&n, 1));'); rt('lenarg0','owns hh(n, *n - 1); owns buf[0..*n];','resource hh(n: int32*, k: int32) { owns n[0..k]; }\n','','fold(hh(&n, 0));'); rt('ungl','owns hh(n, buf); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { owns n[0..1 - 1]; }\n',U,G)
+rt('own1','owns hh(n, buf); owns buf[0..*n];','resource hh(n: int32*, buf: int32*) { owns *n; }\n',U,G,'T'); rt('own2','owns buf[0..*n]; owns hh(n, buf);','resource h0(n: int32*) { owns *n; }\nresource hh(n: int32*, buf: int32*) { owns h0(n); }\n',U,G,'T')

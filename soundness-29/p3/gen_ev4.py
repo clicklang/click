@@ -1,0 +1,14 @@
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_q3.py').read().split('# ---- 7643')[0])
+O='ev4'
+Z='float64_from_bits(0u64)'
+def c(n,body,ct,op,ens,v0='0.0',ex='static '):
+    cfd(O,n,'int g(double *p) { %s return 1; }\nint f(void) { double x = %s; double *q = 0; int r = 0; int i; for (i = 0; i < 2; i++) { if (i == 1) { r = %s; } q = &x; } return r; }'%(body,v0,op),'int32 g(double* p) { owns p[0..1]; ensures result == 1; %s }\nint32 f() { ensures %s; }'%(ct,ens))
+Q='(1.0 / x > 0.0) + g(q)'
+c('F_ieee','*p = -*p;','requires ieee_eq(p[0], %s); ensures ieee_eq(p[0], old(p[0]));'%Z,Q,'result == 2'); c('F_ieee1','*p = -*p;','requires ieee_eq(p[0], %s); ensures ieee_eq(p[0], old(p[0]));'%Z,Q,'result == 1'); c('F_ieeez','*p = -0.0;','ensures ieee_eq(p[0], %s);'%Z,Q,'result == 2')
+c('T_ex','','ensures p[0] == old(p[0]);',Q,'result == 2'); c('T_ex1','','ensures p[0] == old(p[0]);','(x < 3.0) + g(q)','result == 2','1.0'); c('T_exn','','ensures p[0] == old(p[0]);','(x == x) + g(q)','result == 1','0.0 / 0.0'); c('T_bits','*p = 0.0;','ensures p[0] == %s;'%Z,Q,'result == 2'); c('F_bits','*p = 0.0;','ensures p[0] == %s;'%Z,'(x < 0.5) + g(q)','result == 1','5.0')
+def k(n,co,cl): cfd(O,n,co,cl)
+k('F_neg','void g(double *p) { *p = -*p; }','void g(double* p) { owns p[0..1]; ensures p[0] == old(p[0]); }'); k('F_negz','void g(double *p) { *p = -*p; }','void g(double* p) { owns p[0..1]; requires ieee_eq(p[0], %s); ensures p[0] == old(p[0]); }'%Z); k('T_negz','void g(double *p) { *p = -*p; }','void g(double* p) { owns p[0..1]; requires p[0] == %s; ensures ieee_eq(p[0], old(p[0])); }'%Z); k('T_id','void g(double *p) { }','void g(double* p) { owns p[0..1]; ensures p[0] == old(p[0]); }'); k('F_ij','void g(double *p, int i, int j) { p[i] = 2.0; }','void g(double* p, int32 i, int32 j) { owns p[0..4]; requires 0 <= i and i < 4 and 0 <= j and j < 4; ensures p[j] == old(p[j]); }'); k('T_ij','void g(double *p, int i, int j) { p[i] = 2.0; }','void g(double* p, int32 i, int32 j) { owns p[0..4]; requires 0 <= i and i < 4 and 0 <= j and j < 4 and i != j; ensures p[j] == old(p[j]); }'); k('F_call','void h(double *p) { *p = 2.0; }\nvoid g(double *p) { h(p); }','void h(double* p) { owns p[0..1]; }\nvoid g(double* p) { owns p[0..1]; ensures p[0] == old(p[0]); }')
+H='static int x;\nint bump(void) { x = 5; return 1; }\nint back(void) { x = 1; return 1; }\nint back2(int a) { x = 1; return a; }\n'
+K='int32 bump() { owns x; ensures x == 5; ensures result == 1; }\nint32 back() { owns x; ensures x == 1; ensures result == 1; }\nint32 back2(int32 a) { owns x; ensures x == 1; ensures result == a; }\n'
+for n,op in {'and':'x + (bump() && back())','arg':'x + back2(bump())','cnd':'x + (bump() ? back() : 0)','argl':'back2(bump()) + x'}.items(): k('F_g'+n,H+'int f(void) { x = 1; return %s; }'%op,K+'int32 f() { owns x; ensures result == 2; }')
+k('F_g1',H+'int f(void) { x = 1; return x + bump(); }',K+'int32 f() { owns x; ensures result == 2; }')

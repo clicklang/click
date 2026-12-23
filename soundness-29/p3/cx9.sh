@@ -1,0 +1,3 @@
+export S=/tmp/claude-0/s/559362094638/scratchpad B=$2 X=$3; cd $S/p3/$1
+one(){ d=$1; cd $d; r=$(CLICK_CPP_EXPORTER=$S/exp/$X timeout 100 $S/bin/click-$B verify p.click 2>&1; echo "rc=$?"); o="$d ${r##*rc=} run:"; for c in "/usr/lib/llvm-19/bin/clang++ -O0" "/usr/lib/llvm-19/bin/clang++ -O2" "g++ -O0" "g++ -O2"; do if $c -std=c++20 -w a.cpp m_.cxx -o m_ 2>/dev/null; then o="$o$(timeout 5 ./m_ 2>/dev/null)/$?,"; else o="${o}nc,"; fi; done 2>/dev/null; echo "$o $(echo "$r" | grep -v '^$\|refreshing\|baseline\|rc=\|could not\|while check' | head -2 | tr '\n' '|' | cut -c1-190)"; }
+export -f one; ls -d [TF]_* | xargs -P4 -I{} bash -c 'one {}' 2>/dev/null | sort > out; cat out

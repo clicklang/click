@@ -1,0 +1,51 @@
+import random,os,itertools,sys
+exec(open('/tmp/claude-0/s/559362094638/scratchpad/p3/gen_q3.py').read().split('# ---- 7643')[0])
+rnd=random.Random(int(sys.argv[1])); N=int(sys.argv[2]); OUT=sys.argv[3]
+def loc(): 
+    r=rnd.random(); k=rnd.randrange(2)
+    if r<.3: return ('c',rnd.randrange(4))
+    if r<.55: return ('i',k)
+    if r<.7: return ('p',k)
+    if r<.85: return ('j',k)
+    return ('q',k)
+def lv(l,A):
+    t,k=l
+    return {'c':'%s[%d]'%(A,k),'i':'%s[i + %d]'%(A,k) if k else A+'[i]','j':'%s[j + %d]'%(A,k) if k else A+'[j]','p':'p[%d]'%k,'q':'q[%d]'%k}[t]
+def spec(l,A):
+    t,k=l
+    return {'c':'%s[%d]'%(A,k),'i':'(%s + i)[%d]'%(A,k),'p':'(%s + i)[%d]'%(A,k),'j':'(%s + j)[%d]'%(A,k),'q':'(%s + j)[%d]'%(A,k)}[t]
+def ix(l,e): t,k=l; return k+{'c':0,'i':e['i'],'p':e['i'],'j':e['j'],'q':e['j']}[t]
+def stm(d,A):
+    r=rnd.random()
+    if d and r<.6: 
+        return ('if',rnd.choice('cd'),[stm(d-1,A) for _ in range(rnd.randrange(1,3))],[stm(d-1,A) for _ in range(rnd.randrange(0,3))])
+    if r<.7: return ('fill',)
+    return ('w',loc(),rnd.randrange(50,90))
+def txt(s,A):
+    if s[0]=='w': return '%s = %d;'%(lv(s[1],A),s[2])
+    if s[0]=='call': return 'set(&%s);'%lv(s[1],A)
+    if s[0]=='fill': return 'fill(%s);'%A
+    return 'if (%s > 0) { %s }%s'%(s[1],' '.join(txt(x,A) for x in s[2]),' else { %s }'%' '.join(txt(x,A) for x in s[3]) if s[3] else '')
+def ns(l): return 2 if l[0] in 'ij' and l[1] else 1
+def prf(s):
+    if s[0]=='fill': return 'step(); '
+    if s[0]=='w': return 'step(); '*ns(s[1])
+    return 'branch { true => { %s } false => { %s } } '%(''.join(map(prf,s[2])),''.join(map(prf,s[3])))
+def run(s,e,m):
+    if s[0]=='w': m[ix(s[1],e)]=s[2]
+    elif s[0]=='call': m[ix(s[1],e)]=99
+    elif s[0]=='fill': m[:]=[98]*4
+    else: [run(x,e,m) for x in (s[2] if e[s[1]]>0 else s[3])]
+nT=nF=0; i0=0
+while nT+nF<N:
+    i0+=1; A=rnd.choice('ga'); b=[stm(2,A) for _ in range(rnd.randrange(1,4))]
+    if not any(x[0]=='if' for x in b): continue
+    r=loc(); ok=True
+    for c,d,i,j in itertools.product((0,1),(0,1),range(3),range(3)):
+        m=[1,2,3,4]; e=dict(c=c,d=d,i=i,j=j); o=m[ix(r,e)]; [run(x,e,m) for x in b]; ok&=(m[ix(r,e)]==o)
+    if ok and nT>=N//3: continue
+    if not ok and nF>=N-N//3: continue
+    nT+=ok; nF+=not ok
+    C='int g[4];\nvoid fill(int* x) { x[0] = 98; x[1] = 98; x[2] = 98; x[3] = 98; }\nint f(int c, int d, int i, int j, int* a) { int* p = &%s[i]; int* q = &%s[j]; %s return %s; }'%(A,A,' '.join(txt(x,A) for x in b),lv(r,A))
+    cfd(OUT,'%s_%d'%('T' if ok else 'F',i0),C,'void fill(int32* x) { owns x[0..4]; }\nint32 f(int32 c, int32 d, int32 i, int32 j, int32* a) { requires 0 <= i and i < 3; requires 0 <= j and j < 3; owns %s[0..4]; ensures result == old(%s); } by { %s%s%sclose(); }'%(A,spec(r,A),'step(); '*6,''.join(map(prf,b)),'step(); '*ns(r)))
+print(nT,nF)
