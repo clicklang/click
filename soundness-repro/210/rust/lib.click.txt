@@ -1,0 +1,6 @@
+verifying "src/lib.rs";
+trait CR::Sh { function size(self) -> i32; function ptr(self) -> u64;
+  fn get(&mut self) { ensures size(self) == old(size(self)); ensures ptr(self) == old(ptr(self)); } }
+impl CR::Sh for CR::Sq { function size(self) -> i32 { *self.p } function ptr(self) -> u64 { (self.p as u64) } fn get(&mut self) { } }
+fn CR::f(s: &mut dyn CR::Sh, q: &mut CR::H) { owns *q; owns *q.p; ensures q.p == old(q.p); ensures *q.p == 9; ensures size(s) == old(size(s)); ensures ptr(s) == old(ptr(s)); }
+fn CR::t(s: &mut CR::Sq, h: &mut CR::H) -> i32 { owns *s; owns *h; owns *h.p; requires s.p == h.p; requires separate(memory(s[0..1]), memory(h[0..1]) * memory(h.p[0..1])); requires s.k == 1; requires *h.p == 1; ensures 0 == 1; }
