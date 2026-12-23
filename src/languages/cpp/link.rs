@@ -144,7 +144,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                 }
                 _ if !kept.declares_same_cpp_function(function) => {
                     return Err(format!(
-                        "the C++ sources `{first_source}` and `{source}` declare different functions named `{display}`; one with internal linkage does not define another source's"
+                        "the C++ sources `{first_source}` and `{source}` declare different functions named `{display}`: their linkage or parameter types differ"
                     ));
                 }
                 _ if !kept.declares_same_interface(function) => {
