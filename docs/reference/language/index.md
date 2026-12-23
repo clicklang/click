@@ -3212,6 +3212,9 @@ written separately with `*base`. Allocation authority cannot be
 `views`-ed or duplicated, and a verified function may not silently drop it:
 the authority must be returned (possibly inside a composite resource) or
 consumed by an actual `free`.
+A join of proof or C arms cannot drop it either: an arm that still owns an
+allocation must hand it to the joined state, through the `ensuring` interface
+or by leaving it unchanged in every arm.
 
 A callee can consume `allocation(p, bytes)` and produce
 `allocation(result, bytes)` with `ensures result == p`. This returns the same

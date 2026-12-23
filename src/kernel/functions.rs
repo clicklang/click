@@ -22563,6 +22563,34 @@ fn folded_allocation_owners<'a>(
     )
 }
 
+/// Whether `fact` owns an allocation or, unless its body opens at `state`
+/// without one, a folded resource that can.
+pub(in crate::kernel) fn may_hold_allocation(
+    fact: &ResourceFact,
+    function: &ProgramFunction,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let held = ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(fact.clone());
+    if held.has_owned_allocation_tokens() {
+        return true;
+    }
+    if folded_allocation_owners(&held, function).next().is_none() {
+        return false;
+    }
+    expand_composite_resource_fact(
+        &held,
+        fact,
+        function.composite_resource_definitions(),
+        &state.program_point(),
+        assumptions,
+    )
+    .is_none_or(|opened| {
+        opened.has_owned_allocation_tokens()
+            || folded_allocation_owners(&opened, function).next().is_some()
+    })
+}
+
 /// Skip allocation projection when neither a token nor a folded owner can
 /// supply one. A caller that needs to inspect its declared outputs retains
 /// the resulting partition for the escape check.
