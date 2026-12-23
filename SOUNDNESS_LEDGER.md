@@ -128,10 +128,10 @@ local libc++ copy, which is not included.
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | FIXED, PR #7626 merged |
 | 23 | 4 | a local that shadows a typedef name is still read as a type | small | FIXED, PR #7626 merged |
 | 24 | 4 | a function-pointer local that shadows a function calls the function | small | FIXED, PR #7653 merged |
-| 25 | 4 | preprocessor obeys directives inside some block comments | small | PR #7689 open |
-| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | PR #7689 open |
-| 27 | 4 | self-referential object macro expands twice as a macro argument | small | PR #7689 open |
-| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | PR #7689 open |
+| 25 | 4 | preprocessor obeys directives inside some block comments | small | FIXED, PR #7689 merged |
+| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | FIXED, PR #7689 merged |
+| 27 | 4 | self-referential object macro expands twice as a macro argument | small | FIXED, PR #7689 merged |
+| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | FIXED, PR #7689 merged |
 | 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; by text search a refusal breaks nothing in the repository, but `#ifdef __GNUC__` in users' code would be refused |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | FIXED, PR #7594 merged |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | FIXED, PR #7593 merged |
@@ -190,7 +190,7 @@ local libc++ copy, which is not included.
 | 84 | 7, 9 | SEVERE: an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`); with unsupported 128-bit operations it proves `false` from nothing | small if no proof depends on it | FIXED, PR #7625 merged |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | FIXED, PR #7636 merged |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
-| 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`); also loop bodies that create population members nobody declares, which 202's exit check can't see | about 125 lines | PR #7690 open; also restores 40/c; reviewer found no way past either |
+| 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`); also loop bodies that create population members nobody declares, which 202's exit check can't see | about 125 lines | FIXED, PR #7690 merged; also restored 40/c |
 | 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | FIXED, PR #7646 and PR #7685 merged |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | FIXED, PR #7630 merged |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | FIXED, PR #7663 merged |
