@@ -44,9 +44,8 @@ finding has a row in the table, don't trace it again.
 | 70, 123, 115, 129 | 21; in that order |
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
-| 143 | 14; before 64, 65, 96 and 97; shares a rule with 141 |
 | 133 | 25 |
-| 141 | 10 |
+| 141, 143 | 10; one rule at the definition |
 | 118 | 10 |
 | 128 | 10; no PR |
 | 84, 120 | 7 |
@@ -230,7 +229,7 @@ local libc++ copy, which is not included.
 | 140 | 28 | SEVERE: a `let` that reuses a pointer parameter's name still reads in that parameter's recorded state; proves `0 == 1` (`comparison_elaboration.rs` ~2634 and other binders clear `array_refs` but not `array_points`) | expected small | lane 28, before 137; same kind as 120 |
 | 141 | 10 | SEVERE: a resource with a field may state a `fact` about `count(...)` it doesn't own, which stays true after a `create`; proves `0 == 1` (`surface/proof/resources.rs` ~2866; the path without a field refuses it) | expected small | lane 10 |
 | 142 | 11 | SEVERE: a callback can call itself through an external function whose contract takes it, so a function that never returns is accepted; proves `0 == 1`, and the program recurses until it crashes (`kernel/termination/obligations.rs`) | expected small | lane 11, after 124, 113, 55 and 111 |
-| 143 | 14 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | expected small | lane 14, with lane 10's 141 |
+| 143 | 14, 10 | SEVERE: a resource body's `if` may read `count(...)` it doesn't own, so it can be folded holding nothing and unfolded holding memory; 5 at run time where 1 is proved (`definition_validation.rs` ~1370) | expected small | lane 10, one PR with 141 |
 
 ## Large findings
 
