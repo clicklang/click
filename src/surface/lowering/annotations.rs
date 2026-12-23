@@ -5827,9 +5827,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         if self.unfolding_predicates.is_some() {
-            let scope = predicate_scope::PredicateScope {
-                parameters: definition.parameters(),
-            };
+            let scope = predicate_scope::PredicateScope::new(definition.parameters());
             let body = self
                 .elaborator()
                 .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
@@ -5894,6 +5892,10 @@ impl AnnotationLowerer<'_> {
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             let name = parameter.name().to_string();
             match argument {
+                crate::surface::SurfaceArgument::Integer(term) => {
+                    let value = self.lower_surface_integer(term, environment)?;
+                    predicate_environment.integer_values.insert(name, value);
+                }
                 crate::surface::SurfaceArgument::Algebraic(term) => {
                     let value = self.lower_surface_algebraic(term, environment)?;
                     predicate_environment.algebraic_values.insert(name, value);
@@ -5932,9 +5934,9 @@ impl AnnotationLowerer<'_> {
                         .into(),
                     );
                 }
-                _ => unreachable!(
-                    "an inlined predicate elaborates only algebraic, array and native arguments"
-                ),
+                crate::surface::SurfaceArgument::NullPointer => {
+                    unreachable!("predicate pointer arguments elaborate as native values")
+                }
             }
         }
         let unfolding = self.unfolding_predicates.is_some();

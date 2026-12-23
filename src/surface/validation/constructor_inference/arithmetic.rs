@@ -3,7 +3,7 @@
 //! validation, proof applications, observations and replay see one choice.
 
 use super::*;
-use crate::surface::integer_inference::{Evidence, contextual, is_bare_numeral};
+use crate::surface::integer_inference::{Evidence, contextual};
 use SyntaxTerm as T;
 
 /// What to do at a result position if the selected type is Integer.
@@ -273,7 +273,7 @@ impl ConstructorTypes {
         mut value: T,
         site: Site<'_>,
     ) -> Result<T, ClickError> {
-        if contextual(&value) && !is_bare_numeral(&value) {
+        if contextual(&value) {
             let mut steps = Vec::new();
             match self.calculation(&value, &mut steps) {
                 Evidence::Choice(ty) if let Site::Let(name) = site => {
@@ -296,6 +296,7 @@ impl ConstructorTypes {
                         },
                     ));
                 }
+                Evidence::Literals => value = T::IntegerContext(Box::new(value)),
                 // A typed branch can fix the domain of a flexible sibling.
                 // An operation observed as a single native value (such as
                 // a pointer difference) keeps its own rules.
@@ -350,9 +351,17 @@ impl ConstructorTypes {
                 )?;
             }
         }
+        // Keep defaults separate until all ambiguous arguments have
+        // been checked. Then a constructor in another argument (e.g.
+        // Option::None for Option<T>) can use the final substitution.
+        let mut defaults = TypeSubstitution::new();
         for (binder, argument, evidence, steps) in deferred {
             if let Some(expected) = substitution.get(binder) {
                 self.check_at(argument, expected, steps)?;
+            } else if matches!(evidence, Evidence::Literals) {
+                defaults.insert(binder.clone(), ClickType::Integer);
+                let literal = std::mem::replace(argument, T::ResourceWildcard);
+                *argument = T::IntegerContext(Box::new(literal));
             } else if matches!(evidence, Evidence::Choice(_)) {
                 return Err(evidence.ambiguity(
                     argument,
@@ -360,6 +369,7 @@ impl ConstructorTypes {
                 ));
             }
         }
+        substitution.extend(defaults);
         Ok(substitution)
     }
 }

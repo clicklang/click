@@ -13,10 +13,10 @@ theorem numerals(x: uint32, a: uint8, z: int32, n: Integer) {
     ensures type_of(identity<int32>(z + 1)) == type(int32);
     ensures type_of(first(x, 1)) == type(uint32);
     ensures type_of(first(1, x)) == type(uint32);
-    ensures type_of(first(1, 2)) == type(int32);
+    ensures type_of(first<int32>(1, 2)) == type(int32);
     ensures type_of(first(1, n)) == type(Integer);
     ensures type_of(first(18446744073709551616, n)) == type(Integer);
-    ensures type_of(identity(-2147483648)) == type(int32);
+    ensures type_of(identity<int32>(-2147483648)) == type(int32);
     ensures type_of(identity(-9223372036854775808i64)) == type(int64);
     ensures type_of(identity<uint64>(1u64 + (x as uint64))) == type(uint64);
     ensures first(255, a) == 255 by {
@@ -40,7 +40,7 @@ theorem observations(x: uint32, y: uint32, a: uint8, n: Integer) {
     ensures type_of(identity<uint32>(x * y - 1)) == type_of((x * y - 1 : uint32));
     ensures type_of(identity<int32>(-(a as int32))) == type(int32);
     ensures type_of(identity<int32>((a as int32) + (a as int32))) == type(int32);
-    ensures type_of(identity(1 + 2)) == type(int32);
+    ensures type_of(identity<int32>(1 + 2)) == type(int32);
     ensures type_of(identity<uint32>(if x == y { x + 1 } else { y })) == type(uint32);
     ensures type_of(identity(if x == y { (x + 1 : Integer) } else { 0 })) == type(Integer);
     ensures type_of((identity(x) + 1 : uint32)) == type(uint32);

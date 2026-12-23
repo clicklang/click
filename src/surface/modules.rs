@@ -272,39 +272,29 @@ fn parse_module(
     let imported_integer_parameters = files
         .clone()
         .flat_map(|file| {
-            use names::DeclarationKind as Kind;
             file.click_function_definitions()
                 .iter()
                 .map(|f| {
                     (
                         f.name(),
-                        Kind::Function,
                         f.type_parameters(),
                         f.parameters(),
                         Some(f.return_type()),
                     )
                 })
-                .chain(file.theorem_definitions().iter().map(|t| {
-                    (
-                        t.name(),
-                        Kind::Theorem,
-                        t.type_parameters(),
-                        t.parameters(),
-                        None,
-                    )
-                }))
-                .chain(file.predicate_definitions().iter().map(|p| {
-                    (
-                        p.name(),
-                        Kind::Predicate,
-                        p.type_parameters(),
-                        p.parameters(),
-                        None,
-                    )
-                }))
+                .chain(
+                    file.theorem_definitions()
+                        .iter()
+                        .map(|t| (t.name(), t.type_parameters(), t.parameters(), None)),
+                )
+                .chain(
+                    file.predicate_definitions()
+                        .iter()
+                        .map(|p| (p.name(), p.type_parameters(), p.parameters(), None)),
+                )
         })
-        .filter_map(|(name, kind, binders, parameters, result)| {
-            parser::IntegerParameters::imported(kind, binders, parameters, result)
+        .filter_map(|(name, binders, parameters, result)| {
+            parser::IntegerParameters::imported(binders, parameters, result)
                 .map(|positions| (name.to_string(), positions))
         })
         .collect::<BTreeMap<_, _>>();
