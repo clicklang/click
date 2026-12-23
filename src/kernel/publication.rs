@@ -163,6 +163,7 @@ pub(super) fn execute_publication_paths(
                 &argument_path.values[1],
                 payload.expect("checked payload"),
                 &current,
+                environment,
             )
             .map(|state| (state, None)),
             PublicationOperation::Store => release_store(
@@ -221,6 +222,53 @@ pub(super) fn execute_publication_paths(
     Ok(paths)
 }
 
+/// Whether the body of `family`, or of a resource in it, has a `views`. A
+/// view is a borrow someone else must take back, and a published resource is
+/// never given back, so its lender could write what the reader still views.
+/// Costs the definitions the payload is made of. `definitions` hold every
+/// resource with a body, sorted by name; an abstract resource has none.
+fn packages_a_view(
+    family: &str,
+    definitions: &[crate::kernel::CompositeResourceDefinition],
+) -> bool {
+    let mut seen = std::collections::BTreeSet::from([family]);
+    let mut pending = vec![family];
+    while let Some(name) = pending.pop() {
+        let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name))
+        else {
+            continue;
+        };
+        let definition = &definitions[index];
+        let arms = || definition.matched.iter().flat_map(|body| &body.arms);
+        for spec in definition
+            .contains
+            .iter()
+            .chain(arms().flat_map(|arm| &arm.contains))
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            if spec.is_view() {
+                return true;
+            }
+            if let Some(child) = spec.contained_definition_name()
+                && seen.insert(child)
+            {
+                pending.push(child);
+            }
+        }
+        for child in definition
+            .children
+            .iter()
+            .chain(arms().flat_map(|arm| &arm.children))
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            if seen.insert(&child.resource) {
+                pending.push(&child.resource);
+            }
+        }
+    }
+    false
+}
+
 /// Consumes the flag's explicit storage ownership and mints both rights.
 fn initialize(
     name: &str,
@@ -229,6 +277,7 @@ fn initialize(
     value: &ProgramValue,
     payload: &crate::kernel::ResourceDescription,
     assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
 ) -> Result<ExecutionState, StatementOutcome> {
     if !matches!(value, ProgramValue::Int32(term) if super::assumptions::exact_signed_constant_view(crate::kernel::MachineOperandView::Shared(term.operand_root()), assumptions) == Some(0))
     {
@@ -240,6 +289,12 @@ fn initialize(
         return Err(refusal(
             "the published resource must have no fields in the one-shot publication subset",
         ));
+    }
+    if packages_a_view(payload.family(), &environment.modeled_mutex_definition_list) {
+        return Err(refusal(format!(
+            "the published resource `{}` must own everything it describes: its body has a `views`, and publishing would keep that borrow after it ends",
+            payload.family()
+        )));
     }
     if assumptions.decide_boolean_operand(
         StoredConditionTerm::pointer_aligned(flag.clone(), u64::from(FLAG_BYTES)).producer_view(),
@@ -342,6 +397,9 @@ fn release_store(
             },
         )));
     };
+    if !state.keeps_open_members(state.resources(), &resources, assumptions) {
+        return Ok(Err(refusal(super::population_access::OPEN_MEMBER_REFUSAL)));
+    }
     let Some(ranges) = ranges else {
         return Ok(Err(refusal(
             "the published resource has no checked memory footprint",
@@ -355,7 +413,7 @@ fn release_store(
             .any(MemoryRange::is_unnamed_footprint)
             .then(|| {
                 super::functions::call_kept_ownership(
-                    &next.resources,
+                    &state.owners_kept_outside_open_members(&next.resources, assumptions),
                     &environment.modeled_mutex_definition_list,
                     assumptions,
                 )

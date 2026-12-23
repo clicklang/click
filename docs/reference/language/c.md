@@ -153,8 +153,10 @@ step(atomic_init, { payload: ready_payload(channel) });
 `atomic_init` takes the flag's 4 bytes of explicit storage and mints
 `publisher(&channel->ready, ready_payload(channel))` and
 `subscriber(&channel->ready, ready_payload(channel))`. The payload resource
-must have a body and no fields. The flag storage is not returned: C has no
-atomic destroy.
+must have a body and no fields, and neither it nor a resource in it may have a
+`views`: a published borrow could never be given back
+(`mdtests/publication_payload_cannot_hold_a_borrow.md`). The flag storage is
+not returned: C has no atomic destroy.
 
 A release store of a value proven nonzero consumes the publisher right and a
 folded `ready_payload(channel)`. An acquire load returns an unconstrained
@@ -231,6 +233,10 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
+The same refusal covers an external definition of `int isinf(double)` or
+`int isnan(double)`, whose calls GCC compiles as its builtins
+(`mdtests/an_external_definition_of_isinf_is_refused.md`,
+`mdtests/an_external_definition_of_isnan_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
 `mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
@@ -462,14 +468,18 @@ writes the alias or the array declarator, so either head form restates
 it. A head writes the C type of a union, volatile or aligned alias, of an
 array or function-pointer alias anywhere but as a parameter's whole type,
 and of a name two verified sources alias to different types. A standard name such as `size_t` or `uint32_t` keeps its
-meaning even when a source typedefs it. A specification position writes
+meaning even when a source typedefs it, so a source `typedef` that gives one
+another type is refused. A C object, function or enumeration constant hides a
+type name of the same spelling, as in C. A specification position writes
 Click's type, not a typedef name. See
 `mdtests/a_function_head_writes_the_source_typedef_names.md`,
 `mdtests/a_head_typedef_keeps_its_long_long_rank.md`,
 `mdtests/a_function_head_writes_pointer_typedef_names.md`,
 `mdtests/a_function_head_writes_function_pointer_typedef_names.md`,
 `mdtests/a_function_head_writes_array_typedef_names.md`,
-`mdtests/c_typedef_array_parameter_is_adjusted_to_a_pointer.md` and
+`mdtests/c_typedef_array_parameter_is_adjusted_to_a_pointer.md`,
+`mdtests/c_object_hides_a_type_name.md`,
+`mdtests/c_typedef_of_a_library_type_name_rejected.md` and
 `mdtests/a_specification_writes_click_types_not_typedef_names.md`.
 
 The GNU `__extension__` marker before a file-scope declaration suppresses a
@@ -939,7 +949,9 @@ Supported C surface includes:
   initializers such as `int32 values[3] = {1, 2, 3};` or nested
   `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`
 - same-type local declaration lists such as `int32 i = 0, j = 1;`, with each
-  declarator lowered in source order
+  declarator lowered in source order; in any declaration list, a later
+  declarator that writes another number of pointer `*`s than the first is
+  refused (`mdtests/c_later_declarator_without_a_star_rejected.md`)
 - function-local scalar `static` declarations and fixed or inferred
   scalar `static` arrays such as `static int32 calls = 0;` and
   `static int32 values[3] = {1, 2};`; the object is initialized once at
@@ -1099,6 +1111,11 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  An automatic local whose address a loop or `goto` cycle takes only later
+  gets the same check
+  (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`).
+  The same limits apply between a called function pointer and its arguments
+  (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
   scalars, pointer loads, field loads, and indexed loads, and any such read
   between function arguments, are still conservatively rejected because
@@ -1329,6 +1346,10 @@ Supported C surface includes:
   pointer expression. The body and final value are lowered into an explicit
   temporary in source order, preserving assignments and calls; `return`,
   `break`, and `continue` inside the statement expression remain unsupported.
+  An assignment in the body to a name declared outside it, or a call or store
+  there, counts as an effect of the operand when Click checks unsequenced
+  operands
+  (`mdtests/statement_expression_effects_are_ordered_with_operands.md`).
   As a statement, such as Linux's `do_div(n, base);`, its value is discarded,
   and so is the value of an operand cast to `void`, such as `(void)(x = 1);`.
   The value is still computed, so an operation that is undefined there is
@@ -1351,7 +1372,9 @@ Supported C surface includes:
   reads of one field across a store, subtract to the signed difference of
   their addresses in elements, whatever the facts say; a proof relates it to
   their offsets
-  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
+  distance must be a whole number of elements, which such a subtraction owes
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -2028,8 +2051,9 @@ pointer, the literal may also initialize, be assigned to, or be returned as a
 `mdtests/a_string_literal_assigned_to_a_uint8_pointer_reads_its_bytes.md`).
 Separate occurrences can share storage, including a common suffix.
 For example, `"hello" + 1` and `"ello"` may compare equal or unequal
-(`mdtests/overlapping_string_literals_undecided.md`). Each literal retains
-its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
+(`mdtests/overlapping_string_literals_undecided.md`), and no proof shows two
+occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
+Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is an object of its own,
@@ -2962,6 +2986,14 @@ the enclosing object again. Declarations in sibling blocks may reuse a name as
 well. This lexical resolution is an import detail: Click contracts continue to
 refer to the source name at the current proof state.
 
+A nested block, and the body of a GNU statement expression, ends the lifetimes
+of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
+pointer into one is an invalid access after the block.
+
+<!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
+<!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
+<!-- verified-example: mdtests/a_statement_expression_ends_its_local.md -->
+
 ## Local arrays
 
 Local arrays allocate stack memory blocks:
@@ -3280,12 +3312,18 @@ A by-value struct parameter or result compared whole, `value` or
 `old(value)`, is its value too. A struct value is written by its fields with a
 compound literal, `(struct pair){ .x = a, .y = b }`, each field named once;
 Click prints a value as `*p` when its fields are `p`'s own and as a literal
-otherwise. An embedded struct field's value is its own struct value. A struct
+otherwise. An embedded struct field's value is its own struct value: `s->t`
+is the fields of `t`, and `&s->t` is its address. It is compared with `==`
+and `!=`; it cannot be an element of a list or tuple or be cast. An array
+field decays to a pointer to its first element, so `s->t == old(s->t)` on an
+array field compares addresses, not contents. A struct
 with an array, union, bit field or `long double` field has no value in a
 contract yet, and `*p` of one is refused.
 
 <!-- verified-example: mdtests/a_struct_equality_compares_every_field.md -->
 <!-- verified-example: mdtests/a_struct_equality_is_not_its_first_field.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_compares_its_fields.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_is_not_its_address.md -->
 
 ## Heap allocation
 

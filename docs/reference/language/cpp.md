@@ -257,7 +257,12 @@ results as well as existing object lvalues. These calls preserve record
 identity, const qualification, subobject bounds and backing authority; the
 returned address grants no ownership or initialization. A dangling address
 under an alias-only claim does not promise live backing; later accesses still
-check storage lifetime and permissions.
+check storage lifetime and permissions. A call through a reference to a polymorphic
+class reads the object's vtable pointer, so binding such a reference local to a
+call's result requires the object to be live. A function that gets it back from
+its own reference parameter states that, `requires viewable(memory(shape));`
+(`mdtests/cpp_returned_polymorphic_reference_to_a_live_parameter.md`,
+`mdtests/cpp_returned_polymorphic_reference_must_be_live.md`).
 
 A direct integer field read such as `return outer.get().value;` uses the
 expression observer rules, including a nonthrowing getter with a read-only
@@ -492,7 +497,11 @@ chains such as `return echo(echo(echo(value)));`. Other arguments must be stable
 scalars: literals, locked compiler/constexpr constants, by-value scalar parameters
 or scalar locals, and supported integer/Boolean casts of these values. Their
 value cannot change across the nested call, and their evaluation is total, so
-all C++ argument orders agree. Namespace-scope signed-64 `constexpr` constants
+all C++ argument orders agree. When the nested call receives a pointer,
+reference or further call, the import therefore refuses a sibling that reads a
+local whose address the function takes or that it binds to a reference anywhere
+in its body, as in `h(l, g(&l))`; read the local in an earlier statement.
+Namespace-scope signed-64 `constexpr` constants
 with internal linkage are accepted with or without explicit `static`, under the
 existing bounded constant-graph checks. Concrete Boolean template substitutions
 also retain their resolved constant value. Field reads and supported casts of
@@ -522,7 +531,8 @@ non-`constexpr`, `noexcept` helper with no arguments, such as `limit()` for
 nested-call sequencing checks and runs once before `limit` is entered.
 The import tracks the source supplying the default and records the nested
 call at the omission site. An explicit argument uses the ordinary call path.
-Integral constant defaults continue to use Clang's evaluated value, and are
+Integral constant defaults continue to use Clang's evaluated value at the
+omission site, so `__builtin_LINE()` is the line of the call. They are
 refused when that value depends on constant-evaluation context: the call
 evaluates its default at run time.
 
@@ -1379,6 +1389,10 @@ identity, independently of the artifact's cleanup lists. A scoped construction
 stack supplies cleanup for returns, lexical fallthrough, and exceptional exits;
 validation checks that exported lists match the live objects in reverse order.
 An initializer's exceptional continuation never activates its destination.
+A local without a destructor ends in the same order: one declared after an
+object ends before that object's destructor runs, which can no longer read it
+(`mdtests/cpp_destructor_cannot_read_a_later_local.md`,
+`mdtests/cpp_destructor_reads_an_earlier_local.md`).
 Catch boundaries delimit unwinding, while returning captures the result before
 destruction. This replaces arrangement-specific lowering and final-return-based
 destructor discovery. Constructors remain nonthrowing in this profile; partial
@@ -1469,6 +1483,12 @@ execution remain unsupported. Multiple or virtual bases, empty bases, own
 derived fields and tail-padding reuse remain outside this profile; polymorphic
 classes have their own, below.
 
+Recursion is refused. The importer refuses a cycle of calls within one
+translation unit, and the termination check refuses the cycles it cannot see:
+one that crosses linked sources through a virtual method, and one that returns
+to a class template's method through another instance
+(`mdtests/cpp_class_template_recursion_through_an_instance_is_refused.md`).
+
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
@@ -1495,13 +1515,22 @@ int Square::area(int scale) const {
 
 Without object state the interface reads nothing through `this` and holds
 none of its resources, so an override whose contract needs its fields does
-not refine it. A
+not refine it. A class
+may declare an inherited virtual method again as pure, `= 0`. That
+declaration takes no contract, an override below it answers to the method
+above it (`mdtests/cpp_virtual_override_declared_again_as_pure.md`,
+`mdtests/cpp_virtual_override_below_a_pure_one_is_checked.md`), and a call
+through a reference to that class is refused. A
 reachable virtual method brings every method of the translation unit that
 overrides it into the artifact, each checked, and refuses one outside the
-selected and dependency sources; a call through a virtual
-method reaches its overrides, so a call back through the interface from an
-override is refused as recursion. Overrides in other translation units are
-not seen, and are trusted to keep the interface, as any unverified code is.
+selected and dependency sources. That includes a method of a class nested in a
+template instance or local to a function template's or generic lambda's
+instance
+(`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
+through a virtual method reaches its overrides, so a call back through the
+interface from an override is refused as recursion. Overrides in other
+translation units are not seen, and are trusted to keep the interface, as any
+unverified code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its
@@ -1520,8 +1549,11 @@ which may then have an empty body: after the body the importer calls the
 base's destructor on the base subobject, as C++ destroys an object, and the
 class's destructor contract owns the base's fields as `this->base.log` and
 ensures what the base destructor ensures. A class over such a base that
-writes no destructor of its own is refused
-(`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
+writes no destructor of its own is refused, and so is a destructor that may
+reach a pure virtual method of its class, directly or through the methods it
+calls on `this`, since the object no longer has an override to run
+(`mdtests/cpp_polymorphic_destructor_calls_a_helper.md`,
+`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
 `mdtests/cpp_polymorphic_base_destructor_runs_after_rejects_overclaim.md`). It is reached by
 reference or built in a local by its explicit constructor, `Square sq(3);`,
 or by its implicit default constructor, `Stack<int> stack;`, when every field

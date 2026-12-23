@@ -819,6 +819,15 @@ impl EqualityGraph {
             && std::sync::Arc::ptr_eq(&self.logical_reads, &other.logical_reads)
     }
 
+    /// Whether an operation on this graph is under way, so that starting
+    /// another from inside it would wait on itself.
+    pub(in crate::kernel) fn is_in_use(&self) -> bool {
+        matches!(
+            self.state.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    }
+
     pub(in crate::kernel) fn logical_read_generation(&self) -> u64 {
         let definitions = self
             .logical_reads

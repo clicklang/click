@@ -481,11 +481,13 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
-        let infer_sum = |size, explicit: bool| {
-            let mut sum = SyntaxTerm::Binding("x".into());
+        // A native quotient needs its operands to infer a type. A sum
+        // already has a domain by the time it reaches the elaborator.
+        let infer_native = |size, explicit: bool| {
+            let mut quotient = SyntaxTerm::Binding("x".into());
             for _ in 0..size {
-                sum = SyntaxTerm::Add(
-                    Box::new(sum),
+                quotient = SyntaxTerm::Divide(
+                    Box::new(quotient),
                     Box::new(SyntaxTerm::IntegerLiteral("1".into())),
                 );
             }
@@ -497,7 +499,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
                     } else {
                         Box::default()
                     },
-                    values: vec![sum],
+                    values: vec![quotient],
                 },
             };
             let (ty, work) =
@@ -545,10 +547,10 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         });
         assert_eq!(instance.len(), width);
         samples.push((
-            [infer_sum(4, false), infer_sum(4, true)],
+            [infer_native(4, false), infer_native(4, true)],
             [
-                infer_sum(width, false),
-                infer_sum(width, true),
+                infer_native(width, false),
+                infer_native(width, true),
                 written_conflict,
                 written_types,
                 all_literals,

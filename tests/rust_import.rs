@@ -9025,6 +9025,8 @@ mod core_methods;
 mod early_exits;
 #[path = "rust_import/enumerate.rs"]
 mod enumerate;
+#[path = "rust_import/expression_temporaries.rs"]
+mod expression_temporaries;
 #[path = "rust_import/extern_functions.rs"]
 mod extern_functions;
 #[path = "rust_import/function_pointers.rs"]
@@ -9039,6 +9041,8 @@ mod inclusive_ranges;
 mod integer_widths;
 #[path = "rust_import/loop_control.rs"]
 mod loop_control;
+#[path = "rust_import/moved_capture.rs"]
+mod moved_capture;
 #[path = "rust_import/panics.rs"]
 mod panics;
 #[path = "rust_import/parameterized_contracts.rs"]

@@ -2849,6 +2849,17 @@ impl AddressBase {
         matches!(self, Self::Heap(identity) if identity & POSSIBLY_EMPTY_HEAP != 0)
     }
 
+    /// Whether this is the block of the object a call created to return: the
+    /// allocation or aggregate temporary minted under the result's own
+    /// identity, not a block that existed before the call.
+    pub(in crate::kernel) fn is_object_created_as(&self, identity: Variable) -> bool {
+        match self {
+            Self::Heap(block) => block & !POSSIBLY_EMPTY_HEAP == identity.0,
+            Self::Temporary(block) => *block == identity.0,
+            _ => false,
+        }
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
@@ -6768,6 +6779,24 @@ impl ProgramFunction {
             .0
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
+
+    /// The scalar and pointer parameters that own storage once the function
+    /// is entered: those whose address the body takes, and volatile ones,
+    /// whose accesses are events. Every other one is only a value.
+    pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
+        let address_taken = self.address_taken_locals();
+        self.parameters().iter().filter(move |parameter| {
+            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
+                && (parameter.program_type().is_thin_pointer()
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+        })
+    }
+
+    /// Whether entering the function gives a scalar or pointer parameter
+    /// storage that its caller's state does not have.
+    pub fn stores_a_scalar_parameter(&self) -> bool {
+        self.stored_scalar_parameters().next().is_some()
+    }
 }
 
 /// Source origin is planning metadata, not part of a function's checked
@@ -6935,6 +6964,13 @@ pub struct CompositeResourceDefinition {
     pub(super) thread_confined: bool,
     /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
     pub(super) contains_mutex_authority: bool,
+    /// Whether the body has a `views` clause of its own. Computed when
+    /// definitions are installed.
+    pub(super) has_a_view: bool,
+    /// Whether the body owns a resource whose own body has a `views`, at any
+    /// depth. The body's own `views` clauses do not count. Computed when
+    /// definitions are installed.
+    pub(super) nests_a_view: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -6942,6 +6978,9 @@ pub struct CompositeResourceDefinition {
     /// contains or names such a family. Computed when definitions are
     /// installed; any other family has no population effect.
     pub(super) reaches_population: bool,
+    /// Whether an instance can own a heap allocation, itself or through a
+    /// contained family. Computed when definitions are installed.
+    pub(super) may_own_allocation: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -8096,6 +8135,10 @@ pub struct ReturnedBorrowRefusal {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ReturnedBorrowReason {
     ExplicitSourceRequired,
+    /// The output owns a resource that has a `views` in its body.
+    NestedView,
+    /// The output's `views` are under an `if` the caller has not decided.
+    UndecidedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
@@ -8274,6 +8317,11 @@ pub enum RuntimeError {
     },
     InvalidFree(InvalidFree),
     UnresolvedAllocationOutcome,
+    /// A resource still folded at the exit, which the contract does not return
+    /// and whose body can own an allocation.
+    UnopenedAllocationHolder {
+        resource: Box<ResourceFact>,
+    },
     LiveAllocationLeak {
         allocation: Box<ResourceFact>,
         /// The declared resource obligation whose body keeps `allocation`
@@ -8672,6 +8720,17 @@ pub struct ExecutionBudget {
     /// why, and this is the why (a load of the wrong width, a read no
     /// resource permits). Diagnostic only: no evaluation reads it back.
     pub(super) dropped_runtime_error: Option<RuntimeError>,
+    /// How many evaluation paths a specification lowering dropped because
+    /// the kernel could not evaluate them: an operation it does not support
+    /// at a type, a fold body it cannot state, a comparison it cannot build.
+    /// Such a path is neither true nor false. A lowering that closes the
+    /// remaining paths into one proposition, as an existential and
+    /// `defined(...)` do, reads this count around its body and lowers to no
+    /// proposition when it grew: without the path, the proposition could be
+    /// `false` where the written one holds.
+    /// A path dropped because its operation is undefined, or because its
+    /// facts contradict each other, is not counted.
+    pub(super) unevaluated_spec_paths: u64,
     /// The first undefined behavior a specification evaluation dropped while
     /// every path of some sub-evaluation ended in it and none in a runtime
     /// error: a C operand whose operation is undefined wherever it is read,
@@ -9035,6 +9094,11 @@ pub struct ForgottenKnowledge {
     /// these belong in a read's projection. Maintained wherever
     /// `ended_local_blocks` changes, so naming never scans the whole set.
     pub(super) ended_addressable_local_blocks: HashedOrdSet<AddressBase>,
+    /// Heap blocks a call was handed and may have freed, whose claims the
+    /// state dropped without a definite deallocation. A pointer read in a
+    /// later state may still point into one, so the block counts as handed
+    /// out ([`SymbolicMemory::heap_identity_allocated`]).
+    pub(super) retired_heap_blocks: HashedOrdSet<AddressBase>,
     /// Set where cached values were dropped without the memory itself being
     /// known unchanged; see [`ForgottenFrom`]. Carried by later stores and by
     /// the projections used for load naming, so a state that has forgotten
@@ -9255,6 +9319,10 @@ impl SymbolicMemory {
                     && self.forgotten.ended_local_blocks.eq_relative_to(
                         &other.forgotten.ended_local_blocks,
                         &base.forgotten.ended_local_blocks,
+                    )
+                    && self.forgotten.retired_heap_blocks.eq_relative_to(
+                        &other.forgotten.retired_heap_blocks,
+                        &base.forgotten.retired_heap_blocks,
                     )))
             && (std::sync::Arc::ptr_eq(&self.heap, &other.heap)
                 || self.heap.eq_relative_to(&other.heap, &base.heap))
@@ -9347,6 +9415,9 @@ impl SymbolicMemory {
         if self.forgotten.ended_local_blocks != other.forgotten.ended_local_blocks {
             parts.push("ended local lifetimes");
         }
+        if self.forgotten.retired_heap_blocks != other.forgotten.retired_heap_blocks {
+            parts.push("heap blocks a call may have freed");
+        }
         if self.forgotten.forgotten_from != other.forgotten.forgotten_from {
             parts.push("which earlier memory each forgot values from");
         }
@@ -9391,6 +9462,11 @@ impl std::hash::Hash for SymbolicMemory {
         self.heap.hash(state);
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
+        // An unused record must not reshuffle ordinary state names.
+        if self.forgotten.retired_heap_blocks.len() != 0 {
+            "retired_heap_blocks".hash(state);
+            self.forgotten.retired_heap_blocks.hash(state);
+        }
     }
 }
 
@@ -9461,6 +9537,11 @@ impl SymbolicMemory {
                     .cmp(&other.forgotten.forgotten_from)
             })
             .then_with(|| self.forgotten.join_inputs.cmp(&other.forgotten.join_inputs))
+            .then_with(|| {
+                self.forgotten
+                    .retired_heap_blocks
+                    .cmp(&other.forgotten.retired_heap_blocks)
+            })
     }
 }
 
@@ -12891,6 +12972,10 @@ pub(super) struct ResourceContextIndex {
     /// denotation depends on: the element base and the guard cells. A store,
     /// havoc, or free visits only the facts filed under its own block.
     pub(super) iterated_by_block: PersistentMap<AddressBase, ResourceEntryIds>,
+    /// The iterated facts whose element or guard block stands for an address
+    /// the caller chose. An equality may place such a block inside any other,
+    /// so an event in any block visits these beside its own bucket.
+    pub(super) iterated_with_aliasing_block: ResourceEntryIds,
     /// Owned iterated facts keyed by their instantiated clause without holes.
     /// Membership changes at individual indices do not change this key.
     pub(super) owned_iterated_by_clause: PersistentMap<IteratedMemory, ResourceEntryIds>,

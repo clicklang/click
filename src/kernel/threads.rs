@@ -619,6 +619,22 @@ impl ThreadLedger {
         !self.storage.rights.is_empty()
     }
 
+    /// Whether two path states hold the same live completion rights. Creating
+    /// and joining a worker between them leaves the rights equal although
+    /// the ledgers differ. Work is the rights the two do not share.
+    pub(super) fn same_live_rights(left: Option<&Self>, right: Option<&Self>) -> bool {
+        match (left, right) {
+            (Some(left), Some(right)) => left
+                .storage
+                .rights
+                .changed_entries(&right.storage.rights)
+                .next()
+                .is_none(),
+            (Some(only), None) | (None, Some(only)) => !only.has_live_rights(),
+            (None, None) => true,
+        }
+    }
+
     pub(super) fn local_view_binding(&self, fact: &ResourceFact) -> Option<&BorrowBinding> {
         self.storage.local_views.get(fact)
     }
@@ -1176,6 +1192,15 @@ impl ThreadContext {
         {
             return Ok(Err(super::RuntimeError::FunctionContract(
                 "worker partition belongs to a different parent".into(),
+            )));
+        }
+        if !self.parent.keeps_open_members(
+            self.parent.resources(),
+            &completion.plan.caller_resources_after_requirements,
+            assumptions,
+        ) {
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                super::population_access::OPEN_MEMBER_REFUSAL.into(),
             )));
         }
         if completion

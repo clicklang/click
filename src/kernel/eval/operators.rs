@@ -2250,12 +2250,8 @@ fn pointer_difference_offsets<'a>(
     Some((left, right))
 }
 
-/// `left - right` in elements of `byte_width` bytes when the two addresses
-/// share no written base: the signed difference of their address bits,
-/// divided by the element width. C defines the result only for pointers into
-/// one array object (C11 6.5.6p9), where the distance is a whole number of
-/// elements, so the truncating quotient is exact.
-fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> KernelTerm {
+/// The signed byte distance `left - right`, from the two addresses' bits.
+fn symbolic_pointer_byte_distance(left: &Address, right: &Address) -> KernelTerm {
     let [left, right] = [left, right].map(|address| {
         KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, address, None)
     });
@@ -2265,7 +2261,15 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
         &left,
         &right,
     );
-    let bytes = KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(&difference));
+    KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(&difference))
+}
+
+/// `left - right` in elements of `byte_width` bytes when the two addresses
+/// share no written base: their byte distance divided by the element width.
+/// The quotient is C's result only when it is exact; the caller owes
+/// [`whole_element_distance`].
+fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> KernelTerm {
+    let bytes = symbolic_pointer_byte_distance(left, right);
     if byte_width == 1 {
         bytes
     } else {
@@ -2276,6 +2280,38 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
             &int64_literal(i64::from(byte_width)),
         )
     }
+}
+
+/// Whether `left` and `right` lie a known number of bytes apart that is not a
+/// whole number of `byte_width`-byte elements, so no array holds both.
+fn splits_an_element(left: &Address, right: &Address, byte_width: u32) -> bool {
+    let total = |offsets: Vec<&AddressOffset>| {
+        offsets
+            .into_iter()
+            .try_fold(0i64, |sum, offset| match offset.view() {
+                OffsetView::Constant(bytes) => sum.checked_add(bytes),
+                _ => None,
+            })
+    };
+    pointer_difference_offsets(left, right)
+        .and_then(|(left, right)| total(left)?.checked_sub(total(right)?))
+        .is_some_and(|bytes| bytes % i64::from(byte_width) != 0)
+}
+
+/// The condition that two pointers into one array are a whole number of
+/// `byte_width`-byte elements apart (C11 6.5.6p9). Compilers round an inexact
+/// distance down, or multiply by an inverse, so no quotient is right then.
+fn whole_element_distance(left: &Address, right: &Address, byte_width: u32) -> StoredConditionTerm {
+    let remainder = KernelTerm::folded_word(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Remainder,
+        &symbolic_pointer_byte_distance(left, right),
+        &int64_literal(i64::from(byte_width)),
+    );
+    StoredConditionTerm::word64_equal_views([
+        MachineOperandView::Shared(&remainder),
+        MachineOperandView::Shared(&int64_literal(0)),
+    ])
 }
 
 const INDEX_NOT_ADMITTED: &str = "an element index is not built from recorded program reads";
@@ -2419,6 +2455,13 @@ fn apply_pointer_difference(
         // their addresses in elements, whatever the facts say; the proof
         // relates it to their offsets. Same-object provenance was already
         // decided or owed by the caller's guard.
+        if byte_width > 1 && splits_an_element(left, right, byte_width) {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
+                facts,
+                obligations,
+            }];
+        }
         let distance = symbolic_pointer_difference(left, right, byte_width);
         let Ok(result) = RetainedInt64::from_operator_result(distance) else {
             return vec![pointer_difference_refusal(
@@ -2427,11 +2470,23 @@ fn apply_pointer_difference(
                 obligations,
             )];
         };
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(ProgramValue::Int64(result)),
+        let whole = (byte_width > 1)
+            .then(|| whole_element_distance(left, right, byte_width))
+            .into_iter()
+            .collect();
+        return apply_pointer_provenance_guards(
+            whole,
             facts,
             obligations,
-        }];
+            assumptions,
+            move |facts, obligations| {
+                vec![ExpressionPath {
+                    outcome: ExpressionOutcome::Value(ProgramValue::Int64(result)),
+                    facts,
+                    obligations,
+                }]
+            },
+        );
     };
     // Check the signed readings in construction order, before subtracting
     // and checking the range of the ptrdiff_t result.
@@ -5036,7 +5091,12 @@ fn held_range_membership(
             false,
             false,
             false,
-        ) {
+        )
+        // Only the exact distance places the pointer inside.
+        && assumptions
+            .exact_byte_offset_from_base(pointer, base)
+            .is_some()
+        {
             return HeldRangeMembership::Inside;
         }
     }
@@ -7011,15 +7071,23 @@ pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredCo
 /// Whether the `bytes` bytes at `pointer` stay inside `bounds`; zero bytes
 /// asks for a position, the one-past end included
 /// (`design/pointer-subobject-bounds.md`). Each returned guard must hold.
-/// `None` when the address has no byte offset from the bounds' start in
-/// the address's own spelling; [`subobject_bounds_proven`] then decides it
+/// `None` when the address has no exact byte offset from the bounds' start
+/// in the address's own spelling; [`subobject_bounds_proven`] then decides it
 /// through the fact context.
 fn subobject_bounds_guards(
     pointer: &Address,
     bounds: &SubobjectBounds,
     bytes: u32,
+    facts: &ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
 ) -> Option<Vec<PointerFormationGuard>> {
-    let offset = shared_pointer_byte_offset_from_base(pointer, bounds.start())?;
+    let offset = assumptions
+        .exact_byte_offset_from_base(pointer, bounds.start())
+        .or_else(|| {
+            assumptions_with_path_context(assumptions, facts, obligations)
+                .exact_byte_offset_from_base(pointer, bounds.start())
+        })?;
     Some(vec![
         PointerFormationGuard {
             condition: crate::kernel::assumptions::index_comparison(
@@ -7056,7 +7124,8 @@ fn subobject_bounds_proven(
     obligations: &[ProofObligation],
     assumptions: &PureFactContext,
 ) -> bool {
-    if let Some(guards) = subobject_bounds_guards(pointer, bounds, bytes)
+    if let Some(guards) =
+        subobject_bounds_guards(pointer, bounds, bytes, facts, obligations, assumptions)
         && guards.iter().all(|guard| {
             decide_stored_with_facts(assumptions, facts, &guard.condition) == Some(guard.value)
         })
@@ -7263,7 +7332,7 @@ fn subobject_formation_guards(
     if subobject_bounds_proven(result, &bounds, 0, facts, obligations, assumptions) {
         return Ok(Vec::new());
     }
-    match subobject_bounds_guards(result, &bounds, 0) {
+    match subobject_bounds_guards(result, &bounds, 0, facts, obligations, assumptions) {
         Some(guards) => Ok(guards),
         None => Err(()),
     }

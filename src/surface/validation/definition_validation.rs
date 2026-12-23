@@ -1392,6 +1392,9 @@ fn validate_resource_definition<'a>(
                 read.expression
             )));
         }
+        // The body owns nothing until its condition holds, so no authority
+        // in it can hold a population read by the condition still.
+        validate_resource_count_authority(definition, condition, "condition", &[])?;
     }
     reject_duplicate_owned_declared_resource_clauses(
         composite_body.contains(),
@@ -1424,12 +1427,82 @@ fn validate_resource_definition<'a>(
         |fact| {
             let context = format!("resource `{}` fact", definition.name());
             reject_held_outside_execution(fact, &context)?;
-            validate_proposition(fact, &context)
+            validate_proposition(fact, &context)?;
+            validate_resource_count_authority(definition, fact, "fact", composite_body.contains())
         },
         predicate_definitions,
         click_function_definitions,
         spec_definitions,
     )
+}
+
+/// Every population count a resource body reads must belong to an authority
+/// that the same body owns outright. `create` and `destroy` need that
+/// authority, so the count cannot change while the resource is folded.
+fn validate_resource_count_authority(
+    definition: &ResourceDefinition,
+    proposition: &SyntaxProposition,
+    position: &str,
+    contains: &[ResourceClause],
+) -> Result<(), ClickError> {
+    let is_body_name = |binder: &SurfaceBinder| {
+        let parameters = definition.parameters().iter().map(|it| it.name());
+        let witnesses = definition
+            .composite_body()
+            .into_iter()
+            .flat_map(|body| body.witnesses().iter().map(|it| it.name()));
+        parameters.chain(witnesses).any(|name| *binder == *name)
+    };
+    let mut counts = Vec::new();
+    collect_resource_counts(proposition, &is_body_name, &mut counts);
+    for (count, shadowed) in counts {
+        let covered = !shadowed
+            && contains.iter().any(|clause| {
+                owned_authority_population(clause)
+                    .is_some_and(|population| same_population(population, count))
+            });
+        if !covered {
+            return Err(ClickError::new(format!(
+                "resource `{}` {position} reads `count({})`, but its body does not own the authority for that population, so the count could change while the resource is folded",
+                definition.name(),
+                describe_resource_clause(count)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The resource whose population an `owns authority(...)` clause governs.
+fn owned_authority_population(clause: &ResourceClause) -> Option<&ResourceClause> {
+    match clause {
+        ResourceClause::Named { resource, .. } => owned_authority_population(resource),
+        ResourceClause::Declared {
+            access: ResourceAccessMode::Own,
+            name,
+            resource_type_arguments,
+            ..
+        } if name == "authority" => resource_type_arguments.first(),
+        _ => None,
+    }
+}
+
+/// A family's first argument names the population; the others select members.
+fn same_population(left: &ResourceClause, right: &ResourceClause) -> bool {
+    match (left, right) {
+        (
+            ResourceClause::Declared {
+                name: left,
+                arguments: left_arguments,
+                ..
+            },
+            ResourceClause::Declared {
+                name: right,
+                arguments: right_arguments,
+                ..
+            },
+        ) => left == right && left_arguments.first() == right_arguments.first(),
+        _ => false,
+    }
 }
 
 /// Checks every iterated guarded-ownership clause of one body: the kernel can
@@ -1659,10 +1732,54 @@ fn resource_body_fields_as_parameters(
 struct ResourceFactRead {
     base: ProgramExpression,
     index: ProgramExpression,
+    /// The index as written, for diagnostics.
+    written_index: String,
     expression: String,
     enclosing_range: Option<(ProgramExpression, ProgramExpression)>,
     /// The bytes a typed read reaches from its base, when it is one.
     extent: Option<crate::kernel::AccessExtent>,
+    /// For one subscript of an array object read whole, the length of the
+    /// dimension it selects from. `index` only has to stay inside it.
+    dimension: Option<u32>,
+}
+
+/// Close the scope of `binders` around `reads`. Outside it a binder's name
+/// means something else, so replace it with one no parameter, clause or
+/// enclosing quantifier can spell: a read through a binder must not borrow the
+/// authority of an outer value that has the same name.
+fn leave_binders<'a>(
+    reads: &mut [ResourceFactRead],
+    binders: impl IntoIterator<Item = &'a SurfaceBinder>,
+) {
+    fn rename(
+        expression: &mut ProgramExpression,
+        from: &crate::kernel::BindingName,
+        to: &crate::kernel::BindingName,
+    ) {
+        if let ProgramExpression::Variable(name) = expression {
+            if name == from {
+                *name = to.clone();
+            }
+            return;
+        }
+        crate::kernel::program_expression::for_each_child_mut(expression, |child| {
+            rename(child, from, to)
+        });
+    }
+    if reads.is_empty() {
+        return;
+    }
+    for binder in binders {
+        let (from, to) = (binder.kernel_name(), SurfaceBinder::fresh().kernel_name());
+        for read in &mut *reads {
+            rename(&mut read.base, &from, &to);
+            rename(&mut read.index, &from, &to);
+            if let Some((start, end)) = &mut read.enclosing_range {
+                rename(start, &from, &to);
+                rename(end, &from, &to);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2030,8 +2147,12 @@ impl<'a> ResourceReadCollector<'a> {
                 self.proposition(left, reads)?;
                 self.proposition(right, reads)
             }
-            SyntaxProposition::Not(body) | SyntaxProposition::Exists { body, .. } => {
-                self.proposition(body, reads)
+            SyntaxProposition::Not(body) => self.proposition(body, reads),
+            SyntaxProposition::Exists { name, body, .. } => {
+                let first_body_read = reads.len();
+                self.proposition(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [name]);
+                Ok(())
             }
             SyntaxProposition::ForAll {
                 click_type,
@@ -2039,6 +2160,7 @@ impl<'a> ResourceReadCollector<'a> {
                 body,
                 ..
             } => {
+                let first_body_read = reads.len();
                 if let SyntaxProposition::Implies(antecedent, consequent) = body.as_ref() {
                     self.proposition(antecedent, reads)?;
                     let first_consequent_read = reads.len();
@@ -2050,10 +2172,11 @@ impl<'a> ResourceReadCollector<'a> {
                             }
                         }
                     }
-                    Ok(())
                 } else {
-                    self.proposition(body, reads)
+                    self.proposition(body, reads)?;
                 }
+                leave_binders(&mut reads[first_body_read..], [name]);
+                Ok(())
             }
             SyntaxProposition::RangeAll {
                 start,
@@ -2076,19 +2199,36 @@ impl<'a> ResourceReadCollector<'a> {
                         "resource `{resource_name}` range fact has a non-C end"
                     ))
                 })?;
-                for read in &mut reads[first_body_read..] {
-                    if read.index == ProgramExpression::Variable((item.clone()).into()) {
-                        read.enclosing_range = Some((start.clone(), end.clone()));
-                    }
+                let body_reads = &mut reads[first_body_read..];
+                let ranged = body_reads
+                    .iter()
+                    .map(|read| read.index == ProgramExpression::Variable(item.clone().into()))
+                    .collect::<Vec<_>>();
+                // The range's own bounds are outside the binder's scope, so
+                // close the scope before recording them.
+                leave_binders(body_reads, [item]);
+                for (read, _) in body_reads
+                    .iter_mut()
+                    .zip(ranged)
+                    .filter(|(_, in_range)| *in_range)
+                {
+                    read.enclosing_range = Some((start.clone(), end.clone()));
                 }
                 Ok(())
             }
             SyntaxProposition::RangeAny {
-                start, end, body, ..
+                start,
+                end,
+                item,
+                body,
+                ..
             } => {
                 self.expression(start, reads)?;
                 self.expression(end, reads)?;
-                self.proposition(body, reads)
+                let first_body_read = reads.len();
+                self.proposition(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [item]);
+                Ok(())
             }
             SyntaxProposition::PredicateCall { name, arguments } => {
                 for argument in arguments {
@@ -2115,6 +2255,22 @@ impl<'a> ResourceReadCollector<'a> {
                 result
             }
         }
+    }
+
+    /// `part` of the read `access` as a C expression, the form in which reads
+    /// are compared with the body's memory.
+    fn matchable(
+        &self,
+        part: &SyntaxTerm,
+        access: &SyntaxTerm,
+    ) -> Result<ProgramExpression, ClickError> {
+        contract_expression_as_program_expression(part).ok_or_else(|| {
+            ClickError::new(format!(
+                "resource `{}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
+                self.resource_name,
+                describe_contract_expression(access)
+            ))
+        })
     }
 
     fn subject(
@@ -2147,7 +2303,17 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
             | SyntaxTerm::RegionParameter { .. } => Ok(()),
-            SyntaxTerm::Lambda { body, .. } => self.expression(body, reads),
+            SyntaxTerm::Lambda {
+                parameters, body, ..
+            } => {
+                let first_body_read = reads.len();
+                self.expression(body, reads)?;
+                leave_binders(
+                    &mut reads[first_body_read..],
+                    parameters.iter().map(|(name, _)| name),
+                );
+                Ok(())
+            }
             SyntaxTerm::Apply {
                 function,
                 arguments,
@@ -2162,9 +2328,18 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::TypeOf(_) | SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => {
                 Ok(())
             }
-            SyntaxTerm::CUnary { operand: inner, .. }
-            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-            | SyntaxTerm::Negate(inner) => self.expression(inner, reads),
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Load | CUnaryOp::TypedLoad(_),
+                ..
+            }
+            | SyntaxTerm::MemoryLoad { .. } => {
+                let load = self.matchable(expression, expression)?;
+                collect_resource_fact_reads_from_program_expression(&load, reads);
+                Ok(())
+            }
+            SyntaxTerm::CUnary { operand: inner, .. } | SyntaxTerm::Negate(inner) => {
+                self.expression(inner, reads)
+            }
             SyntaxTerm::ResourceField(_)
             | SyntaxTerm::AlgebraicVariable { .. }
             | SyntaxTerm::Binding(_) => Ok(()),
@@ -2177,7 +2352,9 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 self.expression(scrutinee, reads)?;
                 for arm in arms {
+                    let first_body_read = reads.len();
                     self.expression(&arm.body, reads)?;
+                    leave_binders(&mut reads[first_body_read..], &arm.bindings);
                 }
                 Ok(())
             }
@@ -2248,24 +2425,16 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::Index(base, index) => {
                 self.expression(base, reads)?;
                 self.expression(index, reads)?;
-                let Some(base) = contract_expression_as_program_expression(base) else {
-                    return Err(ClickError::new(format!(
-                        "resource `{resource_name}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
-                        describe_contract_expression(expression)
-                    )));
-                };
-                let Some(index) = contract_expression_as_program_expression(index) else {
-                    return Err(ClickError::new(format!(
-                        "resource `{resource_name}` fact reads `{}` in a form that cannot be matched to a contained memory resource with current read authority",
-                        describe_contract_expression(expression)
-                    )));
-                };
+                let base = self.matchable(base, expression)?;
+                let index = self.matchable(index, expression)?;
                 reads.push(ResourceFactRead {
                     expression: describe_contract_expression(expression),
                     base,
+                    written_index: describe_program_expression(&index),
                     index,
                     enclosing_range: None,
                     extent: None,
+                    dimension: None,
                 });
                 Ok(())
             }
@@ -2282,20 +2451,65 @@ impl<'a> ResourceReadCollector<'a> {
                 start,
                 end,
                 initial,
+                accumulator,
+                item,
                 body,
-                ..
             } => {
                 self.expression(start, reads)?;
                 self.expression(end, reads)?;
                 self.expression(initial, reads)?;
-                self.expression(body, reads)
+                let first_body_read = reads.len();
+                self.expression(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [accumulator, item]);
+                Ok(())
             }
-            SyntaxTerm::Let { value, body, .. } => {
+            SyntaxTerm::Let {
+                name, value, body, ..
+            } => {
                 self.expression(value, reads)?;
-                self.expression(body, reads)
+                let first_body_read = reads.len();
+                self.expression(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [name]);
+                Ok(())
             }
-            SyntaxTerm::ArrayIndex { base, .. } => {
+            SyntaxTerm::ArrayIndex {
+                base,
+                indexes,
+                array_type,
+                lowered,
+            } => {
+                // An array member is read as the whole array object, so its
+                // cover holds every element. Each subscript must then stay in
+                // its own dimension, or the access leaves that object. Any
+                // other base does not read the array, so the flattened access
+                // itself needs a cover.
+                let whole_array = matches!(
+                    contract_expression_as_program_expression(base),
+                    Some(ProgramExpression::TypedLoad { value_type, .. })
+                        if value_type == *array_type && value_type.array_parts().is_some()
+                );
+                if !whole_array {
+                    collect_resource_fact_reads_from_program_expression(lowered, reads);
+                    return Ok(());
+                }
                 self.expression(base, reads)?;
+                let mut remaining = Some(*array_type);
+                for subscript in indexes {
+                    self.expression(subscript, reads)?;
+                    let index = self.matchable(subscript, expression)?;
+                    let parts = remaining.and_then(ProgramType::array_parts);
+                    remaining = parts.map(|(element, _)| element);
+                    reads.push(ResourceFactRead {
+                        base: index.clone(),
+                        written_index: describe_program_expression(&index),
+                        index,
+                        expression: describe_contract_expression(expression),
+                        enclosing_range: None,
+                        extent: None,
+                        // A subscript past the array's rank selects nothing.
+                        dimension: Some(parts.map_or(0, |(_, length)| length)),
+                    });
+                }
                 Ok(())
             }
             SyntaxTerm::MethodCall {
@@ -2478,12 +2692,15 @@ fn collect_resource_fact_reads_from_program_expression(
     expression: &ProgramExpression,
     reads: &mut Vec<ResourceFactRead>,
 ) {
-    // Taking an address reads no values. For actual reads, record the
-    // operands before the enclosing access.
-    if matches!(
-        expression,
-        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_, _)
-    ) {
+    // Taking an address does not read the addressed place, but forming the
+    // address reads whatever its operands do: `&(*pp)[1]` loads `*pp`. For
+    // actual reads, record the operands before the enclosing access.
+    if let ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) =
+        expression
+    {
+        crate::kernel::program_expression::for_each_child(place, |operand| {
+            collect_resource_fact_reads_from_program_expression(operand, reads)
+        });
         return;
     }
     crate::kernel::program_expression::for_each_child(expression, |child| {
@@ -2503,14 +2720,17 @@ fn collect_resource_fact_reads_from_program_expression(
         ProgramExpression::Index(base, index) => (base, Some(index.as_ref()), None),
         _ => return,
     };
+    let index = index
+        .cloned()
+        .unwrap_or_else(|| ProgramExpression::value(crate::kernel::int32(0)));
     reads.push(ResourceFactRead {
         base: base.as_ref().clone(),
-        index: index
-            .cloned()
-            .unwrap_or_else(|| ProgramExpression::value(crate::kernel::int32(0))),
+        written_index: describe_program_expression(&index),
+        index,
         expression: describe_program_expression(expression),
         enclosing_range: None,
         extent,
+        dimension: None,
     });
 }
 
@@ -2578,6 +2798,41 @@ fn analyze_resource_fact_read_authority(
     spec_definitions: SpecDefinitions<'_>,
 ) -> ResourceFactReadAuthorityAnalysis {
     let mut notes = Vec::new();
+    if let Some(length) = read.dimension {
+        let [start, end] = [0, length].map(crate::kernel::program_expression::int32_literal);
+        let within = |first: &ProgramExpression, last: Option<&ProgramExpression>| {
+            symbolic_segment_covers(
+                &start,
+                &end,
+                first,
+                last,
+                assumptions,
+                contract_environment,
+                at,
+                spec_definitions,
+            )
+        };
+        let covered = constant_segment_covers_index(&start, &end, &read.index)
+            || within(&read.index, None)
+            || evaluated_index_is_inside_dimension(
+                &read.index,
+                length,
+                assumptions,
+                contract_environment,
+                at,
+            )
+            || read
+                .enclosing_range
+                .as_ref()
+                .is_some_and(|(start, end)| within(start, Some(end)));
+        if !covered {
+            notes.push(format!(
+                "the available scalar facts do not prove that subscript `{}` is inside its dimension `0..{length}`",
+                read.written_index
+            ));
+        }
+        return ResourceFactReadAuthorityAnalysis { covered, notes };
+    }
     for resource in contained {
         let (segment, access) = match resource {
             ResourceClause::OwnMemory(segment) => (segment, "owned"),
@@ -2655,7 +2910,7 @@ fn analyze_resource_fact_read_authority(
             notes.push(format!(
                 "`{resource_description}` has the right base, but the available scalar facts do not prove `{}` <= `{}` < `{}`",
                 describe_program_expression(&segment.start),
-                describe_program_expression(&read.index),
+                read.written_index,
                 describe_program_expression(&segment.end)
             ));
             continue;
@@ -2715,6 +2970,51 @@ fn resource_fact_read_authority_error(
         ));
     }
     lines.join("\n")
+}
+
+/// Whether the body's facts put `index`, evaluated under those facts, inside
+/// `0..length`. They can be what shows that computing it does not overflow.
+fn evaluated_index_is_inside_dimension(
+    index: &ProgramExpression,
+    length: u32,
+    assumptions: &PureFactContext,
+    contract_environment: ContractEnvironment<'_>,
+    at: &crate::kernel::ProgramPoint,
+) -> bool {
+    let state = ExecutionState::at_point(at);
+    let evaluate = |expression: &ProgramExpression| {
+        crate::surface::proof::evaluate_program_expression_through_kernel(
+            expression,
+            assumptions,
+            contract_environment,
+            &state,
+            None,
+        )
+        .ok()
+    };
+    let [start, end] = [0, length].map(crate::kernel::program_expression::int32_literal);
+    let (Some(start), Some(end), Some(index)) = (evaluate(&start), evaluate(&end), evaluate(index))
+    else {
+        return false;
+    };
+    let word = |value| match crate::kernel::ExecutionValue::written_machine(value)? {
+        (crate::kernel::MachineIntegerType::Int32, word) => Some(word),
+        _ => None,
+    };
+    let (Some(start), Some(end), Some(index)) = (word(&start), word(&end), word(&index)) else {
+        return false;
+    };
+    [
+        (crate::kernel::CompareRelation::LessEqual, start, index),
+        (crate::kernel::CompareRelation::LessThan, index, end),
+    ]
+    .into_iter()
+    .all(|(relation, left, right)| {
+        let bound = crate::kernel::StoredConditionTerm::signed_word32_comparison_views(
+            relation, left, right,
+        );
+        assumptions.decide_boolean_operand(bound.producer_view()) == Some(true)
+    })
 }
 
 fn evaluated_segment_covers_resource_fact_read(
@@ -3035,10 +3335,12 @@ mod read_authority_tests {
     fn read(base: ProgramExpression, index: ProgramExpression) -> ResourceFactRead {
         ResourceFactRead {
             base,
+            written_index: describe_program_expression(&index),
             index,
             expression: "cell[index]".to_string(),
             enclosing_range: None,
             extent: None,
+            dimension: None,
         }
     }
 

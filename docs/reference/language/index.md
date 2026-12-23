@@ -434,7 +434,9 @@ by {
 That frontier may be one a `branch` arm or a proof-level `if` arm reached, so a
 loop guarded by a C `if` declares its measure inside that arm. Termination is
 judged from the rule the arm constructed, and an arm that omits `decreases` is
-refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`).
+refused like any other unranked loop (`mdtests/loop_inside_a_branch_arm.md`). So is an
+arm whose loop never exits, although nothing after that loop is left to prove
+(`mdtests/unranked_loop_on_a_refuted_path_is_refused.md`).
 
 Recursive traversal of an inductive resource may instead use its hidden
 structural rank:
@@ -1156,6 +1158,10 @@ compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
 (`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`).
+A literal above the `int64` maximum, negated or not, does not convert a value
+that cannot hold it: `x > -9223372036854775808` on an `int64` reads
+`to_integer(x) > -9223372036854775808`
+(`mdtests/a_signed_value_is_above_the_int64_minimum.md`).
 
 Use a parenthesized type context to choose the operations in a
 subexpression. For `x: uint32` at its maximum, the machine addition
@@ -1235,7 +1241,7 @@ divisor.
 | an arm of a `match` or a branch of an `if` in an Integer position (the `if`'s condition is a proposition) | Integer |
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
-| an untyped `let s = ...` | none: arithmetic on a machine value in its value is refused; the binding has its value's type, so one whose value is an Integer is an Integer |
+| an untyped `let s = ...` | none. The initializer needs an annotation when both exact and machine arithmetic are possible |
 
 A [generic call](grammar.md#generic-calls) can supply all its types explicitly.
 For `identity<T>(x: T)`, `identity<uint8>(255 + 1)` computes at byte width
@@ -1245,25 +1251,41 @@ type. An independently typed argument must agree with it, so a `uint32`
 variable cannot supply `identity<uint64>` without a written conversion.
 See `mdtests/explicit_generic_arithmetic.md`.
 
-For `type_of(e)`, `pack(e)` and an argument `e` that determines an inferred
-parameter `T`, use the type of the expression on its own. An explicit
-`(e : Integer)` or `to_integer(e)` supplies `Integer`. A machine annotation
-such as `(e : uint8)` supplies that machine type. Ordinary machine
-arithmetic uses its usual promotions, so for `x: uint32` and `a: uint8`,
-`x + 1` gives `uint32` and `a + a` gives `int32`. An enclosing comparison
-cannot change arithmetic inside a call. A bare unsuffixed numeral for `T`
-takes the integer type determined by another argument in either order,
-and must fit it. With no other evidence, `1` and `1 + 2` still give `int32`.
-A suffixed literal supplies its own type. A sum of literals already
-supplies a type too. For `first<T>(x: T, y: T)` and `a: uint8`, both
-`first(1, a)` and `first(a, 1)` choose `uint8`. In `first(1 + 2, a)`,
-the sum supplies `int32` and conflicts with `uint8`. An untyped binding
-`let k = 1 + 2;` makes the sum exact, so `type_of(k)` gives `type(Integer)`.
-Write `let k: int32 = 1 + 2;` to preserve the type of the standalone sum.
-See `mdtests/generic_arithmetic.md`, `mdtests/generic_arithmetic_defaults.md`,
-`mdtests/generic_arithmetic_literal_range.md`,
-`mdtests/generic_arithmetic_conflict.md` and
-`mdtests/generic_arithmetic_sum_conflict.md`.
+Without a written type list, Click first collects types from independent
+arguments. A variable, suffixed literal, cast, resolved call or annotated
+expression supplies a type. A bare numeral or a calculation waiting for a
+domain can use the type fixed by another argument, in either order.
+An enclosing comparison, result type or proof cannot select that domain.
+
+The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
+
+| Call | Meaning |
+| --- | --- |
+| `first(1 + 2, a)` or `first(a, 1 + 2)` | Check the sum at `uint8`. Each literal must fit. |
+| `first(x + 1, x)` | Add at `uint32`, wrapping at the upper bound. |
+| `first(x + 1, n)` | Observe `x` before adding one in `Integer`. |
+| `first(x + 1, a)` | Refuse the `uint32` operand in a `uint8` calculation. |
+| `first(x + 1, x + 2)` or `first(x + 1, 1)` | Request a domain. Neither argument fixes one. |
+
+The same ambiguity arises in `identity(x + 1)`, `type_of(x + 1)`,
+`pack(x + 1)` and `let k = x + 1;`. Choose `(x + 1 : Integer)` or
+`(x + 1 : uint32)`. To preserve a promoted sum of two bytes, convert
+each byte before adding, as in `((a as int32) + (a as int32) : int32)`.
+An `Integer` operand already fixes exact arithmetic in `n + x`.
+A typed branch can also fix the type of a flexible literal or literal sum.
+For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
+`a: uint8`, in a binding, a generic argument, a query or a package.
+A static `type_of` checks the type. Evaluating `pack` also requires the
+calculation to be defined.
+
+With no independent argument, `1` and `1 + 2` still give `int32` in a generic
+call, `type_of` or `pack`. The binding `let k = 1 + 2;` makes the sum exact.
+Use `let k: int32 = 1 + 2;` to keep the standalone sum's type.
+See `mdtests/generic_arithmetic_inferred.md`,
+`mdtests/generic_arithmetic_program_names.md`,
+`mdtests/generic_arithmetic_two_sums.md`,
+`mdtests/generic_arithmetic_inferred_overflow.md` and
+`mdtests/generic_arithmetic_defaults.md`.
 
 <!-- verified-example: mdtests/a_typed_let_gives_machine_arithmetic_its_meaning.md -->
 ```click
@@ -2400,6 +2422,13 @@ population is empty and no member custody remains outstanding. See
 member these operations preserve membership, require no population
 authority, and must restore the same member. An ordinary composite can
 also be folded directly from its body.
+While the body is open, the member itself cannot be lent, given to a worker,
+published, or put inside another resource, under any equal name: whoever took
+it could open the body a second time
+(`mdtests/an_open_member_cannot_be_folded_into_another_resource.md`,
+`mdtests/an_open_member_cannot_be_lent_under_an_equal_name.md`). Pass the
+exposed pieces, or `fold` the member first
+(`mdtests/a_closed_member_may_be_lent_under_an_equal_name.md`).
 `docs/concepts/resources.md` describes populations, controls, and worker and
 mutex custody in more detail.
 
@@ -3087,6 +3116,13 @@ view has the same lowered range. See
 A newly produced composite that contains a view names its source with
 `produces cursor(...) from source;`. The source can be a `views ... as source;`
 requirement or an existing borrowing composite named by `consumes ... as source;`.
+The `views` must be in the produced resource's own body: a call refuses to
+return a resource that owns another one with a `views`, however deep, because
+`from` could not say what that borrow keeps lent
+(`mdtests/a_returned_resource_may_not_hide_a_borrow.md`). When the `views` is
+under an `if` in the body, the caller must have proved that condition true or
+false before the call
+(`mdtests/a_returned_guarded_borrow_needs_its_condition_decided.md`).
 `requires` and `ensures` accept pure propositions
 only.
 
@@ -3192,6 +3228,9 @@ written separately with `*base`. Allocation authority cannot be
 `views`-ed or duplicated, and a verified function may not silently drop it:
 the authority must be returned (possibly inside a composite resource) or
 consumed by an actual `free`.
+A join of proof or C arms cannot drop it either: an arm that still owns an
+allocation must hand it to the joined state, through the `ensuring` interface
+or by leaving it unchanged in every arm.
 
 A callee can consume `allocation(p, bytes)` and produce
 `allocation(result, bytes)` with `ensures result == p`. This returns the same
@@ -3395,6 +3434,12 @@ effect, drops the fact instead
 A call keeps the fact when the caller owns the guard cells apart from
 everything the call writes
 (`mdtests/iterated_ownership_survives_a_call_beside_its_guards.md`).
+The rules follow the cells, not their spelling. A write to a global or another
+object that a guard pointer may point into counts as a write to the guards
+(`mdtests/iterated_ownership_is_dropped_by_a_call_that_writes_its_guards_as_a_global.md`,
+`mdtests/iterated_ownership_rejects_a_store_to_its_guards_as_a_global.md`),
+unless the context owns the written cells beside them
+(`mdtests/iterated_ownership_survives_writes_to_a_separate_global.md`).
 
 The fact itself grants no access: a store to `data[j]` needs the element
 taken out first (`mdtests/iterated_ownership_rejects_store_with_closed_slot.md`).
@@ -3954,7 +3999,9 @@ convert to pointers (`mdtests/user_tactic_accepts_null_pointer_arguments.md`).
 A tactic may not take the name of a built-in tactic
 or a C function, may not declare `diverges`, `throws`, or `constructs`, and
 applies only itself and tactics declared before it, in the module that
-declares it. An application runs at an execution frontier before the function
+declares it. A theorem may not rest on itself through a tactic
+(`mdtests/theorem_resting_on_itself_through_a_tactic_is_refused.md`). An
+application runs at an execution frontier before the function
 exits. See [User-defined tactics (design)](../../internals/user-defined-tactics.md)
 for the kernel rule.
 
@@ -4915,10 +4962,17 @@ and its body at the written arguments.
 Pass a resource count to a predicate as an explicit `int32` argument.
 In `one(count(ticket(p)))` the caller reads the count and supplies its value.
 The same rule applies in `requires`, `ensures`, and `have`. A predicate body
-cannot read a resource count, even inside another call. Resource definitions
-can still use counts in their invariants
+cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
+
+A resource `fact` may count a population only if the same body has an
+`owns authority(...)` clause for it, with the same family and the same first
+argument. The count then cannot change while the resource is folded. The
+condition of an `if` body cannot read a count
+(`mdtests/resource_field_records_a_count_it_owns.md`,
+`mdtests/resource_fact_counts_a_population_it_does_not_own_rejected.md`,
+`mdtests/resource_condition_reads_a_count_rejected.md`).
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click

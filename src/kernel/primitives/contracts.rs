@@ -2200,8 +2200,11 @@ impl CompositeResourceDefinition {
             facts_read_counts: false,
             thread_confined: false,
             contains_mutex_authority: false,
+            has_a_view: false,
+            nests_a_view: false,
             authorized: false,
             reaches_population: false,
+            may_own_allocation: false,
             owned_footprint_unnamed: false,
             facts_claim_liveness: false,
             contains,
@@ -2504,6 +2507,12 @@ impl CompositeResourceDefinition {
     /// population: see the `reaches_population` field.
     pub fn reaches_population(&self) -> bool {
         self.reaches_population
+    }
+
+    /// Whether an instance can own a heap allocation: see the
+    /// `may_own_allocation` field.
+    pub fn may_own_allocation(&self) -> bool {
+        self.may_own_allocation
     }
 
     pub fn is_thread_confined(&self) -> bool {
@@ -3936,7 +3945,7 @@ fn stated_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
 /// The byte-count guards a stated range-loadable proposition carries.
 ///
 /// A surface `loadable(p[a..b])` means two things at once: that `a..b` is a
-/// valid 32-bit byte span, and that those bytes are loadable. The kernel
+/// valid byte span, and that those bytes are loadable. The kernel
 /// proposition holds only the second, as the byte count `(b - a) * w`, so the
 /// first has to travel beside it. Recovering it from the lowered proposition
 /// keeps one definition for both directions of that meaning: wherever such a
@@ -3989,14 +3998,12 @@ fn collect_stated_loadable_span_guards(
             collect_stated_loadable_span_guards(right, guards, every_spelling);
         }
         // A wide range's object-size guard, in the element form its contract
-        // states. Only a citation asks for it: a 32-bit-free count has no
-        // further guard a proof owes.
+        // states. Past one-byte elements the count is a product modulo 2^64,
+        // so the guard is what makes it exact, and a proof owes it. A byte
+        // count is exact as written, and only a citation asks for its guard.
         Proposition::MemoryLoadable {
             bytes, wide: true, ..
         } => {
-            if !every_spelling {
-                return;
-            }
             let bytes = bytes.operand_view();
             let (elements, width) = match bytes.binary() {
                 Some((
@@ -4013,10 +4020,13 @@ fn collect_stated_loadable_span_guards(
                 }
                 _ => (bytes, 1),
             };
-            let limit = KernelTerm::machine_word(
-                MachineIntegerType::UInt64,
-                (i64::MAX as u64 / u64::from(width)).into(),
-            );
+            let limit = i64::MAX as u64 / u64::from(width);
+            let fits = crate::kernel::written_uint64_constant(elements)
+                .is_some_and(|elements| elements <= limit);
+            if !every_spelling && (width == 1 || fits) {
+                return;
+            }
+            let limit = KernelTerm::machine_word(MachineIntegerType::UInt64, limit.into());
             let guard = Proposition::condition_is(
                 StoredConditionTerm::written_unsigned_word64_order_views(
                     CompareRelation::LessEqual,
@@ -4251,10 +4261,6 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
         return None;
     }
     let (start, end) = range.retained_bounds();
-    let limit = KernelTerm::machine_word(
-        MachineIntegerType::UInt64,
-        (i64::MAX as u64 / u64::from(range.element_width())).into(),
-    );
     Some(vec![
         Proposition::condition_is(
             StoredConditionTerm::unsigned_word64_order_views(
@@ -4264,15 +4270,24 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
             ),
             true,
         ),
-        Proposition::condition_is(
-            StoredConditionTerm::unsigned_word64_order_views(
-                CompareRelation::LessEqual,
-                end.operand_view(),
-                MachineOperandView::Shared(&limit),
-            ),
-            true,
-        ),
+        Proposition::condition_is(wide_memory_range_end_is_in_an_object(range), true),
     ])
+}
+
+/// The second guard of a wide range: its end lies within the largest object
+/// there can be, counted in the range's elements.
+pub(in crate::kernel) fn wide_memory_range_end_is_in_an_object(
+    range: &MemoryRange,
+) -> StoredConditionTerm {
+    let limit = KernelTerm::machine_word(
+        MachineIntegerType::UInt64,
+        (i64::MAX as u64 / u64::from(range.element_width())).into(),
+    );
+    StoredConditionTerm::unsigned_word64_order_views(
+        CompareRelation::LessEqual,
+        range.retained_bounds().1.operand_view(),
+        MachineOperandView::Shared(&limit),
+    )
 }
 
 /// Equivalent forms retained with an actual held range. The original endpoint
@@ -5533,7 +5548,7 @@ mod retained_loadable_count_tests {
     }
 
     #[test]
-    fn a_wide_loadable_cites_the_element_limit_without_exporting_the_product() {
+    fn a_wide_loadable_owes_the_element_limit_without_exporting_the_product() {
         let _session = VerificationSession::enter();
         let count = t::uint64_var(Variable(10993703));
         let range = t::uint64_range(
@@ -5550,8 +5565,10 @@ mod retained_loadable_count_tests {
             panic!("wide loadable fact");
         };
         let exports = KernelTermExport::machine_export_count();
-        assert!(stated_loadable_span_guards(&fact).is_empty());
+        // `count * 8` wraps at 2^61, so a proof owes the limit it cites.
+        let owed = stated_loadable_span_guards(&fact);
         let spellings = stated_loadable_span_guard_spellings(&fact);
+        assert_eq!(owed, spellings);
         assert!(!bytes.has_written_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let limit = t::uint64_literal(i64::MAX as u64 / 8);

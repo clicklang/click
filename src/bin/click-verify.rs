@@ -59,7 +59,9 @@ consult the ```expect block, so an expected-failure mdtest exits nonzero.
 
 Given a directory, recursively verifies sidecars grouped by project. Skips
 hidden directories and `target`, ignores symbolic links, and excludes declaration
-modules as entries. Run this command after applying a `click expand` rewrite.
+modules as entries. A file with claims that a selected sidecar imports from a
+skipped place under the directory is verified too. Run this command after
+applying a `click expand` rewrite.
 
 Verdicts are deterministic: every tactic has a per-class work budget, and each
 selected sidecar, mdtest, or proof unit has a whole-run budget of
@@ -2403,7 +2405,7 @@ int32 read_first(int32 m) {
             step_until(statement(3).entry);
             have q[0] == 7 by close();
             have (m - 1) != 0 by deduce(2 <= m, m <= 1000);
-            apply(click::separation::separate_elements(q, m - 1, 0));
+            apply(click::separation::separate_elements(q, (m - 1 : int32), 0));
             let before_store = statement(3).entry;
             step();
             have separate(statement(3).footprint, memory(q[0])) by {

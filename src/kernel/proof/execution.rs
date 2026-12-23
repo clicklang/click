@@ -2027,6 +2027,13 @@ impl CheckedResourceRewrite {
             checked.before_state = before_state.clone();
             return Ok(checked);
         }
+        if !after_state.keeps_open_members(
+            before_state.resources(),
+            after_state.resources(),
+            after_facts.assumptions(),
+        ) {
+            return Err(crate::kernel::population_access::OPEN_MEMBER_REFUSAL.into());
+        }
         // A family that reaches no population keeps its ordinary definition
         // law; only population-reaching bodies take the checks below.
         let reaches_population = match selected.resource() {
@@ -4198,6 +4205,7 @@ impl CheckedProofCaseJoin {
             state: constructed_state,
             next_kernel_variable,
             arm_interface_resources,
+            arm_dropped_resources,
             introduced,
             interface_lowerings,
         } = construct_interface_abstraction(
@@ -4238,6 +4246,12 @@ impl CheckedProofCaseJoin {
                 "a conditional heap deallocation must be represented by an arm-sensitive owned resource",
             );
         }
+        check_dropped_allocations(
+            function,
+            &arm_dropped_resources,
+            [arm_cores[0].reached_state(), arm_cores[1].reached_state()],
+            arm_facts,
+        )?;
         let effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok(Self {
             partition,
@@ -4327,6 +4341,8 @@ impl CheckedProofCaseJoin {
 /// whole resource context.
 struct InterfaceJoinResources {
     arm_interface_resources: [Vec<ResourceFact>; 2],
+    /// What each arm still owns that the successor does not keep.
+    arm_dropped_resources: [Vec<ResourceFact>; 2],
     successor_interface_resources: Vec<ResourceFact>,
     successor_interface_resource_facts: Vec<Proposition>,
     /// What neither arm changed, with the checked interface resources
@@ -4362,7 +4378,7 @@ fn interface_join_resources(
             .iter()
             .filter(|fact| fact.is_view())
         {
-            if !remaining.satisfies_fact(required, facts.assumptions()) {
+            if !remaining.supplies_fact_in_order(required, facts.assumptions()) {
                 return Err("an interface resource is not owned by one concrete arm");
             }
         }
@@ -4387,6 +4403,12 @@ fn interface_join_resources(
     let common_resources = ResourceContext::common_exact_descendant(
         &arm_residuals[0],
         &arm_residuals[1],
+        parent.reached_state().resources(),
+    )
+    .ok_or("the interface arm resources do not descend from the branch root")?;
+    let arm_dropped_resources = dropped_owned_resources(
+        &arm_residuals,
+        &common_resources,
         parent.reached_state().resources(),
     )
     .ok_or("the interface arm resources do not descend from the branch root")?;
@@ -4431,10 +4453,57 @@ fn interface_join_resources(
     let expected_resources = expected_resources.normalized_delta(inserted, assumptions);
     Ok(InterfaceJoinResources {
         arm_interface_resources,
+        arm_dropped_resources,
         successor_interface_resources,
         successor_interface_resource_facts,
         expected_resources,
     })
+}
+
+/// The owned resources of each arm that `common` does not keep. An arm's
+/// resource can be lost only when one of the arms changed it, so this visits
+/// the arms' changes since the split and no unrelated part of the frame.
+fn dropped_owned_resources(
+    arms: &[ResourceContext],
+    common: &ResourceContext,
+    split: &ResourceContext,
+) -> Option<[Vec<ResourceFact>; 2]> {
+    let mut changed = arms[0].changed_facts_since(split)?;
+    changed.extend(arms[1].changed_facts_since(split)?);
+    changed.retain(ResourceFact::is_own);
+    Some([0, 1].map(|index| {
+        changed
+            .iter()
+            .filter(|fact| {
+                arms[index].owned_occurrences_for_fact(fact).len()
+                    > common.owned_occurrences_for_fact(fact).len()
+            })
+            .cloned()
+            .collect()
+    }))
+}
+
+/// Refuses a join that loses an allocation: the authority must be freed or
+/// returned, and the successor could no longer be asked for either.
+fn check_dropped_allocations(
+    function: &ProgramFunction,
+    arm_dropped_resources: &[Vec<ResourceFact>; 2],
+    arm_states: [&ExecutionState; 2],
+    arm_facts: [&PureFactStore; 2],
+) -> Result<(), &'static str> {
+    for index in [0, 1] {
+        for fact in &arm_dropped_resources[index] {
+            if crate::kernel::functions::may_hold_allocation(
+                fact,
+                function,
+                arm_states[index],
+                arm_facts[index].assumptions(),
+            ) {
+                return Err("an arm owns an allocation that the joined state does not keep");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Accept only the facts supplied by the arms and the written interface.
@@ -4497,6 +4566,7 @@ struct CheckedInterfaceAbstraction {
     state: ExecutionState,
     next_kernel_variable: u64,
     arm_interface_resources: [Vec<ResourceFact>; 2],
+    arm_dropped_resources: [Vec<ResourceFact>; 2],
     introduced: Vec<Proposition>,
     interface_lowerings: Vec<[CheckedInterfaceLowering; 3]>,
 }
@@ -4563,6 +4633,7 @@ fn construct_interface_abstraction(
     }
     let InterfaceJoinResources {
         arm_interface_resources,
+        arm_dropped_resources,
         successor_interface_resources,
         successor_interface_resource_facts,
         expected_resources,
@@ -4699,6 +4770,7 @@ fn construct_interface_abstraction(
         state: constructed_state,
         next_kernel_variable,
         arm_interface_resources,
+        arm_dropped_resources,
         introduced,
         interface_lowerings,
     })
@@ -4887,6 +4959,7 @@ impl CheckedExecutionBranch {
             state: constructed_state,
             next_kernel_variable,
             arm_interface_resources,
+            arm_dropped_resources,
             introduced,
             interface_lowerings,
         } = construct_interface_abstraction(
@@ -4921,6 +4994,12 @@ impl CheckedExecutionBranch {
                 "a conditional heap deallocation must be represented by an arm-sensitive owned resource",
             );
         }
+        check_dropped_allocations(
+            function,
+            &arm_dropped_resources,
+            [arms[0].reached_state(), arms[1].reached_state()],
+            arm_facts,
+        )?;
         let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok((
             Self {

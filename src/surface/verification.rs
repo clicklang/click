@@ -421,64 +421,85 @@ impl<'a> ProgramSourceContext<'a> {
     }
 }
 
-fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String>) {
+/// The theorems and user tactics a proof script names, each an earlier proof
+/// this one rests on.
+#[derive(Default)]
+pub(in crate::surface) struct AppliedProofs {
+    pub(in crate::surface) theorems: BTreeSet<String>,
+    pub(in crate::surface) tactics: BTreeSet<String>,
+}
+
+fn collect_applied_theorems(tactics: &[ProofTactic], applied: &mut AppliedProofs) {
     for tactic in tactics {
         match tactic {
             ProofTactic::ApplyTheorem(application) => {
-                names.insert(application.name.clone());
+                applied.theorems.insert(application.name.clone());
+            }
+            ProofTactic::UserTactic(application) => {
+                applied.tactics.insert(application.callee().to_string());
+            }
+            ProofTactic::Synthetic(tactic) => {
+                collect_applied_theorems(std::slice::from_ref(tactic), applied);
+            }
+            ProofTactic::CallOutcomes(outcomes) => {
+                collect_applied_theorems(&outcomes.returned_tactics, applied);
+                collect_applied_theorems(&outcomes.threw_tactics, applied);
             }
             ProofTactic::Have(proof_have) => {
                 if let SourceProof::Script(tactics) = &proof_have.proof {
-                    collect_applied_theorems(tactics, names);
+                    collect_applied_theorems(tactics, applied);
                 }
             }
             ProofTactic::Open(proof_open) => {
-                collect_applied_theorems(&proof_open.tactics, names);
+                collect_applied_theorems(&proof_open.tactics, applied);
             }
             ProofTactic::If(proof_if) => {
-                collect_applied_theorems(&proof_if.then_tactics, names);
-                collect_applied_theorems(&proof_if.else_tactics, names);
+                collect_applied_theorems(&proof_if.then_tactics, applied);
+                collect_applied_theorems(&proof_if.else_tactics, applied);
             }
             ProofTactic::IntroBlock { body, .. } | ProofTactic::CloseInvariantsBy(body) => {
-                collect_applied_theorems(body, names);
+                collect_applied_theorems(body, applied);
             }
-            ProofTactic::StepProved { proof, .. } => match proof {
-                StepProof::By(body) => collect_applied_theorems(body, names),
-                StepProof::Requires(entries) => {
-                    for entry in entries {
-                        if let SourceProof::Script(tactics) = &entry.have.proof {
-                            collect_applied_theorems(tactics, names);
+            ProofTactic::StepProved { step, proof } => {
+                collect_applied_theorems(std::slice::from_ref(step), applied);
+                match proof {
+                    StepProof::By(body) => collect_applied_theorems(body, applied),
+                    StepProof::Requires(entries) => {
+                        for entry in entries {
+                            if let SourceProof::Script(tactics) = &entry.have.proof {
+                                collect_applied_theorems(tactics, applied);
+                            }
                         }
                     }
                 }
-            },
+            }
             ProofTactic::All(all) => {
                 for arm in &all.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::Both(both) => {
-                collect_applied_theorems(&both.left_tactics, names);
-                collect_applied_theorems(&both.right_tactics, names);
+                collect_applied_theorems(&both.left_tactics, applied);
+                collect_applied_theorems(&both.right_tactics, applied);
             }
             ProofTactic::Cases(proof_cases) => {
                 for arm in proof_cases.arms() {
-                    collect_applied_theorems(arm.tactics(), names);
+                    collect_applied_theorems(arm.tactics(), applied);
                 }
             }
             ProofTactic::Match(proof_match) => {
                 for arm in &proof_match.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::SwitchBranch(branch) => {
                 for arm in &branch.arms {
-                    collect_applied_theorems(&arm.tactics, names);
+                    collect_applied_theorems(&arm.tactics, applied);
                 }
             }
             ProofTactic::Branch(proof_branch) => {
-                collect_applied_theorems(&proof_branch.then_tactics, names);
-                collect_applied_theorems(&proof_branch.else_tactics, names);
+                collect_applied_theorems(&proof_branch.then_tactics, applied);
+                collect_applied_theorems(&proof_branch.else_tactics, applied);
             }
             ProofTactic::Loop(clause) => {
                 for proof in [
@@ -490,7 +511,7 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
                 .flatten()
                 {
                     if let SourceProof::Script(tactics) = proof {
-                        collect_applied_theorems(tactics, names);
+                        collect_applied_theorems(tactics, applied);
                     }
                 }
             }
@@ -501,19 +522,22 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
 
 pub(in crate::surface) fn collect_applied_theorems_from_proof(
     proof: &SourceProof,
-    names: &mut BTreeSet<String>,
+    applied: &mut AppliedProofs,
 ) {
     if let SourceProof::Script(tactics) = proof {
-        collect_applied_theorems(tactics, names);
+        collect_applied_theorems(tactics, applied);
     }
 }
 
-fn collect_function_theorem_dependencies(function: &FunctionBlock, names: &mut BTreeSet<String>) {
+pub(in crate::surface) fn collect_function_applied_proofs(
+    function: &FunctionBlock,
+    applied: &mut AppliedProofs,
+) {
     if let Some(proof) = function.grouped_proof() {
-        collect_applied_theorems_from_proof(proof, names);
+        collect_applied_theorems_from_proof(proof, applied);
     }
     for clause in function.ensures() {
-        collect_applied_theorems_from_proof(&clause.proof, names);
+        collect_applied_theorems_from_proof(&clause.proof, applied);
     }
 }
 
@@ -1526,34 +1550,43 @@ pub fn c_incremental_selection(
         });
     }
 
-    let all_names = current_blocks
-        .keys()
-        .chain(baseline_blocks.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>();
     // The call graph and the parsed bodies name a `static` function by its
     // file-qualified name, and a sidecar contract by the name it writes.
     // `changed` and the dependencies below hold the executing names.
     let current_executing = executing_function_names(&current_parsed, &current_file)?;
     let baseline_executing = executing_function_names(&baseline_parsed, &baseline_file)?;
+    let mut click_changed = BTreeSet::new();
+    for name in current_blocks
+        .keys()
+        .chain(baseline_blocks.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        if current_blocks.get(name) != baseline_blocks.get(name) {
+            click_changed.insert(executing_function_name(&current_executing, name));
+            click_changed.insert(executing_function_name(&baseline_executing, name));
+        }
+    }
+    // Compare every parsed body, not only those with a contract: a caller
+    // executes a `static` function that has none inline.
+    let c_changed = current_parsed
+        .keys()
+        .chain(baseline_parsed.keys())
+        .filter(|name| current_parsed.get(*name) != baseline_parsed.get(*name))
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut changed = BTreeSet::new();
     let mut reasons = Vec::new();
-    for name in all_names {
-        let click_changed = current_blocks.get(&name) != baseline_blocks.get(&name);
-        let c_changed = current_parsed.get(&name) != baseline_parsed.get(&name);
-        if click_changed || c_changed {
-            changed.insert(executing_function_name(&current_executing, &name));
-            changed.insert(executing_function_name(&baseline_executing, &name));
-            reasons.push(format!(
-                "`{name}` {} changed",
-                match (click_changed, c_changed) {
-                    (true, true) => "C body/signature and Click contract/proof",
-                    (true, false) => "Click contract/proof",
-                    (false, true) => "C body/signature or imported layout",
-                    (false, false) => unreachable!(),
-                }
-            ));
-        }
+    for name in click_changed.union(&c_changed) {
+        reasons.push(format!(
+            "`{name}` {} changed",
+            match (click_changed.contains(name), c_changed.contains(name)) {
+                (true, true) => "C body/signature and Click contract/proof",
+                (true, false) => "Click contract/proof",
+                (false, true) => "C body/signature or imported layout",
+                (false, false) => unreachable!(),
+            }
+        ));
+        changed.insert(name.clone());
     }
 
     let current_imports = c_imported_headers(&current_file, current_source_map.bundle_sources()?)?;
@@ -2899,8 +2932,8 @@ fn verify_program_in_context(
         }
         // Discharge the proof's imported theorem dependencies before closing
         // its parent root. Registration receives no pending dependency checks.
-        let mut dependencies = BTreeSet::new();
-        collect_function_theorem_dependencies(&function_block, &mut dependencies);
+        let mut dependencies = AppliedProofs::default();
+        collect_function_applied_proofs(&function_block, &mut dependencies);
         let mut read_proof_texts = BTreeSet::new();
         for theorem in &function_verified {
             if let Some(tactics) = &theorem.proof_tactics
@@ -2909,7 +2942,7 @@ fn verify_program_in_context(
                 collect_applied_theorems(tactics, &mut dependencies);
             }
         }
-        for name in dependencies {
+        for name in dependencies.theorems {
             if checked_standard_library_theorems.insert(name.clone())
                 && let Some(index) = standard_library_theorem_index(&name)
                 && theorem_has_certification_binders(&standard_library_theorems[index])
@@ -4006,7 +4039,8 @@ impl parser::FunctionLocals {
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             references: function
                 .local_references()
                 .iter()
@@ -5042,6 +5076,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
                 import.language()
             )));
         }
+        crate::languages::cpp::names::print_records_of(&execution.cpp_record_paths);
         let mut layouts = parser::ProgramLayouts::of_execution(
             execution,
             import.language() == crate::languages::SourceLanguage::Cpp,
@@ -5049,6 +5084,7 @@ pub(in crate::surface) fn parse_c_layouts_for_target(
         layouts.language = Some(import.language());
         return Ok(layouts);
     }
+    crate::languages::cpp::names::print_records_of(&Default::default());
     c_frontend::c_layouts(verifying_paths, c_sources, target)
 }
 
@@ -5124,6 +5160,13 @@ impl parser::ProgramLayouts {
                 function.source_name().to_string(),
                 locals.struct_values().collect(),
             );
+            if function.prelowered_kernel_function().is_some()
+                && crate::languages::rust::names::is_rust_name(function.name())
+            {
+                tables
+                    .rust_bodies
+                    .insert(function.source_name().to_string());
+            }
             if let Some(interface) = function.trait_interface()
                 && let Some(interface) = source_names.get(interface)
             {
@@ -6282,10 +6325,11 @@ mod override_contract_scaling_tests {
     include!("../scaling_tests/surface/verification/override_contracts.rs");
 }
 
-/// The bodies a call to each bodyless Rust declaration may execute: a trait
-/// method's interface runs any implementation of it, and a generic function's
-/// instance runs the generic function. C++ calls keep their virtual
-/// interfaces apart from method bodies, and its recursion is refused at import.
+/// The bodies a call to each dispatching declaration may execute beyond its
+/// own: a trait method's interface runs any implementation of it, a virtual
+/// method any override, and a generic function's instance the generic
+/// function. The C++ importer refuses recursion within one translation unit;
+/// these edges find a cycle that crosses two.
 fn termination_dispatch(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
 ) -> crate::kernel::TerminationDispatch {
@@ -6294,9 +6338,6 @@ fn termination_dispatch(
     let mut dispatch = crate::kernel::TerminationDispatch::new();
     let mut generic_interfaces = BTreeMap::<_, BTreeSet<String>>::new();
     for (_, function) in parsed_sources.values() {
-        if !is_rust_name(function.name()) {
-            continue;
-        }
         if let Some(generic) = function.generic_instance() {
             dispatch
                 .entry(function.name().to_string())
@@ -6308,7 +6349,9 @@ fn termination_dispatch(
                 .entry(interface.to_string())
                 .or_default()
                 .insert(function.name().to_string());
-            if let Some((method, true)) = generic_interface_method(interface) {
+            if is_rust_name(function.name())
+                && let Some((method, true)) = generic_interface_method(interface)
+            {
                 generic_interfaces
                     .entry(method)
                     .or_default()
@@ -6341,6 +6384,20 @@ fn check_trait_method_implementations(
     override_contracts: &BTreeMap<OverrideImplementation, FunctionContract>,
 ) -> Result<(), ClickError> {
     for (_, function) in parsed_sources.values() {
+        // An override answers to the method a class declares again as pure,
+        // so a contract here would bind no override.
+        if function.is_pure_cpp_override()
+            && function_blocks
+                .iter()
+                .any(|block| block.signature().name() == function.source_name())
+        {
+            return Err(ClickError::new(format!(
+                "`{}` declares again, as pure, a virtual method it overrides; its contract is \
+                 that method's",
+                function.source_name()
+            ))
+            .at_declaration(function.name()));
+        }
         let Some(interface) = function.trait_interface() else {
             continue;
         };
@@ -7241,7 +7298,7 @@ pub(in crate::surface) fn composite_resource_definitions(
             sources.insert(definition.name().to_owned(), source);
         }
     }
-    crate::kernel::propagate_population_reach(&mut definitions);
+    crate::kernel::propagate_body_reach(&mut definitions);
     if let Some(sources) = fold_sources {
         let _ = resource_environment.fold_sources.set(sources);
     }
@@ -9682,12 +9739,15 @@ mod induction_dependency_tests {
             (source.replace("apply(ih());", ""), vec!["helper"]),
         ] {
             let file = crate::surface::parse(&text).unwrap();
-            let mut names = BTreeSet::new();
+            let mut applied = AppliedProofs::default();
             collect_applied_theorems_from_proof(
                 file.theorem_definitions()[0].ensures()[0].proof(),
-                &mut names,
+                &mut applied,
             );
-            assert_eq!(names, expected.into_iter().map(String::from).collect());
+            assert_eq!(
+                applied.theorems,
+                expected.into_iter().map(String::from).collect()
+            );
         }
     }
 }
