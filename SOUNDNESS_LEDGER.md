@@ -61,6 +61,10 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 55 | 11 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
 | 57 | 16 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | size not settled; may change step counts | lane 16, after 56 |
+| 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | lane 21, one PR for 58-61 |
+| 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
+| 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
+| 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | lane 21 |
 
 ## Large findings
 
