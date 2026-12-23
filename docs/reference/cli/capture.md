@@ -632,13 +632,23 @@ does not act on them and they are accepted and ignored.
 A C++ unit refuses, at an optimizing level, `nonnull` (on the function or a
 parameter), `returns_nonnull`, `const`, `pure`, `leaf`, `noreturn` (also as
 `[[noreturn]]`), `returns_twice`, `malloc`, `alloc_size`, `alloc_align` and
-`assume_aligned` on every declaration of a function it exports from the
-project; `restrict`, on a pointer, a reference or a method's `this`, and
-statement attributes other than `likely` and `unlikely`, are refused in every
-mode. A function declared in a system
+`assume_aligned` on every declaration of a function it exports or calls in the
+project, including one only declared; `align_value`, on a parameter or a type
+alias; and `noescape` on a parameter. `restrict`, on a pointer, a reference or
+a method's `this`, and statement attributes other than `likely` and
+`unlikely`, are refused in every mode. Any other attribute on such a function
+or its parameters is refused by name in every mode unless it is known not to
+change what a call runs: `maybe_unused`/`unused`, `nodiscard`, `deprecated`,
+`annotate`, `format`, `format_arg`, `lifetimebound`, `noinline`,
+`always_inline`, `cold`, `hot`, `flatten`, `minsize`, `used`, `section`,
+`visibility`, `nodebug`, `no_instrument_function`, `abi_tag` and
+`exclude_from_explicit_instantiation`. That refuses `weak`, whose definition
+the linker may replace, `alias` and `ifunc`, and `target` and `target_clones`,
+whose call runs the version the processor selects. A function declared in a system
 header is an axiom whose contract Click supplies, so its attributes are not
 refused (`tests/cpp_import.rs`,
-`cpp_optimizer_promises_are_refused_at_an_optimizing_level`).
+`cpp_optimizer_promises_are_refused_at_an_optimizing_level` and
+`cpp_attributes_that_change_what_a_call_runs_are_refused`).
 
 The list comes from GCC 13's attribute documentation and from these
 measurements with the recorded `x86_64-linux-gnu-gcc-13`. Each lying
