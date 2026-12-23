@@ -311,25 +311,29 @@ impl Elaborator<'_> {
                 // endpoint type only selects the item carrier in the body.
                 let start_type = self.contract_expression_click_type(start, typing);
                 let end_type = self.contract_expression_click_type(end, typing);
-                let integer_index =
-                    start_type == Some(ClickType::Integer) || end_type == Some(ClickType::Integer);
                 let initial_type = self.contract_expression_click_type(initial, typing);
+                let (accumulator_type, item_type) = integer_inference::fold_binders(
+                    start_type,
+                    end_type,
+                    initial_type == Some(ClickType::Integer),
+                );
+                // A literal alone can still take its type from the other
+                // branch of an enclosing conditional.
+                let accumulator_type = if accumulator_type == ClickType::Integer {
+                    Some(ClickType::Integer)
+                } else {
+                    initial_type
+                };
                 let inner = typing
-                    .with_local_type(accumulator, initial_type.clone())
-                    .with_declared(
-                        item,
-                        if integer_index {
-                            ClickType::Integer
-                        } else {
-                            ClickType::Program(InterfaceType::Int32)
-                        },
-                    );
+                    .with_local_type(accumulator, accumulator_type.clone())
+                    .with_declared(item, item_type);
                 let body_type = self.contract_expression_click_type(body, &inner);
-                if initial_type == Some(ClickType::Integer) || body_type == Some(ClickType::Integer)
+                if accumulator_type == Some(ClickType::Integer)
+                    || body_type == Some(ClickType::Integer)
                 {
                     Some(ClickType::Integer)
                 } else {
-                    initial_type.or(body_type)
+                    accumulator_type.or(body_type)
                 }
             }
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(

@@ -1262,6 +1262,14 @@ See `mdtests/generic_arithmetic_execution.md`,
 `mdtests/generic_arithmetic_step_names.md` and
 `mdtests/generic_arithmetic_binders.md`.
 
+A fold can have an `int32` index `k` and an `Integer` accumulator `a`.
+In its body, `first(k + 1, k)` uses `int32` arithmetic and
+`first(k + 1, a)` computes the sum in `Integer`. The second argument
+fixes the type in both calls. Even a declared `Integer` fold result
+leaves `first(k + 1, k + 2)` ambiguous. See
+`mdtests/generic_arithmetic_folds.md` and
+`mdtests/generic_arithmetic_fold_ambiguous.md`.
+
 The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
 
 | Call | Meaning |

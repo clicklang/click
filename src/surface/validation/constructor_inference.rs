@@ -331,7 +331,46 @@ impl ConstructorTypes {
     /// either endpoint.
     pub(super) fn range_item(&self, start: &SyntaxTerm, end: &SyntaxTerm) -> ClickType {
         let bound = |term| self.operand_type(term).and_then(|ty| ty.interface_type());
-        ClickType::Program(super::type_validation::range_item_type(bound(start), bound(end)))
+        ClickType::Program(integer_inference::range_item_type(bound(start), bound(end)))
+    }
+
+    /// Use the same accumulator type both in the body and when a
+    /// surrounding expression reads the completed fold as an argument.
+    pub(super) fn fold_binders(
+        &self,
+        start: &SyntaxTerm,
+        end: &SyntaxTerm,
+        initial: &SyntaxTerm,
+        integer_context: bool,
+    ) -> (ClickType, ClickType) {
+        integer_inference::fold_binders(
+            self.operand_type(start),
+            self.operand_type(end),
+            integer_context || self.operand_type(initial) == Some(ClickType::Integer),
+        )
+    }
+
+    /// The body can establish an Integer accumulator independently of
+    /// the initial literal, e.g. through a call returning Integer. Mask
+    /// both fold names so a like-named outer binding cannot decide.
+    pub(super) fn integer_fold_body(
+        &self,
+        body: &SyntaxTerm,
+        accumulator: &SurfaceBinder,
+        item: &SurfaceBinder,
+    ) -> bool {
+        self.with_scope(|| {
+            self.bind(accumulator, None);
+            self.bind(item, None);
+            super::type_validation::integer_signal(body, &BinderSet::new(), &|term| match term {
+                SyntaxTerm::Call { name, .. } => self
+                    .declarations
+                    .functions
+                    .get(name)
+                    .is_some_and(|function| function.result == Some(ClickType::Integer)),
+                _ => self.known_type(term) == Some(ClickType::Integer),
+            })
+        })
     }
 
     /// End the bindings made since `scope`.
@@ -436,6 +475,17 @@ impl ConstructorTypes {
             } => self
                 .known_type(then_branch)
                 .or_else(|| self.known_type(else_branch)),
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                let exact = self.integer_fold_body(body, accumulator, item);
+                Some(self.fold_binders(start, end, initial, exact).0)
+            }
             // A tuple projection, `t.1`, has its component's type.
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 let index = crate::surface::tuples::projected_index(arms)?;

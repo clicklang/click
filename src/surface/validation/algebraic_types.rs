@@ -972,7 +972,11 @@ pub(super) fn validate_algebraic_type_uses(
                     definitions: &definitions,
                     context: &format!("function `{}`", definition.name()),
                 }
-                .expression(body, &mut variables)?;
+                .expression_in(
+                    body,
+                    &mut variables,
+                    definition.return_type() == &ClickType::Integer,
+                )?;
                 if matches!(
                     definition.return_type(),
                     ClickType::Program(_) | ClickType::Integer | ClickType::Proposition
@@ -1861,8 +1865,17 @@ impl AlgebraicValidator<'_> {
 
     fn expression(
         &self,
+        expression: &SyntaxTerm,
+        variables: &mut AlgebraicVariables,
+    ) -> Result<Option<AlgebraicTypeApplication>, ClickError> {
+        self.expression_in(expression, variables, false)
+    }
+
+    fn expression_in(
+        &self,
         mut expression: &SyntaxTerm,
         variables: &mut AlgebraicVariables,
+        expected_integer: bool,
     ) -> Result<Option<AlgebraicTypeApplication>, ClickError> {
         let context = self.context;
         // A calculation itself has no algebraic sort. Check each leaf in
@@ -1873,7 +1886,7 @@ impl AlgebraicValidator<'_> {
         ) {
             for part in integer_inference::calculation(expression, false) {
                 if let integer_inference::Part::Operand(leaf) = part {
-                    self.expression(leaf, variables)?;
+                    self.expression_in(leaf, variables, expected_integer)?;
                 }
             }
             return Ok(None);
@@ -1900,13 +1913,13 @@ impl AlgebraicValidator<'_> {
                 body,
             } = expression
             else {
-                let checked = self.expression_node(expression, variables);
+                let checked = self.expression_node(expression, variables, expected_integer);
                 if let Some(scope) = aliases {
                     variables.end(scope);
                 }
                 return checked;
             };
-            let value_type = self.expression(value, variables)?;
+            let value_type = self.expression_in(value, variables, true)?;
             if let Some(actual) = value_type {
                 return Err(ClickError::new(format!(
                     "let binding `{name}` expects Integer, got {} in {context}",
@@ -1972,7 +1985,7 @@ impl AlgebraicValidator<'_> {
             operand = body;
         }
         if let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = operand {
-            return self.match_result_type(scrutinee, arms, variables);
+            return self.match_result_type(scrutinee, arms, variables, false);
         }
         if let Some(ty) = self.expression(operand, variables)? {
             return Ok(Some(ClickType::Algebraic(ty)));
@@ -1989,6 +2002,7 @@ impl AlgebraicValidator<'_> {
         scrutinee: &SyntaxTerm,
         arms: &[crate::surface::AlgebraicMatchArm],
         variables: &mut AlgebraicVariables,
+        expected_integer: bool,
     ) -> Result<Option<ClickType>, ClickError> {
         let context = self.context;
         let Some(algebraic_type) = self.expression(scrutinee, variables)? else {
@@ -2096,7 +2110,8 @@ impl AlgebraicValidator<'_> {
             let arm_type = if variables.checking_observation && !is_literal_expression(&arm_body) {
                 self.observed_operand(&arm_body, variables)?
             } else {
-                let algebraic_arm_type = self.expression(&arm_body, variables)?;
+                let algebraic_arm_type =
+                    self.expression_in(&arm_body, variables, expected_integer)?;
                 match algebraic_arm_type {
                     Some(application) => Some(ClickType::Algebraic(application)),
                     None => {
@@ -2163,13 +2178,14 @@ impl AlgebraicValidator<'_> {
         &self,
         expression: &SyntaxTerm,
         variables: &mut AlgebraicVariables,
+        expected_integer: bool,
     ) -> Result<Option<AlgebraicTypeApplication>, ClickError> {
         let context = self.context;
         if let Some(reduced) = lambdas::reduce_head(expression).map_err(ClickError::new)? {
             if let SyntaxTerm::Let { value, .. } = expression {
                 self.expression(value, variables)?;
             }
-            return self.expression(&reduced, variables);
+            return self.expression_in(&reduced, variables, expected_integer);
         }
         match expression {
             SyntaxTerm::MachineContext(ty, value) => {
@@ -2189,7 +2205,7 @@ impl AlgebraicValidator<'_> {
             }
             SyntaxTerm::IntegerContext(value) => {
                 let previous = std::mem::replace(&mut variables.explicit_integer_context, true);
-                let result = self.expression(value, variables);
+                let result = self.expression_in(value, variables, true);
                 variables.explicit_integer_context = previous;
                 result
             }
@@ -2317,7 +2333,7 @@ impl AlgebraicValidator<'_> {
                 Ok(Some(AlgebraicTypeApplication::concrete("type")))
             }
             SyntaxTerm::IntegerLiteral(_) => Ok(None),
-            SyntaxTerm::Negate(inner) => self.expression(inner, variables),
+            SyntaxTerm::Negate(inner) => self.expression_in(inner, variables, expected_integer),
             SyntaxTerm::ResourceField(access) => Ok(match &access.click_type {
                 Some(ClickType::Algebraic(ty)) => Some(ty.clone()),
                 _ => None,
@@ -2475,7 +2491,8 @@ impl AlgebraicValidator<'_> {
                 Ok(Some(algebraic_type.clone()))
             }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                let result_type = self.match_result_type(scrutinee, arms, variables)?;
+                let result_type =
+                    self.match_result_type(scrutinee, arms, variables, expected_integer)?;
                 Ok(match result_type {
                     Some(ClickType::Algebraic(application)) => Some(application),
                     _ => None,
@@ -2521,7 +2538,7 @@ impl AlgebraicValidator<'_> {
             | SyntaxTerm::Exact(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
-            } => self.expression(inner, variables),
+            } => self.expression_in(inner, variables, expected_integer),
             SyntaxTerm::BitwiseNot(inner) => {
                 self.expression(inner, variables)?;
                 Ok(None)
@@ -2553,8 +2570,8 @@ impl AlgebraicValidator<'_> {
                     )?;
                 }
                 self.proposition(condition, variables)?;
-                let then_type = self.expression(then_branch, variables)?;
-                let else_type = self.expression(else_branch, variables)?;
+                let then_type = self.expression_in(then_branch, variables, expected_integer)?;
+                let else_type = self.expression_in(else_branch, variables, expected_integer)?;
                 match (then_type, else_type) {
                     (None, None) => Ok(None),
                     (Some(then_type), Some(else_type)) if then_type == else_type => {
@@ -2581,10 +2598,25 @@ impl AlgebraicValidator<'_> {
                 self.expression(start, variables)?;
                 self.expression(end, variables)?;
                 self.expression(initial, variables)?;
+                // Read only captured names. The index and accumulator may
+                // shadow an outer binding with a different type.
+                let integers = lowering::contract_expression_referenced_bindings(expression)
+                    .into_iter()
+                    .filter(|name| variables.nominal_types.get(name) == Some(&ClickType::Integer))
+                    .collect();
+                let (accumulator_type, item_type) = infer_scoped_range_fold_bindings(
+                    expression,
+                    variables,
+                    &integers,
+                    self.click_functions,
+                    context,
+                    expected_integer,
+                )?;
                 let scope = variables.scope();
-                variables.insert(accumulator, InterfaceType::Int32);
-                variables.insert(item, InterfaceType::Int32);
-                let result = self.expression(body, variables);
+                let integer = accumulator_type == ClickType::Integer;
+                variables.bind(accumulator, accumulator_type);
+                variables.bind(item, item_type);
+                let result = self.expression_in(body, variables, integer);
                 variables.end(scope);
                 result?;
                 Ok(None)
@@ -2606,7 +2638,7 @@ impl AlgebraicValidator<'_> {
                             describe_click_type(&ClickType::Algebraic(actual))
                         )));
                     }
-                    return self.expression(body, variables);
+                    return self.expression_in(body, variables, expected_integer);
                 }
                 match (click_type, &value_type) {
                     (Some(ClickType::Algebraic(expected)), Some(actual)) if expected == actual => {}
@@ -2637,7 +2669,7 @@ impl AlgebraicValidator<'_> {
                     &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
                 )
                 .map_err(ClickError::new)?;
-                self.expression(&substituted, variables)
+                self.expression_in(&substituted, variables, expected_integer)
             }
             SyntaxTerm::Call { name, arguments } if is_integer_truncation(name) => {
                 let (left, right) =

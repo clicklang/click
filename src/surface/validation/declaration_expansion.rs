@@ -1234,7 +1234,11 @@ fn expand_declarations(
             resource_definitions
                 .constructors
                 .push_expected(&mut body, &function.return_type)?;
-            let mut body = expand_declared_resource_expression(body, &resource_definitions)?;
+            let mut body = expand_declared_resource_value(
+                body,
+                &resource_definitions,
+                function.return_type == ClickType::Integer,
+            )?;
             resource_definitions
                 .constructors
                 .push_expected(&mut body, &function.return_type)?;
@@ -3383,6 +3387,19 @@ fn expand_declared_resource_expression(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<SyntaxTerm, ClickError> {
+    expand_declared_resource_value(expression, resource_definitions, false)
+}
+
+/// A declared Integer result can determine a fold's accumulator. Carry
+/// that context only through result positions, never into the arguments
+/// of a call. In particular, keep the fold's initial literal as written.
+fn expand_declared_resource_value(
+    expression: SyntaxTerm,
+    resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
+) -> Result<SyntaxTerm, ClickError> {
+    let result =
+        |value| expand_declared_resource_value(value, resource_definitions, expected_integer);
     let mut add_depth = 0;
     let mut add_cursor = &expression;
     while let SyntaxTerm::Add(left, _) = add_cursor {
@@ -3396,15 +3413,9 @@ fn expand_declared_resource_expression(
             operands.push(*right);
             current = *left;
         }
-        let mut expanded = expand_declared_resource_expression(current, resource_definitions)?;
+        let mut expanded = result(current)?;
         for operand in operands.into_iter().rev() {
-            expanded = SyntaxTerm::Add(
-                Box::new(expanded),
-                Box::new(expand_declared_resource_expression(
-                    operand,
-                    resource_definitions,
-                )?),
-            );
+            expanded = SyntaxTerm::Add(Box::new(expanded), Box::new(result(operand)?));
         }
         return Ok(expanded);
     }
@@ -3421,7 +3432,7 @@ fn expand_declared_resource_expression(
     {
         conditionals.push((
             expand_declared_resource_proposition(*condition, resource_definitions)?,
-            expand_declared_resource_expression(*else_branch, resource_definitions)?,
+            result(*else_branch)?,
         ));
         expression = *then_branch;
     }
@@ -3453,7 +3464,11 @@ fn expand_declared_resource_expression(
         lets.push((name, click_type, value));
         expression = *body;
     }
-    let expanded = expand_declared_resource_expression_node(expression, resource_definitions);
+    let expanded = expand_declared_resource_expression_node(
+        expression,
+        resource_definitions,
+        expected_integer,
+    );
     if let Some(scope) = outer {
         resource_definitions.constructors.restore(scope);
     }
@@ -3491,7 +3506,11 @@ fn expand_let_value(
     if let Some(click_type) = click_type {
         constructors.push_expected(&mut value, click_type)?;
     }
-    let mut value = expand_declared_resource_expression(value, resource_definitions)?;
+    let mut value = expand_declared_resource_value(
+        value,
+        resource_definitions,
+        click_type == Some(&ClickType::Integer),
+    )?;
     if let Some(click_type) = click_type {
         constructors.push_expected(&mut value, click_type)?;
     } else {
@@ -3506,6 +3525,7 @@ fn expand_let_value(
 fn expand_declared_resource_expression_node(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     match expression {
         SyntaxTerm::Resource(subject) => Ok(SyntaxTerm::Resource(Box::new(
@@ -3679,12 +3699,16 @@ fn expand_declared_resource_expression_node(
         | SyntaxTerm::BitwiseAnd(..)
         | SyntaxTerm::BitwiseOr(..)
         | SyntaxTerm::BitwiseXor(..)
-        | SyntaxTerm::Index(..)) => {
-            expand_declared_resource_binary_expression(expression, resource_definitions)
-        }
-        expression => {
-            expand_declared_resource_expression_children(expression, resource_definitions)
-        }
+        | SyntaxTerm::Index(..)) => expand_declared_resource_binary_expression(
+            expression,
+            resource_definitions,
+            expected_integer,
+        ),
+        expression => expand_declared_resource_expression_children(
+            expression,
+            resource_definitions,
+            expected_integer,
+        ),
     }
 }
 
@@ -3694,20 +3718,23 @@ fn expand_declared_resource_expression_node(
 fn expand_declared_resource_binary_expression(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     let recurse =
         |expression| expand_declared_resource_expression(expression, resource_definitions);
+    let result =
+        |value| expand_declared_resource_value(value, resource_definitions, expected_integer);
     Ok(match expression {
         SyntaxTerm::SequenceConcat(left, right) => {
             SyntaxTerm::SequenceConcat(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
         }
         SyntaxTerm::Add(left, right) => {
-            SyntaxTerm::Add(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            SyntaxTerm::Add(Box::new(result(*left)?), Box::new(result(*right)?))
         }
         SyntaxTerm::Subtract(left, right) => {
-            SyntaxTerm::Subtract(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            SyntaxTerm::Subtract(Box::new(result(*left)?), Box::new(result(*right)?))
         }
-        SyntaxTerm::Multiply(left, right) => match (recurse(*left)?, recurse(*right)?) {
+        SyntaxTerm::Multiply(left, right) => match (result(*left)?, result(*right)?) {
             (SyntaxTerm::Resource(left), SyntaxTerm::Resource(right)) => {
                 SyntaxTerm::Resource(Box::new(ResourceSubject::Star(left, right)))
             }
@@ -3753,11 +3780,14 @@ fn expand_declared_resource_binary_expression(
 fn expand_declared_resource_expression_children(
     expression: SyntaxTerm,
     resource_definitions: &DeclaredResourceScope,
+    expected_integer: bool,
 ) -> Result<SyntaxTerm, ClickError> {
     let recurse =
         |expression| expand_declared_resource_expression(expression, resource_definitions);
+    let result =
+        |value| expand_declared_resource_value(value, resource_definitions, expected_integer);
     Ok(match expression {
-        SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(Box::new(recurse(*inner)?)),
+        SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(Box::new(result(*inner)?)),
         SyntaxTerm::Proposition(proposition) => SyntaxTerm::Proposition(Box::new(
             expand_declared_resource_proposition(*proposition, resource_definitions)?,
         )),
@@ -3813,6 +3843,8 @@ fn expand_declared_resource_expression_children(
         SyntaxTerm::IntegerContext(value) => {
             // Explicit and inferred domains observe the same result positions
             // after resolving imported calls and instantiated match fields.
+            // A complete fold is one such operand. Its own step and
+            // initial value determine what the outer context observes.
             let mut value = recurse(*value)?;
             resource_definitions
                 .constructors
@@ -3848,7 +3880,7 @@ fn expand_declared_resource_expression_children(
                         let types = constructors.arm_binding_types(scrutinee_type.as_ref(), &arm);
                         let body = std::mem::replace(&mut arm.body, SyntaxTerm::ResourceWildcard);
                         arm.body =
-                            constructors.with_bindings(&arm.bindings, types, || recurse(body))?;
+                            constructors.with_bindings(&arm.bindings, types, || result(body))?;
                         Ok(arm)
                     })
                     .collect::<Result<_, ClickError>>()?,
@@ -3889,11 +3921,11 @@ fn expand_declared_resource_expression_children(
             lowered,
             offset_bytes,
         },
-        SyntaxTerm::Old(body) => SyntaxTerm::Old(Box::new(recurse(*body)?)),
+        SyntaxTerm::Old(body) => SyntaxTerm::Old(Box::new(result(*body)?)),
         SyntaxTerm::At {
             selector,
             expression,
-        } => match recurse(*expression)? {
+        } => match result(*expression)? {
             SyntaxTerm::Resource(resource) => {
                 SyntaxTerm::Resource(Box::new(ResourceSubject::At { selector, resource }))
             }
@@ -3912,8 +3944,8 @@ fn expand_declared_resource_expression_children(
                 *condition,
                 resource_definitions,
             )?),
-            then_branch: Box::new(recurse(*then_branch)?),
-            else_branch: Box::new(recurse(*else_branch)?),
+            then_branch: Box::new(result(*then_branch)?),
+            else_branch: Box::new(result(*else_branch)?),
         },
         SyntaxTerm::RangeFold {
             start,
@@ -3927,11 +3959,16 @@ fn expand_declared_resource_expression_children(
             let end = recurse(*end)?;
             let initial = recurse(*initial)?;
             let constructors = &resource_definitions.constructors;
-            let accumulator_previous = constructors.bind(&accumulator, None);
-            let item_previous = constructors.bind(&item, None);
-            let body = recurse(*body);
-            constructors.restore(item_previous);
-            constructors.restore(accumulator_previous);
+            let exact =
+                expected_integer || constructors.integer_fold_body(&body, &accumulator, &item);
+            let (accumulator_type, item_type) =
+                constructors.fold_binders(&start, &end, &initial, exact);
+            let body = constructors.with_scope(|| {
+                let integer = accumulator_type == ClickType::Integer;
+                constructors.bind(&accumulator, Some(accumulator_type));
+                constructors.bind(&item, Some(item_type));
+                expand_declared_resource_value(*body, resource_definitions, integer)
+            });
             SyntaxTerm::RangeFold {
                 start: Box::new(start),
                 end: Box::new(end),
@@ -3949,7 +3986,7 @@ fn expand_declared_resource_expression_children(
         } => {
             let (value, previous) =
                 expand_let_value(&name, click_type.as_ref(), *value, resource_definitions)?;
-            let body = recurse(*body);
+            let body = result(*body);
             resource_definitions.constructors.restore(previous);
             SyntaxTerm::Let {
                 name,

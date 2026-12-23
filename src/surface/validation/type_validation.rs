@@ -1,5 +1,5 @@
 use super::*;
-use crate::surface::integer_inference::is_literal_expression;
+use crate::surface::integer_inference::{is_literal_expression, range_item_type};
 
 /// Visit right operands from the outside in, then the leftmost operand.
 /// Check the depth before parsing literals on the ordinary shallow path.
@@ -1059,8 +1059,35 @@ fn contains_integer_expression_signal(
     click_functions: &BinderMap<ClickFunctionType>,
     locals: &BinderSet,
 ) -> bool {
+    integer_signal(expression, locals, &|term| {
+        if let Some(id) = term.generated_binder() {
+            return integer_bindings.contains(&id);
+        }
+        match term {
+            SyntaxTerm::Call { name, .. } => click_functions
+                .get(name)
+                .is_some_and(|function| function.return_type == ClickType::Integer),
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => integer_bindings.contains(name),
+            _ => false,
+        }
+    })
+}
+
+/// Look for independent Integer evidence in a fold step before assigning
+/// the accumulator its type. Declaration expansion has the signature
+/// index and lexical scope, validation the checked names and functions.
+pub(super) fn integer_signal(
+    expression: &SyntaxTerm,
+    locals: &BinderSet,
+    known: &impl Fn(&SyntaxTerm) -> bool,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let signal = |term| integer_signal(term, locals, known);
     if let Some(id) = expression.generated_binder() {
-        return integer_bindings.contains(&id) || locals.contains(&id);
+        return locals.contains(&id) || known(expression);
     }
 
     match expression {
@@ -1072,30 +1099,20 @@ fn contains_integer_expression_signal(
         SyntaxTerm::Call { name, arguments } if is_integer_truncation(name) => arguments.len() == 2,
         SyntaxTerm::Call { name, arguments } if name == "to_integer" => arguments.len() == 1,
         SyntaxTerm::ResourceField(access) if access.click_type == Some(ClickType::Integer) => true,
-        SyntaxTerm::Call { name, .. } => click_functions
-            .get(name)
-            .is_some_and(|function| function.return_type == ClickType::Integer),
-        SyntaxTerm::Binding(name) => locals.contains(name) || integer_bindings.contains(name),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+        SyntaxTerm::Call { .. } => known(expression),
+        SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
-        )) => locals.contains(name) || integer_bindings.contains(name),
+        )) => locals.contains(name) || known(expression),
         SyntaxTerm::Negate(inner)
         | SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)
         | SyntaxTerm::At {
             expression: inner, ..
-        } => contains_integer_expression_signal(inner, integer_bindings, click_functions, locals),
+        } => signal(inner),
         SyntaxTerm::Add(left, right)
         | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right) => {
-            contains_integer_expression_signal(left, integer_bindings, click_functions, locals)
-                || contains_integer_expression_signal(
-                    right,
-                    integer_bindings,
-                    click_functions,
-                    locals,
-                )
-        }
+        | SyntaxTerm::Multiply(left, right) => signal(left) || signal(right),
         SyntaxTerm::RangeFold {
             start,
             end,
@@ -1105,24 +1122,11 @@ fn contains_integer_expression_signal(
             item,
         } => {
             let mut body_locals = locals.clone();
-            if contains_integer_expression_signal(start, integer_bindings, click_functions, locals)
-                || contains_integer_expression_signal(
-                    end,
-                    integer_bindings,
-                    click_functions,
-                    locals,
-                )
-            {
+            if signal(start) || signal(end) {
                 body_locals.insert(accumulator.clone());
                 body_locals.insert(item.clone());
             }
-            contains_integer_expression_signal(initial, integer_bindings, click_functions, locals)
-                || contains_integer_expression_signal(
-                    body,
-                    integer_bindings,
-                    click_functions,
-                    &body_locals,
-                )
+            signal(initial) || integer_signal(body, &body_locals, known)
         }
         SyntaxTerm::Let {
             name,
@@ -1130,44 +1134,19 @@ fn contains_integer_expression_signal(
             value,
             body,
         } => {
-            let value_signal = contains_integer_expression_signal(
-                value,
-                integer_bindings,
-                click_functions,
-                locals,
-            );
+            let value_signal = signal(value);
             let mut body_locals = locals.clone();
             if *click_type == Some(ClickType::Integer) {
                 body_locals.insert(name.clone());
             }
-            value_signal
-                || contains_integer_expression_signal(
-                    body,
-                    integer_bindings,
-                    click_functions,
-                    &body_locals,
-                )
+            value_signal || integer_signal(body, &body_locals, known)
         }
         SyntaxTerm::If {
             then_branch,
             else_branch,
             ..
-        } => {
-            contains_integer_expression_signal(
-                then_branch,
-                integer_bindings,
-                click_functions,
-                locals,
-            ) || contains_integer_expression_signal(
-                else_branch,
-                integer_bindings,
-                click_functions,
-                locals,
-            )
-        }
-        SyntaxTerm::AlgebraicMatch { arms, .. } => arms.iter().any(|arm| {
-            contains_integer_expression_signal(&arm.body, integer_bindings, click_functions, locals)
-        }),
+        } => signal(then_branch) || signal(else_branch),
+        SyntaxTerm::AlgebraicMatch { arms, .. } => arms.iter().any(|arm| signal(&arm.body)),
         _ => false,
     }
 }
@@ -2151,9 +2130,7 @@ impl ScopedSpecTypes<'_> {
             || expected_integer
             || body_may_be_integer;
 
-        let accumulator_type = if integer_accumulator {
-            ClickType::Integer
-        } else {
+        if !integer_accumulator {
             if uint64_index {
                 return Err(ClickError::new(format!(
                     "range fold with uint64 bounds requires an Integer accumulator in {context}; C-valued range folds support only int32 bounds"
@@ -2164,15 +2141,12 @@ impl ScopedSpecTypes<'_> {
                     "C-valued range fold requires an int32 accumulator in {context}; other C accumulator types are not supported"
                 )));
             }
-            ClickType::Program(InterfaceType::Int32)
-        };
-        let item_type = if integer_index {
-            ClickType::Integer
-        } else if uint64_index {
-            ClickType::Program(InterfaceType::UInt64(LongRank::Long))
-        } else {
-            ClickType::Program(InterfaceType::Int32)
-        };
+        }
+        let (accumulator_type, item_type) = integer_inference::fold_binders(
+            scalar_inference_argument(start_type),
+            scalar_inference_argument(end_type),
+            integer_accumulator,
+        );
         if let Some(step) = lambdas::range_fold_step(expression) {
             let actual = self.infer(step, false)?;
             let expected = ClickType::Function {
@@ -2256,21 +2230,6 @@ fn scoped_scalar_type(value_type: &SpecValueType) -> Option<InterfaceType> {
     match value_type {
         SpecValueType::Scalar(interface_type) => *interface_type,
         _ => None,
-    }
-}
-
-/// The item type of a `.all`/`.any` range: a `uint64` when either endpoint
-/// is one, as for a range fold, and otherwise an `int32`.
-pub(super) fn range_item_type(
-    start: Option<InterfaceType>,
-    end: Option<InterfaceType>,
-) -> InterfaceType {
-    if matches!(start, Some(InterfaceType::UInt64(_)))
-        || matches!(end, Some(InterfaceType::UInt64(_)))
-    {
-        InterfaceType::UInt64(LongRank::Long)
-    } else {
-        InterfaceType::Int32
     }
 }
 

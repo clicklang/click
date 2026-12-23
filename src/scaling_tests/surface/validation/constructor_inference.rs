@@ -203,6 +203,16 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
                 T::Add(Box::new(a), Box::new(T::IntegerLiteral("1".into())))
             })
         };
+        let fold_work = |width| {
+            let body = T::Add(Box::new(sum(width)), Box::new(name("n")));
+            let (is_integer, work) = measure_deterministic_work(|| {
+                opened.integer_fold_body(&body, &"acc".into(), &"k".into())
+            });
+            assert!(is_integer);
+            assert!(!opened.integer_fold_body(&body, &"n".into(), &"k".into()));
+            assert_eq!(opened.binding_type(&name("n")), Some(ClickType::Integer));
+            work
+        };
         let measure = |values: Vec<T>, error: Option<&str>| {
             let function = if values.len() == 2 { "first" } else { "wide" };
             let mut arguments = CallArguments::from(values);
@@ -245,12 +255,14 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         });
         samples.push((
             [
+                fold_work(4),
                 measure(vec![sum(4), name("x")], None),
                 measure(vec![sum(4), name("local")], None),
                 measure(vec![sum(4), T::ProgramBinding("y".into())], None),
                 measure(vec![sum(1), sum(1)], Some("ambiguous arithmetic")),
             ],
             [
+                fold_work(size),
                 measure(vec![sum(size), name("x")], None),
                 measure(vec![sum(size), name("n")], None),
                 last,
