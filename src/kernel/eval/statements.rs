@@ -683,7 +683,7 @@ fn write_program_lvalue_paths_for_initialization(
     // Storing a freed pointer moves it without using it, but an implicit
     // conversion to `_Bool` (or any non-pointer type) tests its value; see
     // `freed_pointer_use`.
-    if (crate::kernel::eval::addr_option() == b'C' || !lvalue.value_type.is_thin_pointer())
+    if !lvalue.value_type.is_thin_pointer()
         && let Some(undefined_behavior) =
             retained_expression::freed_expression_value_pointer_use(state, &value, assumptions)
     {

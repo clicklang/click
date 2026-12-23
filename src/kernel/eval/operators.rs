@@ -6235,18 +6235,21 @@ pub(super) fn apply_program_equality(
             return Vec::new();
         };
         let views = [&left, &right].map(MachineOperandView::Shared);
-        let mut condition = StoredConditionTerm::word64_equal_views(views);
-        if addr_option() == b'D'
-            && let [Some(a), Some(b)] = views.map(|view| view.integer_address())
-            && let (Ok(a), Ok(b)) = (a.written(), b.written())
-            && a.addresses_proven_distinct(b)
-            && live_and_inside(state, a, assumptions)
-            && live_and_inside(state, b, assumptions)
-            && pointer_at_block_end_condition(state, a).is_none()
-            && pointer_at_block_end_condition(state, b).is_none()
+        let mut facts = facts;
+        if let [Some(left), Some(right)] = views.map(|view| view.integer_address())
+            && let (Ok(left), Ok(right)) = (left.written(), right.written())
+            && left.addresses_proven_distinct(right)
+            && [left, right].into_iter().all(|address| {
+                object_is_live(state, address, assumptions)
+                    && (is_object_byte(state, address)
+                        || state
+                            .resources()
+                            .permits_memory_read(address, 1, assumptions))
+            })
         {
-            condition = pointer_equality_condition(a.clone(), b.clone());
+            facts.push(live_addresses_differ_fact(left, right));
         }
+        let condition = StoredConditionTerm::word64_equal_views(views);
         return condition_as_program_int32_paths_valued(
             condition,
             facts,
@@ -6262,6 +6265,10 @@ pub(super) fn apply_program_equality(
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
                 let mut facts = facts;
+                let distinct = left.addresses_proven_distinct(&right)
+                    && [&left, &right]
+                        .into_iter()
+                        .all(|pointer| object_is_live(state, pointer, assumptions));
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -6281,9 +6288,14 @@ pub(super) fn apply_program_equality(
                     facts,
                     obligations,
                     assumptions,
-                    move |facts, obligations| {
+                    move |mut facts, obligations| {
+                        // The guard has excluded the one placement in which
+                        // two live objects' addresses coincide.
+                        if distinct {
+                            facts.push(live_addresses_differ_fact(&left, &right));
+                        }
                         condition_as_program_int32_paths_valued(
-                            comparison_condition_for_option(state, left, right, assumptions),
+                            program_pointer_comparison_condition(left, right),
                             facts,
                             obligations,
                             assumptions,
@@ -6741,86 +6753,78 @@ pub(in crate::kernel) fn pointer_equality_condition(
 /// pointer equality, and grants no permission from one pointer to the other
 /// (`design/pointer-subobject-bounds.md`, Phase B). Equal pointers still
 /// decide it true. A null operand is a null test, which C makes exact.
-/// Pointers into distinct blocks are compared as pointers, which their blocks
-/// decide: the caller has excluded the adjacent placement in which their
-/// addresses coincide ([`apply_pointer_adjacency_guard`]).
+/// The condition is the same whatever the facts and resources say. Distinct
+/// blocks alone do not decide it: an ended object's storage may be reused.
+/// [`apply_program_equality`] adds [`live_addresses_differ_fact`] beside it
+/// when both objects are live.
 pub(in crate::kernel) fn program_pointer_comparison_condition(
     left: Address,
     right: Address,
 ) -> StoredConditionTerm {
-    if left == Address::null() || right == Address::null() || left.addresses_proven_distinct(&right)
-    {
+    if left == Address::null() || right == Address::null() {
         return pointer_equality_condition(left, right);
     }
     StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
 }
 
-/// PROTOTYPE: `CLICK_ADDR` selects which evidence decides that two addresses
-/// in distinct blocks differ. M master, A words undecided, B both operands
-/// name storage, C A plus refusing to pass or store a freed pointer,
-/// D both objects live and both pointers inside them.
-pub(in crate::kernel) fn addr_option() -> u8 {
-    static OPTION: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *OPTION.get_or_init(|| {
-        std::env::var("CLICK_ADDR")
-            .ok()
-            .and_then(|value| value.bytes().next())
-            .unwrap_or(b'A')
-    })
+/// Bytes of two objects live at once have different addresses. The addresses
+/// are values, so the fact stays true after either object ends.
+fn live_addresses_differ_fact(left: &Address, right: &Address) -> ExecutionPureFact {
+    ExecutionPureFact::new(Proposition::condition_is(
+        StoredConditionTerm::numeric_pointer_address_equal(left, right),
+        false,
+    ))
 }
 
-fn names_live_storage(state: &ExecutionState, pointer: &Address) -> bool {
-    matches!(
-        pointer.base,
-        AddressBase::Heap(_)
-            | AddressBase::Temporary(_)
-            | AddressBase::AutomaticLocal { .. }
-            | AddressBase::StaticObject { .. }
-            | AddressBase::Concrete(_)
-            | AddressBase::StringLiteral { .. }
-            | AddressBase::Function(_)
-    ) && !state.memory().is_ended_local_address(pointer)
-}
-
-/// Storage this function can see live, or a byte of a held range.
-fn live_and_inside(
+/// Whether the object `pointer` was formed in is shown to be live: a function,
+/// static storage, a local or allocation that has not ended, or an object with
+/// a byte at `pointer` the held resources let the function read. A block known
+/// only by a pointer value is never live by its name. Each question is one
+/// keyed lookup, the last the one a load asks.
+fn object_is_live(
     state: &ExecutionState,
     pointer: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    if names_live_storage(state, pointer) {
-        return !state
-            .memory()
-            .is_deallocated_heap_address(pointer, assumptions);
-    }
-    assumptions
-        .pointer_equality_component(pointer)
-        .into_iter()
-        .any(|(spelling, _)| {
-            assumptions
-                .readable_member_holding_access(state.resources(), &spelling, 1)
+    let visible = match &pointer.base {
+        AddressBase::Function(_) | AddressBase::StringLiteral { .. } => true,
+        AddressBase::StaticObject { .. }
+        | AddressBase::Concrete(_)
+        | AddressBase::AutomaticLocal { .. }
+        | AddressBase::Temporary(_)
+        | AddressBase::Heap(_) => {
+            state
+                .memory()
+                .block_allocation_size(&pointer.base)
                 .is_some()
-        })
+                && !state.memory().is_ended_local_address(pointer)
+                && !state
+                    .memory()
+                    .is_deallocated_heap_address(pointer, assumptions)
+        }
+        _ => false,
+    };
+    visible
+        || state
+            .resources()
+            .permits_memory_read(pointer, 1, assumptions)
 }
 
-fn comparison_condition_for_option(
-    state: &ExecutionState,
-    left: Address,
-    right: Address,
-    assumptions: &PureFactContext,
-) -> StoredConditionTerm {
-    let decided = match addr_option() {
-        b'B' => names_live_storage(state, &left) && names_live_storage(state, &right),
-        b'D' => {
-            live_and_inside(state, &left, assumptions)
-                && live_and_inside(state, &right, assumptions)
-        }
-        _ => true,
+/// Whether `pointer` is known, from its terms alone, to address a byte of its
+/// block rather than its end or an address outside it, which integer
+/// arithmetic can form. The kernel's objects are nonempty.
+fn is_object_byte(state: &ExecutionState, pointer: &Address) -> bool {
+    let Some(offset) = pointer_object_displacement(pointer).and_then(|offset| offset.as_const())
+    else {
+        return false;
     };
-    if decided || left == Address::null() || right == Address::null() {
-        return program_pointer_comparison_condition(left, right);
-    }
-    StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
+    offset == 0
+        || state
+            .memory()
+            .block_allocation_size(&pointer.base)
+            .and_then(AllocationSize::int32_byte_operand)
+            .and_then(|size| size.word32_constant())
+            .is_some_and(|size| (0..i64::from(size)).contains(&offset))
 }
 
 pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredConditionTerm {
@@ -7609,6 +7613,12 @@ mod held_range_scaling_tests {
              (size, work, compositions surveyed): {samples:?}"
         );
     }
+}
+
+#[cfg(test)]
+mod live_address_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/live_addresses.rs");
 }
 
 #[cfg(test)]
