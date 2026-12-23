@@ -288,7 +288,7 @@ pub use termination::{
 };
 pub use termination::{
     TerminationRefusal, TerminationVerdicts, UnsuitableCallback, program_function_callees,
-    program_termination_height_plan,
+    program_termination_height_plan, static_storage_function_addresses,
 };
 
 mod prelude {
