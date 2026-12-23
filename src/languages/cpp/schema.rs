@@ -4703,7 +4703,7 @@ fn observer_argument(value: &CppExpression) -> bool {
 // No pointer or reference crosses this call boundary, and no input is another
 // call. Mutable globals and external calls are not admitted by
 // this profile, so reachable code cannot acquire an alias to caller storage.
-fn scalar_only_arguments(arguments: &[CppCallArgument]) -> bool {
+pub(super) fn scalar_only_arguments(arguments: &[CppCallArgument]) -> bool {
     arguments.iter().all(|argument| {
         crate::instrumentation::record_deterministic_work(1);
         match argument {
@@ -4729,9 +4729,9 @@ pub(super) fn field_scalar_argument(expression: &CppExpression) -> bool {
     }
 }
 
-// A sibling must be total and invariant across the nested call. Scalar
-// locals and by-value parameters cannot have their address taken in this
-// profile. References, pointers, field reads and checked arithmetic do not
+// A sibling must be total and invariant across the nested call. A scalar local
+// or by-value parameter is, unless the call can reach its address, which
+// `validity` refuses once it has read the whole function. References, pointers, field reads and checked arithmetic do not
 // meet this condition, even when their expression syntax has no side effects.
 fn stable_scalar_argument(expression: &CppExpression, places: &ValidationPlaces<'_>) -> bool {
     match expression {

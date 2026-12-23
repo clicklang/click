@@ -1027,6 +1027,45 @@ fn loop_state_components_match_at_back_edge_inner(
     assumptions: &PureFactContext,
     checked_mutexes: &[Address],
 ) -> Result<(), String> {
+    // Keep this exhaustive: whoever adds a state component decides here how
+    // a back edge returns it.
+    let ExecutionState {
+        // Compared below.
+        resources: _,
+        borrow_ledger: _,
+        borrow_participant: _,
+        thread_ledger: _,
+        mutex_ledger: _,
+        preserves_mutex_protocols: _,
+        mutex_input_reservations: _,
+        opaque_mutex_acquisitions: _,
+        named_mutex_authorities: _,
+        pending_thread_create: _,
+        population_access: _,
+        observed_population_families: _,
+        // Allocation lifetimes and what the head knows of its locals are
+        // compared below. The head havocs the locals and memory the body
+        // writes; `unabstracted_loop_write` refuses a write it missed.
+        locals: _,
+        at: _,
+        // Not compared: the counted storage a pass created.
+        population_effects: _,
+        // Fixed for the whole frame, so a pass cannot change them.
+        aggregate_destination: _,
+        resource_bindings: _,
+        enclosing_frame_holds_locals: _,
+        // Set only while a resource body or one statement is evaluated.
+        instance_field_scope: _,
+        body_field_view: _,
+        step_results: _,
+        aggregate_step_objects: _,
+        // Fresh names, where they came from, and the constant objects a pass
+        // was the first to name.
+        next_local_frame: _,
+        next_local_lifetime: _,
+        literal_values: _,
+        mint_log: _,
+    } = next_state;
     let mut changed = Vec::new();
     if !top_state
         .memory()
@@ -1105,6 +1144,17 @@ fn loop_state_components_match_at_back_edge_inner(
     }
     if top_state.borrow_bindings() != next_state.borrow_bindings() {
         changed.push("stable-view occurrence bindings");
+    }
+    // Joining a thread consumes its completion right, so a pass that joins
+    // one the head still holds would let the next pass join it again.
+    if !super::threads::ThreadLedger::same_live_rights(
+        top_state.thread_ledger.as_ref(),
+        next_state.thread_ledger.as_ref(),
+    ) {
+        changed.push("live thread completion rights");
+    }
+    if top_state.pending_thread_create != next_state.pending_thread_create {
+        changed.push("unresolved thread creation");
     }
     if top_state.preserves_mutex_protocols != next_state.preserves_mutex_protocols {
         changed.push("mutex protocol frame");
@@ -5518,8 +5568,17 @@ pub(super) fn prepare_loop_top_state(
         .ok()
         .map(|(_, withheld)| withheld)
     };
+    // An enclosing loop reads this loop's writes from the head's step.
+    let mut havoc_entry = entry_state.clone();
+    if let Some(ranges) = &loop_havoc_ranges {
+        super::functions::record_writes_through_local_aliases(
+            &mut havoc_entry,
+            ranges,
+            assumptions,
+        );
+    }
     let mut top_state = havoc_loop_modified_locals(
-        entry_state,
+        &havoc_entry,
         body,
         &escaped,
         variables,

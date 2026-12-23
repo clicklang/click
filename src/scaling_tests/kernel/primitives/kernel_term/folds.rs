@@ -86,8 +86,10 @@ fn nested_machine_fold_producers_retain_children_without_native_exports() {
                     zero.clone(),
                     end.clone(),
                     zero.clone(),
-                    &"acc".into(),
-                    &"item".into(),
+                    [&"acc".into(), &"item".into()],
+                    [("acc", 0), ("item", 1)].map(|(name, role)| {
+                        crate::kernel::spec::spec_fold_bound_variable(&name.into(), role, 0)
+                    }),
                     value,
                 )
                 .unwrap();

@@ -904,9 +904,9 @@ impl LoopFinalExitCandidate {
 /// Written breaks, false tests and checked natural exits carry the state and
 /// facts they reached. They owe no back-edge invariant closure or decrease.
 /// One loop head of a proof-driven loop and the states its checked body
-/// reached when it returned there: the iterations no exit's path holds. The
-/// loop rule reads their writes from the memory history and records them on
-/// the loop's exits.
+/// reached when it returned there or left through the head's guard-false exit:
+/// the iterations no exit's path holds. The loop rule reads their writes from
+/// the memory history and records them on the loop's exits.
 #[derive(Clone, Debug)]
 pub struct LoopBackEdges {
     pub(super) head: std::sync::Arc<super::loops::LoopHead>,
@@ -1192,8 +1192,8 @@ mod loop_exit_sharing_tests {
 }
 
 impl LoopPreservationContext {
-    /// The states this context's checked body reached when it returned to
-    /// the head, for the loop rule. `exits_at_head` says whether some pass
+    /// The states this context's checked body reached when it returned to the
+    /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
     /// may leave at a false guard and has no exit candidate of its own.
     pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
         LoopBackEdges {

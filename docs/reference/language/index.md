@@ -1156,6 +1156,10 @@ compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
 (`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`).
+A literal above the `int64` maximum, negated or not, does not convert a value
+that cannot hold it: `x > -9223372036854775808` on an `int64` reads
+`to_integer(x) > -9223372036854775808`
+(`mdtests/a_signed_value_is_above_the_int64_minimum.md`).
 
 Use a parenthesized type context to choose the operations in a
 subexpression. For `x: uint32` at its maximum, the machine addition
@@ -3976,7 +3980,9 @@ convert to pointers (`mdtests/user_tactic_accepts_null_pointer_arguments.md`).
 A tactic may not take the name of a built-in tactic
 or a C function, may not declare `diverges`, `throws`, or `constructs`, and
 applies only itself and tactics declared before it, in the module that
-declares it. An application runs at an execution frontier before the function
+declares it. A theorem may not rest on itself through a tactic
+(`mdtests/theorem_resting_on_itself_through_a_tactic_is_refused.md`). An
+application runs at an execution frontier before the function
 exits. See [User-defined tactics (design)](../../internals/user-defined-tactics.md)
 for the kernel rule.
 
@@ -4937,10 +4943,17 @@ and its body at the written arguments.
 Pass a resource count to a predicate as an explicit `int32` argument.
 In `one(count(ticket(p)))` the caller reads the count and supplies its value.
 The same rule applies in `requires`, `ensures`, and `have`. A predicate body
-cannot read a resource count, even inside another call. Resource definitions
-can still use counts in their invariants
+cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
+
+A resource `fact` may count a population only if the same body has an
+`owns authority(...)` clause for it, with the same family and the same first
+argument. The count then cannot change while the resource is folded. The
+condition of an `if` body cannot read a count
+(`mdtests/resource_field_records_a_count_it_owns.md`,
+`mdtests/resource_fact_counts_a_population_it_does_not_own_rejected.md`,
+`mdtests/resource_condition_reads_a_count_rejected.md`).
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click

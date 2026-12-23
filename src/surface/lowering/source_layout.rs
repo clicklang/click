@@ -3278,6 +3278,20 @@ fn collect_automatic_exits(source: &syntax::CStatement, layout: &mut SourceExecu
         }
     }
     visit(source, &mut 0, &mut Vec::new(), layout);
+    // A `break` resumes after its switch, so it also leaves every scope the
+    // switch is the last statement of.
+    for (at, owner) in &layout.switch_breaks {
+        let exited = layout
+            .automatic_exits
+            .get(owner)
+            .map_or(&[][..], Vec::as_slice);
+        crate::instrumentation::record_deterministic_work(exited.len());
+        layout
+            .automatic_abrupt_exits
+            .entry(*at)
+            .or_default()
+            .extend(exited.iter().cloned());
+    }
     for (at, head) in std::mem::take(&mut layout.automatic_break_heads) {
         let exited = layout
             .automatic_exits
