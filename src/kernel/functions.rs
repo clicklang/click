@@ -24821,6 +24821,66 @@ pub(super) fn apply_verified_contract_resource_transition(
     }
 }
 
+/// Reads again each caller local that an inline body may have written and that
+/// has no cell to take its value from.
+///
+/// `unread` holds the locals whose cell the body removed. A local without a
+/// cell on entry shows no change, so the others come from the writes the
+/// memory history records for the body: work is the body's own steps and the
+/// locals its written addresses may reach.
+///
+/// A local whose address the program never takes was not written, even when a
+/// store through an unknown pointer dropped its cell. It keeps its value.
+fn reread_locals_an_inline_body_wrote(
+    caller_state: &mut ExecutionState,
+    entry: &crate::kernel::program_point::PathLink,
+    returned: &ExecutionState,
+    unread: Vec<Address>,
+    assumptions: &PureFactContext,
+) {
+    let mut slots = unread.into_iter().collect::<BTreeSet<_>>();
+    let mut returned = returned.clone();
+    returned.complete_staged_memory();
+    let writes = crate::kernel::RecordedWrites::between(entry, returned.path_link())
+        .filter(|writes| !writes.unbounded_loop);
+    match &writes {
+        Some(writes) => {
+            let written = writes
+                .accesses
+                .iter()
+                .map(|(pointer, _)| pointer)
+                .chain(writes.ranges.iter().map(|(range, _)| range.base()))
+                .collect::<BTreeSet<_>>();
+            for pointer in written {
+                crate::instrumentation::record_deterministic_work(1);
+                if pointer.base.is_local_block() {
+                    slots.insert(pointer.with_offset(AddressOffset::constant(0)));
+                } else {
+                    crate::kernel::eval::refresh_locals_a_pointer_may_reach(
+                        caller_state,
+                        pointer,
+                        // An inline body runs with everything its caller holds.
+                        &crate::kernel::ResourceContext::default(),
+                        assumptions,
+                    );
+                }
+            }
+        }
+        // The history does not say what the body wrote, so any local may have
+        // changed. No program is known to reach this: an inline body's path
+        // starts at its caller's, and a loop in it that cannot be bounded is
+        // refused at the call.
+        None => slots.extend(caller_state.locals().automatic_slots().cloned()),
+    }
+    for slot in slots {
+        if !caller_state.locals().address_is_never_taken(&slot)
+            && caller_state.memory().known_value(&slot).is_none()
+        {
+            crate::kernel::eval::refresh_scalar_local_from_memory(caller_state, &slot, assumptions);
+        }
+    }
+}
+
 pub(super) fn function_outcome_from_body(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -24834,6 +24894,7 @@ pub(super) fn function_outcome_from_body(
      -> Result<ExecutionState, RuntimeError> {
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
+        let incoming_state = caller_state;
         let retirement = if function.has_inline_body() {
             end_inline_frame_automatic_lifetimes(&state, incoming_memory)
         } else {
@@ -24873,7 +24934,14 @@ pub(super) fn function_outcome_from_body(
             // synchronize their named bindings during body execution.
             // Reconcile those bindings from the shared caller memory
             // before the caller resumes evaluating its next statement.
-            caller_state.sync_changed_scalar_locals(incoming_memory);
+            let unread = caller_state.sync_changed_scalar_locals(incoming_memory);
+            reread_locals_an_inline_body_wrote(
+                &mut caller_state,
+                incoming_state.path_link(),
+                &state,
+                unread,
+                assumptions,
+            );
         }
         // The body ran on its entry ledger and may have projected viewed
         // composite children into it (or, for an inline body, made calls
@@ -25105,6 +25173,9 @@ mod retained_aggregate_resource_values_tests;
 
 #[cfg(test)]
 mod resource_reference_tests;
+
+#[cfg(test)]
+mod inline_body_written_locals_tests;
 
 #[cfg(test)]
 mod inline_loop_boundary_tests;

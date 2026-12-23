@@ -2521,6 +2521,11 @@ impl LocalEnvironment {
             .map(|(_, slot)| slot)
     }
 
+    /// Whether `slot` is a local that no pointer value can designate.
+    pub(in crate::kernel) fn address_is_never_taken(&self, slot: &Address) -> bool {
+        self.automatic_slots.contains_key(&(true, slot.clone()))
+    }
+
     pub(in crate::kernel) fn has_slot_in_block(&self, block: &AddressBase) -> bool {
         let first = Address::new(block.clone(), AddressOffset::constant(i64::MIN));
         self.slots.contains_key(&first)
@@ -13215,7 +13220,14 @@ impl ExecutionState {
     /// The cell delta selects exact local slots. A changed run selects the
     /// slots indexed under its block without enumerating the run's elements.
     /// Certified stores also refresh a slot invalidated by a partial write.
-    pub(in crate::kernel) fn sync_changed_scalar_locals(&mut self, before: &SymbolicMemory) {
+    ///
+    /// Returns the changed locals whose cell holds no value for their type,
+    /// as after a store that may reach one through another address. Their
+    /// bindings still say what they said before and must be read again.
+    pub(in crate::kernel) fn sync_changed_scalar_locals(
+        &mut self,
+        before: &SymbolicMemory,
+    ) -> Vec<Address> {
         let cells = &self.state_at().memory.cells;
         let mut names = cells
             .concrete()
@@ -13226,6 +13238,7 @@ impl ExecutionState {
             let run = old.or(new).expect("changed run");
             names.extend(self.locals.names_with_slot_in(&run.base().base));
         }
+        let mut unread = Vec::new();
         let updates = names
             .into_iter()
             .filter_map(|name| {
@@ -13264,25 +13277,27 @@ impl ExecutionState {
                 // A store through a pointer to the other signedness of the
                 // object's width wrote the same bits; the local reads them in
                 // its own type (`ProgramType::read_cell`).
-                let value = cells.get(&slot)?;
-                program_type
-                    .read_cell(&value)
-                    .or_else(|| {
+                let value = cells.get(&slot).and_then(|value| {
+                    program_type.read_cell(&value).or_else(|| {
                         (!matches!(binding, LocalBinding::UninitializedObject { .. }))
                             .then_some(value)
                     })
-                    .map(|value| {
-                        (
-                            name.clone(),
-                            value,
-                            program_type,
-                            slot,
-                            volatile,
-                            pointee_volatile,
-                            constant,
-                            pointee_constant,
-                        )
-                    })
+                });
+                if value.is_none() {
+                    unread.push(slot.clone());
+                }
+                value.map(|value| {
+                    (
+                        name.clone(),
+                        value,
+                        program_type,
+                        slot,
+                        volatile,
+                        pointee_volatile,
+                        constant,
+                        pointee_constant,
+                    )
+                })
             })
             .collect::<Vec<_>>();
         for (
@@ -13307,6 +13322,7 @@ impl ExecutionState {
                 pointee_constant,
             );
         }
+        unread
     }
 
     pub fn resources(&self) -> &ResourceContext {
