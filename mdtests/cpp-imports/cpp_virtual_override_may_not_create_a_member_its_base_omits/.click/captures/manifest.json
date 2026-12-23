@@ -56,11 +56,11 @@
         "sources": {
           "override.cpp": {
             "artifact": {
-              "bytes": 20461,
+              "bytes": 20651,
               "path": ".click/captures/fixture/override.cpp.click-cpp.json",
-              "sha256": "dac3201b1f0f414f3ef79db939b2ffe3306e3940f85c6c4a86d39b2c76e0742e"
+              "sha256": "dbf858cd9478f3bb33eec932349c7768c780e0df2ae76020aadc1f6bafc692f0"
             },
-            "identity": "42d7fe2e1993db5e2014b4d5d8b904488faec1d6cdc989ce63d6df3beee7908b",
+            "identity": "b258b01f3b2abd6ba9039c67f9011040af85ad6f613f4dd79c7c9d1580eb35cb",
             "inputs": {
               "$unit/override.cpp": "56d16ebd98645f322a5c32499b2bda26862b4d132bb21cecf4734efba0426ace"
             }
