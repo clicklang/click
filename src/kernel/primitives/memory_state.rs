@@ -5595,13 +5595,37 @@ impl SymbolicMemory {
         }
         // Keeping the zeros needs evidence of separation. A range spelled from
         // another block, such as a pointer a call returned, can name any part
-        // of the allocation, so only proven distinct blocks are evidence.
+        // of the allocation, so only proven distinct blocks are evidence: the
+        // range's own, or that of a pointer its base is stated to be. Equal
+        // addresses alone are not: one object can end where the allocation
+        // starts. A stated separation from the whole allocation is evidence.
+        let apart = |base: &Address, range: &MemoryRange| {
+            let root = range.base().object_base();
+            assumptions
+                .stated_same_pointers(range.base())
+                .chain(assumptions.stated_same_pointers(&root))
+                .any(|alias| base.base.proven_distinct(&alias.base))
+                || self.block_allocation_size(&base.base).is_some_and(|size| {
+                    let allocation = size.local_storage_range(base.clone());
+                    let covers = |write_side: &MemoryRange, block_side: &MemoryRange| {
+                        crate::kernel::assumptions::memory_range_shallowly_contained(
+                            range, write_side,
+                        ) && crate::kernel::assumptions::memory_range_shallowly_contained(
+                            &allocation,
+                            block_side,
+                        )
+                    };
+                    assumptions
+                        .memory_separation_candidates(&range.base().base, &base.base)
+                        .any(|(_, left, right)| covers(left, right) || covers(right, left))
+                })
+        };
         let written = |base: &Address| {
             mutable_ranges.iter().any(|range| {
                 if base.base == range.base().base {
                     heap_allocation_may_contain_pointer(base, range.base(), assumptions)
                 } else {
-                    !base.base.proven_distinct(&range.base().base)
+                    !apart(base, range)
                 }
             })
         };
@@ -5609,17 +5633,22 @@ impl SymbolicMemory {
         // base contains none of them.
         let candidates =
             AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base));
-        if !candidates.any_element(&self.heap.zeroed_allocations, |base| written(base))
-            && !candidates.any_entry(&self.heap.zeroed_prefix_allocations, |base, _| {
-                written(base)
-            })
-        {
+        let mut dropped = BTreeSet::new();
+        let mut note = |base: &Address| {
+            if written(base) {
+                dropped.insert(base.clone());
+            }
+            false
+        };
+        candidates.any_element(&self.heap.zeroed_allocations, &mut note);
+        candidates.any_entry(&self.heap.zeroed_prefix_allocations, |base, _| note(base));
+        if dropped.is_empty() {
             return;
         }
         let heap = std::sync::Arc::make_mut(&mut self.heap);
-        candidates.retain_set(&mut heap.zeroed_allocations, |base| !written(base));
+        candidates.retain_set(&mut heap.zeroed_allocations, |base| !dropped.contains(base));
         candidates.retain_map(&mut heap.zeroed_prefix_allocations, |base, _| {
-            !written(base)
+            !dropped.contains(base)
         });
     }
 
@@ -8973,6 +9002,7 @@ impl SymbolicMemory {
                 .into_iter()
                 .map(|(pointer, ty, value)| (pointer, ty, value.into()))
                 .collect(),
+            &PureFactContext::new(),
         )
     }
 
@@ -8981,13 +9011,12 @@ impl SymbolicMemory {
         written_pointer: Address,
         written_bytes: u32,
         views: Vec<(Address, ProgramType, ExecutionValue)>,
+        assumptions: &PureFactContext,
     ) -> Self {
         let diagnostic_base = self.clone();
-        let mut memory = self.without_possible_aliasing_cells(
-            &written_pointer,
-            written_bytes,
-            &PureFactContext::new(),
-        );
+        let mut memory =
+            self.without_possible_aliasing_cells(&written_pointer, written_bytes, assumptions);
+        let base = intern_derivation_base(&mut memory);
         let mut initialized = Vec::new();
         for (pointer, value_type, value) in views {
             std::sync::Arc::make_mut(&mut memory.union_cells)
@@ -9005,6 +9034,16 @@ impl SymbolicMemory {
                 record.record(&pointer, width);
             }
         }
+        // The step names every written byte, so no read of the union, through
+        // any member or alias, keeps the value it had before.
+        record_memory_derivation(
+            &mut memory,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer: written_pointer.clone(),
+                bytes: written_bytes,
+            },
+        );
         memory.record_diagnostic_transform(
             "replace union views",
             vec![diagnostic_base],
@@ -10411,7 +10450,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10437,6 +10476,10 @@ impl ExecutionState {
             (
                 "the borrow participant",
                 self.borrow_participant != other.borrow_participant,
+            ),
+            (
+                "the loops withholding resources",
+                self.loops_withholding != other.loops_withholding,
             ),
             (
                 "the borrow view bindings",
@@ -10871,6 +10914,19 @@ impl ExecutionState {
                 Some(super::super::population_authority::storage_creation::CreationEvents::new());
         }
         self
+    }
+
+    /// Whether a loop back edge reaching this state returns the population
+    /// counts and member custody of `head`, which the next visit reads.
+    pub(in crate::kernel) fn returns_populations_of(&self, head: &Self) -> bool {
+        match (
+            self.population_effects.creation.as_ref(),
+            head.population_effects.creation.as_ref(),
+        ) {
+            (Some(next), Some(head)) => next.returns_populations_of(head),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     /// Equality that also identifies two creation ledgers recording nothing.

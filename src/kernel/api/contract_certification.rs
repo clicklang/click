@@ -2803,6 +2803,24 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
     ) {
         return true;
     }
+    // Only a checked `create` makes an authorized member. Its body never
+    // stands for it: an empty one is found in any context at all. Two
+    // contexts are equal only if both hold the same members.
+    let definition_of = |fact: &ResourceFact| match fact {
+        ResourceFact::Own(Resource::Composite { name, .. }, _) => composite_resource_definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .ok()
+            .map(|index| &composite_resource_definitions[index]),
+        _ => None,
+    };
+    let is_member = |fact: &ResourceFact| {
+        definition_of(fact).is_some_and(CompositeResourceDefinition::is_authorized)
+    };
+    let holds_members = [left, right].into_iter().any(|resources| {
+        resources.facts().iter().any(|fact| {
+            definition_of(fact).is_some_and(CompositeResourceDefinition::reaches_population)
+        })
+    });
     if left_memory == right_memory
         && crate::instrumentation::measure_operation(
             "kernel",
@@ -2813,14 +2831,18 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                 // every combination of exposed composites. In particular an
                 // unfolded child cannot expose its folded parent: consumption
                 // checks that direction by the parent's definition directly.
-                resource_contexts_definitionally_equivalent_by_consumption(
-                    left,
-                    right,
-                    composite_resource_definitions,
-                    left_point,
-                    assumptions,
-                ) || (definitionally_covers(left, right, left_point)
-                    && definitionally_covers(right, left, left_point))
+                // It would assemble a member from its body, so contexts that
+                // hold members are compared by the other routes.
+                (!holds_members
+                    && resource_contexts_definitionally_equivalent_by_consumption(
+                        left,
+                        right,
+                        composite_resource_definitions,
+                        left_point,
+                        assumptions,
+                    ))
+                    || (definitionally_covers(left, right, left_point)
+                        && definitionally_covers(right, left, left_point))
             },
         )
     {
@@ -2873,13 +2895,14 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
         composites.iter().all(|composite| {
             other_composites.contains(composite)
                 || other.satisfies_fact(composite, assumptions)
-                || crate::kernel::functions::assembled_composite_body_facts_hold(
-                    composite,
-                    composite_resource_definitions,
-                    other_point,
-                    other_expanded,
-                    assumptions,
-                )
+                || !is_member(composite)
+                    && crate::kernel::functions::assembled_composite_body_facts_hold(
+                        composite,
+                        composite_resource_definitions,
+                        other_point,
+                        other_expanded,
+                        assumptions,
+                    )
         })
     };
     crate::instrumentation::measure_operation(

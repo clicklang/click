@@ -2884,7 +2884,7 @@ impl AddressBase {
                 crate::kernel::is_load_variable(variable)
                     && crate::kernel::eval::loaded_pointer_predates_block(variable, object)
             }
-            Self::Load(load) => {
+            Self::Load(load) | Self::SliceData(load) => {
                 crate::kernel::eval::loaded_pointer_read_predates_block(load, object)
             }
             _ => false,
@@ -2911,10 +2911,16 @@ impl AddressBase {
         // explicit disequality in the assumptions can separate it.
         if matches!(
             self,
-            Self::Symbolic(_) | Self::Load(_) | Self::PureFunctionApplication(_)
+            Self::Symbolic(_)
+                | Self::Load(_)
+                | Self::SliceData(_)
+                | Self::PureFunctionApplication(_)
         ) || matches!(
             other,
-            Self::Symbolic(_) | Self::Load(_) | Self::PureFunctionApplication(_)
+            Self::Symbolic(_)
+                | Self::Load(_)
+                | Self::SliceData(_)
+                | Self::PureFunctionApplication(_)
         ) {
             return false;
         }
@@ -6656,6 +6662,9 @@ pub struct FunctionContractInterface {
     /// this function's entry model.
     pub(crate) recursion_binder: Option<String>,
     pub(crate) recursion_resource: Option<usize>,
+    /// The signature is marked `diverges`: a call need not return. What it
+    /// implements must be marked too.
+    pub(crate) diverges: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -7306,6 +7315,10 @@ pub struct ExecutionEnvironment {
     /// [`FunctionInstanceBinders`]. It is part of this environment's
     /// identity, since it decides the identity a produced instance takes.
     pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
+    /// The function whose proof steps the body, and whether it is marked
+    /// `diverges`. Without the marker nothing it executes may call through a
+    /// pointer under a contract that has it.
+    pub(super) proved_function: Option<(std::sync::Arc<str>, bool)>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7344,6 +7357,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
             .field("verified_loop_rules", &self.verified_loop_rules)
             .field("recursion_anchor", &self.recursion_anchor)
             .field("function_binders", &self.function_binders)
+            .field("proved_function", &self.proved_function)
             .field(
                 "allow_conditional_resource_cases",
                 &self.allow_conditional_resource_cases,
@@ -7371,6 +7385,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.verified_loop_rules == other.verified_loop_rules
             && self.recursion_anchor == other.recursion_anchor
             && self.function_binders == other.function_binders
+            && self.proved_function == other.proved_function
             && self.allow_conditional_resource_cases == other.allow_conditional_resource_cases
     }
 }
@@ -11634,6 +11649,13 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
+    /// How many loops this state is inside whose resource clauses hold part
+    /// of the function's resources back from the body. Such a body reads the
+    /// memory it was not given through views no borrow backs, so it may not
+    /// leave one in a resource.
+    pub(super) loops_withholding: u32,
+    /// The views that came out of an owned resource this path opened.
+    pub(super) opened_resource_views: OpenedResourceViews,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -11697,6 +11719,39 @@ pub struct ExecutionState {
 }
 
 impl ExecutionState {
+    /// Whether this state is in the body of a loop whose resource clauses
+    /// hold part of the function's resources back.
+    pub fn is_inside_withholding_loop(&self) -> bool {
+        self.loops_withholding != 0
+    }
+
+    /// Records the `occurrences` an owned resource had for its views when it
+    /// was opened. Cost is those occurrences.
+    pub fn record_opened_resource_views(
+        &mut self,
+        occurrences: impl IntoIterator<Item = ResourceOccurrenceId>,
+    ) {
+        for occurrence in occurrences {
+            crate::instrumentation::record_deterministic_work(1);
+            self.opened_resource_views.0.insert(occurrence);
+        }
+    }
+
+    /// Whether `view` is one an opened resource already held. Cost is the
+    /// occurrences the view index gives for it.
+    pub fn opened_resource_held_view(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        !self.opened_resource_views.0.is_empty()
+            && self
+                .resources
+                .view_occurrences_for_fact(view, assumptions)
+                .iter()
+                .any(|occurrence| self.opened_resource_views.0.contains(occurrence))
+    }
+
     // Resource contexts compare their contents structurally. Execution also
     // distinguishes independently issued nonempty borrow journals. Read that
     // identity from the same root as call planning. Keep this exhaustive.
@@ -11711,6 +11766,8 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
+            loops_withholding,
+            opened_resource_views,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -11740,6 +11797,8 @@ impl ExecutionState {
                 resources,
                 borrow_ledger,
                 borrow_participant,
+                loops_withholding,
+                opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
             (
@@ -11788,6 +11847,35 @@ impl Hash for ExecutionState {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.identity_key().hash(state);
     }
+}
+
+/// The view occurrences that came out of an owned resource when a path opened
+/// it. Such a resource may be closed around the same view again; any other
+/// view no borrow backs would be stored for the first time. An occurrence is
+/// never reused, so a mark ends with the view it was made for, and a view
+/// filed again under another occurrence has none. Provenance only: two states
+/// compare, hash and order alike whatever their marks.
+#[derive(Clone, Debug, Default)]
+pub struct OpenedResourceViews(imbl::HashSet<ResourceOccurrenceId>);
+
+impl PartialEq for OpenedResourceViews {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for OpenedResourceViews {}
+impl PartialOrd for OpenedResourceViews {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for OpenedResourceViews {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+impl Hash for OpenedResourceViews {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
 /// The mints one path has made, oldest first. A fork shares the log, and each

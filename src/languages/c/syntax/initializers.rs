@@ -382,7 +382,7 @@ impl Parser {
         length: Option<u32>,
     ) -> Result<(u32, Vec<CAggregateInitializer>), CSyntaxError> {
         self.expect(Token::LBrace)?;
-        let mut initializers = Vec::new();
+        let mut initializers = SubobjectInitializers::default();
         let mut next_element_index = 0u32;
         if self.peek() != Some(&Token::RBrace) {
             loop {
@@ -423,11 +423,10 @@ impl Parser {
                 base_offset
                     .checked_add(layout.size_bytes())
                     .ok_or_else(|| self.error_here("aggregate array initializer size overflows"))?;
-                initializers.extend(self.parse_aggregate_initializer_level(
-                    object_name,
-                    struct_name,
-                    base_offset,
-                )?);
+                initializers.set(
+                    element_index,
+                    self.parse_aggregate_initializer_level(object_name, struct_name, base_offset)?,
+                );
                 if !self.more_braced_items(format_args!(
                     "aggregate array initializer for `{object_name}`"
                 ))? {
@@ -442,7 +441,7 @@ impl Parser {
                 self.error_here("inferred aggregate array requires a non-empty initializer")
             );
         }
-        Ok((length, initializers))
+        Ok((length, initializers.into_stores()))
     }
 
     fn parse_literal_designator_index(&mut self, kind: &str) -> Result<u32, CSyntaxError> {
@@ -503,7 +502,7 @@ impl Parser {
             .fields_in_order();
 
         self.expect(Token::LBrace)?;
-        let mut initializers = Vec::new();
+        let mut initializers = SubobjectInitializers::default();
         let mut next_field_index = 0usize;
         if self.peek() != Some(&Token::RBrace) {
             loop {
@@ -533,11 +532,10 @@ impl Parser {
                     return Err(self
                         .error_here(format!("too many initializers for `struct {struct_name}`")));
                 };
-                initializers.extend(self.parse_aggregate_initializer_field(
-                    object_name,
-                    base_offset,
-                    field,
-                )?);
+                initializers.set(
+                    field_index,
+                    self.parse_aggregate_initializer_field(object_name, base_offset, field)?,
+                );
                 if !self
                     .more_braced_items(format_args!("aggregate initializer for `{object_name}`"))?
                 {
@@ -546,7 +544,7 @@ impl Parser {
             }
         }
         self.expect(Token::RBrace)?;
-        Ok(initializers)
+        Ok(initializers.into_stores())
     }
 
     pub(super) fn parse_aggregate_initializer_field(
@@ -1104,6 +1102,37 @@ impl Parser {
                 stores.extend(self.zero_struct_initializer_level(pointer, struct_name));
             }
         }
+    }
+}
+
+/// The initializers of one brace level, by the element or field each one
+/// initializes. A later initializer for the same subobject overrides the
+/// earlier one completely (C11 6.7.9p19), so what only the earlier one wrote
+/// is zero. The rest stay in source order.
+struct SubobjectInitializers<Key> {
+    groups: Vec<Vec<CAggregateInitializer>>,
+    latest: BTreeMap<Key, usize>,
+}
+
+impl<Key> Default for SubobjectInitializers<Key> {
+    fn default() -> Self {
+        Self {
+            groups: Vec::new(),
+            latest: BTreeMap::new(),
+        }
+    }
+}
+
+impl<Key: Ord> SubobjectInitializers<Key> {
+    fn set(&mut self, subobject: Key, stores: Vec<CAggregateInitializer>) {
+        if let Some(earlier) = self.latest.insert(subobject, self.groups.len()) {
+            self.groups[earlier].clear();
+        }
+        self.groups.push(stores);
+    }
+
+    fn into_stores(self) -> Vec<CAggregateInitializer> {
+        self.groups.into_iter().flatten().collect()
     }
 }
 

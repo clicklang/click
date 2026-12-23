@@ -3395,7 +3395,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .typed_leaf_fields()
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
-            let (ty, count) = ty.array_parts().unwrap_or((ty, 1));
+            let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
             (offset, ty, count)
         })
         .collect();
