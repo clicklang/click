@@ -1,6 +1,8 @@
 //! Exclusive sequential population openings. Membership remains in the
 //! resource context, but cannot independently reopen a suspended body.
-use super::{ExecutionState, ResourceArguments};
+use super::{
+    ExecutionState, PureFactContext, Resource, ResourceArguments, ResourceContext, ResourceFact,
+};
 use crate::persistent::PersistentSet;
 use std::sync::{
     Arc,
@@ -12,6 +14,10 @@ enum Key {
     Family(String, ResourceArguments),
     Instance(Arc<super::ResourceInstance>),
 }
+/// Why a transition that would take an open member is refused.
+pub(in crate::kernel) const OPEN_MEMBER_REFUSAL: &str =
+    "population body is open; pass explicit body pieces instead of population membership";
+
 #[derive(Clone, Default)]
 pub(super) struct PopulationAccess(Option<Arc<Frame>>);
 struct Frame {
@@ -154,6 +160,89 @@ impl ExecutionState {
     }
     pub fn has_open_resource_bodies(&self) -> bool {
         self.population_access.0.is_some()
+    }
+
+    /// The folded forms of the population bodies open now, innermost first.
+    /// Each stays in the resource context beside its exposed body, to be
+    /// restored there; until then it is not a member anyone may be given.
+    fn open_population_members(&self) -> impl Iterator<Item = ResourceFact> + '_ {
+        std::iter::successors(self.population_access.0.as_deref(), |frame| {
+            frame.parent.0.as_deref()
+        })
+        .filter_map(|frame| {
+            crate::instrumentation::record_deterministic_work(1);
+            match &frame.key {
+                Key::Family(name, arguments) => Some(ResourceFact::own(Resource::Composite {
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                })),
+                Key::Instance(_) => None,
+            }
+        })
+    }
+
+    /// The members with open bodies that `resources` owns, and what it holds
+    /// without them. Each open body takes its own member, so two bodies opened
+    /// under equal names are not both served by one. A body opened from a view
+    /// leaves no owned member behind: nothing can write it, and there is
+    /// nothing to give away.
+    fn split_owned_open_members(
+        &self,
+        resources: &ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> (Vec<ResourceFact>, ResourceContext) {
+        let mut owned = Vec::new();
+        let mut rest = resources.clone();
+        for member in self.open_population_members() {
+            if let Some(next) = rest
+                .clone()
+                .without_fact_incrementally(&member, assumptions)
+            {
+                rest = next;
+                owned.push(member);
+            }
+        }
+        (owned, rest)
+    }
+
+    /// Whether `remaining`, what a transition leaves of `before`, still holds
+    /// every open member `before` owned. A transition that took one would hand
+    /// out the body a second time. Asking what is left, not how the taken
+    /// resource was spelled, covers equal arguments and members taken inside
+    /// another resource. A transition that takes no composite is settled
+    /// without visiting the open bodies.
+    pub(in crate::kernel) fn keeps_open_members(
+        &self,
+        before: &ResourceContext,
+        remaining: &ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.population_access.0.is_none()
+            || before
+                .owned_composite_facts()
+                .ptr_eq(remaining.owned_composite_facts())
+            || self
+                .split_owned_open_members(before, assumptions)
+                .0
+                .iter()
+                .try_fold(remaining.clone(), |remaining, member| {
+                    remaining.without_fact_incrementally(member, assumptions)
+                })
+                .is_some()
+    }
+
+    /// Whether `view` can only be served by an owned member whose body is
+    /// open. The member's facts may not hold until its body is restored.
+    pub(in crate::kernel) fn views_open_member(
+        &self,
+        view: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.population_access.0.is_some()
+            && !self
+                .split_owned_open_members(&self.resources, assumptions)
+                .1
+                .satisfies_fact(view, assumptions)
     }
 
     /// The restoration right belongs to this exact immutable member. Merely

@@ -7175,19 +7175,30 @@ fn prepare_verified_function_call<'a>(
     let mut obligations = argument_obligations;
     // A call from inside an open update must restore the body before
     // another contract can observe it.
-    for input in transfer
+    let observes_open_member = !caller_state.keeps_open_members(
+        caller_state.resources(),
+        &transfer.caller_resources_after_requirements,
+        &path_assumptions,
+    ) || transfer
         .borrowed_inputs
         .iter()
         .chain(&transfer.consumed_inputs)
-    {
-        if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
-            input.fact.resource()
-            && caller_state.population_body_is_open(name, arguments)
-        {
-            return Ok(Err(FunctionPath::new(FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    "population body is open; pass explicit body pieces instead of population membership".into(),
-                )), facts, obligations)));
-        }
+        .any(|input| match input.fact.resource() {
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
+                caller_state.population_body_is_open(name, arguments)
+                    || input.fact.is_view()
+                        && caller_state.views_open_member(&input.fact, &path_assumptions)
+            }
+            _ => false,
+        });
+    if observes_open_member {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
+                super::population_access::OPEN_MEMBER_REFUSAL.into(),
+            )),
+            facts,
+            obligations,
+        )));
     }
     // Reuse an existing caller partition only for exact entry borrows.
     // Exposed callee pieces do not trigger another ownership inference here.

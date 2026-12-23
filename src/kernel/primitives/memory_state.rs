@@ -11999,6 +11999,9 @@ impl ExecutionState {
                 .map(|(context, _)| context)
                 .map_err(|error| format!("member body ownership refused: {error}"))?
         };
+        if !self.keeps_open_members(&self.resources, &resources, assumptions) {
+            return Err(super::super::population_access::OPEN_MEMBER_REFUSAL.into());
+        }
         let exchange = if definition.has_fixed_exclusive_memory() {
             events.checked_exclusive_member_exchange_quantity(
                 &anchor.base,

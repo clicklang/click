@@ -397,6 +397,9 @@ fn release_store(
             },
         )));
     };
+    if !state.keeps_open_members(state.resources(), &resources, assumptions) {
+        return Ok(Err(refusal(super::population_access::OPEN_MEMBER_REFUSAL)));
+    }
     let Some(ranges) = ranges else {
         return Ok(Err(refusal(
             "the published resource has no checked memory footprint",

@@ -1178,6 +1178,15 @@ impl ThreadContext {
                 "worker partition belongs to a different parent".into(),
             )));
         }
+        if !self.parent.keeps_open_members(
+            self.parent.resources(),
+            &completion.plan.caller_resources_after_requirements,
+            assumptions,
+        ) {
+            return Ok(Err(super::RuntimeError::FunctionContract(
+                super::population_access::OPEN_MEMBER_REFUSAL.into(),
+            )));
+        }
         if completion
             .plan
             .recheck_entry(self.parent.borrow_ledger().expect("parent ledger"))
