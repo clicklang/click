@@ -12,7 +12,8 @@ finding has a row in the table, don't trace it again.
 | Rows | Only this lane works on it |
 | --- | --- |
 | 8, 34, 74, 86, 130, 136 (which addresses may be equal) | 8; one design, no PR. Lane 5 measures 130 |
-| 51, 35 (distances and wraparound) | 1; prototype, no PR |
+| 51 (distances) | 1; prototype, no PR |
+| 35 | 7; with its address-distinctness fix |
 | 147 | 18; measuring, no PR |
 | 57 (bare blocks) | 16 measures lane 5's patch; no other prototype |
 | 17 (`free`, allocators, `isnan`, ...) | 20 |
@@ -153,7 +154,7 @@ local libc++ copy, which is not included.
 | 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | one line in `span.interface.click`; one test needs a bound on `n` | needs user decision, ready; 38 of 39 span tests pass (lane 20) |
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | small | FIXED, PR #7591 merged |
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | FIXED, PR #7586 merged |
-| 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | library axiom fixed by #7599 (merged); the kernel rule needs user decision with 8 |
+| 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE: prototype 271 lines; a contract must state `defined(q - p)` where `same_allocation(p, q)` was enough; 4 mdtests and 1 of 12 cJSON sidecars need edits, no example | library axiom fixed by #7599 (merged); the kernel rule needs user decision, once lane 1 closes a raise-lower gap and a cost problem |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small, about 90 lines | lane 3, fixed, PR after #7612 |
 | 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | small | FIXED, PR #7595 merged |
