@@ -1153,6 +1153,10 @@ struct UnownedObjectIndex {
     cells: HashedOrdMap<Address, StoredMemoryValue>,
     resources: crate::kernel::ResourceContext,
     unowned: HashedOrdMap<Address, ()>,
+    /// The unowned cells a pointer value can reach, under the addressability
+    /// registry of `generation`.
+    reachable: HashedOrdMap<Address, ()>,
+    generation: u64,
 }
 
 #[derive(Clone)]
@@ -1489,7 +1493,7 @@ impl CellStore {
     /// Fill the index of cells no flat owner covers, so the first call pays
     /// only for what changed since.
     pub(super) fn warm_unowned_object_cells(&self, resources: &crate::kernel::ResourceContext) {
-        drop(self.unowned_object_cells(resources));
+        drop(self.unowned_object_cells(resources, false));
     }
 
     fn prepare_parameter_partition(
@@ -1668,16 +1672,20 @@ impl CellStore {
         guard
     }
 
-    /// The non-parameter cells no flat owner in `resources` covers.
+    /// The non-parameter cells no flat owner in `resources` covers, or only
+    /// those among them a pointer value can reach.
     fn unowned_object_cells(
         &self,
         resources: &crate::kernel::ResourceContext,
+        through_pointer: bool,
     ) -> HashedOrdMap<Address, ()> {
         let assumptions = PureFactContext::new();
         let mut guard = self.unowned_object_index.lock().unwrap();
         let previous = guard.take();
+        let generation = super::memory_state::never_address_taken_generation();
+        let reaches = |key: &Address| !super::block_is_never_address_taken_local(&key.base);
         let mut changes = BTreeSet::new();
-        let mut unowned = if let Some(index) = previous {
+        let (mut unowned, mut reachable) = if let Some(index) = previous {
             changes.extend(index.cells.diff(&self.concrete).filter_map(|change| {
                 let key = change.key();
                 (key.base != AddressBase::ExternalArgument).then(|| key.clone())
@@ -1696,7 +1704,18 @@ impl CellStore {
                         .map(|(key, _)| key.clone()),
                 );
             }
-            index.unowned
+            let reachable = if index.generation == generation {
+                index.reachable
+            } else {
+                index
+                    .unowned
+                    .keys()
+                    .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                    .filter(|key| reaches(key))
+                    .map(|key| (key.clone(), ()))
+                    .collect()
+            };
+            (index.unowned, reachable)
         } else {
             changes.extend(
                 self.concrete
@@ -1704,7 +1723,7 @@ impl CellStore {
                     .filter(|key| key.base != AddressBase::ExternalArgument)
                     .cloned(),
             );
-            HashedOrdMap::new()
+            (HashedOrdMap::new(), HashedOrdMap::new())
         };
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);
@@ -1717,16 +1736,27 @@ impl CellStore {
             });
             if owned {
                 unowned.remove(&key);
+                reachable.remove(&key);
             } else {
+                if reaches(&key) {
+                    reachable.insert(key.clone(), ());
+                }
                 unowned.insert(key, ());
             }
         }
+        let selected = if through_pointer {
+            reachable.clone()
+        } else {
+            unowned.clone()
+        };
         *guard = Some(UnownedObjectIndex {
             cells: self.concrete.clone(),
             resources: resources.clone(),
-            unowned: unowned.clone(),
+            unowned,
+            reachable,
+            generation,
         });
-        unowned
+        selected
     }
 
     /// Select concrete cells outside proven byte gaps and, when the call
@@ -1747,14 +1777,9 @@ impl CellStore {
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
         let ordinary = candidates.excluding_external_arguments();
-        let mut cells = if through_pointer && cells_kept.is_empty() {
+        let mut cells = if cells_kept.is_empty() {
             ordinary
-                .entries(&self.caught_up_pointer_reachable())
-                .map(|(key, _)| key.clone())
-                .collect()
-        } else if cells_kept.is_empty() {
-            ordinary
-                .entries(&self.unowned_object_cells(resources))
+                .entries(&self.unowned_object_cells(resources, through_pointer))
                 .map(|(key, _)| key.clone())
                 .collect()
         } else {
