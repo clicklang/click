@@ -148,7 +148,7 @@ pub(in crate::surface) fn verify_theorem_definition(
             &symbolic,
             SpecDefinitions {
                 packable_parameters: &theorem.packable_parameters,
-                stand_in_element_width: true,
+                stand_in_elements: &pointer_elements,
                 ..spec_definitions
             },
             theorem_environment,

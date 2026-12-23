@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use super::*;
 use crate::surface::validation::AnalysisInput;
 
-/// The type parameters `T` a theorem has a `T*` parameter for. No other
-/// `T*` can be written: its element would have no program representation.
+/// The type parameters `T` a theorem has a `T*` parameter for. Its proof steps
+/// only these pointers: a `T*` that some value holds, such as a datatype's
+/// field, has no stride there.
 pub(super) fn pointer_element_parameters(theorem: &TheoremDefinition) -> BTreeSet<String> {
     theorem
         .parameters()
