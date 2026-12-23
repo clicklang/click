@@ -2846,6 +2846,49 @@ fn pointer_cursor_invariant_expands_and_replays() {
         .unwrap();
 }
 
+/// The generated check that a call leaves a float unchanged is an ordinary
+/// step obligation: its goal raises, and the written closer replays.
+#[test]
+fn unchanged_float_operand_check_expands_and_replays() {
+    let source = r#"
+static int keep(float *p) { float t = *p; *p = t; return 2; }
+float f(float a) {
+    float y = a;
+    float *q = 0;
+    float s = 0.0f;
+    int i;
+    for (i = 0; i < 2; i++) {
+        if (i == 1) { s = y * 2.0f + (float)keep(q); }
+        q = &y;
+    }
+    return s;
+}
+"#;
+    let click = r#"
+verifying "order.c";
+float f(float a) { ensures 0 == 0; }
+"#;
+    let sources = [("order.c", source)];
+    let verified = verify_c_sources(click, &sources).unwrap();
+    let expansion = expand_checked_grouped_claim_with_spans(click, &verified, "f").unwrap();
+    let expanded = &expansion.source;
+    assert!(expanded.contains("step() by {"), "{expanded}");
+    expansion
+        .with_checked_closers(|| {
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    click,
+                    expanded,
+                    &sources,
+                    &crate::surface::claim_labels::claim(click, &sources, "ensures 0 == 0;"),
+                ),
+                || verify_c_sources(expanded, &sources).map_err(|error| error.report()),
+            )
+        })
+        .unwrap()
+        .unwrap();
+}
+
 // Loop resource selection must use the same checked pointer-alias graph as
 // calls; an abstract outer cursor is not the input's syntactic block.
 #[test]

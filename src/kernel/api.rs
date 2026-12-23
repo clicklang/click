@@ -2984,6 +2984,7 @@ pub fn program_write_scalar_array_region(
 pub fn program_assert(condition: ProgramExpression) -> ProgramStatement {
     ProgramStatement::Assert {
         condition,
+        exact: false,
         label: None,
     }
 }
@@ -2994,6 +2995,20 @@ pub fn program_labeled_assert(
 ) -> ProgramStatement {
     ProgramStatement::Assert {
         condition,
+        exact: false,
+        label: Some(label.into()),
+    }
+}
+
+/// Assert that two expressions have the same value, by representation.
+pub fn program_labeled_assert_exact_equal(
+    left: ProgramExpression,
+    right: ProgramExpression,
+    label: impl Into<String>,
+) -> ProgramStatement {
+    ProgramStatement::Assert {
+        condition: crate::kernel::program_expression::equal(left, right),
+        exact: true,
         label: Some(label.into()),
     }
 }
