@@ -1572,7 +1572,7 @@ fn coercion_contracts(
         held: &definer.held,
         loan: ident(&conversion.loan_family()),
         loan_type: at(position, vec![ident("struct"), ident(class), Token::Star]),
-        state: format!("state of `{class}` as `{target}`"),
+        state: format!("state of {class} as {target}"),
     }
     .contracts(
         head,

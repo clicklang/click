@@ -1299,7 +1299,7 @@ fn coercion_contracts(
         held,
         loan: Token::RustSharedReferenceLoan(std::sync::Arc::new(conversion.clone())),
         loan_type,
-        state: format!("state of `{type_name}` as `{trait_name}`"),
+        state: format!("state of {type_name} as {trait_name}"),
     }
     .contracts(
         head,

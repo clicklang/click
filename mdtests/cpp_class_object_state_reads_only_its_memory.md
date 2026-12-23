@@ -55,5 +55,5 @@ int caller(Square& square, int* slot) {
 ```
 
 ```expect
-fail: resource `state of `Square` as `Shape`` fact reads
+fail: resource `state of Square as Shape` fact reads `object->slot[0]`
 ```
