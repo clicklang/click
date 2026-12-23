@@ -822,6 +822,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 24, 11:43 UTC: found no Rust form of 215 (returning `&mut` can't be
+  imported). It never ran the full nightly Rust import tests; lane 19 has them.
+  Still open there: 170's other half (crate that never uses the library's own
+  function), 156's slice cases, 206 with zero-sized boxes, 210's Rust form.
 - Lane 5, 11:41 UTC: lane 17's lost `calloc` program only verified through hole
   169 (the same route proved a false 0 for `p[1]`); keeping the zeros beside a
   callee's write needs a new "zero except these bytes" record, about 15 places.
