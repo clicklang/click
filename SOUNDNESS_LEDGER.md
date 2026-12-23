@@ -37,6 +37,7 @@ finding has a row in the table, don't trace it again.
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
 | 115, 70 | 21 |
 | 116 | 15; before 87 |
+| 79, 80, 117 | 23 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -102,7 +103,7 @@ Don't push only to update from `master`, reword or tidy.
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | small | PR #7590 |
 | 40 | 15, 16 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | PR #7589 |
 | 41 | 18 | facts about mutex-protected or published memory survive a lock, acquire, call or loop that may change it; wrong results in compiled runs, one with no threads | LARGE (about 300 lines) | needs user decision; lane 18's draft works but fails a scaling test |
-| 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | size not settled; changes a trusted rule in `modeled_pthread_spec.md` | needs user decision |
+| 42 | 18 | `atomic_load_explicit` never checks its pointer, so a null load verifies (`publication.rs`, `acquire_load`) | small, under 50 lines expected, not built | needs user decision (changes a trusted rule); proposal below |
 | 43 | 5 | struct copy through `d = c ? a : b;` or `d = g();` keeps old bytes, misses aliases, and leaves a scalar local's old value readable (`copy_aggregate_fields_from`) | small | PR #7596 |
 | 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | two small fixes, if each stands alone | lane 6: byte distance first, then element index (`(p + i) + j` wraps too) |
 | 45 | 12 | SEVERE: a loop with no `owns` clause can write memory gained after function entry (e.g. `malloc`) and Click keeps the pre-loop value (`functions.rs` ~10429; back-edge write check skipped for proof-driven loops) | about 140 lines, if no existing proof breaks | lane 12, fix written, full suites running, PR after #7584 |
@@ -143,7 +144,7 @@ Don't push only to update from `master`, reword or tidy.
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
 | 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, one PR with 53; gcc and clang both give 6 where 10 is proved |
 | 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; lane 25 measuring one design |
-| 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | size not settled | lane 16, with lane 14 (same gap as part of 62) |
+| 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | being measured | needs user decision if closed for bodies without facts, since that changes a documented rule; lanes 14 and 16; also a use-after-free |
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9 fixing |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | LARGE, one design with 8 and 34 | needs user decision; lane 8 measuring options |
@@ -177,6 +178,7 @@ Don't push only to update from `master`, reword or tidy.
 | 114 | 18 | the right to receive through an atomic flag outlives the local variable holding the flag; a proved 42 is 0 at run time (`publication.rs`; mutexes have a check for this) | expected small | lane 16, one rule with 56 |
 | 115 | 21 | C++: a local passed next to a call that changes it through its address is read after the change; clang gives 2 where 7 is proved (`languages/cpp/schema.rs` ~4721, `tools/cpp-exporter/main.cpp` ~3299) | small if no example relies on it | lane 21, PR after 70 |
 | 116 | 29 | stale guard cells (40) again, with #7589 applied: a call writes a global guard array that the resource names through an equal parameter (`primitives/resource_algebra.rs` ~5130, `facts_in_block`) | small if an index suffices | lane 15, follow-up to #7589 |
+| 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | lane 23, second PR with 79 and 80 |
 
 ## Large findings
 
@@ -593,6 +595,17 @@ repository uses: `int a[2] = { id(1), id(2) };` (52), and in a loop
 `if (..) { r = x + id(2); } get(&x);` (13). Real compilers disagree with the
 proved value for 6, 13 and 53. For 7, 52 and 75 gcc and clang gave the proved
 value wherever they were tried.
+
+### 42. Atomic loads (lane 18's proposal, not built)
+
+Accept an acquire load only when the state owns `subscriber(p, P)` or
+`publisher(p, P)`; refuse it otherwise. This is one indexed lookup in
+`acquire_load`, an edit to `modeled_pthread_spec.md` (version 11 to 12) and to
+`docs/reference/language/c.md`, and one existing mdtest whose expected message
+changes. It is complete only with the storage rule for 56 and 114. Correct
+programs it refuses: reading the flag again after receiving the payload, and a
+second thread that only polls. The alternative is to document a valid,
+initialized flag pointer as the user's assumption.
 
 ## Other notes
 
