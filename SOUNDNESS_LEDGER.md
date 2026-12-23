@@ -270,6 +270,7 @@ local libc++ copy, which is not included.
 | 165 | 14 | SEVERE: a function given an EMPTY range is told its end is within the address limit, though nobody proved it; a whole program with no requirements proves any result (`kernel/functions.rs` ~7485); also through fold and `branch ensuring` | being sized | lane 14, with 145 |
 | 166 | 7 | a contract that reads one past the end of a global (`a[1]` with `&a[1] == &b[0]`) treats it as equal to the neighbour by address, but unchanged by a store to the neighbour; 1 proved, gcc -O0 and clang return 5 | LARGE; block separation is asked in about 60 places | lane 8 to take into option D (8, 34, 74, 86) |
 | 167 | 5 | SEVERE: unwritten locals and `malloc` memory may be read through any pointer a function returned (`int *q = id(&a); *q`), with no special contract; clang returns 0 where 1 is proved | being sized, one fix with 93 | lane 5 |
+| 168 | 26 | low: a pointer may cross from one row of a two-dimensional array to the next, undefined by C11 6.5.6p8; gcc and clang still give the proved value | gap in `design/pointer-subobject-bounds.md`, which doesn't mention rows | needs user decision: refuse, or say in the docs that rows aren't checked |
 
 ## Large findings
 
@@ -752,6 +753,10 @@ written and timed.
 
 ## Other notes
 
+- Crash (lane 26, sent to lane 2): `&s->a[1][1]` on a two-dimensional array
+  field panics at `eval/memory_loads.rs:6350`.
+- Injected C errors (lane 26): 2,971 changed mdtests, 426 still verify; about
+  25 read, all correct for their contracts.
 - Reviewer: no bypass in #7618 to #7622; every hunt PR up to #7622 is reviewed.
 - Crash (lane 23): `v = c ? *(p + k) : z;` with struct operands panics at
   `primitives/program_point.rs:2329`, on a true program.
