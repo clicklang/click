@@ -1,0 +1,13 @@
+out=[]
+for l in lines:
+l=l[4:] if l.startswith('    ') else l
+if l=='```': break
+out.append(l)
+p='/home/user/click/soundness-repro/held-patches/127-program-names.patch'
+open(p,'w').write(html.unescape('\n'.join(out))+'\n'); print(len(out))
+EOF
+git -C $S/repro-tree apply --check -C1 --ignore-whitespace $PWD/soundness-repro/held-patches/127-program-names.patch && echo applies; grep -cE '^\+' soundness-repro/held-patches/127-program-names.patch
+git add -A; git commit -qm "Lane 28's program-name patch, held for a free session
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8"; git push -q; git status -sb|head -1
