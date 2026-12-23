@@ -5795,6 +5795,43 @@ fn borrow::caller(p: &u32) -> i32 { views *p; ensures address(p + 1) == address(
     assert!(error.message().contains("no known step"), "{error:?}");
 }
 
+/// Click names a library type without knowing its size: `Option<u8>` takes 2
+/// bytes and `Vec<u8>` 24, so neither pointer steps by the model's 8. A
+/// reference to one is still viewed whole, and `u64` still steps by 8.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs the Rust exporter"]
+fn charon_a_pointer_to_a_library_type_has_no_known_step() {
+    for (pointee, known) in [("Option<u8>", false), ("Vec<u8>", false), ("u64", true)] {
+        let p = Project::isolated(&format!("pub fn t(p: &{pointee}) -> i32 {{ 1 }}\n"));
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2021", "features": [],
+                    "roots": ["borrow::t"], "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        let sidecar = format!(
+            "verifying \"borrow.rs\";\nfn borrow::t(p: &{pointee}) -> i32 {{ views *p; ensures *p == old(*p); }}\n"
+        );
+        fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+        p.refresh().unwrap();
+        let prepared = p.prepared().unwrap();
+        ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+            .unwrap_or_else(|error| panic!("{pointee}: {error:?}"));
+        let stepping = sidecar.replace("*p == old(*p)", "address(p + 1) == address(p) + 8u64");
+        let result = ProgramVerificationSession::new_program_prepared(&stepping, &prepared);
+        if known {
+            result.unwrap_or_else(|error| panic!("{pointee}: {error:?}"));
+        } else {
+            let error = result
+                .err()
+                .expect("a step of unknown size must be refused");
+            assert!(error.message().contains("no known step"), "{error:?}");
+        }
+    }
+}
+
 /// A generic struct's size is a term, not a number of bytes. A call may
 /// return one straight into its caller's result, and a loop may write one
 /// that is a local. The false claim beside each true one is refused.

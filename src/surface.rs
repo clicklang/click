@@ -10381,13 +10381,19 @@ impl<'a> SpecDefinitions<'a> {
                 })?
             }
             ProgramType::Parameter(parameter)
-                if parameter.has_abstract_size()
-                    && !self.stand_in_elements.contains(parameter.name()) =>
+                if !(parameter.has_abstract_size()
+                    && self.stand_in_elements.contains(parameter.name())) =>
             {
-                return Err(format!(
-                    "a pointer to the type parameter `{}` has no known step: the size of `{0}` differs between its instances",
-                    parameter.name()
-                ));
+                let name = parameter.name();
+                return Err(if parameter.has_abstract_size() {
+                    format!(
+                        "a pointer to the type parameter `{name}` has no known step: the size of `{name}` differs between its instances"
+                    )
+                } else {
+                    format!(
+                        "a pointer to `{name}` has no known step: Click does not know the size of `{name}`"
+                    )
+                });
             }
             _ => ty.byte_width(),
         };

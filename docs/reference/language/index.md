@@ -1578,6 +1578,8 @@ State any other theorem for the concrete element type. The laws of
 `click::separation` apply at every size. In a C++ template or a generic Rust function
 a `T*` has no step, in its contract or in C++ code
 ([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
+A pointer to a library type, such as Rust's `Option<u8>` or `Vec<u8>`, never has
+a step, because Click does not know the type's size.
 
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
