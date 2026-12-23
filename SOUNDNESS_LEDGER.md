@@ -779,6 +779,10 @@ written and timed.
 
 ## Other notes
 
+- Crash, not a hole (lane 23): a call that returns a block whose size it writes
+  itself (`allocates(result, n[0])`) panics in `fresh_result_claim`
+  (`kernel/functions.rs`). Fixed locally, about 45 lines; one PR with the two
+  other struct panics when #7637 merges.
 - REGRESSION from #7601 (merged), found by the reviewer: a copy into a generic
   Rust local is refused for missing ownership (`whole_object_held`,
   `eval/statements.rs:619`), so `generic-stack`, `owned-generics` and
