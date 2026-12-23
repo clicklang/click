@@ -4433,24 +4433,62 @@ fn interface_join_resources(
         }
         successor_interface_resources.push(fact);
     }
-    // A view already established by the common residual needs no second
-    // occurrence. Match the builder's non-consuming view route so unrelated
-    // allocation owners do not change resource ordering at this interface.
-    let additions = successor_interface_resources
+    let assumptions = successor_facts.assumptions();
+    let owners = successor_interface_resources
         .iter()
-        .filter(|fact| {
-            fact.is_own() || !common_resources.satisfies_fact(fact, successor_facts.assumptions())
-        })
+        .filter(|fact| fact.is_own())
         .cloned()
         .collect::<Vec<_>>();
-    let assumptions = successor_facts.assumptions();
     let (expected_resources, mut inserted) = common_resources
-        .install_established_partition(additions, assumptions)
+        .install_established_partition(owners, assumptions)
         .map_err(|_| "the interface resources do not form a valid successor context")?;
     // Keep the native representation of structural resource witnesses.
     // Each other published occurrence can coalesce with its indexed neighbors.
     inserted.retain(|(fact, _)| !expected_resources.protects_structural_resource(fact.resource()));
-    let expected_resources = expected_resources.normalized_delta(inserted, assumptions);
+    let mut expected_resources = expected_resources.normalized_delta(inserted, assumptions);
+    for (index, view) in successor_interface_resources.iter().enumerate() {
+        // What the successor holds already supplies the view, as an
+        // observation of its owner.
+        if view.is_own() || expected_resources.satisfies_fact(view, assumptions) {
+            continue;
+        }
+        let source = |arm: usize| {
+            interface_view_source(
+                arms[arm].reached_state(),
+                &arm_interface_resources[arm],
+                index,
+                arm_facts[arm].assumptions(),
+            )
+        };
+        const STILL_OWNED: &str = "an interface `views` clause names memory whose owner the \
+             interface does not export; the joined path could write it beside the view";
+        expected_resources = match (source(0), source(1)) {
+            (Some(InterfaceViewSource::Lent), Some(InterfaceViewSource::Lent)) => {
+                expected_resources
+                    .install_established_partition([view.clone()], assumptions)
+                    .map_err(|_| "the interface resources do not form a valid successor context")?
+                    .0
+            }
+            (
+                Some(InterfaceViewSource::Exported(left)),
+                Some(InterfaceViewSource::Exported(right)),
+            ) if left == right => {
+                let owner = &successor_interface_resources[left];
+                let (occurrence, _) = expected_resources
+                    .unique_owned_occurrence_for_fact(owner)
+                    .ok_or(STILL_OWNED)?;
+                expected_resources
+                    .unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
+                        occurrence,
+                        owner,
+                        [view.clone()],
+                        joined_state.memory(),
+                    )
+                    .0
+            }
+            _ => return Err(STILL_OWNED),
+        };
+    }
     Ok(InterfaceJoinResources {
         arm_interface_resources,
         arm_dropped_resources,
@@ -4458,6 +4496,43 @@ fn interface_join_resources(
         successor_interface_resource_facts,
         expected_resources,
     })
+}
+
+/// Where an arm's view of an interface resource comes from.
+enum InterfaceViewSource {
+    /// Lent to the function, so nothing it owns can write the memory.
+    Lent,
+    /// An observation of the owner this interface clause exports.
+    Exported(usize),
+}
+
+/// The source of the view clause `index` in one arm, or `None` when it
+/// observes an owner the interface does not export, or a borrow this function
+/// can end. The joined path could then write the memory beside the view, and
+/// the joined name need not say which owner to give up. Reads the view's own
+/// indexed suppliers.
+fn interface_view_source(
+    arm: &ExecutionState,
+    exports: &[ResourceFact],
+    index: usize,
+    assumptions: &PureFactContext,
+) -> Option<InterfaceViewSource> {
+    let view = &exports[index];
+    let resources = arm.resources();
+    if let Some(owner) = resources.owner_supplying_view(view, assumptions) {
+        return exports
+            .iter()
+            .position(|export| export == owner)
+            .map(InterfaceViewSource::Exported);
+    }
+    resources
+        .view_occurrences_for_fact(view, assumptions)
+        .into_iter()
+        .any(|occurrence| {
+            resources.view_occurrence_is_principal(occurrence)
+                && arm.view_is_lent_for_the_call(occurrence)
+        })
+        .then_some(InterfaceViewSource::Lent)
 }
 
 /// The owned resources of each arm that `common` does not keep. An arm's
@@ -5917,6 +5992,8 @@ pub struct ExecutionFrontier {
     pub loop_update: Option<(Arc<ProgramStatement>, usize)>,
     /// How this path reached the loop body's boundary, once it has.
     pub loop_control: LoopControlExit,
+    /// The control transfers a frame around this `branch` arm takes.
+    pub enclosing_control: EnclosingControl,
     pub loop_phase_source: Option<LoopPhaseSource>,
     /// A proof-only natural cycle's source back edge, when this frontier is
     /// executing that loop body. Matching `goto` evidence reaches the typed
@@ -5927,7 +6004,69 @@ pub struct ExecutionFrontier {
     pub natural_exit_target: Option<crate::kernel::ControlTargetId>,
 }
 
+/// The control transfers taken by the frames around a bounded `branch` arm.
+/// The arm holds no frame of its parent, so it records here, when it opens,
+/// which transfers are not its own: neither the proved loop around it nor the
+/// function's caller receives them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EnclosingControl {
+    /// An entered loop or `switch` takes a `break`.
+    breaks: bool,
+    /// An entered loop takes a `continue`.
+    continues: bool,
+    /// An entered `try` or unwind cleanup takes a throw.
+    throws: bool,
+}
+
+impl EnclosingControl {
+    fn with_frames<'a>(
+        mut self,
+        frames: impl Iterator<Item = &'a ProofExecutionContinuation>,
+    ) -> Self {
+        for frame in frames {
+            crate::instrumentation::record_deterministic_work(1);
+            self.breaks |= frame.loop_control.is_some() || frame.switch_exit.is_some();
+            self.continues |= frame.loop_control.is_some();
+            self.throws |= frame.exceptional.is_some();
+        }
+        self
+    }
+}
+
 impl ExecutionFrontier {
+    /// Bound this frontier to one arm of a C `if`. The arm owns only its own
+    /// statements; the parent keeps the frames around them.
+    pub fn enter_branch_arm(&mut self) {
+        self.enclosing_control = self
+            .enclosing_control
+            .with_frames(self.continuations.iter());
+        self.continuations = PersistentSequence::default();
+        self.region = ExecutionRegionKind::BranchArm;
+    }
+
+    /// Whether a frame around this arm, rather than one of its own, takes a
+    /// `break`, a `continue` or a throw made here.
+    pub fn break_leaves_arm(&self) -> bool {
+        self.enclosing_control.breaks
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .breaks
+    }
+
+    pub fn continue_leaves_arm(&self) -> bool {
+        self.enclosing_control.continues
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .continues
+    }
+
+    pub fn throw_leaves_arm(&self) -> bool {
+        self.enclosing_control.throws
+            && !EnclosingControl::default()
+                .with_frames(self.continuations.iter())
+                .throws
+    }
+
     pub fn in_switch_case(&self) -> bool {
         self.continuations
             .last()
@@ -5956,6 +6095,7 @@ impl ExecutionFrontier {
             && self.in_loop_body == other.in_loop_body
             && self.loop_update == other.loop_update
             && self.loop_control == other.loop_control
+            && self.enclosing_control == other.enclosing_control
             && self.loop_phase_source == other.loop_phase_source
             && self.natural_backedge_target == other.natural_backedge_target
             && self.natural_exit_target == other.natural_exit_target
@@ -8022,6 +8162,19 @@ impl ExecutionProofCore {
             for call in &call_events {
                 trace.push(CheckedExecutionEvent::Call(call.clone()));
             }
+        }
+        let leaves_arm = match &outcome {
+            StatementOutcome::LoopTestFalse(_) | StatementOutcome::Break(_) => {
+                self.frontier.break_leaves_arm()
+            }
+            StatementOutcome::Continue(_) => self.frontier.continue_leaves_arm(),
+            StatementOutcome::Throw { .. } => self.frontier.throw_leaves_arm(),
+            _ => false,
+        };
+        if leaves_arm {
+            return Err(EvidenceRefusal::from(
+                "this statement leaves the `branch` arm for a loop, `switch` or handler around it; write `finish()` before it",
+            ));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())

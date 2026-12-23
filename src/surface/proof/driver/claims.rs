@@ -5794,6 +5794,22 @@ fn finish_ordered_proof<'a>(
                         );
                     }
 
+                    // The body threw, but the function boundary refused this
+                    // path, as it does when a live allocation is lost. No
+                    // claim is vacuous on it; report the refusal itself.
+                    if let Some(proof) = &outcome_proof
+                        && claims.iter().any(|claim| claim.is_vacuous_for(&outcome))
+                        && let Some(checked) = completed_execution.paths().get(path_index)
+                        && let Proposition::ProgramFunctionVerifies {
+                            outcome: FunctionOutcome::RuntimeError(error),
+                            ..
+                        } = implication_body(checked.theorem().proposition())
+                    {
+                        return Err(proof.contract_closing_error(
+                            crate::kernel::ContractClosingRefusal::Runtime(error.clone()),
+                        ));
+                    }
+
                     let mut closures = claims
                         .iter()
                         .map(|claim| {

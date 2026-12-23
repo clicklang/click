@@ -937,25 +937,29 @@ impl<'a> Proof<'a> {
             &execution.core.state.program_point(),
         );
         // A Rust `match` of a local that is no parameter, such as a call's
-        // result, splits the algebraic value the local holds here, the one
-        // its variant tests read.
-        let local = match &expression {
+        // result, or of a declaration the statement itself names splits the
+        // algebraic value it holds here, the one its variant tests read.
+        let held = match &expression {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) if !values.contains_key(name) && !self.state.locals().values.contains_key(name) => {
-                execution.core.state.locals().get(name).and_then(|value| {
-                    if !matches!(value.program_type(), ProgramType::Parameter(_)) {
-                        return None;
-                    }
-                    match value.native().as_ref() {
-                        ProgramValue::Parameter(term) => Some((**term).clone()),
-                        _ => None,
-                    }
-                })
-            }
+            )) => (!values.contains_key(name) && !self.state.locals().values.contains_key(name))
+                .then(|| crate::kernel::BindingName::from(name.clone())),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Local(_),
+            )) => Some(name.clone()),
             _ => None,
         };
+        let local = held.and_then(|name| {
+            let value = execution.core.state.locals().get(name)?;
+            if !matches!(value.program_type(), ProgramType::Parameter(_)) {
+                return None;
+            }
+            match value.native().as_ref() {
+                ProgramValue::Parameter(term) => Some((**term).clone()),
+                _ => None,
+            }
+        });
         let value = match local {
             Some(term) => term,
             None => capture_fixed_state_algebraic_value(

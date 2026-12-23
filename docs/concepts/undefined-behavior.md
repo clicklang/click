@@ -102,7 +102,10 @@ refused too:
 - testing its truth in `if`, a loop condition, `?:`, `!`, `&&`, or `||`;
 - converting it to an integer by a cast, or to `_Bool` by a cast, an
   assignment, a `return` from a `_Bool` function, or passing it as an
-  argument to a `_Bool` parameter.
+  argument to a `_Bool` parameter;
+- passing it, itself or in a field of a struct passed by value, to a function
+  applied by its contract, which was proved for arguments that have a value
+  (`mdtests/freed_pointer_contract_argument_rejected.md`).
 
 The diagnostic names the operation that uses the pointer, for example
 `use of a pointer into a freed allocation` followed by the line
@@ -121,6 +124,13 @@ Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way. A symbolic pointer the verifier cannot tie to a
 freed block keeps its ordinary meaning.
 
+The same operations are refused on a pointer to a local whose lifetime has
+ended, by the end of its block or the return of its function
+(`use of a pointer to a local whose lifetime has ended`). Moving the pointer
+is not a use, and a load or store through it is an invalid memory access.
+
+<!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
+
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
 (`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
@@ -128,9 +138,10 @@ On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 
 Only operations on the value are uses. Reading the pointer out of a variable
-or a structure field, storing it, passing it to a pointer parameter,
-returning it from a pointer-returning function, and a pointer-to-pointer cast
-all move the value without using it. A different
+or a structure field, storing it, passing it to a pointer parameter of a
+function whose body is executed at the call, returning it from a
+pointer-returning function, and a pointer-to-pointer cast all move the value
+without using it. A different
 live pointer is unaffected, so testing it against null is still fine. The
 common idioms therefore verify:
 

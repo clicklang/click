@@ -766,6 +766,13 @@ arms establish. `owns name: resource(...);` in it exports an instance that
 carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
+A `views` entry must name memory a `views` clause of the contract lent for the
+whole call, memory the joined state already holds under that name, or memory an
+`owns` entry of the same interface supplies. A view of a cell the path still
+owns under another name is refused, since the path could write the cell beside
+it (`mdtests/a_branch_interface_may_not_view_a_cell_the_function_still_owns.md`).
+So is a view opened from a resource the function holds, which it could give away
+(`mdtests/a_branch_interface_may_not_view_through_a_resource_the_function_gives_away.md`).
 
 Write `finish();` in a C branch arm. In a function proof or a loop's
 `maintain` block, you can also write it inside a nested proof `if`, `cases`,
@@ -2355,8 +2362,12 @@ execution can publish `contains(R, region.footprint)` directly. `R` is the
 checked caller-side resource selected for the call input, or their separating
 conjunction in contract order. The producer retains those abstract resources
 without unfolding their bodies. Borrowed and consumed inputs both count: the
-call writes only memory they hand it, and a resource it produces is made from
-them, so a produced output does not cancel the bound. After the call a
+call writes only memory they hand it, and a named resource it produces is made
+from them, so such an output does not cancel the bound. A produced memory
+range that no consumed input covers is memory the callee held already: it is
+part of the call's footprint and does cancel the bound
+(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`).
+After the call a
 consumed instance is no longer held; name it as it was before the call with
 `at(point, name)`
 (`mdtests/a_consumed_field_bearing_instance_bounds_the_call_footprint_at_call_entry.md`).
@@ -2880,6 +2891,12 @@ each indexed read `q[i]` and each `q` passed to a function or predicate uses
 its own argument's state. `apply` refuses such an application if a clause has
 any other read through an earlier array
 (`mdtests/a_theorem_over_arrays_at_two_states_refuses_a_dereference.md`).
+It also refuses one whose statement both reads two arrays and uses their
+addresses, for example `requires q == r; ensures q[0] == r[0]`, when those two
+arguments name different states: equal addresses hold equal values only in one
+memory (`mdtests/a_theorem_that_compares_two_addresses_needs_one_state.md`). A
+binder that reuses a parameter's name counts as that parameter here, so give a
+`let` in such a theorem a name of its own.
 
 **Failure, checking, and tools:**
 

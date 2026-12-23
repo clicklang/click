@@ -352,6 +352,12 @@ struct MergeHistory {
     parent: Option<Arc<MergeHistory>>,
 }
 
+impl Drop for MergeHistory {
+    fn drop(&mut self) {
+        super::release_parents(self.parent.take(), |node| node.parent.take());
+    }
+}
+
 // This is disposable derived state, not proof-context storage. Forking starts
 // an empty local cache in constant work instead of copying a growing table.
 #[derive(Default)]
@@ -483,12 +489,11 @@ pub(super) struct TermClasses {
     casts_of_class: PersistentMap<u64, PersistentMap<machine_relations::CastKey, u64>>,
     class_casts: PersistentMap<u64, PersistentMap<machine_relations::CastKey, u64>>,
     fired_machine_relations: PersistentSet<(u64, u64)>,
-    pending_machine_relations: Vec<(machine_relations::Relation, u64, u64)>,
+    pending_machine_relations: machine_relations::PendingRelations,
     relating_machine_terms: bool,
     // Constant signed int32 bounds belong to a value class, not a spelling.
     // A class union intersects two intervals in constant local work.
     signed_int32_intervals: PersistentMap<u64, (i64, i64)>,
-    origin: Arc<()>,
     // Completeness metadata for affine interval consumers, not equality facts.
     // Propagates once per affected class/application through indexed uses.
     non_affine_classes: PersistentSet<u64>,
@@ -502,9 +507,11 @@ pub(super) struct TermClasses {
     non_affine_address_blocks: PersistentSet<AddressBase>,
     address_blocks: PersistentMap<u64, AddressBase>,
     history: Option<Arc<MergeHistory>>,
-    // Node IDs are local to a persistent registration prefix. The last marker
-    // detects divergent query registrations without scanning that prefix.
-    markers: PersistentMap<u64, Arc<()>>,
+    // Node IDs are local to a registration prefix. Its identity can advance
+    // in place until another snapshot observes it. Only a fork that grows
+    // past a shared prefix needs to remember the old identity at its length.
+    registration_tip: Arc<()>,
+    registration_prefixes: PersistentMap<usize, Arc<()>>,
     address_uses: PersistentMap<AddressBase, PersistentMap<u64, Arc<AddressOffset>>>,
     address_nodes: PersistentSet<u64>,
     // A displacement definition is permanent for one raw address spelling.
@@ -738,14 +745,13 @@ impl TermClasses {
 
 impl TermClasses {
     pub(super) fn merges_since(&self, ancestor: &Self) -> Option<Vec<TermClassMerge>> {
-        if !Arc::ptr_eq(&self.origin, &ancestor.origin) {
+        let prefix = if self.nodes.len() == ancestor.nodes.len() {
+            &self.registration_tip
+        } else {
+            self.registration_prefixes.get(&ancestor.nodes.len())?
+        };
+        if !Arc::ptr_eq(prefix, &ancestor.registration_tip) {
             return None;
-        }
-        if let Some(last) = ancestor.nodes.len().checked_sub(1) {
-            let marker = self.markers.get(&(last as u64))?;
-            if !Arc::ptr_eq(marker, ancestor.markers.get(&(last as u64))?) {
-                return None;
-            }
         }
         let mut cursor = self.history.clone();
         let previous = &ancestor.history;
@@ -1741,8 +1747,14 @@ impl TermClasses {
         }
         #[cfg(test)]
         self.sorts.record(id, &node);
+        // A live copy or a descendant's saved prefix keeps this tip
+        // shared. Siblings must split even for identical new terms.
+        if Arc::get_mut(&mut self.registration_tip).is_none() {
+            let previous = std::mem::take(&mut self.registration_tip);
+            self.registration_prefixes
+                .insert(self.nodes.len(), previous);
+        }
         self.nodes.insert(node, id);
-        self.markers.insert(id, Arc::new(()));
         if let Some(application) = application {
             self.register_application(id, application);
         }
@@ -2764,6 +2776,9 @@ impl TermClasses {
                 if !self.pending_machine_relations.is_empty() && !self.relating_machine_terms {
                     self.fire_machine_relation(&mut pending);
                     continue;
+                }
+                if !self.relating_machine_terms {
+                    self.pending_machine_relations.end_closure();
                 }
                 break;
             };

@@ -323,8 +323,12 @@ pub(in crate::surface) fn add_pointer_offset(
         OffsetView::Constant(value) => Some(value),
         _ => None,
     };
+    if let (Some(left), Some(right)) = (constant(&left), constant(&right))
+        && let Some(sum) = left.checked_add(right)
+    {
+        return AddressOffset::constant(sum);
+    }
     match (constant(&left), constant(&right)) {
-        (Some(left), Some(right)) => AddressOffset::constant(left + right),
         (Some(0), _) => right,
         (_, Some(0)) => left,
         _ => AddressOffset::raw_add(left, right),

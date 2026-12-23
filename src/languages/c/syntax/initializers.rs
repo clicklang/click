@@ -199,18 +199,15 @@ impl Parser {
             .get(struct_name)
             .expect("validated local struct array has a layout")
             .size_bytes();
+        let zero_stores = if compact {
+            self.zero_struct_initializer_level(CExpression::Variable(name.clone()), struct_name)?
+        } else {
+            Vec::new()
+        };
         let zero_fill = compact
             .then(|| {
                 let count = array_shape_element_count(array_shape)?;
-                CZeroFill::from_element_stores(
-                    name,
-                    element_width,
-                    count,
-                    &self.zero_struct_initializer_level(
-                        CExpression::Variable(name.clone()),
-                        struct_name,
-                    ),
-                )
+                CZeroFill::from_element_stores(name, element_width, count, &zero_stores)
             })
             .flatten();
         let start = self.position;
@@ -770,12 +767,12 @@ impl Parser {
             // so every omitted member has the same semantics as a positional
             // initializer, then apply explicit stores in source order.
             let mut zero_stores =
-                self.zero_struct_initializer_level(target_pointer.clone(), struct_name);
+                self.zero_struct_initializer_level(target_pointer.clone(), struct_name)?;
             zero_stores.extend(stores);
             stores = zero_stores;
         } else {
             for (_, field) in fields.into_iter().skip(field_index) {
-                stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field));
+                stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field)?);
             }
         }
         Ok(stores)
@@ -988,7 +985,7 @@ impl Parser {
                 element_width,
                 &initialized_children,
                 &mut stores,
-            );
+            )?;
         }
         Ok(stores)
     }
@@ -1012,23 +1009,23 @@ impl Parser {
         &self,
         target_pointer: CExpression,
         struct_name: &str,
-    ) -> Vec<CStatement> {
+    ) -> Result<Vec<CStatement>, CSyntaxError> {
         self.structs
             .get(struct_name)
             .expect("validated struct initializer has a layout")
             .fields_in_order()
             .into_iter()
-            .flat_map(|(_, field)| {
-                self.zero_struct_initializer_field(target_pointer.clone(), field)
+            .try_fold(Vec::new(), |mut stores, (_, field)| {
+                stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field)?);
+                Ok(stores)
             })
-            .collect()
     }
 
     pub(super) fn zero_struct_initializer_field(
         &self,
         target_pointer: CExpression,
         field: &RecordField,
-    ) -> Vec<CStatement> {
+    ) -> Result<Vec<CStatement>, CSyntaxError> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
         match field_shape(field) {
             FieldShape::StructArray(struct_name, dimensions, element_width) => {
@@ -1041,15 +1038,15 @@ impl Parser {
                     element_width,
                     &BTreeSet::new(),
                     &mut stores,
-                );
-                return stores;
+                )?;
+                return Ok(stores);
             }
             FieldShape::Struct(struct_name) => {
                 return self.zero_struct_initializer_level(field_pointer, struct_name);
             }
             FieldShape::ScalarArray(element_type, dimensions) => {
                 let element_count = dimensions.iter().product::<u32>();
-                return (0..element_count)
+                return Ok((0..element_count)
                     .map(|index| {
                         field_store(
                             offset_field_pointer(
@@ -1061,16 +1058,21 @@ impl Parser {
                             zero_initializer_value(element_type),
                         )
                     })
-                    .collect();
+                    .collect());
             }
             FieldShape::Scalar => {}
         }
-        vec![field_store(
+        if matches!(field.interface_type, InterfaceType::Union(_)) {
+            return Err(self.error_here(
+                "a struct with a union member cannot be zero-initialized in this slice",
+            ));
+        }
+        Ok(vec![field_store(
             field_pointer,
             field.interface_type,
             field.pointee_constant,
             zero_initializer_value(field.interface_type),
-        )]
+        )])
     }
 
     fn zero_embedded_struct_array_initializer_level(
@@ -1082,7 +1084,7 @@ impl Parser {
         element_width: u32,
         initialized_children: &BTreeSet<u32>,
         stores: &mut Vec<CStatement>,
-    ) {
+    ) -> Result<(), CSyntaxError> {
         // Each omitted child covers a contiguous run of row-major elements.
         let width = array_shape_element_count(&dimensions[1..]).expect("validated child width");
         for child in 0..dimensions[0] {
@@ -1099,9 +1101,10 @@ impl Parser {
                     target_pointer.clone(),
                     field_element_offset(index, element_width),
                 );
-                stores.extend(self.zero_struct_initializer_level(pointer, struct_name));
+                stores.extend(self.zero_struct_initializer_level(pointer, struct_name)?);
             }
         }
+        Ok(())
     }
 }
 
