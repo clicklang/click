@@ -191,7 +191,7 @@ local libc++ copy, which is not included.
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | FIXED, PR #7636 merged |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | about 125 lines | lane 15, done and tested; PR when #7639 merges |
-| 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | FIXED, PR #7646 merged |
+| 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | half: the wrapped count is fixed by #7646 (merged); `88/a_start_wrap` still verifies on 34a5f578 and needs the element index fix of 44, lane 6 next |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | FIXED, PR #7630 merged |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, tested; one PR with the pure-redeclaration repair, after #7630 |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | FIXED, PR #7597 merged |
@@ -809,6 +809,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Rerun on 34a5f578 (10:22 UTC), with the matching exporter: every row marked
+  fixed is refused, except the second route of 88, which had been marked fixed
+  by mistake. 113's program is now refused; lane 11 to say whether that closes it.
 - `loop ensuring` was silently not checked on every `do` loop and on loops
   whose guard assigns, calls or uses `i++` (a plain `a && b` was fine): the
   exit was not recorded (`forward_planning.rs` ~872). The fact is never used
