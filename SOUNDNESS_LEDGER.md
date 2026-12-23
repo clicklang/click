@@ -38,6 +38,7 @@ finding has a row in the table, don't trace it again.
 | 115, 70 | 21 |
 | 116 | 15; before 87 |
 | 79, 80, 117 | 23 |
+| 118 | 10 |
 | 109 | 18; measure first. 83 stays with 14 and 16 |
 | 110 | 9 |
 | 105, 108 | 28 |
@@ -179,6 +180,7 @@ Don't push only to update from `master`, reword or tidy.
 | 115 | 21 | C++: a local passed next to a call that changes it through its address is read after the change; clang gives 2 where 7 is proved (`languages/cpp/schema.rs` ~4721, `tools/cpp-exporter/main.cpp` ~3299) | small if no example relies on it | lane 21, PR after 70 |
 | 116 | 29 | stale guard cells (40) again, with #7589 applied: a call writes a global guard array that the resource names through an equal parameter (`primitives/resource_algebra.rs` ~5130, `facts_in_block`) | small if an index suffices | lane 15, follow-up to #7589 |
 | 117 | 23 | Rust: the message argument of `Option::expect` and `Result::expect` loses its own panic checks, so a division by zero in it verifies (`rust/charon/panics.rs`, `panic_body`) | small | lane 23, second PR with 79 and 80 |
+| 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | lane 10, with or right after #7585 |
 
 ## Large findings
 
