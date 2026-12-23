@@ -841,6 +841,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- #7654 (137, 140, 212) and lane 10's rule (103) are both needed: each leaves
+  `0 == 1` provable where the other refuses it (lane 28, 13:34 UTC); the merged
+  branches are being run. Offer them to the user as a pair.
 - Correction, 13:32 UTC: lane 8's b2358ed5 ALONE accepts a false claim
   (`178/lost_declared_write`: `owns *p; produces q[0..1];` loses the write to `*p`);
   lane 29's program took another path. Lane 8 is fixing it. Master refuses it.
