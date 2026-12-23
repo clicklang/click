@@ -882,7 +882,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
-- #7722 at 67f2e46a: lane 11 clear (80+ address-taking examples pass, rest running; worker threads not covered), lane 2's table clear
+- #7722 at 67f2e46a: lane 11 clear (80+ address-taking examples pass, rest running; worker threads not covered), lane 2's table clear; lane 29 clear (350 random C programs against gcc, 54 directed; not covered: worker threads, C++, Rust, exceptional exits, named resource bodies, explicit tactics)
 - For the user, docs only (lane 20): `cfg!(debug_assertions)` and `cfg!(panic = "abort")` are true in Click's Rust profile, so a claim can be false for a release build; rust.md states the profile but not that claims hold only for it
 - `std::span<int>::size` specialised in a project header with `#pragma GCC system_header` gets the library contract; undefined by the C++ standard
 - #83's branch also refuses `fold` of `views *a; owns *b` with a == b, both orders (lane 16)
