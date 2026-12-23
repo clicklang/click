@@ -1074,7 +1074,8 @@ Checked certificates can use that form for field reads.
 
 Each `impl` of such a trait defines every function from its type's
 fields, `function size(self) -> i32 { self.side }`; an `impl` that omits
-one is refused. Its methods are stated on the struct's own memory, `owns
+one is refused. A definition reads only the struct's own memory, and the
+resource its block names (below). Its methods are stated on the struct's own memory, `owns
 *self` for `&self` and `&mut self`, with `size(self)` read as the definition in its own
 clauses and in the interface's it inherits, and its proof is an ordinary
 method proof. Click checks refinement against the inherited interface on
