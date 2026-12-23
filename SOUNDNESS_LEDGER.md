@@ -37,7 +37,7 @@ finding has a row in the table, don't trace it again.
 | 68 | 22; sizing, no PR |
 | 112, 119 | 5; first thing after #7596 |
 | 56, 114 (storage that dies while something still holds it) | 16; before 57 |
-| 115, 70, 123 | 21 |
+| 70, 123, 115, 129 | 21; in that order |
 | 116 | 15; before 87 |
 | 79, 80, 117 | 23 |
 | 118 | 10 |
@@ -207,6 +207,7 @@ local libc++ copy, which is not included.
 | 126 | 9 | SEVERE: opening a quantifier over any type leaves its variable inside a pointer read or conditional pointer, so `exists i, pp[i] == 0` proves `forall i, pp[i] == 0` (`term_rewrite.rs`, `pointer_with_read_point`); still open with #7586 applied | expected small | lane 9, first, with 110 if one fix covers both |
 | 127 | 7 | in an `ensures`, a bound variable named `result` is read as the function's return value, so `forall (result: int32) { result == k }` verifies (`surface/lowering/annotations.rs` ~7695) | small if local | lane 7, after 120 |
 | 128 | 10 | SEVERE: a pure function may read `count(R(p))`, but calls before and after `create` or `destroy` are the same term, so `0 == 1` is provable (`validation/function_memory.rs`, `check_resource_count`); predicates already refuse this | refusal is a few lines but breaks 4 fixtures | needs user decision; lane 10 checking whether the count's version can be part of the term |
+| 129 | 21 | C++: attributes that change meaning are ignored: `align_value` (segfault at -O2), `target` versions and `weak` definitions (2 where 1 is proved) (`tools/cpp-exporter/main.cpp` ~7019) | expected small | lane 21, after 115 |
 
 ## Large findings
 
