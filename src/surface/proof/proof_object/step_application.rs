@@ -399,6 +399,11 @@ impl<'a> Proof<'a> {
     ) {
         use crate::surface::proof::raise_lower_audit::{self as audit, RoundTrip};
         use crate::surface::proof::raise_lower_census::kind;
+        // Lowering stops at a limit the audited step already reached, though
+        // the audit charges nothing. That says nothing about the raised form.
+        if crate::instrumentation::without_charging(crate::instrumentation::deadline_exceeded) {
+            return;
+        }
         let scope = crate::surface::proof::attempt::search_scope("raise-lower audit");
         let ((outcome, raised, lowered, owes), reasons) = audit::collecting_reasons(|| {
             crate::instrumentation::without_charging(|| {
