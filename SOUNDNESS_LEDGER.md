@@ -47,7 +47,7 @@ finding has a row in the table, don't trace it again.
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
 | 133 | 25 |
-| 148 | 17; after 73 |
+| 148 | 17; after 73, no PR |
 | 145 | 14; after 64 and 97 |
 | 141, 143 | 10; one rule at the definition |
 | 118 | 10 |
@@ -137,7 +137,7 @@ local libc++ copy, which is not included.
 | 44 | 6 | SEVERE: bounds checks on an `int` index wrap mod 2^32 when scaled to bytes, so `p[536870912]` on `int64* p` with one owned element verifies and segfaults | two small fixes, if each stands alone | byte distance in PR #7607; element index still open, after 88 |
 | 45 | 12 | SEVERE: a loop with no `owns` clause can write memory gained after function entry (e.g. `malloc`) and Click keeps the pre-loop value (`functions.rs` ~10429; back-edge write check skipped for proof-driven loops) | about 140 lines, if no existing proof breaks | PR #7609 |
 | 46 | 13 | a folded composite hides uninitialized bytes from the call's initialization check (`functions/call_initialization.rs`) | LARGE | needs user decision; lane 13 to measure option 1 |
-| 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, one PR with 31 and 32 |
+| 47 | 17 | after a call that may have freed a block, a later read of a pointer to it is decided different from it (`retire_contract_heap_allocation_claim` keeps no record) | small | lane 17, its own PR after #7593 |
 | 48 | 20 | `std::span::size_bytes()` is an exact product but wraps in reality, and the constructor never bounds the count (`library/cpp/span.interface.click`) | one line in `span.interface.click`; one test needs a bound on `n` | needs user decision, ready; 38 of 39 span tests pass (lane 20) |
 | 49 | 24 | a generic Rust function that drops its `T` hides the side effects of a concrete type's `Drop` (`rust/charon.rs`, `call_instantiation`) | small | FIXED, PR #7591 merged |
 | 50 | 9 | `obtain`/`instantiate` over a `spec enum` leave the bound variable inside memory leaves, so separate witnesses match and `false` follows (`reasoning/substitution.rs:3160`) | small | FIXED, PR #7586 merged |
@@ -238,7 +238,7 @@ local libc++ copy, which is not included.
 | 145 | 14 | a `branch ensuring` that lists `views p[a..b]` adds `a <= b` as a fact without proving it; 0 at run time where 1 is proved (`proof/execution.rs` ~4330, `interface_join_resources`); same mistake as 39 | expected small | lane 14, fix written (about 20 lines), after #7611 |
 | 146 | 19, 20 | gcc uses its own `isinf` and `isnan` even when the program defines functions with those names; with #7600 Click uses the program's body, so a wrong result can be proved | small | lane 20, follow-up to #7600 |
 | 147 | 18 | SEVERE: a function may read a global it doesn't own or view, so one thread can read it while another writes it; 7 at run time where 0 is proved, and ThreadSanitizer reports the race | unknown; sequential proofs could stay as they are | needs user decision; lane 18 measuring |
-| 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits) | probably a few lines | lane 17, after 73 |
+| 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits) | probably a few lines | lane 17 trying a fix, no PR; a `throws` contract has no way to hand a block back, so it may need a user decision |
 
 ## Large findings
 
@@ -721,6 +721,8 @@ written and timed.
 
 ## Other notes
 
+- Also reviewed, no bypass found: #7602, #7603, #7605, #7606, #7607, #7608.
+  #7603 now refuses the valid `typedef int *P; P *a, b;`, which verified before.
 - Crash, not a hole (lane 18): with `static int g;`, the clause
   `requires separate(memory(out[0..1]), memory(g))` fails an assertion in
   `src/surface/lowering/annotations/elaborator.rs:95`.
