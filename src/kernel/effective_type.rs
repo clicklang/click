@@ -334,8 +334,12 @@ impl CAccessClass {
     /// is consistent with what a member access through that struct may
     /// touch, so a pointer to a member of an enclosing struct is accepted.
     pub fn may_designate(&self, object: &Self) -> bool {
-        match self {
-            Self::Struct(container) => Self::member(container.clone(), None).may_access(object),
+        match (self, object) {
+            (Self::Struct(container), Self::Struct(_)) => {
+                Self::member(container.clone(), None).may_access(object)
+            }
+            // Which member the callee accesses is not known here.
+            (Self::Struct(_), _) => true,
             _ => self.may_access(object),
         }
     }
@@ -502,5 +506,7 @@ mod tests {
         assert!(callback.may_access(&CAccessClass::VOID_POINTER));
         assert!(!callback.may_access(&pointer(CScalarClass::Int, true, 1)));
         assert!(!callback.may_access(&LONG));
+        // A call does not say which member it accesses.
+        assert!(callbacks.may_designate(&LONG));
     }
 }
