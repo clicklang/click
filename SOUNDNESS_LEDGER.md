@@ -771,6 +771,8 @@ written and timed.
 
 ## Other notes
 
+- Crash, not a hole (lane 6, assigned to lane 23): calling a declared-only C
+  function that returns a struct by value panics, `languages/c/syntax.rs:3462`.
 - C++ `fee_rounding_pattern` slowdown is not a regression (lane 19): #7578 lets
   13 of 19 altered proofs get past a true step it couldn't prove before, so they
   now reach the false claim and use the full search budget. The 30 s limit is
