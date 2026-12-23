@@ -68,10 +68,11 @@ pub use functions::unfold_resource_instance_naming_cells;
 pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
-    composite_resource_contained_value_domains, instance_body_memory_children,
-    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
-    instantiate_private_member_body_facts, lower_composite_resource_condition,
-    lower_composite_resource_contained, lower_composite_resource_required_facts,
+    choose_fold_witnesses, composite_resource_contained_value_domains,
+    instance_body_memory_children, instantiate_composite_resource_facts_at,
+    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
+    lower_composite_resource_condition, lower_composite_resource_contained,
+    lower_composite_resource_required_facts,
 };
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;

@@ -1,9 +1,10 @@
-# A recorded origin with the body's tag is the witness
+# A fold takes a recorded origin with the body's tag
 
 The control for `a_witness_takes_a_recorded_origin_only_with_the_bodys_tag_rejected.md`.
-Here the word's recorded origin satisfies the body's equation, so it is the
-witness: with the offset an argument of the resource, written as a constant in
-the body, or equal to that constant by a fact.
+Here the word's recorded origin satisfies the body's equation, so `fold` closes
+the body with it, and opening the resource again finds it: with the offset an
+argument of the resource, written as a constant in the body, or equal to that
+constant by a fact.
 
 ```c filename=witness_origin_same_tag.c
 struct node { int v; unsigned long word; };
@@ -41,8 +42,7 @@ void refold(uint64* n, int32* q, uint64 w) {
     requires w == address(q) + 8u64;
     owns h(n, w, 8u64);
 } by {
-    let { cell: c } = unfold(h(n, w, 8u64));
-    have c == q by close();
+    unfold(h(n, w, 8u64));
     step();
     fold(h(n, w, 8u64));
     step_until(function.exit);

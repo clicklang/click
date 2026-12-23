@@ -3032,6 +3032,16 @@ recorded origin cannot fold, and the diagnostic names the missing body fact.
 The origin is used only when the `where` equation holds of it, tag included:
 knowing `w == address(q)` does not make `q` the witness of
 `w == address(cell) + n[0]` (`mdtests/a_witness_takes_a_recorded_origin_only_with_the_bodys_tag_rejected.md`).
+Unfolding never uses it, since two pointers can have one address
+(`mdtests/a_witness_is_not_the_pointer_its_word_was_made_from_rejected.md`): state
+`cell == p` in the body when the resource's reader needs the pointer itself.
+
+Folding a resource and unfolding it again finds the same witness
+(`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
+witness is a new pointer after anything that could have replaced the resource: a
+call whose contract transfers a resource, a lock, a thread's join, a loop, or a
+branch with an arm that folded it with another witness
+(`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in

@@ -780,7 +780,10 @@ fn join_paths(
             match joined {
                 Ok((joined, facts)) => {
                     path.facts.extend(facts);
-                    let next = joined.parent().clone();
+                    let mut next = joined.parent().clone();
+                    // The worker may have closed a resource it returns with
+                    // other witnesses.
+                    next.renew_witness_names();
                     StatementOutcome::Normal(Box::new(next))
                 }
                 Err(error) => StatementOutcome::RuntimeError(error),

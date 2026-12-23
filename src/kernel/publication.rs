@@ -547,6 +547,8 @@ pub(crate) fn resolve_observed_publications(
                 },
                 assumptions,
             );
+            // The publisher chose the payload's witnesses.
+            next.renew_witness_names();
         }
     }
     next

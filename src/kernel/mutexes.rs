@@ -55,14 +55,18 @@ impl<'a> ProtocolSite<'a> {
     }
 
     /// Installs `memory` at `state`, a step of its own, or stages it as a
-    /// step of the call in progress.
+    /// step of the call in progress. A protected resource may come back with
+    /// other witnesses; the call in progress renews their names itself.
     pub(in crate::kernel) fn install(
         self,
         state: &mut ExecutionState,
         memory: crate::kernel::SymbolicMemory,
     ) {
         match self {
-            Self::Own => state.set_memory_directly(memory),
+            Self::Own => {
+                state.set_memory_directly(memory);
+                state.renew_witness_names();
+            }
             Self::InCall { .. } => state.stage_memory_directly(memory),
         }
     }

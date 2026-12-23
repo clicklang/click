@@ -12714,6 +12714,24 @@ impl ExecutionState {
         self.state_at_mut().point = self.state_at().point.after_point_writes(writes);
     }
 
+    /// Take the witnesses a fold chose while evaluating its body in
+    /// `evaluation`, a scratch state standing where this one stands.
+    pub(in crate::kernel) fn keep_witness_choices_of(&mut self, evaluation: &Self) {
+        self.state_at_mut()
+            .point
+            .keep_witness_choices_of(&evaluation.state_at().point);
+    }
+
+    /// See [`super::program_point::PathLink::renew_witness_names`].
+    pub(in crate::kernel) fn renew_witness_names(&mut self) {
+        self.state_at_mut().point.renew_witness_names();
+    }
+
+    /// See [`super::program_point::PathLink::choose_witness`].
+    pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: Address) {
+        self.state_at_mut().point.choose_witness(name, pointer);
+    }
+
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
     /// it staged none, so each contract call has one. `created` is the block of

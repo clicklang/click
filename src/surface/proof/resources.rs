@@ -3544,6 +3544,32 @@ fn fold_composite_resources_on_outcome_with_facts(
             }
         }
         let resource = &frozen_resource;
+        if !composite_body.witnesses().is_empty() {
+            let resource = match resource {
+                ResourceClause::Quantified { resource, .. } => resource.as_ref(),
+                _ => resource,
+            };
+            let target = lower_resource_clause_at_state_with_assumptions(
+                resource,
+                parameter_binding,
+                current,
+                result,
+                pure_facts.assumptions(),
+                Some(spec_definitions),
+            )?;
+            let held = current.resources().clone();
+            crate::kernel::choose_fold_witnesses(
+                &target,
+                crate::surface::verification::compiled_composite_resource_definitions(
+                    resource_environment,
+                    spec_definitions,
+                )?,
+                current,
+                &held,
+                pure_facts.assumptions(),
+            );
+        }
+        let state = &*current;
         let mut substitutions =
             resource_argument_substitutions(definition, resource, claim_label, path_index)?;
         extend_substitutions_with_witnesses(

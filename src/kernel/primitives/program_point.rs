@@ -383,6 +383,8 @@ pub(super) struct PointNode {
     /// Start of the single-predecessor suffix whose writes are all
     /// direct and non-static. This is a path identity, never a memory id.
     nonstatic_origin: ProgramPointId,
+    /// The witness names the path arrived with ([`PathLink::witnesses_since`]).
+    witnesses: WitnessNames,
     /// The number of points before this one on its longest path from the
     /// path's start: one more than its deepest predecessor. A walk back
     /// toward an ancestor stops once it reaches the ancestor's depth.
@@ -890,7 +892,44 @@ pub(in crate::kernel) mod session_nodes {
 /// It is not part of a state's equality, hashing or order: two states are
 /// equal when they hold the same things, wherever each was reached.
 #[derive(Clone, Default)]
-pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
+pub struct PathLink(
+    Option<ProgramPointId>,
+    IndexedView,
+    EntrySetup,
+    WitnessNames,
+);
+
+/// How a resource opened here names a witness its body does not determine.
+///
+/// The name belongs to one stretch of the path: `since` identifies the last
+/// place where another owner could have replaced a folded resource (a call that
+/// returns resources, a lock, a thread's join, a loop head, or a branch join
+/// whose arms chose differently). `chosen`
+/// holds the pointers folds on this stretch closed a body with, by name.
+#[derive(Clone, Default)]
+struct WitnessNames {
+    since: Option<ProgramPointId>,
+    chosen: Option<Arc<imbl::HashMap<u64, super::Address>>>,
+}
+
+impl WitnessNames {
+    fn starting_at(id: ProgramPointId) -> Self {
+        Self {
+            since: Some(id),
+            chosen: None,
+        }
+    }
+
+    /// Whether no fold made a choice in one and not in the other.
+    fn agrees(&self, other: &Self) -> bool {
+        self.since == other.since
+            && match (&self.chosen, &other.chosen) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                _ => false,
+            }
+    }
+}
 
 /// Whether a link stands at a function entry whose setup is still being
 /// built: the by-value input objects, the loadable cells and the entry
@@ -1252,6 +1291,35 @@ impl PathLink {
         self.after_with_index(memory, steps, PointTransition::CallEffect(created))
     }
 
+    /// Another owner may have replaced a folded resource here, so the
+    /// witnesses of a body opened from now on are new.
+    pub(in crate::kernel) fn renew_witness_names(&mut self) {
+        self.3 = WitnessNames::starting_at(ProgramPointId::fresh());
+    }
+
+    /// The stretch of the path a witness named here belongs to.
+    pub(in crate::kernel) fn witnesses_since(&self) -> Option<ProgramPointId> {
+        self.3.since
+    }
+
+    /// The pointer a fold on this stretch of the path closed a body with, for
+    /// the witness `name` names.
+    pub(in crate::kernel) fn chosen_witness(&self, name: u64) -> Option<&super::Address> {
+        self.3.chosen.as_deref()?.get(&name)
+    }
+
+    /// Take the choices made at `evaluation`, a copy of this link.
+    pub(super) fn keep_witness_choices_of(&mut self, evaluation: &Self) {
+        self.3.chosen.clone_from(&evaluation.3.chosen);
+    }
+
+    /// Record the pointer a fold closes a body with. Only a fold may: the
+    /// body is checked for `pointer`, so opening it again finds `pointer`.
+    pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: super::Address) {
+        let chosen = self.3.chosen.as_deref().cloned().unwrap_or_default();
+        self.3.chosen = Some(Arc::new(chosen.update(name, pointer)));
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
@@ -1372,9 +1440,14 @@ impl PathLink {
                 .parameter_read_anchor(&AddressBase::ExternalArgument)
                 .or_else(|| predecessor.as_read_anchor())
         });
+        let witnesses = match predecessors.as_ref() {
+            [first, rest @ ..] if rest.iter().all(|arm| arm.3.agrees(&first.3)) => first.3.clone(),
+            _ => WitnessNames::starting_at(id),
+        };
         let node = Arc::new(PointNode {
             id,
             nonstatic_origin: id,
+            witnesses: witnesses.clone(),
             touch_index: {
                 let touch = touches::Touch::at(id, path_depth(&predecessors));
                 // An arm without a recorded view restarts history.
@@ -1404,7 +1477,12 @@ impl PathLink {
             point_writes: None,
         });
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
+        Self(
+            Some(id),
+            IndexedView::Recorded,
+            EntrySetup::Closed,
+            witnesses,
+        )
     }
 
     fn reached_from(
@@ -1446,6 +1524,11 @@ impl PathLink {
         let external_read_start = external_read_start(&predecessors, steps.as_deref(), &memory);
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
+        let replaced = point_writes.is_some() || transition == PointTransition::LoopHead;
+        let witnesses = match predecessors.as_ref() {
+            [parent] if !replaced => parent.3.clone(),
+            _ => WitnessNames::starting_at(id),
+        };
         let node = Arc::new({
             let edge = indexed_transition(&predecessors, steps.as_deref(), &memory, transition);
             let point_read_index = point_read_index(edge, id, transition);
@@ -1475,6 +1558,7 @@ impl PathLink {
             PointNode {
                 id,
                 nonstatic_origin,
+                witnesses: witnesses.clone(),
                 touch_index,
                 depth,
                 function_entry: transition == PointTransition::FunctionEntry,
@@ -1494,7 +1578,12 @@ impl PathLink {
         let id = node.id;
         super::record_memory_occurrence(&node.memory, id);
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
+        Self(
+            Some(id),
+            IndexedView::Recorded,
+            EntrySetup::Closed,
+            witnesses,
+        )
     }
 
     /// The steps the path took from its predecessor to this point.
@@ -1675,7 +1764,7 @@ fn external_read_start(
     steps: Option<&StepLog>,
     memory: &SharedMemory,
 ) -> Option<ReadVersionPoint> {
-    let [from @ PathLink(Some(_), view, _)] = predecessors else {
+    let [from @ PathLink(Some(_), view, ..)] = predecessors else {
         return None;
     };
     let point = from.node()?;
@@ -1794,7 +1883,7 @@ fn indexed_transition<'a>(
     memory: &'a SharedMemory,
     transition: PointTransition<'_>,
 ) -> Option<IndexedTransition<'a>> {
-    let [from @ PathLink(Some(_), _, _)] = predecessors else {
+    let [from @ PathLink(Some(_), ..)] = predecessors else {
         return None;
     };
     let source = match steps {
@@ -2230,7 +2319,12 @@ impl ProgramPoint {
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
             memory: PointMemory::OfPoint(node.memory.arena_id()),
-            path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
+            path: PathLink(
+                Some(node.id),
+                IndexedView::Recorded,
+                EntrySetup::Closed,
+                node.witnesses.clone(),
+            ),
             read,
         }
     }
@@ -2252,7 +2346,12 @@ impl ProgramPoint {
         let point = match memory.occurrence() {
             Some(node) => Self {
                 memory: PointMemory::Snapshot(memory.clone()),
-                path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
+                path: PathLink(
+                    Some(node.id),
+                    IndexedView::Recorded,
+                    EntrySetup::Closed,
+                    node.witnesses.clone(),
+                ),
                 read: ReadSelection::Unselected,
             }
             .settled(),
