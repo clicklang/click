@@ -32,6 +32,7 @@ finding has a row in the table, don't trace it again.
 | 94 (grown `calloc`), 106 | 17; leave the general range check to 13 |
 | 16, 45 | 12 |
 | 67 (C++ linking) | 22 |
+| 124 | 11; first after #7595 |
 | 107 | 12 |
 | 68 | 22; sizing, no PR |
 | 112, 119 | 5; first thing after #7596 |
@@ -194,6 +195,7 @@ local libc++ copy, which is not included.
 | 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13 to judge |
 | 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, after 101 |
 | 123 | 29 | C++: a default argument using `__builtin_LINE()` or similar is evaluated where it is written, not at the call; 3 at run time where 1 is proved; still open with #7588 applied | small | lane 21, with 70 |
+| 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
 
 ## Large findings
 
