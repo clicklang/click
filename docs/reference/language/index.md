@@ -2420,6 +2420,13 @@ population is empty and no member custody remains outstanding. See
 member these operations preserve membership, require no population
 authority, and must restore the same member. An ordinary composite can
 also be folded directly from its body.
+While the body is open, the member itself cannot be lent, given to a worker,
+published, or put inside another resource, under any equal name: whoever took
+it could open the body a second time
+(`mdtests/an_open_member_cannot_be_folded_into_another_resource.md`,
+`mdtests/an_open_member_cannot_be_lent_under_an_equal_name.md`). Pass the
+exposed pieces, or `fold` the member first
+(`mdtests/a_closed_member_may_be_lent_under_an_equal_name.md`).
 `docs/concepts/resources.md` describes populations, controls, and worker and
 mutex custody in more detail.
 

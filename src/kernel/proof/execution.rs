@@ -2027,6 +2027,13 @@ impl CheckedResourceRewrite {
             checked.before_state = before_state.clone();
             return Ok(checked);
         }
+        if !after_state.keeps_open_members(
+            before_state.resources(),
+            after_state.resources(),
+            after_facts.assumptions(),
+        ) {
+            return Err(crate::kernel::population_access::OPEN_MEMBER_REFUSAL.into());
+        }
         // A family that reaches no population keeps its ordinary definition
         // law; only population-reaching bodies take the checks below.
         let reaches_population = match selected.resource() {
