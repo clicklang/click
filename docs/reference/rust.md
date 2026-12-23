@@ -1150,8 +1150,11 @@ crate does not write. The names are in
 of the crate, its workspace members and its generated sources, whether the roots
 reach the item or not. It also refuses either attribute where the symbol cannot
 be read: in a macro the crate defines, as `#![no_mangle]` inside a function, or
-with a value other than a plain string, such as `concat!(...)`. Click does not look for such items in
-the code of crates.io dependencies, or in assembly
+with a value other than a plain string, such as `concat!(...)`. `asm!`,
+`global_asm!` and `naked_asm!` may hold only instructions, numbered labels and
+data, in plain string literals: a named label, or a directive such as `.globl` or
+`.set`, can define any symbol. Click does not look for such items in the code of
+crates.io dependencies
 (`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
 
 ### `extern` block functions
