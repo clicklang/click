@@ -10076,7 +10076,9 @@ mod frontend_identity_tests {
         let capture = include_str!(
             "../../../mdtests/cpp-imports/cpp_virtual_method_interface/.click/captures/fixture/shapes.cpp.click-cpp.json"
         );
-        let mut value: serde_json::Value = serde_json::from_str(capture).unwrap();
+        // Loading a capture puts the unit's directory here.
+        let capture = capture.replace("$unit", "/unit");
+        let mut value: serde_json::Value = serde_json::from_str(&capture).unwrap();
         let validate = |value: &serde_json::Value| {
             let export: CppExport = serde_json::from_value(value.clone()).unwrap();
             export.validate(
