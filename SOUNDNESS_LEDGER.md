@@ -93,7 +93,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | small if loop proofs keep verifying | lane 15 |
 | 88 | 6 | same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`) | LARGE for now | lane 6 tracing |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
-| 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | size not settled | lane 22 |
+| 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | lane 26 |
 | 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, next PR |
 | 93 | 13 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
@@ -103,6 +103,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 97 | 14 | subscripts of a multidimensional array member in a resource fact are never checked, so the fact can read past the array (`definition_validation.rs`, `ResourceReadCollector::expression`) | small if separable from 62 | lane 14, with 64 and 65 |
 | 98 | 27 | a call that writes a byte range starting 2^31 below its base is judged separate from a cell inside it; proves `0 == 1` (`kernel/memory_history.rs` ~2856) | small | lane 27 fixing |
 | 99 | 28 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | lane 28, refusal first |
+| 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 
 ## Large findings
 
@@ -448,6 +449,21 @@ textually identical, and `static inline` helpers from shared headers.
 Options: (1) compare a structural identity of the definition and everything it
 reaches; (2) the importing sidecar verifies the contract against its own body;
 (3) stopgap: print an assumption line for each such contract, refusing nothing.
+
+### 100. `span_state` goes stale when its span is overwritten
+
+`struct H { std::span<int> s; int k; };` and
+`bool probe(H& x, const H& y) noexcept { x = y; return x.s.empty(); }`.
+Holding `owns x` and `owns state: span_state(&x.s as (uint8*))`, Click proves
+`old(state.count) == 0u64 implies result`; with `x.s` empty and `y.s` of size 2
+the program returns false. `span_state` is abstract and owns none of the
+descriptor's bytes. The reproduction takes the first `span_state` as a
+precondition; no whole program is known to start from nothing.
+
+Options: `span_state` owns the bytes, or `empty()` and the copy constructor use
+the `std_span_data`/`std_span_size` model that `size()` and `data()` use. Both
+change a documented library contract. `vector_state` may have the same gap.
+Decide with 48.
 
 ## Other notes
 
