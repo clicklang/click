@@ -290,13 +290,47 @@ pub(super) fn checked_access_mode_refinement_adapter(
     else {
         return Ok(Some(false));
     };
-    Ok(Some(resource_context_definitionally_contains(
-        &recovered,
-        &promised,
-        &[],
-        &contract_post.program_point(),
-        assumptions,
-    )))
+    Ok(Some(
+        resource_context_after_supplying(
+            &recovered,
+            &promised,
+            &[],
+            &contract_post.program_point(),
+            assumptions,
+        )
+        .is_some_and(|unclaimed| {
+            unclaimed_owner(&unclaimed, [contract, function], assumptions).is_none()
+        }),
+    ))
+}
+
+/// A resource the implementation leaves that the target does not return, and
+/// that its caller would have to know about. As at a function's own exit,
+/// memory, abstract resources and folded resources over memory may be given
+/// up; an allocation or a counted member may not.
+fn unclaimed_owner<'a>(
+    unclaimed: &'a ResourceContext,
+    interfaces: [&FunctionContractInterface; 2],
+    assumptions: &PureFactContext,
+) -> Option<&'a ResourceFact> {
+    let may_be_given_up = |resource: &Resource| match resource {
+        Resource::Memory(_) => true,
+        Resource::Composite { name, .. } => interfaces
+            .iter()
+            .find_map(|interface| interface.composite_resource_definition(name))
+            .is_some_and(|body| !body.may_own_allocation() && !body.reaches_population()),
+        Resource::Token { name, .. } => interfaces
+            .iter()
+            .any(|interface| interface.is_ordinary_abstract_family(name)),
+        _ => false,
+    };
+    unclaimed.facts().iter().find(|fact| {
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(fact, ResourceFact::Own(resource, _) if !may_be_given_up(resource))
+            && !fact.owned_quantity_stored().is_some_and(|quantity| {
+                crate::kernel::stored_quantity_is_zero(quantity, assumptions)
+            })
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -525,15 +559,20 @@ fn framed_resource_transition_refines(
             ));
         }
     };
-    if !resource_context_definitionally_contains(
+    let Some(unclaimed) = resource_context_after_supplying(
         &concrete_output,
         &contract_ensures,
         &[],
         &contract_post.program_point(),
         assumptions,
-    ) {
+    ) else {
         return Err(Incompatible(
             "the source contract does not return the resources promised by the target contract",
+        ));
+    };
+    if unclaimed_owner(&unclaimed, [contract, function], assumptions).is_some() {
+        return Err(Incompatible(
+            "the source contract leaves a resource that the target contract does not return",
         ));
     }
     Ok(())
