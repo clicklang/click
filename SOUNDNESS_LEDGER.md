@@ -828,6 +828,13 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- "recapture C++", option b is written (lane 22): `claude/soundness-22-capture-identity`
+  39e134a059, an 8-line check in `load_unit` (`languages/cpp/import.rs`) and one
+  test; no version raise, nothing regenerated yet; 106 + 80 tests pass. No PR:
+  needs the user's yes. A C capture stores preprocessed text that every verify
+  parses again, so most C fixes reach old captures (lane 22, by reading).
+- 210 in Rust: lane 22 expects #7683 to refuse it (shared contract code);
+  lane 24's run decides. 68 trial: C++ 511 of 515, scaling and linker 2,248 of 2,248.
 - Crashes with huge ranges, not holes (lane 15): `owns o[-1073741824..1073741823]`
   on `int32*` gives an internal error ("requires the verifier to have assumed a
   condition fact that cannot hold"); joining `o[-1000000000..0]` with
