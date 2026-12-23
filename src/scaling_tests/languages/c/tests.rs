@@ -294,8 +294,9 @@ fn scans_for_addresses_taken_in_loops_read_each_token_once() {
     ] {
         let work = [32usize, 64, 128].map(|count| {
             let source = source(statement, count);
-            let (parsed, work) =
-                crate::instrumentation::measure_deterministic_work(|| parse_function(&source));
+            let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                syntax::parse_function(&source)
+            });
             parsed.unwrap();
             work
         });

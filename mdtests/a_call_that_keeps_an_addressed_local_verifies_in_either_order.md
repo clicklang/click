@@ -1,6 +1,6 @@
 # A call that keeps an addressed local may stand beside a read of it
 
-The contract, here the inlined body, shows that the call leaves `x` unchanged, so
+The callee, here inlined, leaves `x` unchanged, so
 both orders give one value.
 
 ```c filename=order.c
