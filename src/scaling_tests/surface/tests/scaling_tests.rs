@@ -13484,3 +13484,46 @@ fn resource_definitions_compile_once_per_file_not_per_function_or_step() {
         "definition compiles grew with the number of functions: {compiles:?}"
     );
 }
+
+/// A pure function of a slice records the state its body reads. Keeping its
+/// value across stores elsewhere costs a bounded amount for each store, and
+/// grows with the slice's length no more than a function of a pointer does.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 5s, whole verifications at several sizes"]
+fn slice_function_frames_scale_with_stores_and_not_with_length() {
+    use crate::instrumentation::measure_deterministic_work;
+    let work = |of_slice: bool, stores: usize, length: usize| {
+        let body = (0..stores)
+            .map(|index| format!("q[{index}] = 1; "))
+            .collect::<String>();
+        let program = format!("void w(unsigned char* p, unsigned char* q) {{ {body}}}");
+        let call = if of_slice {
+            format!("head(slice::from_raw_parts(p, {length}u64))")
+        } else {
+            "first(p)".to_string()
+        };
+        let source = format!(
+            "import click::rust::slice; verifying \"w.c\"; \
+             function head(s: Slice<uint8>) -> uint8 {{ slice::as_ptr(s)[0] }} \
+             function first(s: uint8*) -> uint8 {{ s[0] }} \
+             void w(uint8* p, uint8* q) {{ views p[0..{length}]; owns q[0..{stores}]; \
+             requires {call} == 7u8; ensures {call} == 7u8; }}"
+        );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("w.c", &program)]));
+        result.unwrap();
+        work
+    };
+    work(true, 2, 2);
+    let by_stores = [4, 8, 16].map(|stores| work(true, stores, 2));
+    for pair in by_stores.windows(2) {
+        assert!(pair[1] <= pair[0] * 2, "stores: {by_stores:?}");
+    }
+    let growth = |of_slice| work(of_slice, 4, 1 << 20) - work(of_slice, 4, 2);
+    let (of_slice, of_pointer) = (growth(true), growth(false));
+    assert!(
+        of_slice <= of_pointer * 2,
+        "length: slice {of_slice}, pointer {of_pointer}"
+    );
+}
