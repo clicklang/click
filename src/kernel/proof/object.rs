@@ -280,6 +280,8 @@ pub enum PropositionCloseError {
     UnavailableSide(Proposition),
     ExpectedFiniteUniversal,
     MissingFiniteInstance(Proposition),
+    /// The work budget ran out while an instance was being formed.
+    FiniteInstanceWorkExhausted,
     /// An explicit premise of a guarded induction application is not held.
     InductionPremiseUnavailable(Proposition),
     InstantiateQuantifiedUnavailable,
@@ -1661,6 +1663,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             return Err(PropositionCloseError::ExpectedFiniteUniversal);
         };
         for (_, instance) in instances {
+            let instance = instance.ok_or(PropositionCloseError::FiniteInstanceWorkExhausted)?;
             // The structural instance check, not the general prover: an
             // instance that is itself quantified is a further proof step.
             if let Some(missing) =

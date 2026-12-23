@@ -4,6 +4,11 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/validation/declaration_expansion.rs");
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DeclaredResourceInfo {
     fields: std::sync::Arc<BTreeMap<String, (usize, ClickType)>>,
@@ -792,26 +797,31 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
         ));
     }
     let mut loaded: Vec<LibraryModule> = Vec::new();
-    let mut context = empty_library_file()?;
+    // Keep the two schema inputs contiguous. Borrow earlier signatures
+    // from their modules. The parser never needs a second copy of the
+    // library's theorems, proofs, predicates or function bodies.
+    let mut algebraic_types = crate::surface::tuples::definitions();
+    let tuple_count = algebraic_types.len();
+    let mut prior_resources = Vec::new();
     let mut next_resource_field_variable = crate::surface::lowering::FIRST_RESOURCE_FIELD_VARIABLE;
     for (position, (identity, source)) in modules.iter().enumerate() {
-        let callees = context
-            .function_blocks()
+        let callees = loaded
             .iter()
+            .flat_map(|module| module.file.function_blocks())
             .map(parser::ImportedCallee::Function)
             .chain(
-                context
-                    .contract_definitions()
+                loaded
                     .iter()
+                    .flat_map(|module| module.file.contract_definitions())
                     .map(parser::ImportedCallee::Contract),
             )
             .collect::<Vec<_>>();
-        let resources = context.resource_definitions().iter().collect::<Vec<_>>();
+        let resources = prior_resources.iter().collect::<Vec<_>>();
         let (module, _) = parser::parse_file_items_for_module(
             source,
             identity,
             0,
-            context.algebraic_type_definitions(),
+            &algebraic_types[tuple_count..],
             &callees,
             &resources,
             &[],
@@ -862,18 +872,16 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
                 predicate.name = format!("{path}::{}", predicate.name);
             }
         }
-        let mut algebraic_types = crate::surface::tuples::definitions();
-        algebraic_types.extend(context.algebraic_type_definitions.iter().cloned());
-        algebraic_types.extend(module.algebraic_type_definitions.iter().cloned());
+        algebraic_types.extend_from_slice(module.algebraic_type_definitions());
         // Assign field variables in module order so a contract is identical
         // in every cached selection that includes it.
         next_resource_field_variable = crate::surface::lowering::annotate_resource_field_schemas(
             &mut module,
-            context.resource_definitions(),
+            &prior_resources,
             &algebraic_types,
             next_resource_field_variable,
         )?;
-        append_library_module(&mut context, module.clone());
+        prior_resources.extend_from_slice(module.resource_definitions());
         loaded.push(LibraryModule {
             file: module,
             closure,

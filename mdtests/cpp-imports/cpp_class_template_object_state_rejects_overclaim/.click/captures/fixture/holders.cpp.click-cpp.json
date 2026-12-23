@@ -510,7 +510,10 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(int x) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -530,7 +533,10 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(T x) noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -604,7 +610,10 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "void put(T x) noexcept override"
+      ]
     }
   ],
   "schema": 62

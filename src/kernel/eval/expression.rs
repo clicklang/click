@@ -1219,13 +1219,16 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     let address = &pointer.node().address;
     if address.is_null()
         || address.atom().is_function()
-        || state.memory().heap_has_no_deallocations()
+        || state.memory().heap_has_no_stale_pointers()
     {
         return None;
     }
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
+    if state.memory().is_in_reallocating_block(&address) {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
     state
         .memory()
         .deallocated_heap_allocation_holding(&address, assumptions)?;
@@ -1239,7 +1242,7 @@ pub(in crate::kernel) fn refuse_freed_pointer_value_paths(
     paths: Vec<ExpressionPath>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if state.memory().heap_has_no_deallocations() {
+    if state.memory().heap_has_no_stale_pointers() {
         return paths;
     }
     paths
@@ -1289,7 +1292,7 @@ pub(in crate::kernel) fn evaluate_retained_condition_paths(
         let Some(pointer) = value.pointer() else {
             continue;
         };
-        if !state.memory().heap_has_no_deallocations()
+        if !state.memory().heap_has_no_stale_pointers()
             && let Some(error) =
                 retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
         {
@@ -4174,13 +4177,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 }]
             }
             LValueStorage::Memory { pointer } => {
-                if state
-                    .memory()
-                    .heap
-                    .pending_reallocations
-                    .values()
-                    .any(|pending| pending.old_pointer.base == pointer.base)
-                {
+                if state.memory().is_in_reallocating_block(pointer) {
                     return Ok(vec![ExecutionValuePath {
                         outcome: ExpressionOutcome::RuntimeError(
                             RuntimeError::UnresolvedAllocationOutcome,

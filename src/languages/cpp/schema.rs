@@ -469,6 +469,11 @@ pub struct CppRecord {
     /// which no field names and nothing but dispatch reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub polymorphic: bool,
+    /// The virtual methods a polymorphic class declares, in order, each as
+    /// its source writes it. Linked sources must agree on them. A capture
+    /// made before they were recorded has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_methods: Option<Vec<String>>,
     pub destructor: Option<CppFunctionReference>,
     pub span: CppSpan,
 }
@@ -1728,6 +1733,16 @@ impl CppExport {
         {
             return Err("empty C++ record tags require the typed exception profile".into());
         }
+        if let Some(record) = self
+            .records
+            .iter()
+            .find(|record| record.virtual_methods.is_some() && !record.polymorphic)
+        {
+            return Err(format!(
+                "C++ record `{}` lists virtual methods but is not polymorphic",
+                record.name
+            ));
+        }
         let records =
             validate_record_inventory(&self.records, logical_source, &declaration_sources)?;
 
@@ -1746,7 +1761,7 @@ impl CppExport {
         let mut referenced_constants = BTreeSet::new();
         for source in self.all_functions() {
             if source.is_pure_virtual() {
-                source.span.validate(logical_source)?;
+                source.span.validate_in(&declaration_sources)?;
                 source.validate_pure_virtual(&records)?;
                 if functions
                     .insert(source.declaration_id.clone(), source)
@@ -8734,6 +8749,7 @@ mod tests {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: None,
             path: Vec::new(),
             fields: vec![CppField {
                 declaration_id: "field".into(),
@@ -9203,6 +9219,7 @@ mod tests {
             span: cleanup_span(),
             base: None,
             polymorphic: false,
+            virtual_methods: None,
             path: Vec::new(),
             fields: vec![CppField {
                 declaration_id: "field".into(),
@@ -10051,5 +10068,43 @@ mod frontend_identity_tests {
             assert!(error.contains("C++ exporter version mismatch"), "{error}");
             assert!(error.contains(&profile.clang_version), "{error}");
         }
+    }
+
+    /// A capture made before virtual methods were recorded is still valid.
+    #[test]
+    fn a_capture_may_leave_out_a_classs_virtual_methods() {
+        let capture = include_str!(
+            "../../../mdtests/cpp-imports/cpp_virtual_method_interface/.click/captures/fixture/shapes.cpp.click-cpp.json"
+        );
+        // Loading a capture puts the unit's directory here.
+        let capture = capture.replace("$unit", "/unit");
+        let mut value: serde_json::Value = serde_json::from_str(&capture).unwrap();
+        let validate = |value: &serde_json::Value| {
+            let export: CppExport = serde_json::from_value(value.clone()).unwrap();
+            export.validate(
+                "shapes.cpp",
+                &["caller".to_string()],
+                false,
+                CppExceptionBehavior::NormalOnly,
+                false,
+                &[],
+            )
+        };
+        validate(&value).unwrap();
+        for record in value["records"].as_array_mut().unwrap() {
+            assert!(
+                record
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("virtual_methods")
+                    .is_some()
+            );
+        }
+        validate(&value).unwrap();
+        // Only a polymorphic class has any.
+        let record = value["records"][0].as_object_mut().unwrap();
+        record.remove("polymorphic");
+        record.insert("virtual_methods".into(), serde_json::json!([]));
+        assert!(validate(&value).is_err());
     }
 }

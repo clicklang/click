@@ -1,7 +1,9 @@
 use super::*;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
-use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
+use crate::kernel::{
+    IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64, RetainedWord64,
+};
 
 pub(super) mod division_domains;
 #[cfg(test)]
@@ -1092,7 +1094,20 @@ fn promote_uint64_operator_input(value: ProgramValue) -> Option<RetainedUInt64> 
         return None;
     }
     let format = MachineIntegerType::UInt64;
-    RetainedUInt64::from_operator_result(promote_program_path_root(&value, format)?).ok()
+    promoted_evaluated_word(promote_program_path_root(&value, format)?)
+}
+
+/// An operand after its usual arithmetic conversion. The operator consumes
+/// it, so an indexed read inside it registers here.
+fn promoted_evaluated_word<const SIGNED: bool>(root: KernelTerm) -> Option<RetainedWord64<SIGNED>> {
+    RetainedWord64::from_operator_result(root)
+        .or_else(|root| {
+            if !root.register_evaluated_reads() {
+                return Err(root);
+            }
+            RetainedWord64::from_operator_result(root)
+        })
+        .ok()
 }
 
 fn apply_retained_uint64_binary(
@@ -2250,12 +2265,8 @@ fn pointer_difference_offsets<'a>(
     Some((left, right))
 }
 
-/// `left - right` in elements of `byte_width` bytes when the two addresses
-/// share no written base: the signed difference of their address bits,
-/// divided by the element width. C defines the result only for pointers into
-/// one array object (C11 6.5.6p9), where the distance is a whole number of
-/// elements, so the truncating quotient is exact.
-fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> KernelTerm {
+/// The signed byte distance `left - right`, from the two addresses' bits.
+fn symbolic_pointer_byte_distance(left: &Address, right: &Address) -> KernelTerm {
     let [left, right] = [left, right].map(|address| {
         KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, address, None)
     });
@@ -2265,7 +2276,15 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
         &left,
         &right,
     );
-    let bytes = KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(&difference));
+    KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(&difference))
+}
+
+/// `left - right` in elements of `byte_width` bytes when the two addresses
+/// share no written base: their byte distance divided by the element width.
+/// The quotient is C's result only when it is exact; the caller owes
+/// [`whole_element_distance`].
+fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32) -> KernelTerm {
+    let bytes = symbolic_pointer_byte_distance(left, right);
     if byte_width == 1 {
         bytes
     } else {
@@ -2276,6 +2295,38 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
             &int64_literal(i64::from(byte_width)),
         )
     }
+}
+
+/// Whether `left` and `right` lie a known number of bytes apart that is not a
+/// whole number of `byte_width`-byte elements, so no array holds both.
+fn splits_an_element(left: &Address, right: &Address, byte_width: u32) -> bool {
+    let total = |offsets: Vec<&AddressOffset>| {
+        offsets
+            .into_iter()
+            .try_fold(0i64, |sum, offset| match offset.view() {
+                OffsetView::Constant(bytes) => sum.checked_add(bytes),
+                _ => None,
+            })
+    };
+    pointer_difference_offsets(left, right)
+        .and_then(|(left, right)| total(left)?.checked_sub(total(right)?))
+        .is_some_and(|bytes| bytes % i64::from(byte_width) != 0)
+}
+
+/// The condition that two pointers into one array are a whole number of
+/// `byte_width`-byte elements apart (C11 6.5.6p9). Compilers round an inexact
+/// distance down, or multiply by an inverse, so no quotient is right then.
+fn whole_element_distance(left: &Address, right: &Address, byte_width: u32) -> StoredConditionTerm {
+    let remainder = KernelTerm::folded_word(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Remainder,
+        &symbolic_pointer_byte_distance(left, right),
+        &int64_literal(i64::from(byte_width)),
+    );
+    StoredConditionTerm::word64_equal_views([
+        MachineOperandView::Shared(&remainder),
+        MachineOperandView::Shared(&int64_literal(0)),
+    ])
 }
 
 const INDEX_NOT_ADMITTED: &str = "an element index is not built from recorded program reads";
@@ -2363,6 +2414,13 @@ fn apply_pointer_difference(
         // their addresses in elements, whatever the facts say; the proof
         // relates it to their offsets. Same-object provenance was already
         // decided or owed by the caller's guard.
+        if byte_width > 1 && splits_an_element(left, right, byte_width) {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
+                facts,
+                obligations,
+            }];
+        }
         let distance = symbolic_pointer_difference(left, right, byte_width);
         let Ok(result) = RetainedInt64::from_operator_result(distance) else {
             return vec![pointer_difference_refusal(
@@ -2371,11 +2429,23 @@ fn apply_pointer_difference(
                 obligations,
             )];
         };
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(ProgramValue::Int64(result)),
+        let whole = (byte_width > 1)
+            .then(|| whole_element_distance(left, right, byte_width))
+            .into_iter()
+            .collect();
+        return apply_pointer_provenance_guards(
+            whole,
             facts,
             obligations,
-        }];
+            assumptions,
+            move |facts, obligations| {
+                vec![ExpressionPath {
+                    outcome: ExpressionOutcome::Value(ProgramValue::Int64(result)),
+                    facts,
+                    obligations,
+                }]
+            },
+        );
     };
     // Check the signed readings in construction order, before subtracting
     // and checking the range of the ptrdiff_t result.
@@ -5051,7 +5121,7 @@ fn apply_retained_int64_binary(
         }
         let root = promote_program_path_root(&value, format)?;
         Some(ExecutionValue::from(ProgramValue::Int64(
-            RetainedInt64::from_operator_result(root).ok()?,
+            promoted_evaluated_word(root)?,
         )))
     };
     let (Some(left), Some(right)) = (promote(left), promote(right)) else {

@@ -1757,11 +1757,11 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
     );
 }
 
-/// Proving that a byte distance is exact asks bounded overflow questions of
-/// its own indices. It reads no bound another index has, and its work is
+/// Proving that a byte or element distance is exact asks bounded overflow
+/// questions of its own indices. It reads no bound another index has, and its work is
 /// linear in the number of indices the address adds.
 #[test]
-fn exact_byte_distances_ignore_unrelated_bounds_and_are_linear_in_the_offset() {
+fn exact_distances_ignore_unrelated_bounds_and_are_linear_in_the_offset() {
     let base = || crate::kernel::AddressBase::Concrete("data".to_string());
     let measure = |indices: u64, unrelated: u64, bounded: bool| {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1794,11 +1794,13 @@ fn exact_byte_distances_ignore_unrelated_bounds_and_are_linear_in_the_offset() {
         let start = Address::new(base(), AddressOffset::constant(0));
         let pointer = Address::new(base(), offset);
         let (exact, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts
-                .exact_byte_offset_from_base(&pointer, &start)
-                .is_some()
+            [
+                facts.exact_byte_offset_from_base(&pointer, &start),
+                facts.exact_element_index_from_base(&pointer, &start, 8),
+            ]
+            .map(|distance| distance.is_some())
         });
-        assert_eq!(exact, bounded);
+        assert_eq!(exact, [bounded; 2]);
         work
     };
     for bounded in [true, false] {
@@ -1813,6 +1815,54 @@ fn exact_byte_distances_ignore_unrelated_bounds_and_are_linear_in_the_offset() {
         depth.windows(2).all(|pair| pair[1] <= pair[0] * 5 / 2),
         "exactness is not linear in the offset: {depth:?}"
     );
+}
+
+/// Two positions counted from one parameter differ by their own indices: the
+/// parameter's offset has no bound, and none is asked for.
+#[test]
+fn an_exact_distance_cancels_the_start_both_spellings_share() {
+    let mut samples = Vec::new();
+    for bounded in [true, false] {
+        for unrelated in [16, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let start = scale_int32_root(int32_var(Variable(98_000)), 4);
+            let indices = [98_001, 98_002].map(|id| int32_var(Variable(id)));
+            let facts = indices
+                .iter()
+                .cloned()
+                .filter(|_| bounded)
+                .chain((0..unrelated).map(|id| int32_var(Variable(98_100 + id))))
+                .fold(PureFactContext::new(), |facts, index| {
+                    facts
+                        .assume_condition_field(
+                            root_condition::signed_less_equal(int32_literal(0), index.clone()),
+                            true,
+                        )
+                        .assume_condition_field(
+                            root_condition::signed_less_equal(index, int32_literal(100)),
+                            true,
+                        )
+                });
+            let [pointer, base] = indices.map(|index| {
+                Address::new(
+                    crate::kernel::AddressBase::ExternalArgument,
+                    AddressOffset::raw_add(start.clone(), scale_int32_root(index, 4)),
+                )
+            });
+            let (exact, work) = crate::instrumentation::measure_deterministic_work(|| {
+                [
+                    facts.exact_byte_offset_from_base(&pointer, &base),
+                    facts.exact_element_index_from_base(&pointer, &base, 4),
+                ]
+                .map(|distance| distance.is_some())
+            });
+            assert_eq!(exact, [bounded; 2]);
+            samples.push((bounded, unrelated, work));
+        }
+    }
+    for pair in samples.chunks(2) {
+        assert_eq!(pair[0].2, pair[1].2, "read unrelated bounds: {samples:?}");
+    }
 }
 
 /// [`symbolic_range_membership_ignores_unrelated_index_bounds`] for a range

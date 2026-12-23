@@ -1788,7 +1788,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(int x) noexcept = 0",
+        "virtual int get() const noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1846,7 +1850,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "void put(int x) noexcept override",
+        "int get() const noexcept override"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1866,7 +1874,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(unsigned int x) noexcept = 0",
+        "virtual unsigned int get() const noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1924,7 +1936,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "void put(unsigned int x) noexcept override",
+        "unsigned int get() const noexcept override"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1944,7 +1960,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void put(T x) noexcept = 0",
+        "virtual T get() const noexcept = 0"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -2000,7 +2020,11 @@
         "file": "holders.cpp",
         "start_column": 1,
         "start_line": 6
-      }
+      },
+      "virtual_methods": [
+        "void put(T x) noexcept override",
+        "T get() const noexcept override"
+      ]
     }
   ],
   "schema": 62

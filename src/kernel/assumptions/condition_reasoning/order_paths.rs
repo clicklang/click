@@ -2517,35 +2517,115 @@ impl PureFactContext {
     ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
         let distance =
             crate::kernel::reasoning::shared_pointer_byte_offset_from_base(pointer, base)?;
-        // The spelling the distance was rebuilt in does not matter: a word
-        // congruent to an exact word is that word. An offset that rebuilds to
-        // no term is not a 32-bit distance.
-        let exact = |offset: &crate::kernel::AddressOffset| {
-            crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
-                .filter(|_| self.rebuilt_offset_is_exact(offset, 1, true))
-        };
-        let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
-        let difference_is_exact = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
-            self.rebuilt_offset_operation_is_exact(
+        self.rebuilt_distance_is_exact(pointer, base, 1, true)
+            .then_some(distance)
+    }
+
+    /// [`Self::exact_byte_offset_from_base`] in elements of `width` bytes:
+    /// two `INT_MIN` indices add to zero in a 32-bit word, `2^32` elements
+    /// from the element they name.
+    pub(in crate::kernel) fn exact_element_index_from_base(
+        &self,
+        pointer: &crate::kernel::Address,
+        base: &crate::kernel::Address,
+        width: u32,
+    ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        let index = pointer.shared_element_index_from_base_with_width(base, width)?;
+        self.rebuilt_distance_is_exact(pointer, base, width, false)
+            .then_some(index)
+    }
+
+    /// The element index of one offset, proved to be exact.
+    pub(in crate::kernel) fn exact_element_index_from_offset(
+        &self,
+        offset: &crate::kernel::AddressOffset,
+        width: u32,
+    ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        let index = crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
+            offset, width, self,
+        )?;
+        self.rebuilt_offset_is_exact(offset, width, false)
+            .then_some(index)
+    }
+
+    /// Whether a rebuilt distance from `base` to `pointer` is the distance.
+    /// The spelling it was rebuilt in does not matter: a word congruent to an
+    /// exact word is that word.
+    pub(in crate::kernel) fn rebuilt_distance_is_exact(
+        &self,
+        pointer: &crate::kernel::Address,
+        base: &crate::kernel::Address,
+        width: u32,
+        byte_path: bool,
+    ) -> bool {
+        match self.exact_distance_ends(pointer, base, width, byte_path) {
+            None => false,
+            Some(None) => true,
+            Some(Some([pointer, base])) => self.rebuilt_offset_operation_is_exact(
                 crate::kernel::machine_integer::Operation::Subtract,
-                [left, right],
-            )
+                [pointer.operand_view(), base.operand_view()],
+            ),
+        }
+    }
+
+    /// Whether the element distance from `base` to `pointer` is exact, or is
+    /// the difference of two exact indices. A rule that orders those indices
+    /// itself bounds their difference and needs no more.
+    pub(in crate::kernel) fn element_distance_has_exact_ends(
+        &self,
+        pointer: &crate::kernel::Address,
+        base: &crate::kernel::Address,
+        width: u32,
+    ) -> bool {
+        self.exact_distance_ends(pointer, base, width, false)
+            .is_some()
+    }
+
+    /// `None` when the distance is not known exactly, and otherwise the two
+    /// exact terms it is still the difference of, if any.
+    fn exact_distance_ends(
+        &self,
+        pointer: &crate::kernel::Address,
+        base: &crate::kernel::Address,
+        width: u32,
+        byte_path: bool,
+    ) -> Option<Option<[crate::kernel::SharedMachineIntegerTerm; 2]>> {
+        // A distance that rebuilds to no term is not a 32-bit one.
+        let exact = |offset: &crate::kernel::AddressOffset| {
+            self.rebuild_offset(offset, width, byte_path)
+                .filter(|_| self.rebuilt_offset_is_exact(offset, width, byte_path))
         };
-        let proved = if let Some(delta) = pointer.offset_from_base(base) {
-            exact(&delta).is_some()
-        } else if let Some(behind) = base.offset_from_base(pointer) {
+        if let Some(delta) = pointer.offset_from_base(base) {
+            return exact(&delta).map(|_| None);
+        }
+        if let Some(behind) = base.offset_from_base(pointer) {
             // The base is written past the pointer: the distance is the
             // negation of the one the two spellings share.
-            exact(&behind).is_some_and(|behind| {
-                difference_is_exact(MachineOperandView::Shared(&zero), behind.operand_view())
-            })
+            let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+            let zero = MachineOperandView::Shared(&zero).retain(MachineIntegerType::Int32);
+            return Some(Some([zero, exact(&behind)?]));
+        }
+        // An addend both spellings share, such as the parameter both start at,
+        // leaves the distance as it is and may itself have no known bound.
+        let (pointer, base) = cancel_common_offset_addends(&pointer.offset, &base.offset);
+        Some(Some([exact(&pointer)?, exact(&base)?]))
+    }
+
+    fn rebuild_offset(
+        &self,
+        offset: &crate::kernel::AddressOffset,
+        element_width: u32,
+        byte_path: bool,
+    ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        if byte_path {
+            crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
         } else {
-            difference_is_exact(
-                exact(&pointer.offset)?.operand_view(),
-                exact(&base.offset)?.operand_view(),
+            crate::kernel::reasoning::shared_element_index_from_offset_with_facts(
+                offset,
+                element_width,
+                self,
             )
-        };
-        proved.then_some(distance)
+        }
     }
 
     fn rebuilt_offset_is_exact(
@@ -2554,14 +2634,6 @@ impl PureFactContext {
         element_width: u32,
         byte_path: bool,
     ) -> bool {
-        use crate::kernel::AddressOffset;
-        let rebuild = |offset: &AddressOffset| {
-            if byte_path {
-                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
-            } else {
-                crate::kernel::reasoning::shared_element_index_from_offset(offset, element_width)
-            }
-        };
         match offset.view() {
             OffsetView::Constant(_) => true,
             // Full-width constants or checked unsigned bounds make the
@@ -2604,7 +2676,10 @@ impl PureFactContext {
                     .is_some_and(|bytes| i32::try_from(bytes).is_ok())
             }
             OffsetView::Int32Scaled { index, byte_width } => {
-                if !byte_path || byte_width <= 1 {
+                // An index at the element's own width is the scaled term's own
+                // index. At width one every wider index is multiplied out, on
+                // the element path as on the byte path.
+                if byte_width <= 1 || !byte_path && byte_width == i64::from(element_width) {
                     return true;
                 }
                 let Ok(width) = u32::try_from(byte_width) else {
@@ -2630,7 +2705,10 @@ impl PureFactContext {
                 {
                     return false;
                 }
-                match (rebuild(left), rebuild(right)) {
+                match (
+                    self.rebuild_offset(left, element_width, byte_path),
+                    self.rebuild_offset(right, element_width, byte_path),
+                ) {
                     (Some(left), Some(right)) => self.rebuilt_offset_operation_is_exact(
                         crate::kernel::machine_integer::Operation::Add,
                         [left.operand_view(), right.operand_view()],

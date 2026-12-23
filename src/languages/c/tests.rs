@@ -15238,3 +15238,41 @@ fn static_array_addresses_do_not_require_the_callee_local_bindings() {
         crate::kernel::test_terms::assert_static_array_decay(binding);
     }
 }
+
+/// A compiler replaces an external definition with a builtin's name and
+/// machine type. One at another type, a static one, or a mere declaration is
+/// accepted.
+#[test]
+fn external_definitions_that_compilers_replace_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for (name, source) in [
+        ("abs", "int abs(int x) { return 7; }"),
+        ("abs", "unsigned abs(int x) { return 7; }"),
+        ("llabs", "long llabs(long x) { return 7; }"),
+        ("finite", "int finite(double x) { return 7; }"),
+        ("sqrtf", "float sqrtf(float x) { return x; }"),
+        ("atoi", "int atoi(const char *s) { return 7; }"),
+        ("ffsl", "int ffsl(int x) { return 7; }"),
+        ("exit", "int exit(long x) { return 7; }"),
+        ("putchar", "int putchar(int c) { return 7; }"),
+    ] {
+        let error = parse(source).expect_err(source);
+        let expected = format!("definition of `{name}` with external linkage is not supported");
+        assert!(error.contains(&expected), "{source}: {error}");
+    }
+    for source in [
+        "int abs(int x);",
+        "static int abs(int x) { return 7; }",
+        "int abs(long x) { return 7; }",
+        "int abs(int x, int y) { return 7; }",
+        "long remainder(long n, long d) { return 7; }",
+        "int isnan(float x) { return 7; }",
+        "double lgamma(double x) { return 7.0; }",
+    ] {
+        parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}

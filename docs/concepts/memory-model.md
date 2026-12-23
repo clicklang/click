@@ -484,8 +484,11 @@ addresses add `i * sizeof(struct T)` before applying the field offset. This
 keeps the allocation size and field access aligned with the declared ABI,
 including structs whose size is not a multiple of four.
 
-A pending `realloc` keeps its old live block and resources in place until the
-result is refined. Failure removes only the pending result. Success records a
+A pending `realloc` keeps its old block live until the result is refined, but
+the call takes that block's allocation and memory resources, so nothing can use
+the block in between, and its pointers cannot be compared either (see
+[Undefined behavior](undefined-behavior.md#freed-pointers-are-indeterminate)).
+Failure removes the pending result and gives the old resources back. Success records a
 free edge for the old block, allocates a fresh block, copies the initialized
 cells whose complete byte ranges fit in the new size, and transfers the
 complete allocation and memory resources to the fresh block. The old and new
