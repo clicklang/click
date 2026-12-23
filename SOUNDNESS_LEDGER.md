@@ -60,7 +60,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
-| 57 | 16, 8, 4, 5 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
+| 57 | 16, 8, 4, 5, 6 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
 | 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | lane 21, one PR for 58-61 |
 | 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
 | 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
