@@ -5714,6 +5714,71 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
         .expect_err("fallthrough destruction must occur before the outer return");
 }
 
+/// C++ leaves the order of `h`'s arguments unspecified: with `l` 2 and `g`
+/// writing 7 to it, Clang returns 2 and GCC returns 7.
+#[test]
+fn argument_beside_a_nested_call_that_could_write_it_is_refused() {
+    let functions = "int g(int* a) noexcept { *a = 7; return 1; }\nint k(int& a) noexcept { a = 7; return 1; }\nint h(int x, int y) noexcept { return x; }";
+    std::thread::scope(|scope| {
+        for caller in [
+            "int f() noexcept { int l = 2; return h(l, g(&l)); }",
+            "int f() noexcept { int l = 2; return h(l, k(l)); }",
+            "int f() noexcept { int l = 2; int* p = &l; return h(l, g(p)); }",
+            "int f() noexcept { int l = 2; int& r = l; int s = h(l, k(r)); return s; }",
+            "int f(int l) noexcept { return h(l, g(&l)); }",
+            // The address is taken after the call and used on the next pass.
+            "int f(int* q) noexcept { int l = 2; int s = 0; int* p = q; while (s < 2) { s = h(l, g(p)); p = &l; } return s; }",
+        ] {
+            scope.spawn(move || {
+                let source = format!("{functions}\n{caller}");
+                let project = Project::with_fixture("order.cpp", "f", &source);
+                let error = refresh_import(&project.config()).unwrap_err();
+                assert!(
+                    error
+                        .contains("an argument reads `l` beside a nested call that could write it"),
+                    "{caller}\n{error}"
+                );
+                assert!(!project.artifact().exists());
+            });
+        }
+    });
+}
+
+/// Both orders agree when the value is read first, when nothing takes the
+/// local's address, and when the nested call receives only scalars.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2s in the parallel gate"]
+fn arguments_beside_a_nested_call_that_cannot_write_them_verify() {
+    let functions = "int g(int* a) noexcept { *a = 7; return 1; }\nint k(int a) noexcept { return a; }\nint h(int x, int y) noexcept { return x; }";
+    let contracts = "int32 g(int32* a) { owns a[0..1]; ensures a[0] == 7; ensures result == 1; }\nint32 k(int32 a) { ensures result == a; }\nint32 h(int32 x, int32 y) { ensures result == x; }";
+    for (caller, sidecar) in [
+        (
+            "int f() noexcept { int l = 2; int t = l; int u = k(1); return h(t, g(&l)); }",
+            "int32 f() { ensures result == 2; }",
+        ),
+        (
+            "int f(int* q) noexcept { int l = 2; int u = k(1); return h(l, g(q)); }",
+            "int32 f(int32* q) { owns q[0..1]; ensures result == 2; ensures q[0] == 7; }",
+        ),
+        (
+            "int f() noexcept { int l = 2; int u = g(&l); return h(l, k(1)); }",
+            "int32 f() { ensures result == 7; }",
+        ),
+    ] {
+        let source = format!("{functions}\n{caller}");
+        let project = Project::with_fixture("order.cpp", "f", &source);
+        refresh_import(&project.config()).unwrap_or_else(|error| panic!("{caller}\n{error}"));
+        let import = load_import(&project.config()).unwrap();
+        let path = project.directory.join("order.click");
+        let click_source = format!("verifying \"order.cpp\";\n{contracts}\n{sidecar}\n");
+        fs::write(&path, &click_source).unwrap();
+        let click_project = read_click_project(&path, &click_source).unwrap();
+        verify_program_prepared_project(&click_project, &import)
+            .unwrap_or_else(|error| panic!("{caller}\n{error:?}"));
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 8s in the parallel gate"]
