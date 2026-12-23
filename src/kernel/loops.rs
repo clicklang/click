@@ -1027,6 +1027,45 @@ fn loop_state_components_match_at_back_edge_inner(
     assumptions: &PureFactContext,
     checked_mutexes: &[Address],
 ) -> Result<(), String> {
+    // Keep this exhaustive: whoever adds a state component decides here how
+    // a back edge returns it.
+    let ExecutionState {
+        // Compared below.
+        resources: _,
+        borrow_ledger: _,
+        borrow_participant: _,
+        thread_ledger: _,
+        mutex_ledger: _,
+        preserves_mutex_protocols: _,
+        mutex_input_reservations: _,
+        opaque_mutex_acquisitions: _,
+        named_mutex_authorities: _,
+        pending_thread_create: _,
+        population_access: _,
+        observed_population_families: _,
+        // Allocation lifetimes and what the head knows of its locals are
+        // compared below. The head havocs the locals and memory the body
+        // writes; `unabstracted_loop_write` refuses a write it missed.
+        locals: _,
+        at: _,
+        // Not compared: the counted storage a pass created.
+        population_effects: _,
+        // Fixed for the whole frame, so a pass cannot change them.
+        aggregate_destination: _,
+        resource_bindings: _,
+        enclosing_frame_holds_locals: _,
+        // Set only while a resource body or one statement is evaluated.
+        instance_field_scope: _,
+        body_field_view: _,
+        step_results: _,
+        aggregate_step_objects: _,
+        // Fresh names, where they came from, and the constant objects a pass
+        // was the first to name.
+        next_local_frame: _,
+        next_local_lifetime: _,
+        literal_values: _,
+        mint_log: _,
+    } = next_state;
     let mut changed = Vec::new();
     if !top_state
         .memory()
