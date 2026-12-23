@@ -1829,8 +1829,8 @@ fn an_exact_distance_cancels_the_start_both_spellings_share() {
             let indices = [98_001, 98_002].map(|id| int32_var(Variable(id)));
             let facts = indices
                 .iter()
-                .cloned()
                 .filter(|_| bounded)
+                .cloned()
                 .chain((0..unrelated).map(|id| int32_var(Variable(98_100 + id))))
                 .fold(PureFactContext::new(), |facts, index| {
                     facts
