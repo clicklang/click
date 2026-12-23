@@ -1,0 +1,606 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:cell.cpp@136@F@pick#&$@S@Cell>#L#&$@S@Cell>#I#@first",
+                "name": "first",
+                "span": {
+                  "end_column": 17,
+                  "end_line": 9,
+                  "file": "cell.cpp",
+                  "start_column": 12,
+                  "start_line": 9
+                }
+              }
+            },
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:cell.cpp@155@F@pick#&$@S@Cell>#L#&$@S@Cell>#I#@second",
+                "name": "second",
+                "span": {
+                  "end_column": 29,
+                  "end_line": 9,
+                  "file": "cell.cpp",
+                  "start_column": 23,
+                  "start_line": 9
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@Cell>#L@F@spin#&$@S@Cell>#I#",
+            "name": "Cell__long_spin",
+            "span": {
+              "end_column": 22,
+              "end_line": 9,
+              "file": "cell.cpp",
+              "start_column": 12,
+              "start_line": 9
+            }
+          },
+          "cleanups": [],
+          "kind": "return_call",
+          "span": {
+            "end_column": 30,
+            "end_line": 9,
+            "file": "cell.cpp",
+            "start_column": 5,
+            "start_line": 9
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "declaration_id": "c:@F@pick#&$@S@Cell>#L#&$@S@Cell>#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "name": "pick",
+      "parameter_type_spellings": [
+        "Cell<long> &",
+        "Cell<int> &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:cell.cpp@136@F@pick#&$@S@Cell>#L#&$@S@Cell>#I#@first",
+          "name": "first",
+          "span": {
+            "end_column": 27,
+            "end_line": 8,
+            "file": "cell.cpp",
+            "start_column": 10,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#L",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__long"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:cell.cpp@155@F@pick#&$@S@Cell>#L#&$@S@Cell>#I#@second",
+          "name": "second",
+          "span": {
+            "end_column": 46,
+            "end_line": 8,
+            "file": "cell.cpp",
+            "start_column": 29,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "pick"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 10,
+        "file": "cell.cpp",
+        "start_column": 1,
+        "start_line": 8
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "cell.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/cell.cpp",
+      "canonical_path": "$unit/cell.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "cell.cpp",
+      "-o",
+      "cell.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "cell.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [],
+      "declaration_id": "c:@S@Cell>#L@F@spin#&$@S@Cell>#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Cell>#L",
+        "record_name": "Cell__long"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#",
+        "name": "Cell__param_T_spin",
+        "span": {
+          "end_column": 70,
+          "end_line": 5,
+          "file": "cell.cpp",
+          "start_column": 5,
+          "start_line": 5
+        }
+      },
+      "name": "Cell__long_spin",
+      "parameter_type_spellings": [
+        "Cell<int> &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Cell>#L@F@spin#&$@S@Cell>#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 9,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#L",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__long"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:cell.cpp@66@S@Cell>#L@F@spin#&$@S@Cell>#I#@other",
+          "name": "other",
+          "span": {
+            "end_column": 30,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 14,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Cell<long>",
+        "spin"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 70,
+        "end_line": 5,
+        "file": "cell.cpp",
+        "start_column": 5,
+        "start_line": 5
+      }
+    },
+    {
+      "body": [
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#@other",
+                "name": "other",
+                "span": {
+                  "end_column": 55,
+                  "end_line": 5,
+                  "file": "cell.cpp",
+                  "start_column": 50,
+                  "start_line": 5
+                }
+              }
+            },
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#@other",
+                "name": "other",
+                "span": {
+                  "end_column": 66,
+                  "end_line": 5,
+                  "file": "cell.cpp",
+                  "start_column": 61,
+                  "start_line": 5
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@Cell>#I@F@spin#&$@S@Cell>#I#",
+            "name": "Cell__int_spin",
+            "span": {
+              "end_column": 60,
+              "end_line": 5,
+              "file": "cell.cpp",
+              "start_column": 50,
+              "start_line": 5
+            }
+          },
+          "cleanups": [],
+          "kind": "return_call",
+          "span": {
+            "end_column": 67,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 43,
+            "start_line": 5
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
+        "record_name": "Cell__param_T"
+      },
+      "name": "Cell__param_T_spin",
+      "parameter_type_spellings": [
+        "Cell<int> &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 9,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#$@S@__click_T",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__param_T"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#@other",
+          "name": "other",
+          "span": {
+            "end_column": 30,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 14,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Cell<T>",
+        "spin"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 70,
+        "end_line": 5,
+        "file": "cell.cpp",
+        "start_column": 5,
+        "start_line": 5
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Cell>#I@F@spin#&$@S@Cell>#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Cell>#I",
+        "record_name": "Cell__int"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Cell>#$@S@__click_T@F@spin#&$@S@Cell>#I#",
+        "name": "Cell__param_T_spin",
+        "span": {
+          "end_column": 70,
+          "end_line": 5,
+          "file": "cell.cpp",
+          "start_column": 5,
+          "start_line": 5
+        }
+      },
+      "name": "Cell__int_spin",
+      "parameter_type_spellings": [
+        "Cell<int> &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Cell>#I@F@spin#&$@S@Cell>#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 9,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:cell.cpp@66@S@Cell>#I@F@spin#&$@S@Cell>#I#@other",
+          "name": "other",
+          "span": {
+            "end_column": 30,
+            "end_line": 5,
+            "file": "cell.cpp",
+            "start_column": 14,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Cell<int>",
+        "spin"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 70,
+        "end_line": 5,
+        "file": "cell.cpp",
+        "start_column": 5,
+        "start_line": 5
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Cell>#L",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Cell>#L@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 12,
+            "end_line": 2,
+            "file": "cell.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value_type": {
+            "bits": 64,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Cell__long",
+      "path": [
+        "Cell<long>"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 6,
+        "file": "cell.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    },
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Cell>#I",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Cell>#I@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 12,
+            "end_line": 2,
+            "file": "cell.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Cell__int",
+      "path": [
+        "Cell<int>"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 2,
+        "end_line": 6,
+        "file": "cell.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    },
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Cell>#$@S@__click_T",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Cell>#$@S@__click_T@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 12,
+            "end_line": 2,
+            "file": "cell.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value_type": {
+            "is_const": false,
+            "kind": "parameter",
+            "name": "T"
+          }
+        }
+      ],
+      "name": "Cell__param_T",
+      "path": [
+        "Cell<T>"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 6,
+        "file": "cell.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "schema": 62
+}

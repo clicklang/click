@@ -7889,6 +7889,8 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .iter()
                 .map(|block| substitute_pointer_variable_in_block(block, from, to))
                 .collect(),
+            // Heap blocks only: no pointer variable names one.
+            retired_heap_blocks: memory.forgotten.retired_heap_blocks.clone(),
             // Carried unrewritten, for the reason given in
             // `substitute_bitvector_variable_in_memory_contents`.
             forgotten_from: memory.forgotten.forgotten_from,
