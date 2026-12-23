@@ -345,6 +345,19 @@ public:
                  "verified unit is not supported; rename the function");
         return true;
       }
+      // The compiler's own runtime, such as `__divti3` for a 128-bit division,
+      // is called under -ffreestanding too. Its names are all reserved.
+      if (name.starts_with("__") &&
+          !source_manager_.isInSystemHeader(
+              source_manager_.getExpansionLoc(declaration->getLocation()))) {
+        fail(declaration->getLocation(),
+             "`" + name.str() +
+                 "` is a name reserved for the compiler and its runtime, which "
+                 "compiled code calls for operations such as 128-bit division: a "
+                 "definition of it in a verified unit is not supported; rename "
+                 "the function");
+        return true;
+      }
       // A hosted compiler calls some others itself, such as `puts` for `printf`.
       const auto listed = compiler_builtins_.find(name.str());
       if (listed != compiler_builtins_.end() && !context_.getLangOpts().Freestanding &&

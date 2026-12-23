@@ -1814,7 +1814,9 @@ to the callee, and copying pointer fields grants no backing authority.
 A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
 is refused, with or without `-ffreestanding`: compilers call these functions
 for ordinary object copies, clears and comparisons, so such a body changes
-statements that do not name it
+statements that do not name it. So is a unit that defines an `extern "C"`
+function whose name starts with `__`, as the compiler's runtime does: a 128-bit
+division calls `__divti3`
 (`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
 A verified function that is or calls the unit's own `extern "C"` definition of
 another function Clang or GCC knows by name and lowered type, such as `abs`,
