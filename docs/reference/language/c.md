@@ -3294,12 +3294,18 @@ A by-value struct parameter or result compared whole, `value` or
 `old(value)`, is its value too. A struct value is written by its fields with a
 compound literal, `(struct pair){ .x = a, .y = b }`, each field named once;
 Click prints a value as `*p` when its fields are `p`'s own and as a literal
-otherwise. An embedded struct field's value is its own struct value. A struct
+otherwise. An embedded struct field's value is its own struct value: `s->t`
+is the fields of `t`, and `&s->t` is its address. It is compared with `==`
+and `!=`; it cannot be an element of a list or tuple or be cast. An array
+field decays to a pointer to its first element, so `s->t == old(s->t)` on an
+array field compares addresses, not contents. A struct
 with an array, union, bit field or `long double` field has no value in a
 contract yet, and `*p` of one is refused.
 
 <!-- verified-example: mdtests/a_struct_equality_compares_every_field.md -->
 <!-- verified-example: mdtests/a_struct_equality_is_not_its_first_field.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_compares_its_fields.md -->
+<!-- verified-example: mdtests/a_struct_member_equality_is_not_its_address.md -->
 
 ## Heap allocation
 

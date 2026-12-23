@@ -5,8 +5,8 @@
 //!
 //! The kernel's datatype keeps its fields' types, not their names, so the
 //! parser records the names on the program's datatype, for printing a
-//! value back: as `*p` when its fields are `p`'s own, else as a literal
-//! the parser reads, `(struct pair){ .x = a, .y = b }` in C and
+//! value back: as `*p` when its fields are `p`'s own, as `s->t` for an
+//! embedded struct, else as a literal the parser reads, `(struct pair){ .x = a, .y = b }` in C and
 //! `crate_name::Pair { x: a, y: b }` in Rust.
 
 use std::collections::BTreeMap;
@@ -88,7 +88,7 @@ pub(in crate::surface) fn spell(name: &str, spelled_fields: &[String]) -> Option
     if fields.len() != spelled_fields.len() {
         return None;
     }
-    if let Some(place) = common_place(&fields, spelled_fields) {
+    if let Some(place) = common_place(&fields, spelled_fields, rust) {
         return Some(place);
     }
     let display = crate::languages::rust::names::display_rust_names(name);
@@ -114,8 +114,9 @@ pub(in crate::surface) fn spell(name: &str, spelled_fields: &[String]) -> Option
 }
 
 /// `*p` (inside one shared `old(...)`, `exact(...)` or `at(point, ...)`)
-/// when each spelled field is `p->field` or `p.field` in order.
-fn common_place(fields: &[String], spelled_fields: &[String]) -> Option<String> {
+/// when each spelled field is `p->field` or `p.field` in order, and the
+/// member `s->t` itself when each is `s->t.field`.
+fn common_place(fields: &[String], spelled_fields: &[String], rust: bool) -> Option<String> {
     fn split_wrapper(spelled: &str) -> (&str, &str) {
         if let Some(body) = spelled.strip_suffix(')') {
             for prefix in ["old(", "exact("] {
@@ -135,23 +136,38 @@ fn common_place(fields: &[String], spelled_fields: &[String]) -> Option<String> 
     let mut common = None;
     for (field, spelled) in fields.iter().zip(spelled_fields) {
         let (wrap, inner) = split_wrapper(spelled);
-        // An embedded struct's value is itself `*p->inner`.
-        let inner = inner.strip_prefix('*').unwrap_or(inner);
-        let base = inner
-            .strip_suffix(field.as_str())
-            .and_then(|base| base.strip_suffix("->").or_else(|| base.strip_suffix('.')))?;
-        if base.is_empty() || common.is_some_and(|known| known != (wrap, base)) {
+        let owner = inner.strip_suffix(field.as_str())?;
+        let (base, embedded) = match owner.strip_suffix("->") {
+            Some(base) => (base, false),
+            // In C a member selected with `.` is a struct held by value, so
+            // it is its own value. In Rust it can be a reference.
+            None => {
+                let base = owner.strip_suffix('.')?;
+                (base, !rust && names_member(base))
+            }
+        };
+        if base.is_empty() || common.is_some_and(|known| known != (wrap, base, embedded)) {
             return None;
         }
-        common = Some((wrap, base));
+        common = Some((wrap, base, embedded));
     }
-    let (wrap, base) = common?;
-    let place = format!("*{}", parenthesized(base));
+    let (wrap, base, embedded) = common?;
+    let place = if embedded {
+        base.to_string()
+    } else {
+        format!("*{}", parenthesized(base))
+    };
     Some(if wrap.is_empty() {
         place
     } else {
         format!("{wrap}{place})")
     })
+}
+
+/// Whether `base` ends by selecting a member, as `s->t` and `s[0].t` do.
+fn names_member(base: &str) -> bool {
+    let selector = base.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    selector.len() < base.len() && (selector.ends_with("->") || selector.ends_with('.'))
 }
 
 /// `base` as an operand of a prefix `*`: a name or a field place stays as it
