@@ -316,6 +316,36 @@ arguments, but what `bag(h)` covers depends on `h->p`. Options: give the
 descriptor a version, or retire such facts at `fold` and at calls. Plain
 retirement would break `mdtests/recursive_call_footprint_containment.md`.
 
+Smaller form (one store, no call), also accepted:
+
+```c
+struct h { int *p; };
+int f(struct h *h, int *q, int *o) { h->p = q; return 0; }
+```
+```click
+verifying "p.c";
+import click::separation;
+resource bag(h: struct h*) { owns h->p; owns *(h->p); }
+theorem ne(a: int32*, b: int32*) { requires separate(memory(*a), memory(*b)); ensures a != b; }
+int32 f(struct h* h, int32* q, int32* o) { requires h->p == o; consumes bag(h); consumes *q; ensures 0 == 1; } by {
+    have contains(bag(h), memory(*o)) by { close(); }
+    unfold(bag(h)); step(); fold(bag(h));
+    have separate(bag(h), memory(*o)) by { close(); }
+    apply(separation::contains_refl(memory(*o)));
+    apply(separation::separate_restrict(bag(h), memory(*o), memory(*o), memory(*o)));
+    apply(ne(o, o));
+    step_until(function.exit); close();
+}
+```
+
+Locations: `separation_laws.rs:135` combines facts from different times;
+`proof/execution.rs:2723` and `surface/proof/resources.rs` ~2262 publish
+containments; `resource_algebra.rs:5437` answers from an ownership partition;
+`functions.rs:1398` takes a `contains` fact as authority for a returned view
+(not exploited). A version would be minted at each fold and each call that
+borrows the resource, and needs a Surface form. Retiring facts would also need
+an index by resource. Resources whose bodies read no memory are unaffected.
+
 ## Other notes
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
