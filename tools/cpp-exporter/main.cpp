@@ -6149,6 +6149,41 @@ private:
     return true;
   }
 
+  // Whether `statement`, run by the destructor of `record`, may reach a pure
+  // virtual method on `this`: calls one, calls a method that does, or uses
+  // `this` in a way this does not follow.
+  static bool reaches_pure_method(const clang::Stmt *statement,
+                                  const clang::CXXRecordDecl *record,
+                                  std::set<const clang::FunctionDecl *> &followed) {
+    if (statement == nullptr) return false;
+    if (llvm::isa<clang::CXXThisExpr>(statement)) return true;
+    const auto on_this = [](const clang::Expr *object) {
+      return llvm::isa<clang::CXXThisExpr>(object->IgnoreParenImpCasts());
+    };
+    const auto reaches = [&](const clang::Stmt *part) {
+      return reaches_pure_method(part, record, followed);
+    };
+    if (const auto *member = llvm::dyn_cast<clang::MemberExpr>(statement);
+        member != nullptr && llvm::isa<clang::FieldDecl>(member->getMemberDecl()) &&
+        on_this(member->getBase()))
+      return false;
+    if (const auto *call = llvm::dyn_cast<clang::CXXMemberCallExpr>(statement)) {
+      const auto *member =
+          llvm::dyn_cast<clang::MemberExpr>(call->getCallee()->IgnoreParenImpCasts());
+      if (member != nullptr && on_this(member->getBase())) {
+        const clang::CXXMethodDecl *method = call->getMethodDecl();
+        if (method->isVirtual() && !member->hasQualifier())
+          method = method->getCorrespondingMethodInClass(record);
+        const clang::FunctionDecl *definition = nullptr;
+        if (method == nullptr || method->isPureVirtual() || !method->hasBody(definition))
+          return true;
+        return llvm::any_of(call->arguments(), reaches) ||
+               (followed.insert(definition).second && reaches(definition->getBody()));
+      }
+    }
+    return llvm::any_of(statement->children(), reaches);
+  }
+
   bool validate_destructor(const clang::CXXDestructorDecl *destructor,
                            const clang::CXXRecordDecl *record,
                            bool empty_body_allowed = false) {
@@ -6189,6 +6224,14 @@ private:
     if (body == nullptr || (body->body_empty() && !empty_body_allowed)) {
       fail(destructor->getLocation(),
            "the terminal-cleanup slice requires a nonempty destructor body");
+      return false;
+    }
+    // Once it runs, the object is of this class, whose pure virtual methods
+    // have no override: calling one is undefined.
+    std::set<const clang::FunctionDecl *> followed;
+    if (record->isAbstract() && reaches_pure_method(body, record, followed)) {
+      fail(destructor->getLocation(),
+           "a C++ destructor may not reach a pure virtual method of its class");
       return false;
     }
     return true;
