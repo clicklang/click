@@ -104,6 +104,7 @@ impl LinkedCppProgram {
 fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, String> {
     let mut functions = Vec::<ImportedFunction>::new();
     let mut by_name = BTreeMap::<String, (usize, &str)>::new();
+    let mut by_symbol = BTreeMap::<Arc<str>, (&ImportedFunction, &str)>::new();
     let mut layouts = BTreeMap::new();
     let mut layout_sources = BTreeMap::<&str, &str>::new();
     let mut record_spellings = BTreeMap::new();
@@ -119,6 +120,19 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
         for function in &execution.functions {
             crate::instrumentation::record_deterministic_work(1);
             let name = function.name().to_string();
+            if let Some(symbol) = function.cpp_link_symbol() {
+                let (other, first_source) = by_symbol
+                    .entry(symbol.clone())
+                    .or_insert((function, source));
+                // An overloaded function's name depends on its source.
+                if !other.shares_cpp_declaration(function) {
+                    return Err(format!(
+                        "the C++ sources `{first_source}` and `{source}` give the linker symbol `{symbol}` to different functions, `{}` and `{}`",
+                        crate::languages::display_source_names(other.name()),
+                        crate::languages::display_source_names(&name),
+                    ));
+                }
+            }
             let Some(&(index, first_source)) = by_name.get(&name) else {
                 by_name.insert(name, (functions.len(), source));
                 functions.push(function.clone());
@@ -144,9 +158,21 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
                         "the C++ sources `{first_source}` and `{source}` define `{display}` differently"
                     ));
                 }
+                _ if kept.cpp_link_symbol().is_some() != function.cpp_link_symbol().is_some()
+                    && kept.shares_cpp_declaration(function) =>
+                {
+                    let old = if kept.cpp_link_symbol().is_none() {
+                        first_source
+                    } else {
+                        source
+                    };
+                    return Err(format!(
+                        "the capture of the C++ source `{old}` does not record the linker symbol of `{display}`, which linked sources must agree on; run `click capture` again"
+                    ));
+                }
                 _ if !kept.declares_same_cpp_function(function) => {
                     return Err(format!(
-                        "the C++ sources `{first_source}` and `{source}` declare different functions named `{display}`: their linkage or parameter types differ"
+                        "the C++ sources `{first_source}` and `{source}` declare different functions named `{display}`: their linkage, parameter types or template signatures differ"
                     ));
                 }
                 _ if !kept.declares_same_interface(function) => {
@@ -305,7 +331,8 @@ mod tests {
 
     /// A definition stands for another source's declaration only when Clang
     /// identifies both as one function. A `static` function, `extern "C"` and
-    /// `long` for `long long` each give another identity under the same name.
+    /// `long` for `long long` each give another identity under the same name;
+    /// an ABI tag or another template's signature gives another symbol.
     #[test]
     fn a_definition_joins_only_a_declaration_of_its_own_identity() {
         use crate::languages::PreparedProgram;
@@ -323,12 +350,11 @@ mod tests {
             import.prepared_execution().unwrap().as_ref().clone()
         };
         let client = load("client.cpp");
-        let mut counter = load("counter.cpp");
-        link(&[("client.cpp", &client), ("counter.cpp", &counter)]).unwrap();
+        let counter = load("counter.cpp");
         let joined = counter
             .functions
-            .iter_mut()
-            .find(|function| {
+            .iter()
+            .position(|function| {
                 function.prelowered_kernel_function().is_some()
                     && client.functions.iter().any(|declared| {
                         declared.name() == function.name()
@@ -336,14 +362,54 @@ mod tests {
                     })
             })
             .expect("`counter.cpp` defines a function `client.cpp` declares");
-        joined.cpp_declaration = Some("c:counter.cpp@F@another".into());
-        let error = link(&[("client.cpp", &client), ("counter.cpp", &counter)])
+        let name = counter.functions[joined].name().to_string();
+        let declared = client
+            .functions
+            .iter()
+            .position(|function| function.name() == name)
+            .unwrap();
+        let symbol = |symbol: Option<&str>| symbol.map(Arc::<str>::from);
+        let refusal = |declaration: &str, defining: Option<&str>| {
+            let (mut client, mut counter) = (client.clone(), counter.clone());
+            client.functions[declared].cpp_declaration = symbol(Some("c:@F@one"));
+            client.functions[declared].cpp_link_symbol = symbol(Some("_Z3onev"));
+            counter.functions[joined].cpp_declaration = symbol(Some(declaration));
+            counter.functions[joined].cpp_link_symbol = symbol(defining);
+            link(&[("client.cpp", &client), ("counter.cpp", &counter)]).err()
+        };
+        assert_eq!(refusal("c:@F@one", Some("_Z3onev")), None);
+        for (declaration, defining, message) in [
+            (
+                "c:counter.cpp@F@one",
+                None,
+                "declare different functions named",
+            ),
+            (
+                "c:@F@one",
+                Some("_Z3oneB1zv"),
+                "declare different functions named",
+            ),
+            // A capture made before symbols were recorded.
+            ("c:@F@one", None, "run `click capture` again"),
+        ] {
+            let error = refusal(declaration, defining).unwrap();
+            assert!(error.contains(message), "{error}");
+        }
+
+        // `extern "C" int _Z3onev()` takes the symbol of `int one()`.
+        let mut renamed = counter.clone();
+        renamed.functions[joined].cpp_link_symbol = symbol(Some("_Z3onev"));
+        let mut declaring = client.clone();
+        let other = declaring
+            .functions
+            .iter()
+            .position(|function| function.name() != name)
+            .unwrap();
+        declaring.functions[other].cpp_link_symbol = symbol(Some("_Z3onev"));
+        let error = link(&[("counter.cpp", &renamed), ("client.cpp", &declaring)])
             .err()
             .unwrap();
-        assert!(
-            error.contains("declare different functions named"),
-            "{error}"
-        );
+        assert!(error.contains("give the linker symbol"), "{error}");
     }
 
     /// A capture made before virtual methods were recorded still links,

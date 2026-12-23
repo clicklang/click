@@ -22389,9 +22389,9 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
 /// The definition stands for the declaration only when both name one function.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports ten C++ sources"]
+#[ignore = "nightly: exports twenty-four C++ sources"]
 fn linked_cpp_sources_join_only_one_function_of_a_name() {
-    const DIFFERENT: &str = "declare different functions named `g`";
+    const DIFFERENT: &str = "declare different functions named `g";
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
             .expect("scripts/check.sh supplies the pinned C++ exporter"),
@@ -22432,12 +22432,71 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "const S&",
             Some(DIFFERENT),
         ),
+        // Clang gives the instances of overloaded templates one identity.
+        (
+            "same-template",
+            "template<class T> T g(T x) noexcept;",
+            "template<class T> T g(T x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "result-template",
+            "template<class T> T g(T x) noexcept;",
+            "template<class T> int g(T x) noexcept { return 1; }",
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "constrained-template",
+            "template<class T> requires (sizeof(T) == 4) int g(T x) noexcept;",
+            "template<class T> int g(T x) noexcept { return 1; }",
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "same-tag",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept;",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "tag",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept;",
+            defined,
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "tagged-record",
+            "struct [[gnu::abi_tag(\"z\")]] S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept;",
+            "struct S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept { return 1; }",
+            "const S&",
+            Some(DIFFERENT),
+        ),
+        // Both are the function whose symbol is `g`.
+        (
+            "namespace-c",
+            "extern \"C\" int g(int x) noexcept;",
+            "namespace N { extern \"C\" int g(int x) noexcept { return 1; } }\nusing N::g;",
+            "int32",
+            Some("give the linker symbol `g` to different functions"),
+        ),
     ] {
-        let call = if name == "record" {
+        let template = name.ends_with("template");
+        let call = if name.ends_with("record") {
             "Mine x{1}; return g(x);"
+        } else if template {
+            "return g<int>(1);"
         } else {
             "return g(1);"
         };
+        let function = if template { "g<int32>" } else { "g" };
         let project = scratch_copy(&format!("linked-name-{name}"));
         for (file, source) in [
             (
@@ -22452,7 +22511,7 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
                 "names.click",
                 format!(
                     "verifying \"a.cpp\";\nverifying \"b.cpp\";\n\
-                     int32 g({parameter} x) {{ ensures result == 1; }}\n\
+                     int32 {function}({parameter} x) {{ ensures result == 1; }}\n\
                      int32 h() {{ ensures result == 1; }}\n\
                      int32 f() {{ ensures result == 1; }}\n"
                 ),

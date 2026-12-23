@@ -23,6 +23,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/Mangle.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/Stmt.h"
@@ -998,6 +999,7 @@ private:
 
     llvm::json::Object result;
     result["declaration_id"] = declaration_id(declaration);
+    record_link_symbol(result, declaration);
     result["name"] = lambda_function_name ? *lambda_function_name
                      : ordinary_method       ? method_name(method)
                      : constructor == nullptr
@@ -7146,6 +7148,14 @@ private:
     return result.str().str();
   }
 
+  // The symbol the linker joins the function by. Clang's declaration identity
+  // leaves out ABI tags and, for a template's instance, the signature its
+  // template declares, so two functions the linker keeps apart can share one.
+  void record_link_symbol(llvm::json::Object &result, const clang::FunctionDecl *declaration) {
+    if (!is_axiom(declaration) && declaration->isExternallyVisible())
+      result["link_symbol"] = clang::ASTNameGenerator(context_).getName(declaration);
+  }
+
   std::string object_self_id(const clang::CXXMethodDecl *method) {
     return declaration_id(method) + "@this";
   }
@@ -7738,6 +7748,7 @@ private:
         declaration->getType().getCanonicalType().getAsString();
     llvm::json::Object result;
     result["declaration_id"] = declaration_id(declaration);
+    record_link_symbol(result, declaration);
     result["name"] = ordinary_method ? method_name(method)
                      : constructor == nullptr
                          ? (destructor == nullptr ? function_name(declaration)

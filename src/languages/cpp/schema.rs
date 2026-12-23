@@ -534,6 +534,11 @@ pub struct CppProfile {
 #[serde(deny_unknown_fields)]
 pub struct CppFunction {
     pub declaration_id: String,
+    /// The linker symbol of an externally visible project function, which
+    /// `declaration_id` does not determine for a template's instance or an
+    /// ABI-tagged function. A capture made before it was recorded has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_symbol: Option<String>,
     pub name: String,
     /// Its C++ path, `["Square", "area"]`, as a sidecar writes it, which
     /// names it in a proof (`super::names::path_name`).

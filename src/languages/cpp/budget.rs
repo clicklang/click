@@ -107,6 +107,7 @@ mod tests {
             virtual_method: None,
             generic_instance: None,
             declaration_id: "root".into(),
+            link_symbol: None,
             name: "root".into(),
             path: vec!["root".into()],
             function_kind: CppFunctionKind::Free,
