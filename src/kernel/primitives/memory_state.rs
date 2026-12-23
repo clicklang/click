@@ -6526,7 +6526,7 @@ impl SymbolicMemory {
     /// Drops every zero reading, for a transition that may have written any
     /// allocation.
     fn forget_every_zero_reading(&mut self) {
-        if self.heap.zeroed_allocations.len() == 0 && self.heap.zeroed_prefix_allocations.is_empty()
+        if self.heap.zeroed_allocations.is_empty() && self.heap.zeroed_prefix_allocations.is_empty()
         {
             return;
         }
@@ -6812,7 +6812,7 @@ impl SymbolicMemory {
         // the join forgets, which is also what keeps every arm's abstraction
         // the same one.
         let forgotten_value_blocks = |memory: &SymbolicMemory| {
-            if zeroed_allocations.len() == 0 && zeroed_prefix_allocations.is_empty() {
+            if zeroed_allocations.is_empty() && zeroed_prefix_allocations.is_empty() {
                 return BTreeSet::new();
             }
             let mut blocks = BTreeSet::new();
@@ -8748,7 +8748,7 @@ impl SymbolicMemory {
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         if !self.heap.deallocated_allocations.is_empty()
-            || self.heap.uninitialized_allocations.len() != 0
+            || !self.heap.uninitialized_allocations.is_empty()
             || !self.heap.zeroed_prefix_allocations.is_empty()
             || self.is_ended_local_address(pointer)
         {
@@ -9333,7 +9333,7 @@ impl SymbolicMemory {
     /// Costs nothing when no allocation reads as zero, and otherwise the
     /// distinct blocks plus the readings dropped.
     fn forget_zero_readings_under<'a>(&mut self, blocks: impl Iterator<Item = &'a AddressBase>) {
-        if self.heap.zeroed_allocations.len() == 0 && self.heap.zeroed_prefix_allocations.is_empty()
+        if self.heap.zeroed_allocations.is_empty() && self.heap.zeroed_prefix_allocations.is_empty()
         {
             return;
         }
