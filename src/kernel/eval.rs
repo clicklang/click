@@ -14,8 +14,9 @@ mod statements;
 pub(in crate::kernel) mod typed_reads;
 mod undefined_site;
 pub(in crate::kernel) use statements::{
-    end_scope_automatic_lifetimes, missing_aggregate_copy_read_resource,
-    rebase_resolved_allocation, refresh_scalar_local_after_memory_store,
+    end_scope_automatic_lifetimes, locals_a_pointer_may_reach,
+    missing_aggregate_copy_read_resource, rebase_resolved_allocation,
+    refresh_locals_a_pointer_may_reach, refresh_scalar_local_after_memory_store,
     refresh_scalar_local_from_memory, reread_scalar_local_after_store,
     retire_automatic_storage_owner, return_authority_refusal,
     uint64_allocation_size_bytes_are_exact, without_read_step_results,

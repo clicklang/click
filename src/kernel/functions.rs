@@ -6174,20 +6174,18 @@ fn refresh_call_written_locals(
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only blocks named by this effect or its checked alias
-    // class, never the caller's unrelated local environment.
-    let mut refreshed_blocks = BTreeSet::new();
+    // memory. Visit only the local this effect names, or those its pointer
+    // may reach, never the caller's unrelated local environment.
+    let mut refreshed = BTreeSet::new();
     for range in effects {
-        for block in std::iter::once(range.base().base.clone()).chain(
-            assumptions
-                .equality_graph
-                .local_slot_alias_blocks(range.base()),
-        ) {
-            if !refreshed_blocks.insert(block.clone()) {
-                continue;
+        let base = range.base();
+        if base.base.is_local_block() {
+            if refreshed.insert(base.base.clone()) {
+                let slot = Address::new(base.base.clone(), AddressOffset::constant(0));
+                crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
-            let slot = Address::new(block, AddressOffset::constant(0));
-            crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
+        } else if refreshed.insert(base.base.clone()) {
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, assumptions);
         }
     }
 }
@@ -24766,7 +24764,11 @@ fn reread_locals_an_inline_body_wrote(
                 if pointer.base.is_local_block() {
                     blocks.insert(pointer.base.clone());
                 } else {
-                    blocks.extend(assumptions.equality_graph.local_slot_alias_blocks(pointer));
+                    slots.extend(crate::kernel::eval::locals_a_pointer_may_reach(
+                        caller_state,
+                        pointer,
+                        assumptions,
+                    ));
                 }
             }
             for block in &blocks {
