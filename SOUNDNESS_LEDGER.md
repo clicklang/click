@@ -887,6 +887,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- SLOWDOWN from #7668 (merged, struct copies): one `close()` after a call writing several ranges went from 952,937 to over 2,000,000 work units (lane 19's bisect); the claim is refused either way, no true proof known to hit the limit; lane 23 on it
 - #7713 also breaks three nightly-only `rb_replace_node*` mdtests (lane 25; the struct copy is now one region); lane 5 repairs them after the `v = z` regression. #7753 (two "internal error" refusals reworded, no verdict change) has auto-merge on
 - REGRESSION from #7713 (merged): `v = z;` after a call that viewed `v.x` is refused, "missing resource fact owns v" (`lost/struct_assign_after_view`; verifies on c93806a2, refused on db0936f8); lane 5 fixing first
 - #182 part 4 is built on #83 (lane 16, local 7440e982, gate until ~18:05); stack: #83, then 56/114 or 182-4
