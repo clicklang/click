@@ -11,10 +11,9 @@ int f(int n) {
     int *a = mk(n);
     int *b = mk(n);
     int same = a == b;
-    int same_word = (unsigned long)a == (unsigned long)b;
     drop(a, n);
     drop(b, n);
-    return same + same_word;
+    return same;
 }
 ```
 
