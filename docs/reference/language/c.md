@@ -889,9 +889,10 @@ Supported C surface includes:
   simple escapes `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\'`, `\"`, and
   `\?`, octal escapes of one to three digits such as `'\001'`, and
   hexadecimal escapes such as `'\x7f'`. A numeric escape must fit one byte.
-  A character constant has the `int` value of a plain `char` holding the byte
-  (C11 6.4.4.4p10): `'\377'` is 255 on the kernel target and -1 on the
-  user-space target. String literals are arrays of plain `char`.
+  A character constant has type `int` and the value of a plain `char` holding
+  the byte (C11 6.4.4.4p10): `sizeof('a')` is 4
+  (`mdtests/a_character_constant_has_type_int.md`), and `'\377'` is 255 on the
+  kernel target and -1 on the user-space target. String literals are arrays of plain `char`.
   Multi-character literals and universal character names are rejected. See
   `mdtests/c_numeric_character_escapes.md`
 - signed `+`, `-`, `*`, `/`, and `%`; in a proof, `defined(a + b)` or
