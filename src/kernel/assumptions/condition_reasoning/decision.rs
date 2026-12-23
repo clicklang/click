@@ -1370,11 +1370,19 @@ impl PureFactContext {
     pub(super) fn intrinsic_context() -> std::rc::Rc<Self> {
         // Drop the thread-local borrow before deciding: compound guards can
         // ask another intrinsic question recursively.
-        INTRINSIC_CONTEXT.with(|slot| {
+        let shared = INTRINSIC_CONTEXT.with(|slot| {
             slot.borrow_mut()
                 .get_or_insert_with(|| std::rc::Rc::new(Self::new()))
                 .clone()
-        })
+        });
+        // The shared context's graph registers a read under its own lock, and
+        // placing that read in what a call left the caller asks intrinsic
+        // questions. Those would wait on this thread for ever. Another context
+        // without facts gives the same answers.
+        if shared.equality_graph.is_in_use() {
+            return std::rc::Rc::new(Self::new());
+        }
+        shared
     }
 
     /// Integer strict and inclusive bounds differ by one. Keep the frozen
