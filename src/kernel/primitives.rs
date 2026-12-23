@@ -6775,6 +6775,24 @@ impl ProgramFunction {
             .0
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
+
+    /// The scalar and pointer parameters that own storage once the function
+    /// is entered: those whose address the body takes, and volatile ones,
+    /// whose accesses are events. Every other one is only a value.
+    pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
+        let address_taken = self.address_taken_locals();
+        self.parameters().iter().filter(move |parameter| {
+            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
+                && (parameter.program_type().is_thin_pointer()
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+        })
+    }
+
+    /// Whether entering the function gives a scalar or pointer parameter
+    /// storage that its caller's state does not have.
+    pub fn stores_a_scalar_parameter(&self) -> bool {
+        self.stored_scalar_parameters().next().is_some()
+    }
 }
 
 /// Source origin is planning metadata, not part of a function's checked

@@ -1732,6 +1732,8 @@ fn resource_body_fields_as_parameters(
 struct ResourceFactRead {
     base: ProgramExpression,
     index: ProgramExpression,
+    /// The index as written, for diagnostics.
+    written_index: String,
     expression: String,
     enclosing_range: Option<(ProgramExpression, ProgramExpression)>,
     /// The bytes a typed read reaches from its base, when it is one.
@@ -1739,6 +1741,45 @@ struct ResourceFactRead {
     /// For one subscript of an array object read whole, the length of the
     /// dimension it selects from. `index` only has to stay inside it.
     dimension: Option<u32>,
+}
+
+/// Close the scope of `binders` around `reads`. Outside it a binder's name
+/// means something else, so replace it with one no parameter, clause or
+/// enclosing quantifier can spell: a read through a binder must not borrow the
+/// authority of an outer value that has the same name.
+fn leave_binders<'a>(
+    reads: &mut [ResourceFactRead],
+    binders: impl IntoIterator<Item = &'a SurfaceBinder>,
+) {
+    fn rename(
+        expression: &mut ProgramExpression,
+        from: &crate::kernel::BindingName,
+        to: &crate::kernel::BindingName,
+    ) {
+        if let ProgramExpression::Variable(name) = expression {
+            if name == from {
+                *name = to.clone();
+            }
+            return;
+        }
+        crate::kernel::program_expression::for_each_child_mut(expression, |child| {
+            rename(child, from, to)
+        });
+    }
+    if reads.is_empty() {
+        return;
+    }
+    for binder in binders {
+        let (from, to) = (binder.kernel_name(), SurfaceBinder::fresh().kernel_name());
+        for read in &mut *reads {
+            rename(&mut read.base, &from, &to);
+            rename(&mut read.index, &from, &to);
+            if let Some((start, end)) = &mut read.enclosing_range {
+                rename(start, &from, &to);
+                rename(end, &from, &to);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2106,8 +2147,12 @@ impl<'a> ResourceReadCollector<'a> {
                 self.proposition(left, reads)?;
                 self.proposition(right, reads)
             }
-            SyntaxProposition::Not(body) | SyntaxProposition::Exists { body, .. } => {
-                self.proposition(body, reads)
+            SyntaxProposition::Not(body) => self.proposition(body, reads),
+            SyntaxProposition::Exists { name, body, .. } => {
+                let first_body_read = reads.len();
+                self.proposition(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [name]);
+                Ok(())
             }
             SyntaxProposition::ForAll {
                 click_type,
@@ -2115,6 +2160,7 @@ impl<'a> ResourceReadCollector<'a> {
                 body,
                 ..
             } => {
+                let first_body_read = reads.len();
                 if let SyntaxProposition::Implies(antecedent, consequent) = body.as_ref() {
                     self.proposition(antecedent, reads)?;
                     let first_consequent_read = reads.len();
@@ -2126,10 +2172,11 @@ impl<'a> ResourceReadCollector<'a> {
                             }
                         }
                     }
-                    Ok(())
                 } else {
-                    self.proposition(body, reads)
+                    self.proposition(body, reads)?;
                 }
+                leave_binders(&mut reads[first_body_read..], [name]);
+                Ok(())
             }
             SyntaxProposition::RangeAll {
                 start,
@@ -2152,19 +2199,36 @@ impl<'a> ResourceReadCollector<'a> {
                         "resource `{resource_name}` range fact has a non-C end"
                     ))
                 })?;
-                for read in &mut reads[first_body_read..] {
-                    if read.index == ProgramExpression::Variable((item.clone()).into()) {
-                        read.enclosing_range = Some((start.clone(), end.clone()));
-                    }
+                let body_reads = &mut reads[first_body_read..];
+                let ranged = body_reads
+                    .iter()
+                    .map(|read| read.index == ProgramExpression::Variable(item.clone().into()))
+                    .collect::<Vec<_>>();
+                // The range's own bounds are outside the binder's scope, so
+                // close the scope before recording them.
+                leave_binders(body_reads, [item]);
+                for (read, _) in body_reads
+                    .iter_mut()
+                    .zip(ranged)
+                    .filter(|(_, in_range)| *in_range)
+                {
+                    read.enclosing_range = Some((start.clone(), end.clone()));
                 }
                 Ok(())
             }
             SyntaxProposition::RangeAny {
-                start, end, body, ..
+                start,
+                end,
+                item,
+                body,
+                ..
             } => {
                 self.expression(start, reads)?;
                 self.expression(end, reads)?;
-                self.proposition(body, reads)
+                let first_body_read = reads.len();
+                self.proposition(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [item]);
+                Ok(())
             }
             SyntaxProposition::PredicateCall { name, arguments } => {
                 for argument in arguments {
@@ -2239,7 +2303,17 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
             | SyntaxTerm::RegionParameter { .. } => Ok(()),
-            SyntaxTerm::Lambda { body, .. } => self.expression(body, reads),
+            SyntaxTerm::Lambda {
+                parameters, body, ..
+            } => {
+                let first_body_read = reads.len();
+                self.expression(body, reads)?;
+                leave_binders(
+                    &mut reads[first_body_read..],
+                    parameters.iter().map(|(name, _)| name),
+                );
+                Ok(())
+            }
             SyntaxTerm::Apply {
                 function,
                 arguments,
@@ -2278,7 +2352,9 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 self.expression(scrutinee, reads)?;
                 for arm in arms {
+                    let first_body_read = reads.len();
                     self.expression(&arm.body, reads)?;
+                    leave_binders(&mut reads[first_body_read..], &arm.bindings);
                 }
                 Ok(())
             }
@@ -2354,6 +2430,7 @@ impl<'a> ResourceReadCollector<'a> {
                 reads.push(ResourceFactRead {
                     expression: describe_contract_expression(expression),
                     base,
+                    written_index: describe_program_expression(&index),
                     index,
                     enclosing_range: None,
                     extent: None,
@@ -2374,17 +2451,26 @@ impl<'a> ResourceReadCollector<'a> {
                 start,
                 end,
                 initial,
+                accumulator,
+                item,
                 body,
-                ..
             } => {
                 self.expression(start, reads)?;
                 self.expression(end, reads)?;
                 self.expression(initial, reads)?;
-                self.expression(body, reads)
+                let first_body_read = reads.len();
+                self.expression(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [accumulator, item]);
+                Ok(())
             }
-            SyntaxTerm::Let { value, body, .. } => {
+            SyntaxTerm::Let {
+                name, value, body, ..
+            } => {
                 self.expression(value, reads)?;
-                self.expression(body, reads)
+                let first_body_read = reads.len();
+                self.expression(body, reads)?;
+                leave_binders(&mut reads[first_body_read..], [name]);
+                Ok(())
             }
             SyntaxTerm::ArrayIndex {
                 base,
@@ -2415,6 +2501,7 @@ impl<'a> ResourceReadCollector<'a> {
                     remaining = parts.map(|(element, _)| element);
                     reads.push(ResourceFactRead {
                         base: index.clone(),
+                        written_index: describe_program_expression(&index),
                         index,
                         expression: describe_contract_expression(expression),
                         enclosing_range: None,
@@ -2633,11 +2720,13 @@ fn collect_resource_fact_reads_from_program_expression(
         ProgramExpression::Index(base, index) => (base, Some(index.as_ref()), None),
         _ => return,
     };
+    let index = index
+        .cloned()
+        .unwrap_or_else(|| ProgramExpression::value(crate::kernel::int32(0)));
     reads.push(ResourceFactRead {
         base: base.as_ref().clone(),
-        index: index
-            .cloned()
-            .unwrap_or_else(|| ProgramExpression::value(crate::kernel::int32(0))),
+        written_index: describe_program_expression(&index),
+        index,
         expression: describe_program_expression(expression),
         enclosing_range: None,
         extent,
@@ -2739,7 +2828,7 @@ fn analyze_resource_fact_read_authority(
         if !covered {
             notes.push(format!(
                 "the available scalar facts do not prove that subscript `{}` is inside its dimension `0..{length}`",
-                describe_program_expression(&read.index)
+                read.written_index
             ));
         }
         return ResourceFactReadAuthorityAnalysis { covered, notes };
@@ -2821,7 +2910,7 @@ fn analyze_resource_fact_read_authority(
             notes.push(format!(
                 "`{resource_description}` has the right base, but the available scalar facts do not prove `{}` <= `{}` < `{}`",
                 describe_program_expression(&segment.start),
-                describe_program_expression(&read.index),
+                read.written_index,
                 describe_program_expression(&segment.end)
             ));
             continue;
@@ -3246,6 +3335,7 @@ mod read_authority_tests {
     fn read(base: ProgramExpression, index: ProgramExpression) -> ResourceFactRead {
         ResourceFactRead {
             base,
+            written_index: describe_program_expression(&index),
             index,
             expression: "cell[index]".to_string(),
             enclosing_range: None,
