@@ -306,6 +306,7 @@ local libc++ copy, which is not included.
 | 200 | 13 | a leak hidden by a named contract: it says `consumes allocation(o, 4)` while the function hands the block back, and nobody owns it afterwards; no false value | being sized | lane 13, after 199 and 158 |
 | 201 | 25 | when a statement contains `&&`, `\|\|` or `?:` whose operand calls a function, `at(statement(n).exit, e)` reads the state right after the operator, before the statement acts; the true claim is refused (`surface/lowering/source_layout.rs` ~2706, `source_statement_exit`) | small, a few lines | lane 25, after #7649 |
 | 202 | 26 | SEVERE: a helper may create a member of an authorized resource without its contract saying so, and the caller keeps the old count; proves `1 == 2` (6 at run time where 5 is proved); the exit check forgets a leftover member | being sized | lane 26, after 186; 87 is the loop version (lane 15) |
+| 203 | 25 | after a bare block `{ int y = 5; }`, `at(point, y)` still names the dead inner `y`, so `at(statement(3).entry, y) == 5` verifies where the live `y` is 3, and the true claim is refused; not closed by the patch for 57 (`primitives/memory_state.rs`, `index_source_binding`) | expected small | lane 25, with 201 |
 
 ## Large findings
 
