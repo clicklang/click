@@ -861,6 +861,12 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- For the user, "warn about g++ order" (lane 11; not counted as a hole): in C++
+  `rat(r).b += r.a`, where `rat` changes `r.a`, C++17 requires the right side
+  first. Click and clang++ do that; g++ evaluates the left side first, even with
+  -std=c++20, and gets another result. A g++ deviation, but a program built with
+  g++ then differs from its proof. Choice: refuse a compound assignment whose
+  target calls a function that may write what the right side reads, or document.
 - For the user, "document quiet bytes" (lane 5; not counted as a hole): Click
   assumes that storing a struct field leaves the padding alone and that storing
   a small union member leaves the bytes beside it alone. C11 6.2.6.1p6-7 lets
