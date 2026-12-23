@@ -24816,6 +24816,8 @@ fn reread_locals_an_inline_body_wrote(
                     crate::kernel::eval::refresh_locals_a_pointer_may_reach(
                         caller_state,
                         pointer,
+                        // An inline body runs with everything its caller holds.
+                        &crate::kernel::ResourceContext::default(),
                         assumptions,
                     );
                 }
