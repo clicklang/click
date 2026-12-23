@@ -1117,6 +1117,8 @@ Supported C surface includes:
   change (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`,
   `mdtests/an_operand_may_compute_from_a_local_a_loop_addresses_later.md`,
   `mdtests/a_float_an_earlier_call_may_reach_must_keep_its_sign.md`).
+  A float that only an external function's contract keeps is still refused
+  (`mdtests/a_float_kept_only_by_an_external_contract_is_not_read_beside_its_call.md`).
   The same limits apply between a called function pointer and its arguments
   (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
