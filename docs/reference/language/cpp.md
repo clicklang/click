@@ -1509,8 +1509,8 @@ ensures what the base destructor ensures. A class over such a base that
 writes no destructor of its own is refused, and so is a destructor that may
 reach a pure virtual method of its class, directly or through the methods it
 calls on `this`, since the object no longer has an override to run
-(`mdtests/cpp_polymorphic_destructor_calls_a_helper.md`)
-(`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
+(`mdtests/cpp_polymorphic_destructor_calls_a_helper.md`,
+`mdtests/cpp_polymorphic_base_destructor_runs_after.md`,
 `mdtests/cpp_polymorphic_base_destructor_runs_after_rejects_overclaim.md`). It is reached by
 reference or built in a local by its explicit constructor, `Square sq(3);`,
 or by its implicit default constructor, `Stack<int> stack;`, when every field
