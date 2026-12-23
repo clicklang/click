@@ -1045,10 +1045,12 @@ fn write_program_lvalue_paths_for_initialization(
             // lets subsequent frame checks identify the same backing member.
             // A loaded pointer's displacement is such a spine: the read is
             // its base, as `parent->right` is a field of `parent`.
+            // A local's own address stays: the local's value is found by it.
             let pointer = authorized_range
                 .as_ref()
                 .filter(|_| {
-                    !matches!(pointer.offset.view(), OffsetView::Add(..))
+                    !pointer.base.is_local_block()
+                        && !matches!(pointer.offset.view(), OffsetView::Add(..))
                         && !matches!(pointer.base, AddressBase::Load(_))
                 })
                 .and_then(|range| {
