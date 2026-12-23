@@ -93,6 +93,55 @@ Addendum to 8: also accepted when `(uint64) s->data` is compared with the
 address of a local array. The "loaded pointer predates the block" rule
 (`loaded_before`) has the same gap, so a fix must cover it too.
 
+### 35. Pointer offsets are exact in some rules and modular in others
+
+Since 2^61 * 8 = 2^64, `p` and `p + 2^61` have the same address word but
+`separation::distinct_elements` calls them different elements. Combined with
+`with_address(p, w) == q` being decided from address words, `false` follows
+for any `uint64*`:
+
+```click
+import click::integer;
+import click::separation;
+theorem same_target(a: uint64*, b: uint64*, c: uint64*) {
+    requires c == a;
+    requires c == b;
+    ensures a == b by { rewrite(a, c); close(); }
+}
+theorem reads_far(p: uint64*, w: uint64) {
+    requires w == address(p + 2305843009213693952u64);
+    ensures with_address(p, w) == p + 2305843009213693952u64 by { close(); }
+}
+theorem reads_near(p: uint64*, w: uint64) {
+    requires w == address(p + 2305843009213693952u64);
+    ensures with_address(p, w) == p by {
+        apply(integer::uint64_pointer_add_address_uint64(p, 2305843009213693952u64));
+        have address(p + 2305843009213693952u64) == address(p) by { close(); }
+        have w == address(p) by { close(); }
+        close();
+    }
+}
+theorem absurd_word(p: uint64*, w: uint64) {
+    requires w == address(p + 2305843009213693952u64);
+    ensures false by {
+        apply(reads_far(p, w));
+        apply(reads_near(p, w));
+        apply(separation::distinct_elements<uint64, uint64>(p, 2305843009213693952u64, 0u64));
+        apply(same_target(p + 2305843009213693952u64, p, with_address(p, w)));
+        close();
+    }
+}
+theorem absurd(p: uint64*) {
+    ensures false by { apply(absurd_word(p, address(p + 2305843009213693952u64))); }
+}
+```
+
+Options: give `distinct_elements` and its closer a premise that scaled offsets
+stay within 2^64 of each other (changes a documented law and some mdtests), or
+let a word equality give a pointer equality only when both offsets are known
+in range (may break the rbtree tagged-pointer proofs). Neither is tested. Other
+rules that treat scaled offsets as injective need the same audit.
+
 ## Other notes
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
