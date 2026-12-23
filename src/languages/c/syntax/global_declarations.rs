@@ -527,6 +527,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
             if is_extern && self.peek() == Some(&Token::Equal) {
                 return Err(
                     self.error_here("`extern` global declarations may not have an initializer")

@@ -2046,8 +2046,19 @@ fn entry_consumption_per_owned_parameter_is_constant() {
     owned_parameter_entry(1);
     let per_call = [16, 64].map(|n| {
         let (_, events) = owned_parameter_entry(n);
-        let work =
-            operation_work(&events, "resource containment: direct consumption").collect::<Vec<_>>();
+        // The return checks the same resources a second time. Isolate
+        // entry consumption before the fixture's only C statement.
+        let end = events
+            .iter()
+            .position(|event| {
+                matches!(event,
+                    crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                        if name == "verification statement: return"
+                )
+            })
+            .expect("the fixture returns");
+        let work = operation_work(&events[..end], "resource containment: direct consumption")
+            .collect::<Vec<_>>();
         assert_eq!(work.len(), n, "one direct consumption per parameter");
         work.iter().sum::<usize>() / n
     });

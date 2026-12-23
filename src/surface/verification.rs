@@ -1526,34 +1526,43 @@ pub fn c_incremental_selection(
         });
     }
 
-    let all_names = current_blocks
-        .keys()
-        .chain(baseline_blocks.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>();
     // The call graph and the parsed bodies name a `static` function by its
     // file-qualified name, and a sidecar contract by the name it writes.
     // `changed` and the dependencies below hold the executing names.
     let current_executing = executing_function_names(&current_parsed, &current_file)?;
     let baseline_executing = executing_function_names(&baseline_parsed, &baseline_file)?;
+    let mut click_changed = BTreeSet::new();
+    for name in current_blocks
+        .keys()
+        .chain(baseline_blocks.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        if current_blocks.get(name) != baseline_blocks.get(name) {
+            click_changed.insert(executing_function_name(&current_executing, name));
+            click_changed.insert(executing_function_name(&baseline_executing, name));
+        }
+    }
+    // Compare every parsed body, not only those with a contract: a caller
+    // executes a `static` function that has none inline.
+    let c_changed = current_parsed
+        .keys()
+        .chain(baseline_parsed.keys())
+        .filter(|name| current_parsed.get(*name) != baseline_parsed.get(*name))
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut changed = BTreeSet::new();
     let mut reasons = Vec::new();
-    for name in all_names {
-        let click_changed = current_blocks.get(&name) != baseline_blocks.get(&name);
-        let c_changed = current_parsed.get(&name) != baseline_parsed.get(&name);
-        if click_changed || c_changed {
-            changed.insert(executing_function_name(&current_executing, &name));
-            changed.insert(executing_function_name(&baseline_executing, &name));
-            reasons.push(format!(
-                "`{name}` {} changed",
-                match (click_changed, c_changed) {
-                    (true, true) => "C body/signature and Click contract/proof",
-                    (true, false) => "Click contract/proof",
-                    (false, true) => "C body/signature or imported layout",
-                    (false, false) => unreachable!(),
-                }
-            ));
-        }
+    for name in click_changed.union(&c_changed) {
+        reasons.push(format!(
+            "`{name}` {} changed",
+            match (click_changed.contains(name), c_changed.contains(name)) {
+                (true, true) => "C body/signature and Click contract/proof",
+                (true, false) => "Click contract/proof",
+                (false, true) => "C body/signature or imported layout",
+                (false, false) => unreachable!(),
+            }
+        ));
+        changed.insert(name.clone());
     }
 
     let current_imports = c_imported_headers(&current_file, current_source_map.bundle_sources()?)?;
@@ -2681,6 +2690,7 @@ fn verify_program_in_context(
                         plans: &termination_plans,
                         assumed_terminating: &assumed_terminating,
                         cpp_virtual_terminating: &BTreeSet::new(),
+                        dispatch: &crate::kernel::TerminationDispatch::new(),
                         diverging_contracts: &diverging_contracts,
                         has_unselected_functions: false,
                     })
@@ -2998,6 +3008,7 @@ fn verify_program_in_context(
             executing_function_name(&termination_kernel_names, interface.signature().name())
         })
         .collect();
+    let dispatch = termination_dispatch(&parsed_sources);
     let generated_program = program_contracts
         .generate_termination(crate::kernel::ProgramTerminationInputs {
             independent: crate::kernel::IndependentTerminationInputs {
@@ -3007,6 +3018,7 @@ fn verify_program_in_context(
             plans: &termination_plans,
             assumed_terminating: &assumed_terminating,
             cpp_virtual_terminating: &cpp_virtual_terminating,
+            dispatch: &dispatch,
             diverging_contracts: &diverging_contracts,
             has_unselected_functions: !unselected_executing_names.is_empty(),
         })
@@ -4546,6 +4558,13 @@ fn termination_refusal_report(
                 report.push_str(&format!(
                     "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
                 ));
+                return (report, Kind::IncompleteProof);
+            }
+            TerminationRefusal::RecursiveDispatch { callee } => {
+                let shown = TerminationRefusal::RecursiveDispatch {
+                    callee: spelling(callee),
+                };
+                report.push_str(&format!("{shown}; declare `{owner}` `diverges`"));
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::DivergingContract { .. } => {
@@ -6270,6 +6289,57 @@ fn override_contract_for_method<'a>(
 #[cfg(test)]
 mod override_contract_scaling_tests {
     include!("../scaling_tests/surface/verification/override_contracts.rs");
+}
+
+/// The bodies a call to each bodyless Rust declaration may execute: a trait
+/// method's interface runs any implementation of it, and a generic function's
+/// instance runs the generic function. C++ calls keep their virtual
+/// interfaces apart from method bodies, and its recursion is refused at import.
+fn termination_dispatch(
+    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+) -> crate::kernel::TerminationDispatch {
+    use crate::languages::rust::names::{generic_interface_method, is_rust_name};
+
+    let mut dispatch = crate::kernel::TerminationDispatch::new();
+    let mut generic_interfaces = BTreeMap::<_, BTreeSet<String>>::new();
+    for (_, function) in parsed_sources.values() {
+        if !is_rust_name(function.name()) {
+            continue;
+        }
+        if let Some(generic) = function.generic_instance() {
+            dispatch
+                .entry(function.name().to_string())
+                .or_default()
+                .insert(generic.to_string());
+        }
+        if let Some(interface) = function.trait_interface() {
+            dispatch
+                .entry(interface.to_string())
+                .or_default()
+                .insert(function.name().to_string());
+            if let Some((method, true)) = generic_interface_method(interface) {
+                generic_interfaces
+                    .entry(method)
+                    .or_default()
+                    .insert(interface.to_string());
+            }
+        }
+    }
+    // A generic implementation, `impl<T> Scale<T> for S`, implements every
+    // instance `Scale<i32>` a call names, through its interface at `T`.
+    if !generic_interfaces.is_empty() {
+        for (_, function) in parsed_sources.values() {
+            if let Some((method, false)) = generic_interface_method(function.name())
+                && let Some(interfaces) = generic_interfaces.get(&method)
+            {
+                dispatch
+                    .entry(function.name().to_string())
+                    .or_default()
+                    .extend(interfaces.iter().cloned());
+            }
+        }
+    }
+    dispatch
 }
 
 /// Checks that each Rust implementation or C++ override refines its interface.

@@ -41,6 +41,10 @@ impl BindingCarrier {
 }
 
 impl<T: Copy> ScopedNames<T> {
+    pub(in crate::kernel) fn is_empty(&self) -> bool {
+        self.program_values.is_empty() && self.integer.is_empty() && self.algebraic.is_empty()
+    }
+
     pub(in crate::kernel) fn get(&self, carrier: BindingCarrier, name: Variable) -> Option<T> {
         match carrier {
             BindingCarrier::Integer => &self.integer,

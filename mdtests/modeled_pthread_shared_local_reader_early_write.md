@@ -45,5 +45,5 @@ int32 run() {
 ```
 
 ```expect
-fail: unproved obligation: `separate(
+fail: missing resource fact `owns task`
 ```
