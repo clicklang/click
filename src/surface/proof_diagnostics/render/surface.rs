@@ -3640,6 +3640,9 @@ impl Printer<'_> {
                         format!("at({point}, {name})")
                     }));
                 }
+                if pointer.is_wide() {
+                    return self.slice(pointer, depth + 1);
+                }
                 if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() {
                     return self.integer_pointer_cast(pointer, depth + 1);
                 }
@@ -3672,6 +3675,31 @@ impl Printer<'_> {
         if name.starts_with('$') && self.source_mode() {
             self.labels.count_placeholder();
         }
+        let arguments = arguments.collect::<Vec<_>>();
+        // A call reads its slices at the state it is itself written at, so
+        // that state is spelled around the call, as the raiser spells it.
+        let read_at = arguments.iter().find_map(|argument| match argument {
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::ArrayRef {
+                point: Some(point),
+                pointer: crate::kernel::ProgramValue::Pointer(slice),
+                ..
+            }) if slice.is_wide() => Some(point.seen_memory()),
+            _ => None,
+        });
+        match read_at.filter(|_| self.source_mode()) {
+            Some(memory) => self.place_read_in(memory.memory(), |printer| {
+                printer.call_at_named_state(name, &arguments, depth)
+            }),
+            None => self.call_at_named_state(name, &arguments, depth),
+        }
+    }
+
+    fn call_at_named_state(
+        &mut self,
+        name: &str,
+        arguments: &[ApplicationArgumentView<'_>],
+        depth: usize,
+    ) -> Option<Spelled> {
         let mut spelled_arguments = Vec::new();
         for argument in arguments {
             let value = match argument {
