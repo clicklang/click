@@ -452,8 +452,7 @@ impl ContractExitObligations {
         let mut proved = self.clone();
         match kind {
             ContractClosingGoal::ReturnedResources => {
-                if !outcome.is_exceptional
-                    && let FunctionOutcome::RuntimeError(error) = specification.outcome()
+                if let FunctionOutcome::RuntimeError(error) = specification.outcome()
                     && ((self.context.complete_boundary && self.checked_transition.is_none())
                         || !crate::kernel::functions::is_deferred_conditional_resource_effect_error(
                             error,

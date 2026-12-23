@@ -24582,17 +24582,8 @@ pub(super) fn function_outcome_from_body(
             )
         }
         StatementOutcome::Throw { value, state } => {
-            if !function
-                .exceptional_signature()
-                .permits(value.program_type())
-            {
-                return (
-                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
-                        "{} produced an exceptional outcome not declared by its signature",
-                        function.name()
-                    ))),
-                    obligations,
-                );
+            if let Some(error) = exceptional_outcome_refusal(function, &value, &state) {
+                return (FunctionOutcome::RuntimeError(error), obligations);
             }
             let caller_state = match restore_caller(state, None) {
                 Ok(state) => state,
@@ -24634,18 +24625,37 @@ fn exceptional_outcome_declaration_error(
     function: &ProgramFunction,
     outcome: &StatementOutcome,
 ) -> Option<RuntimeError> {
-    let StatementOutcome::Throw { value, .. } = outcome else {
-        return None;
-    };
-    (!function
+    match outcome {
+        StatementOutcome::Throw { value, state } => {
+            exceptional_outcome_refusal(function, value, state)
+        }
+        _ => None,
+    }
+}
+
+/// Why `function` cannot let this throw leave it.
+fn exceptional_outcome_refusal(
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
+    state: &ExecutionState,
+) -> Option<RuntimeError> {
+    if !function
         .exceptional_signature()
-        .permits(value.program_type()))
-    .then(|| {
-        RuntimeError::FunctionContract(format!(
+        .permits(value.program_type())
+    {
+        return Some(RuntimeError::FunctionContract(format!(
             "{} produced an exceptional outcome not declared by its signature",
             function.name()
-        ))
-    })
+        )));
+    }
+    // A throw that leaves the function owes what a return owes.
+    match super::eval::return_authority_refusal(state) {
+        Some(StatementOutcome::RuntimeError(error)) => Some(error),
+        _ => state
+            .memory()
+            .has_pending_heap_allocation()
+            .then_some(RuntimeError::UnresolvedAllocationOutcome),
+    }
 }
 
 impl From<bool> for StoredConditionTerm {
