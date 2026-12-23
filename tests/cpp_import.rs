@@ -7518,10 +7518,13 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
             "{name}: {error}"
         );
     }
-    // A 128-bit division calls this one.
-    let error = export("extern \"C\" __int128 __divti3(__int128, __int128) noexcept { return 5; }")
-        .unwrap_err();
-    assert!(error.contains("`__divti3` is a name reserved"), "{error}");
+    // A 128-bit division calls this one. A line marker does not hide it.
+    let division = "extern \"C\" __int128 __divti3(__int128, __int128) noexcept { return 5; }";
+    let marked = format!("# 1 \"x.h\" 1 3\n{division}\n# 1 \"increment.cpp\" 2");
+    for definition in [division, &marked] {
+        let error = export(definition).unwrap_err();
+        assert!(error.contains("`__divti3` is a name reserved"), "{error}");
+    }
     for definition in [
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",

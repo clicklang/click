@@ -347,9 +347,7 @@ public:
       }
       // The compiler's own runtime, such as `__divti3` for a 128-bit division,
       // is called under -ffreestanding too. Its names are all reserved.
-      if (name.starts_with("__") &&
-          !source_manager_.isInSystemHeader(
-              source_manager_.getExpansionLoc(declaration->getLocation()))) {
+      if (name.starts_with("__")) {
         fail(declaration->getLocation(),
              "`" + name.str() +
                  "` is a name reserved for the compiler and its runtime, which "
