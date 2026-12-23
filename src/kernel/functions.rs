@@ -24708,6 +24708,62 @@ pub(super) fn apply_verified_contract_resource_transition(
     }
 }
 
+/// Reads again each caller local that an inline body may have written and that
+/// has no cell to take its value from.
+///
+/// `unread` holds the locals whose cell the body removed. A local without a
+/// cell on entry shows no change, so the others come from the writes the
+/// memory history records for the body: work is the body's own steps and the
+/// locals its written addresses are known to reach.
+fn reread_locals_an_inline_body_wrote(
+    caller_state: &mut ExecutionState,
+    entry: &crate::kernel::program_point::PathLink,
+    returned: &ExecutionState,
+    unread: Vec<Address>,
+    assumptions: &PureFactContext,
+) {
+    let mut slots = unread.into_iter().collect::<BTreeSet<_>>();
+    let mut returned = returned.clone();
+    returned.complete_staged_memory();
+    let writes = crate::kernel::RecordedWrites::between(entry, returned.path_link())
+        .filter(|writes| !writes.unbounded_loop);
+    let locals = caller_state.locals();
+    match &writes {
+        Some(writes) => {
+            let written = writes
+                .accesses
+                .iter()
+                .map(|(pointer, _)| pointer)
+                .chain(writes.ranges.iter().map(|(range, _)| range.base()));
+            let mut blocks = BTreeSet::new();
+            for pointer in written {
+                crate::instrumentation::record_deterministic_work(1);
+                if pointer.base.is_local_block() {
+                    blocks.insert(pointer.base.clone());
+                } else {
+                    blocks.extend(assumptions.equality_graph.local_slot_alias_blocks(pointer));
+                }
+            }
+            for block in &blocks {
+                slots.extend(
+                    locals
+                        .names_with_slot_in(block)
+                        .into_iter()
+                        .filter_map(|name| locals.slot(name).cloned()),
+                );
+            }
+        }
+        // The history does not say what the body wrote: any local may have
+        // changed.
+        None => slots.extend(locals.automatic_slots().cloned()),
+    }
+    for slot in slots {
+        if caller_state.memory().known_value(&slot).is_none() {
+            crate::kernel::eval::reread_scalar_local_after_store(caller_state, &slot, assumptions);
+        }
+    }
+}
+
 pub(super) fn function_outcome_from_body(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -24721,6 +24777,7 @@ pub(super) fn function_outcome_from_body(
      -> Result<ExecutionState, RuntimeError> {
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
+        let incoming_state = caller_state;
         let retirement = if function.has_inline_body() {
             end_inline_frame_automatic_lifetimes(&state)
         } else {
@@ -24760,13 +24817,14 @@ pub(super) fn function_outcome_from_body(
             // synchronize their named bindings during body execution.
             // Reconcile those bindings from the shared caller memory
             // before the caller resumes evaluating its next statement.
-            for slot in caller_state.sync_changed_scalar_locals(incoming_memory) {
-                crate::kernel::eval::reread_scalar_local_after_store(
-                    &mut caller_state,
-                    &slot,
-                    assumptions,
-                );
-            }
+            let unread = caller_state.sync_changed_scalar_locals(incoming_memory);
+            reread_locals_an_inline_body_wrote(
+                &mut caller_state,
+                incoming_state.path_link(),
+                &state,
+                unread,
+                assumptions,
+            );
         }
         // The body ran on its entry ledger and may have projected viewed
         // composite children into it (or, for an inline body, made calls
