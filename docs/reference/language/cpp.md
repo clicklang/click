@@ -1596,6 +1596,12 @@ int Square::area(int scale) const {
 }
 ```
 
+A definition reads only the object's memory, and the resource its block names
+(below): `this->slot[0]` is refused, since other code could change it while the
+object is lent
+(`mdtests/cpp_class_object_state_reads_only_its_memory.md`,
+`mdtests/cpp_class_object_state_beside_a_pointee.md`).
+
 The object is the sealed abstract resource `Shape::object`, with a field for
 each function. A method of `Shape`, and a function's `Shape&` parameter,
 hold it with no clause written and read `size(this)` or `size(shape)` as its
@@ -1804,6 +1810,17 @@ its record's entry count to a resource field in a precondition and pass
 the count with `step(shorten, { count: old(source.count) });`. The call
 checks the equality on the copied record. The copy's storage is local
 to the callee, and copying pointer fields grants no backing authority.
+
+A unit that defines an `extern "C"` `memcpy`, `memmove`, `memset` or `memcmp`
+is refused, with or without `-ffreestanding`: compilers call these functions
+for ordinary object copies, clears and comparisons, so such a body changes
+statements that do not name it
+(`tests/cpp_import.rs::definitions_of_functions_compilers_call_implicitly_are_refused`).
+A verified function that is or calls the unit's own `extern "C"` definition of
+another function Clang or GCC builds in, such as `abs` or `ffs`, is refused
+unless the unit is built with `-ffreestanding`
+(`tests/cpp_import.rs::definitions_of_compiler_builtins_are_refused`). A function
+of the same name in a namespace or class is the program's own.
 
 Discarded-result trivial copy assignment between live lvalues of the same
 nominal record lowers to shared C aggregate field copies. Clang must resolve a

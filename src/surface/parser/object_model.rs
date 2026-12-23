@@ -240,6 +240,9 @@ pub(super) struct ObjectCoercion<'a> {
     pub(super) held: &'a [(String, Vec<Spanned>)],
     pub(super) loan: Token,
     pub(super) loan_type: Vec<Spanned>,
+    /// Names the resource that checks what the definitions read. No source
+    /// identifier can spell it.
+    pub(super) state: String,
 }
 
 impl ObjectCoercion<'_> {
@@ -257,6 +260,7 @@ impl ObjectCoercion<'_> {
             held,
             loan,
             loan_type,
+            state,
         } = self;
         let receiver = BTreeMap::from([(receiver.to_owned(), "object".to_string())]);
         let resources = |verb: &str, returning_shared: bool| {
@@ -292,7 +296,37 @@ impl ObjectCoercion<'_> {
                 tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
             }
         };
-        let mut tokens = head(ReferenceBindingKind::AcquireMutable);
+        // The object holds a definition's value while the caller cannot reach
+        // the memory the binding takes, so a definition may read only that
+        // memory. This resource owns it, and the check that a resource's facts
+        // read memory its body covers applies to each definition.
+        let mut tokens = at(
+            position,
+            vec![
+                ident("resource"),
+                ident(&state),
+                Token::LParen,
+                ident("object"),
+                Token::Colon,
+            ],
+        );
+        tokens.extend(loan_type.iter().cloned());
+        tokens.extend(at(position, vec![Token::RParen, Token::LBrace]));
+        tokens.extend(memory("owns"));
+        tokens.extend(resources("owns", false));
+        for (_, definition) in definitions.clone() {
+            let definition = rename(definition, &receiver);
+            tokens.extend(at(position, vec![ident("fact"), Token::LParen]));
+            tokens.extend(definition.iter().cloned());
+            tokens.extend(at(
+                position,
+                vec![Token::RParen, Token::EqualEqual, Token::LParen],
+            ));
+            tokens.extend(definition);
+            tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
+        }
+        tokens.push((Token::RBrace, position.clone()));
+        tokens.extend(head(ReferenceBindingKind::AcquireMutable));
         tokens.extend(memory("consumes"));
         tokens.extend(resources("consumes", false));
         tokens.extend(instance("produces"));
