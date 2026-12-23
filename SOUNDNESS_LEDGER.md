@@ -336,6 +336,7 @@ local libc++ copy, which is not included.
 | 230 | 4 | SEVERE: a pointer to a called function's local stays valid after the call when the caller has no locals of its own; `return *g();` proves 3 where gcc -O2 returns 0, no written proof (`230`, reproduced on b4c01e49) (`eval/statements.rs` ~6699, `local_declaration_pointer`; `call_arguments.rs` ~1051) | expected small | lane 4, fixed locally, about 13 lines (`claude/soundness-04-callee-locals`): an inline call's end closes every local block the caller's memory lacks; tests running; PR after #7700 |
 | 231 | 20 | Rust: Click ignores `#[no_mangle]`/`export_name`, so a crate can define a symbol the compiler calls (`memcpy`) and a plain array copy then returns something else; -O0 only for `memcpy`, -O1 and up for `abs` from another crate (`231`; compiled result reproduced here, Click's side is lane 20's run since the Rust front end isn't installed here) | small | lane 20, with 226 |
 | 232 | 4 | a pointer to a dead local compares unequal to null: `return g() != 0;` proves 1, gcc returns 0 at every level because it compiles `return &v;` as null (`232`, reproduced) | not sized | near 74; lane 6 to say whether option D covers it, else lane 4 |
+| 233 | 3 | SEVERE: a write by an inlined callee through a pointer read straight from a struct field or array element is lost in a loop when the pointer is known only from the invariant; `set(h.p, 7)` leaves `x == 1` proved, C returns 7 (`233`, reproduced); a sibling of 215 | not sized | lane 3 tracing |
 
 ## Large findings
 
