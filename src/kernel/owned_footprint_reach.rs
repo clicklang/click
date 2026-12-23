@@ -111,6 +111,8 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
             ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
                 !arguments.iter().all(state_free_spec)
             }
+            // An authority over a population covers no bytes.
+            ResourceTerm::PopulationAuthority { .. } => false,
             _ => true,
         })
 }
