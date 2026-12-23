@@ -46,7 +46,9 @@ finding has a row in the table, don't trace it again.
 | 70, 123, 115, 129 | 21; in that order |
 | 116, 87, 135 | 15; in that order |
 | 79, 80, 117, 131 | done, PR #7606 |
-| 133 | 25 |
+| 133 | done, PR #7614 |
+| the deadlock in Other notes, then 82 | 25 |
+| 151 | 10; after 141 and 143 |
 | 38 | 26; counting affected proofs, no PR |
 | 149 | 5; measuring with lane 1's 51 |
 | 148 | 17; after 73 |
@@ -225,7 +227,7 @@ local libc++ copy, which is not included.
 | 130 | 5 | a pointer to a local whose function has returned still counts as non-null; gcc returns 0 where 1 is proved (`eval/expression.rs` ~1202, `freed_pointer_use` covers only `free`) | unknown; refusing the `return` also refuses valid C | needs user decision; lane 5's fix is ready and tested, held because it may refuse valid C |
 | 131 | 23 | Rust: a `move` closure passed as `&dyn Fn` captures a variable's later value; 15 at run time where 11 is proved (`rust/charon/closures.rs`, `closure_plumbing`) | expected small | PR #7606 |
 | 132 | 20 | C files read by Click's own preprocessor may use `nonnull`, `const`, `noreturn` and `restrict`, which Click ignores and compilers act on; wrong results for `nonnull` and `restrict` at -O2 and `const` even at -O0 (`languages/c/syntax.rs` ~7473); compiler import at -O0 also accepts `const` and `noreturn`, which gcc acts on even there, contrary to `capture.md` (small in code) | LARGE; 9 mdtests use one of these | needs user decision; found independently by lanes 20 and 26; lane 20 measuring a refusal |
-| 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | lane 25 |
+| 133 | 29 | `--changed-since` misses body edits to `static` C functions, with or without a contract, so a broken proof is reused; full verify unaffected (`surface/verification.rs`, `c_incremental_selection`) | small | PR #7614 |
 | 134 | 21 | C++: compilers assume a loop without I/O ends, so a function proved with `loop diverges` can return at -O1 and above, and what was proved about it is false | refusing `loop diverges` in C++ breaks nothing here; requiring `-fno-finite-loops` means regenerating 115 captures and a rebuild by users | needs user decision: refuse now (recommended), the flag later if wanted; C not affected |
 | 135 | 15 | SEVERE: while a member of an authorized resource is open, its folded form can still be folded into a parent or lent under an equal spelling, so its memory is owned twice; 9 at run time where 7 is proved (`population_access.rs`, `functions.rs` ~7167) | expected small | lane 15, after 116 and 87 |
 | 136 | 20 | comparing a one-past-the-end pointer with another object is refused directly but accepted through a function's parameters; gcc -O2 gives 0 where 1 is proved, because it answers the pointer and integer comparisons differently | LARGE | needs user decision with 8; may be called a gcc deviation from C11 6.5.9p6 |
@@ -243,6 +245,7 @@ local libc++ copy, which is not included.
 | 148 | 17 | a heap block that is live when a call throws leaks, and the function still verifies (`contract_claims/closing.rs`, `ReturnedResources` ignores the error on exceptional exits); also an unjoined thread and an unchecked `malloc` | about 30 lines | lane 17, small PR after 73 if the C++ and Rust fixtures pass unchanged |
 | 149 | 5 | subtracting pointers that aren't a whole number of elements apart is accepted and rounded; gcc and clang return 0 at -O0 where 1 is proved (`eval/operators.rs` ~2258, `symbolic_pointer_difference`) | unknown, one obligation with 51 | lane 5 measuring with lane 1 |
 | 150 | 26 | `x = x++`, `x = x++ + 1` and `x = ++x + 1` are accepted though undefined; compilers tried agree with Click | small | duplicate of 7 |
+| 151 | 10 | SEVERE: a predicate that reads memory through a cast of a `void*` or `uint64` parameter is the same fact before and after a store; proves `0 == 1` (pure functions already refuse this in `validation/function_memory.rs`) | being counted | lane 10, after 141 and 143 |
 
 ## Large findings
 
@@ -725,6 +728,10 @@ written and timed.
 
 ## Other notes
 
+- Hang, not a hole (lane 25 fixing): `click verify` deadlocks on `zero(a);
+  if (j < a[i]) { x = 1; }`, where `zero` owns only `*p`. The equality graph
+  asks a memoized question while holding its own lock
+  (`equality_graph/terms.rs:1752`).
 - Possible slowdown from a merge tonight (lane 22; lane 19 checking): two nightly
   `fee_rounding_pattern_*` C++ tests time out at 30 s on 66ea07bb, about 13 s on
   a branch from ee2ff59a.
