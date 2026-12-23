@@ -770,6 +770,10 @@ written and timed.
 
 ## Other notes
 
+- C++ `fee_rounding_pattern` slowdown is not a regression (lane 19): #7578 lets
+  13 of 19 altered proofs get past a true step it couldn't prove before, so they
+  now reach the false claim and use the full search budget. The 30 s limit is
+  the default profile's; the nightly profile allows 2 hours.
 - Nightly-only mdtest `resource_field_memory_endpoint_rejects_out_of_bounds_fold`
   fails on master: still refused, with another message. Lane 19 to find which
   merge changed it (found by lane 9).
