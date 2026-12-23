@@ -287,6 +287,35 @@ int f(int x) { return likely(x); }
 `c_builtin_expect_is_an_identity_and_unknown_builtins_fail` asserts that, so
 both would change.
 
+### 72. Separation facts about a resource go stale
+
+```c
+struct h { int *p; };
+void bump(struct h *h) { *(h->p) = 2; }
+int caller(struct h *h, int *q) { h->p = q; *q = 1; bump(h); return *q; }
+```
+```click
+verifying "p.c";
+import click::separation;
+resource bag(h: struct h*) { owns h->p; owns *(h->p); }
+void bump(struct h* h) { owns bag(h); ensures h->p == old(h->p); } by { unfold(bag(h)); step_until(function.exit); fold(bag(h)); }
+int32 caller(struct h* h, int32* q) { owns bag(h); consumes *q; ensures result == 1; } by {
+    have separate(bag(h), memory(*q)) by { close(); }
+    unfold(bag(h)); step(); step(); fold(bag(h));
+    step();
+    have contains(bag(h), statement(2).footprint) by { close(); }
+    apply(separation::contains_refl(memory(*q)));
+    apply(separation::separate_restrict(bag(h), memory(*q), statement(2).footprint, memory(*q)));
+    have at(statement(2).exit, *q) == at(statement(2).entry, *q) by { close(); }
+    unfold(bag(h)); step_until(function.exit); fold(bag(h)); close();
+}
+```
+
+Verifies; the compiled `caller` returns 2. The fact names the resource by its
+arguments, but what `bag(h)` covers depends on `h->p`. Options: give the
+descriptor a version, or retire such facts at `fold` and at calls. Plain
+retirement would break `mdtests/recursive_call_footprint_containment.md`.
+
 ## Other notes
 
 - Panics (exit 101), not soundness, lane 17: two pending `realloc`s of one
