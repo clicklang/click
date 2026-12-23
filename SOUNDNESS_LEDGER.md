@@ -111,7 +111,7 @@ local libc++ copy, which is not included.
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | PR #7594 |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | PR #7593 |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | PR #7593 |
-| 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16, prototype under test |
+| 33 | 16 | a store to a local array, struct field, global or static ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | PR #7601 |
 | 34 | 6, 1 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
@@ -134,7 +134,7 @@ local libc++ copy, which is not included.
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small, about 90 lines | lane 3, one PR with 81 |
 | 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | small | PR #7595 |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
-| 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
+| 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, one rule with 114, built, suites next |
 | 57 | 16, 8, 4, 5, 6 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | small: no mdtest breaks (5,990 pass) | lane 5's fix 4f479374; lane 16 measuring examples, unit and scaling tests and statement expressions |
 | 58 | 21 | C++ `_BitInt(N)` exported at its storage width (`tools/cpp-exporter/main.cpp:1315`) | small | lane 21, one PR for 58-61 |
 | 59 | 21 | C++ `__attribute__((cleanup(fn)))` silently dropped | small | lane 21 |
