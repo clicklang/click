@@ -115,8 +115,65 @@ fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
                 true,
             ),
             (
+                "through a function pointer",
+                format!(
+                    "constexpr int h() noexcept {{ {observes} }} constexpr int (*fp)() noexcept = &h; constexpr int g() noexcept {{ return fp(); }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a virtual call",
+                format!(
+                    "struct S {{ constexpr virtual int m() const noexcept {{ return 1; }} }}; \
+                 struct D : S {{ constexpr int m() const noexcept override {{ {observes} }} }}; \
+                 constexpr int g() noexcept {{ D d; const S& b = d; return b.m(); }}"
+                ),
+                "const",
+                true,
+            ),
+            (
+                "through a parameter's destructor",
+                "struct D { int* r; constexpr explicit D(int* p) noexcept : r(p) {} \
+                 constexpr ~D() { if (__builtin_is_constant_evaluated()) *r = 2; } }; \
+                 constexpr void t(D d) noexcept {} \
+                 constexpr int g() noexcept { int r = 1; t(D(&r)); return r; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            (
+                "through another builtin",
+                "constexpr int g() noexcept { int x = 0; for (int i = 0; i < 3; ++i) x += i; \
+                 return __builtin_constant_p(x) ? 2 : 1; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            // Another file's `h` may replace this one at run time.
+            (
+                "through a replaceable helper",
+                "constexpr __attribute__((weak)) int h() noexcept { return 2; } \
+                 constexpr int g() noexcept { return h(); }"
+                    .into(),
+                "const",
+                true,
+            ),
+            // The cleanup runs only at run time.
+            (
+                "through a local's cleanup",
+                "constexpr void h(int** p) noexcept { **p = 1; } \
+                 constexpr int g() noexcept { int r = 2; { int* p __attribute__((cleanup(h))) = &r; } return r; }"
+                    .into(),
+                "const",
+                true,
+            ),
+            (
                 "no observation",
-                "constexpr int g() noexcept { return 1; }".into(),
+                "[[nodiscard]] constexpr __attribute__((always_inline)) int h(const int& a, int b) noexcept { return a < b ? a : b; } \
+                 constexpr int g() noexcept { int s = 0; for (int i = 0; i < 4; ++i) { if (i == 2) continue; s += h(i, 1); } \
+                 switch (s) { case 2: return 1; default: return h(1, 9); } }"
+                    .into(),
                 "const",
                 false,
             ),
@@ -129,10 +186,18 @@ fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
             ),
         ] {
             scope.spawn(move || {
-        let source =
-            format!("{helper} int probe() noexcept {{ {qualifier} int n = g(); return n; }}");
+        let probe = format!("int probe() noexcept {{ {qualifier} int n = g(); return n; }}");
+        // The project's own function, then a system header's.
+                let in_header = matches!(name, "direct" | "no observation").then(|| {
+                    (format!("#include <context.h>\n{probe}"), format!("{helper}\n"))
+                });
+                for (source, header) in
+                    std::iter::once((format!("{helper} {probe}"), String::new())).chain(in_header)
+                {
         let project = Project::with_fixture("context.cpp", "probe", &source);
         let directory = &project.directory;
+        fs::create_dir(directory.join("system")).unwrap();
+        fs::write(directory.join("system/context.h"), header).unwrap();
         for (file, text) in [
             (
                 "g.interface.click",
@@ -146,7 +211,7 @@ fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
                 click::project::FILE_NAME,
                 serde_json::json!({"units": {"context": {
                     "language": "c++",
-                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                    "args": ["-ffreestanding", "-nostdinc", "-nostdinc++", "-isystem", "system"],
                     "sources": {"context.cpp": {"functions": ["probe"]}},
                 }}})
                 .to_string(),
@@ -163,6 +228,7 @@ fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
                     "{name}: {error}"
                 );
             }
+        }
         }
     });
         }
