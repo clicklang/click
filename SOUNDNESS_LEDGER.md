@@ -116,7 +116,7 @@ local libc++ copy, which is not included.
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | FIXED, PR #7581 merged |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | FIXED, PR #7581 merged |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | FIXED, PR #7580 merged |
-| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | about 110 lines | FIXED, PR #7673 merged; #7688 restores the programs it refuses (194 of 206) |
+| 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | about 110 lines | FIXED, PR #7673 merged; #7688 restores 194 of the 206 programs it refuses; open with auto-merge off until the user approves |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | FIXED, PR #7585 merged |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | FIXED, PR #7584 merged |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | about 140 lines, if no existing proof breaks | FIXED, PR #7609 merged |
@@ -128,10 +128,10 @@ local libc++ copy, which is not included.
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | FIXED, PR #7626 merged |
 | 23 | 4 | a local that shadows a typedef name is still read as a type | small | FIXED, PR #7626 merged |
 | 24 | 4 | a function-pointer local that shadows a function calls the function | small | FIXED, PR #7653 merged |
-| 25 | 4 | preprocessor obeys directives inside some block comments | small | lane 4, done, waiting for #7626 |
-| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4, done, waiting for #7626 |
-| 27 | 4 | self-referential object macro expands twice as a macro argument | small | lane 4, done, waiting for #7626 |
-| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4, done, waiting for #7626 |
+| 25 | 4 | preprocessor obeys directives inside some block comments | small | PR #7689 open |
+| 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | PR #7689 open |
+| 27 | 4 | self-referential object macro expands twice as a macro argument | small | PR #7689 open |
+| 28 | 4 | backslash-space line splice in a comment differs from GCC | small | PR #7689 open |
 | 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; by text search a refusal breaks nothing in the repository, but `#ifdef __GNUC__` in users' code would be refused |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | FIXED, PR #7594 merged |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | FIXED, PR #7593 merged |
@@ -822,6 +822,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- 29 also covers plain `#if __STDC__` and `#if __LINE__ == 2`, not only `#ifdef`
+  (lane 4).
 - Lane 10, 12:00 UTC, values that lose their moment: 42 forms across 8 kinds of
   store, 29 through struct fields, 38 at past states: only known causes (156,
   151). 156's 8 timeouts pass; its Rust tests are with lane 24.
