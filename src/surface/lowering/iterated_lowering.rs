@@ -44,13 +44,55 @@ struct Affine {
     constant: i64,
 }
 
+/// Whether a cast to `target_type` keeps every value from `low` to `high`. The
+/// shape has no conversions, so it reads only such a cast as its operand.
+fn cast_keeps_values(target_type: ProgramType, low: i64, high: i64) -> bool {
+    use crate::kernel::MachineIntegerType;
+    MachineIntegerType::from_program_type(target_type).is_some_and(|format| {
+        let (first, last) = crate::kernel::machine_integer::range::range(format);
+        first <= low.into() && last >= high.into()
+    })
+}
+
+/// Whether the shape reads `expression`, a cast, as its operand.
+fn cast_is_transparent(expression: &ProgramExpression, target_type: ProgramType) -> bool {
+    match program_expression_constant(expression) {
+        Some(value) => cast_keeps_values(target_type, value, value),
+        // The index is an `int32`.
+        None => cast_keeps_values(target_type, i32::MIN.into(), i32::MAX.into()),
+    }
+}
+
+/// The first cast in `expression` that may change a value the shape needs.
+fn value_changing_cast(expression: &ProgramExpression) -> Option<&ProgramExpression> {
+    match expression {
+        ProgramExpression::Cast {
+            expression: operand,
+            target_type,
+            ..
+        } => value_changing_cast(operand)
+            .or_else(|| (!cast_is_transparent(operand, *target_type)).then_some(expression)),
+        ProgramExpression::Add(left, right)
+        | ProgramExpression::Subtract(left, right)
+        | ProgramExpression::Multiply(left, right) => {
+            value_changing_cast(left).or_else(|| value_changing_cast(right))
+        }
+        _ => None,
+    }
+}
+
 fn program_expression_constant(expression: &ProgramExpression) -> Option<i64> {
     match expression {
         ProgramExpression::Value(term) => term
             .int32_word()?
             .word32_constant()
             .map(|value| value as i32 as i64),
-        ProgramExpression::Cast { expression, .. } => program_expression_constant(expression),
+        ProgramExpression::Cast {
+            expression,
+            target_type,
+            ..
+        } => program_expression_constant(expression)
+            .filter(|&value| cast_keeps_values(*target_type, value, value)),
         _ => None,
     }
 }
@@ -69,7 +111,11 @@ fn affine_in(expression: &ProgramExpression, index: &SurfaceBinder) -> Option<Af
             coefficient: 1,
             constant: 0,
         }),
-        ProgramExpression::Cast { expression, .. } => affine_in(expression, index),
+        ProgramExpression::Cast {
+            expression,
+            target_type,
+            ..
+        } if cast_is_transparent(expression, *target_type) => affine_in(expression, index),
         ProgramExpression::Add(left, right) => {
             let (left, right) = (affine_in(left, index)?, affine_in(right, index)?);
             Some(Affine {
@@ -122,7 +168,6 @@ fn indexed_load_base<'a>(
                 _ => None,
             }
         }
-        ProgramExpression::Cast { expression, .. } => indexed_load_base(expression, index),
         _ => None,
     }
 }
@@ -291,6 +336,12 @@ pub(in crate::surface) fn iterated_clause_shape(
     }
     let affine = |expression: &ProgramExpression, which: &str| {
         affine_in(expression, index).ok_or_else(|| {
+            if let Some(cast) = value_changing_cast(expression) {
+                return format!(
+                    "the element range's {which} casts the index or a constant to a type that may not hold its value, `{}`; write it without the cast",
+                    crate::surface::diagnostics::describe_program_expression(cast)
+                );
+            }
             format!(
                 "the element range's {which} must be `s * {index} + c` with integer constants `s` and `c`"
             )
@@ -347,6 +398,18 @@ pub(in crate::surface) fn iterated_clause_shape(
                 _ => return Err(refusal()),
             };
             let (left, right) = c_comparison_sides(guard, left, right)?;
+            for side in [&left, &right] {
+                let mut operand = side;
+                while let ProgramExpression::Cast { expression, .. } = operand {
+                    operand = expression;
+                }
+                if !std::ptr::eq(operand, side) && indexed_load_base(operand, index).is_some() {
+                    return Err(format!(
+                        "the guard must compare the guard cell as it is stored, not the cast `{}`; write `g[{index}] == v` or `g[{index}] != v` over `int32` cells",
+                        crate::surface::diagnostics::describe_program_expression(side)
+                    ));
+                }
+            }
             let (base, value) = match (
                 indexed_load_base(&left, index),
                 indexed_load_base(&right, index),
