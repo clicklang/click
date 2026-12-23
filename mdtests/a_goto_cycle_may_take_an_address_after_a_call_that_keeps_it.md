@@ -1,6 +1,7 @@
 # A `goto` cycle may take an address after a call that keeps the local
 
-
+The `goto` form of
+`a_loop_may_take_an_address_after_a_call_that_keeps_the_local.md`.
 
 ```c filename=order.c
 static int id(int a) { return a; }
@@ -8,7 +9,7 @@ static int get(int *p) { return *p; }
 int f(int i, int x, int r) {
 again:
     if (i > 0) {
-        r = x + id(2);
+        if (i == 1) { r = x + id(2); }
         get(&x);
         i--;
         goto again;

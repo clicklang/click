@@ -1091,21 +1091,20 @@ Supported C surface includes:
   addresses, fixed-array decay, direct scalar reads of `const` objects, and
   automatic scalar values whose addresses are never formed in the function
   are stable under this rule. In a binary operator, the other operand may
-  also read named non-volatile integer or object-pointer globals, static
-  locals and automatic locals whose address is taken, through casts and integer
-  arithmetic. C may run the call or the
+  also read named non-volatile integer or object-pointer globals and static
+  locals, through casts and integer arithmetic. C may run the call or the
   read first, so Click checks both orders rather than choosing one: it reads
   each such object before the call and requires the call to leave it with
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
-  `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`,
-  `mdtests/a_call_may_not_change_an_addressed_local_the_other_operand_reads.md`).
-  In a loop or `goto` cycle, an address taken later in the cycle counts too
+  `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  An automatic local whose address a loop or `goto` cycle takes only later
+  gets the same check
   (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`).
   The same limits apply between a called function pointer and its arguments
   (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
-  Reads of volatile or floating-point objects, pointer loads, field loads, and
-  indexed loads, and any such read
+  Reads of volatile or floating-point objects, address-exposed automatic
+  scalars, pointer loads, field loads, and indexed loads, and any such read
   between function arguments, are still conservatively rejected because
   Click does not infer a callee's effects. The same check covers a loaded indirect-call designator versus an
   argument call. Statement boundaries and the existing left-to-right

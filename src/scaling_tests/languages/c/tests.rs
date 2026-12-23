@@ -306,3 +306,24 @@ fn scans_for_addresses_taken_in_loops_read_each_token_once() {
         );
     }
 }
+
+/// A nested loop finds its end and its addresses in the body's index. An
+/// address is looked at once for each loop around it, and nothing else is.
+#[test]
+fn nested_loops_do_not_rescan_their_bodies() {
+    let work = |depth: usize, statements: usize| {
+        let source = format!(
+            "int f(int x) {{ int i = 0; {} {} {} return i; }}",
+            "while (i < 1) {".repeat(depth),
+            "i = i + 1;".repeat(statements),
+            "}".repeat(depth),
+        );
+        let (parsed, work) =
+            crate::instrumentation::measure_deterministic_work(|| syntax::parse_function(&source));
+        parsed.unwrap();
+        work
+    };
+    // The cost of 256 more innermost statements must not depend on depth.
+    let added = [4usize, 8, 16].map(|depth| work(depth, 320) - work(depth, 64));
+    assert_eq!(added, [added[0]; 3]);
+}
