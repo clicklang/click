@@ -24591,6 +24591,19 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
     }
 }
 
+const PURE_SHAPE: &str = "struct Shape {
+    virtual int area(int k) const noexcept = 0;
+    int twice(int k) const noexcept;
+};
+int entry(const Shape& s) noexcept;
+";
+
+const SHAPE_USERS: (&str, &[&str]) = (
+    "int Shape::twice(int k) const noexcept { return area(k); }
+     int entry(const Shape& s) noexcept { return s.twice(1); }",
+    &["Shape::twice", "entry"],
+);
+
 #[cfg(not(feature = "fast-gate"))]
 fn built_exporter() -> PathBuf {
     PathBuf::from(
