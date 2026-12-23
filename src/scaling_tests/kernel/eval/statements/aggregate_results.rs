@@ -115,6 +115,14 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             .clone()
             .with_block(target.base.clone(), layout.size_bytes()),
     );
+    let resources = state
+        .resources()
+        .clone()
+        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+            target.clone(),
+            layout.size(),
+        )));
+    let state = state.with_resource_context(resources);
     let target_expression = ProgramExpression::value(ProgramValue::typed_pointer(
         target.clone(),
         ProgramType::UInt8.ptr(),
@@ -249,7 +257,14 @@ fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
             &mut ExecutionBudget::for_new_execution(),
         )
         .unwrap();
-        assert!(paths.is_empty());
+        // A dropped path would leave any other path standing for the copy.
+        assert!(matches!(
+            paths.as_slice(),
+            [StatementExecutionPath {
+                outcome: StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                ..
+            }]
+        ));
     }
     assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
     assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);

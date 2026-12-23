@@ -26,7 +26,7 @@ mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::{IntegerParameters, written_integer_parameters};
 pub(in crate::surface) use spec_arithmetic::{
-    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic,
+    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, wide_literal_results,
 };
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
@@ -315,7 +315,7 @@ pub(in crate::surface) struct FunctionLocals {
     /// Exact C execution identity; absent when the source spelling is ambiguous.
     pub(in crate::surface) execution_name: Option<String>,
     /// The declared type, when all declarations with this spelling agree.
-    pub(in crate::surface) types: BTreeMap<String, InterfaceType>,
+    pub(in crate::surface) types: std::sync::Arc<BTreeMap<String, InterfaceType>>,
     /// The locals of reference type, which a proof names by their referent
     /// as it names a reference parameter.
     pub(in crate::surface) references: BTreeSet<String>,
@@ -447,6 +447,9 @@ pub(in crate::surface) struct ProgramLayouts {
     /// Each C++ override with the virtual method it overrides, by their
     /// sidecar names: the override inherits that method's interface.
     pub(in crate::surface) virtual_overrides: Vec<(String, String)>,
+    /// The Rust functions the import has bodies of, a trait's default methods
+    /// among them.
+    pub(in crate::surface) rust_bodies: BTreeSet<String>,
     /// Methods that a C++ call invokes through their virtual interface.
     pub(in crate::surface) virtual_dispatches: BTreeSet<String>,
     /// Each instance of a generic Rust function the import declares, with
@@ -1415,6 +1418,8 @@ struct Parser {
     /// Each crate trait method implementation read, by name, with the
     /// interface it inherits.
     rust_trait_implementations: Vec<(String, String)>,
+    /// See [`ProgramLayouts::rust_bodies`].
+    rust_bodies: BTreeSet<String>,
     cpp_dispatches: BTreeSet<String>,
     cpp_receiver_calls: BTreeMap<String, Vec<crate::languages::interface::CppReceiverCall>>,
     /// The crate traits whose objects carry state, by importer name: the
@@ -2059,6 +2064,7 @@ impl Parser {
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
+        parser.rust_bodies = layouts.rust_bodies;
         parser.recursion_peers_by_function = layouts.recursion_peers;
         parser
             .implied_library_modules
@@ -2425,6 +2431,7 @@ impl Parser {
             rust_written_instances: BTreeSet::new(),
             cpp_generic_instances: BTreeMap::new(),
             rust_trait_implementations: Vec::new(),
+            rust_bodies: BTreeSet::new(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
             tokens,
@@ -2502,12 +2509,15 @@ impl Parser {
 
     fn parse_file(mut self) -> Result<ClickFile, ClickError> {
         let file = self.parse_file_items(&[])?;
-        let mut file = super::validation::expand_declared_resource_clauses_for_project(file)
-            .map_err(|error| {
-                error
-                    .with_kind(ClickErrorKind::Type)
-                    .located_by_ambient_declaration()
-            })?;
+        let mut file = super::validation::expand_declared_resource_clauses_for_project(
+            file,
+            &self.locals_by_function,
+        )
+        .map_err(|error| {
+            error
+                .with_kind(ClickErrorKind::Type)
+                .located_by_ambient_declaration()
+        })?;
         super::lowering::elaborate_definition_range_types(&mut file);
         super::validation::validate_click_definitions(&file).map_err(|error| {
             error
@@ -6242,7 +6252,7 @@ impl Parser {
             .as_ref()
             .and_then(|name| self.locals_by_function.get(name))
             .into_iter()
-            .flat_map(|locals| &locals.types)
+            .flat_map(|locals| locals.types.iter())
             .filter_map(|(name, ty)| Some((name, ty.pointee()?.struct_name()?)))
         {
             if signature
@@ -6400,12 +6410,16 @@ impl Parser {
                         &value,
                         integer_inference::Context::Binding,
                         &|term| {
-                            self.refuse_untyped_machine_arithmetic(&name, term)?;
-                            let exact = self.integer_operand(term);
-                            Ok::<_, ClickError>(exact.then_some(ClickType::Integer))
+                            Ok::<_, ClickError>(
+                                self.integer_operand(term).then_some(ClickType::Integer),
+                            )
                         },
                     )?;
-                    value
+                    if click_type == Some(ClickType::Integer) {
+                        self.at_integer_position(value)
+                    } else {
+                        value
+                    }
                 }
             };
             ContractLetBindingKind::Value(value)
@@ -15241,6 +15255,40 @@ impl Parser {
         }))
     }
 
+    /// The struct a member place `s->t` holds by value, at any point.
+    fn embedded_struct_member(&self, expression: &SyntaxTerm) -> Option<&'static str> {
+        let place = match expression {
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => inner.as_ref(),
+            other => other,
+        };
+        if !matches!(place, SyntaxTerm::Field { .. }) {
+            return None;
+        }
+        match self.contract_place_type(place)? {
+            InterfaceType::Struct(name) => InterfaceType::Struct(name).struct_name(),
+            _ => None,
+        }
+    }
+
+    /// A struct member is a value where one is supported, never its address.
+    fn refuse_struct_member(
+        &self,
+        expression: &SyntaxTerm,
+        position: &str,
+    ) -> Result<(), ClickError> {
+        if self.embedded_struct_member(expression).is_none() {
+            return Ok(());
+        }
+        Err(self.error(format!(
+            "a struct member is a value, which cannot be {position}; \
+             name one of its fields, or write `&` before it for its address"
+        )))
+    }
+
     /// A by-value struct parameter or result compared whole denotes the
     /// constructor applied to each field. A local object's nominal type
     /// supports field selection but gives it no such contract value.
@@ -15262,6 +15310,11 @@ impl Parser {
             } => inner.as_ref(),
             other => other,
         };
+        // An embedded struct written whole is its value, as `*p` is.
+        if let Some(struct_name) = self.embedded_struct_member(place) {
+            let value = self.struct_value_expression(place.clone(), struct_name)?;
+            return Ok(wrapped(value, &operand));
+        }
         let (SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
@@ -15415,6 +15468,9 @@ impl Parser {
                 }
             }
             _ => self.machine_operand_type(expression).or_else(|| {
+                if let SyntaxTerm::ArrayIndex { array_type, .. } = expression {
+                    return array_type.indexed_leaf_type().map(InterfaceType::from);
+                }
                 let tag = match expression {
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) => {
                         self.binding_struct_name(binding)
@@ -15957,6 +16013,7 @@ impl Parser {
         pointee_volatile: bool,
         operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
+        self.refuse_struct_member(&operand, "a cast operand")?;
         let recorded_pointer_source = Self::is_recorded_pointer_source(&operand);
         let historical = cast_operand_reads_another_point(&operand);
         // Numeric casts consume the value observed by their operand.
@@ -18088,7 +18145,11 @@ impl Parser {
                     let boundary =
                         std::mem::replace(&mut self.certificate_operand_boundary, false);
                     let components =
-                        self.parse_tuple_components(|parser| parser.parse_contract_expression());
+self.parse_tuple_components(|parser| {
+                            let component = parser.parse_contract_expression()?;
+                            parser.refuse_struct_member(&component, "a tuple component")?;
+                            Ok(component)
+                        });
                     self.certificate_operand_boundary = boundary;
                     return Ok(crate::surface::tuples::constructor(components?));
                 }
@@ -18147,6 +18208,7 @@ impl Parser {
             }
 
             let element = self.parse_contract_expression()?;
+            self.refuse_struct_member(&element, "a list element")?;
             let Some(frame) = frames.last_mut() else {
                 unreachable!("sequence literal parser always has a frame")
             };

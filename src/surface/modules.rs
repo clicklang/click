@@ -198,7 +198,8 @@ fn check_module(
     let (local, models) = parse_module(module, imports, layouts, catalog)?;
     let mut combined = merge_imports(imports, identity, &local)?;
     let mut local =
-        validation::expand_module_declarations(local, &combined).map_err(module_type_error)?;
+        validation::expand_module_declarations(local, &combined, &layouts.function_locals)
+            .map_err(module_type_error)?;
     lowering::elaborate_module_range_types(&mut local, combined.algebraic_type_definitions());
     append_declarations(&mut combined, identity, &local, &local.verify_interfaces)?;
     if let Some(missing) = local
@@ -763,55 +764,86 @@ fn append_declarations(
     Ok(())
 }
 
+/// A theorem or a user tactic: a proof another proof may rest on. The two
+/// have separate names.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Justification {
+    Theorem(String),
+    Tactic(String),
+}
+
+impl Justification {
+    fn name(&self) -> &str {
+        match self {
+            Self::Theorem(name) | Self::Tactic(name) => name,
+        }
+    }
+}
+
+/// Refuses a theorem whose proof rests on itself, directly or through other
+/// theorems and user tactics. A tactic may apply itself: its `decreases`
+/// measure ranks that, and a tactic names only tactics declared before it.
 pub(in crate::surface) fn reject_theorem_justification_cycles(
     file: &ClickFile,
 ) -> Result<(), ClickError> {
-    let known = file
-        .theorem_definitions()
-        .iter()
-        .map(|theorem| theorem.name().to_string())
-        .collect::<BTreeSet<_>>();
-    let mut graph = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut graph = BTreeMap::new();
     for theorem in file.theorem_definitions() {
-        let mut dependencies = BTreeSet::new();
+        let mut applied = verification::AppliedProofs::default();
         for ensure in theorem.ensures() {
-            verification::collect_applied_theorems_from_proof(&ensure.proof, &mut dependencies);
+            verification::collect_applied_theorems_from_proof(&ensure.proof, &mut applied);
         }
-        dependencies.retain(|dependency| known.contains(dependency));
-        graph.insert(theorem.name().to_string(), dependencies);
+        graph.insert(Justification::Theorem(theorem.name().to_string()), applied);
     }
-    let mut permanent = BTreeSet::new();
+    for tactic in file.tactic_definitions() {
+        let mut applied = verification::AppliedProofs::default();
+        verification::collect_function_applied_proofs(tactic.function_block(), &mut applied);
+        applied.tactics.remove(tactic.name());
+        graph.insert(Justification::Tactic(tactic.name().to_string()), applied);
+    }
+    let graph = graph
+        .into_iter()
+        .map(|(proof, applied)| {
+            let theorems = applied.theorems.into_iter().map(Justification::Theorem);
+            let tactics = applied.tactics.into_iter().map(Justification::Tactic);
+            (proof, theorems.chain(tactics).collect())
+        })
+        .collect::<BTreeMap<_, Vec<_>>>();
+    let mut finished = BTreeMap::new();
     let mut visiting = Vec::new();
-    for theorem in graph.keys() {
-        visit_theorem(theorem, &graph, &mut permanent, &mut visiting)?;
+    for proof in graph.keys() {
+        visit_justification(proof, &graph, &mut finished, &mut visiting)?;
     }
     Ok(())
 }
 
-fn visit_theorem(
-    theorem: &str,
-    graph: &BTreeMap<String, BTreeSet<String>>,
-    permanent: &mut BTreeSet<String>,
-    visiting: &mut Vec<String>,
+fn visit_justification<'a>(
+    proof: &'a Justification,
+    graph: &'a BTreeMap<Justification, Vec<Justification>>,
+    finished: &mut BTreeMap<&'a Justification, bool>,
+    visiting: &mut Vec<&'a Justification>,
 ) -> Result<(), ClickError> {
-    if permanent.contains(theorem) {
+    if finished.get(proof) == Some(&true) {
         return Ok(());
     }
-    if let Some(start) = visiting.iter().position(|name| name == theorem) {
-        let mut cycle = visiting[start..].to_vec();
-        cycle.push(theorem.to_string());
+    if finished.insert(proof, false).is_some() {
+        let cycle = visiting
+            .iter()
+            .skip_while(|active| **active != proof)
+            .chain([&proof])
+            .map(|proof| proof.name().to_string())
+            .collect::<Vec<_>>();
         return Err(ClickError::new(format!(
             "circular theorem justification: {}",
             bounded_chain(&cycle)
         ))
         .with_proof_refusal(crate::surface::ProofRefusal::Contract));
     }
-    visiting.push(theorem.to_string());
-    for dependency in graph.get(theorem).into_iter().flatten() {
-        visit_theorem(dependency, graph, permanent, visiting)?;
+    visiting.push(proof);
+    for dependency in graph.get(proof).into_iter().flatten() {
+        visit_justification(dependency, graph, finished, visiting)?;
     }
     visiting.pop();
-    permanent.insert(theorem.to_string());
+    finished.insert(proof, true);
     Ok(())
 }
 
@@ -2192,6 +2224,38 @@ theorem caller(n: int32) {
             first_file.click_function_definitions(),
             second_file.click_function_definitions()
         );
+    }
+
+    #[test]
+    fn a_chain_of_theorems_and_tactics_is_not_a_cycle() {
+        // Theorem `t{i}` uses tactic `a{i}`, which applies `t{i - 1}`.
+        let chain = |length: usize, first: &str| {
+            let mut source =
+                String::from("contract int32 Same(int32 x) { ensures result == x; }\n");
+            for i in 0..=length {
+                let used = if i == 0 {
+                    first.to_string()
+                } else {
+                    source.push_str(&format!(
+                        "tactic a{i}(g: int32 (*)(int32)) {{ requires Same(g); ensures Same(g); }} \
+                         by {{ apply(t{}(g)); }}\n",
+                        i - 1
+                    ));
+                    format!("a{i}(g);")
+                };
+                source.push_str(&format!(
+                    "theorem t{i}(g: int32 (*)(int32)) executes g(int32 x) {{ \
+                     requires Same(g); ensures Same(g) by {{ {used} step(Same); close(); }} }}\n"
+                ));
+            }
+            crate::surface::parse(&source).unwrap()
+        };
+        for length in [1, 8, 64] {
+            reject_theorem_justification_cycles(&chain(length, "")).unwrap();
+            let closed = chain(length, &format!("a{length}(g);"));
+            let error = reject_theorem_justification_cycles(&closed).unwrap_err();
+            assert!(error.message().contains("circular"), "{error}");
+        }
     }
 
     #[test]

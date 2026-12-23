@@ -964,6 +964,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             authorized: definition.authorized,
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
+            may_own_allocation: definition.may_own_allocation,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
@@ -3148,6 +3149,27 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
         resolved = substitute_bitvector_variable_in_proposition(&resolved, variable, &root);
     }
     resolved
+}
+
+/// The body of an algebraic quantifier with its variable `from` replaced by
+/// `to`. A value the walk cannot enter refuses the opening: leaving the bound
+/// variable there would let it match one left by another quantifier.
+pub fn open_algebraic_variable_in_proposition(
+    body: &Proposition,
+    from: Variable,
+    to: &AlgebraicTerm,
+) -> Result<Proposition, String> {
+    let (program, integer) = Default::default();
+    let algebraic = BTreeMap::from([(from, to.clone())]);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_typed_variables(
+        &program, &integer, &algebraic,
+    );
+    let opened = rewrite.substitute_proposition(body);
+    match rewrite.refusal() {
+        Some(reason) => Err(format!("datatype substitution refused: {reason:?}")),
+        None if rewrite.replaced_anything() => Ok(opened),
+        None => Ok(body.clone()),
+    }
 }
 
 /// Capture-avoiding substitution for an algebraic quantifier variable.
@@ -6499,6 +6521,13 @@ fn map_bit_substitution_address(
         )
         .ok_or(());
     }
+    if matches!(
+        address.atom(),
+        AddressBase::Load(_) | AddressBase::SliceData(_)
+    ) {
+        let written = address.written().map_err(|_| ())?;
+        return Ok(substitution.pointer(written).into_shared());
+    }
     let offset = address.offset();
     let [mapped, _] =
         map_common_substitution_offsets(&[offset.clone(), offset.clone()], map_machine)?;
@@ -6598,7 +6627,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             } = leaf.node()
             {
                 let arguments = arguments.each_ref().map(|argument| {
-                    map_machine(argument, *format).and_then(|value| value.shared_operand().cloned())
+                    map_machine(argument, *format).map(|value| {
+                        KernelTerm::retained_machine_operand(*format, value.operand_view())
+                    })
                 });
                 let [Some(left), Some(right)] = arguments else {
                     return Err(());
@@ -6655,6 +6686,18 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                 ));
             }
             let view = crate::kernel::BooleanOperandView::Shared(leaf);
+            if matches!(leaf.node(), KernelTermNode::PointerTermEqual { .. }) {
+                let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+                    &source,
+                    replacement,
+                );
+                rewrite.enable_registered_load_resolution();
+                let result = rewrite.rewrite_conditional_pointer_equality(&view.stored_field());
+                if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+                    return refused_substitution(error, Err(()));
+                }
+                return result.map(|field| field.kernel_operand()).ok_or(());
+            }
             if let Some(offsets) = view.pointer_offsets() {
                 let offsets = map_common_substitution_offsets(&offsets, &mut map_machine)?;
                 return Ok(if crate::kernel::proof::term_rewrite::renaming() {
@@ -6734,6 +6777,14 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     ) {
         return Some(condition.clone());
     }
+    if matches!(condition.node(), KernelTermNode::PointerTermEqual { .. }) {
+        let mut rewrite =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to);
+        rewrite.enable_registered_load_resolution();
+        return rewrite
+            .rewrite_conditional_pointer_equality(&view.stored_field())
+            .map(|field| field.kernel_operand());
+    }
     if crate::kernel::BooleanOperandView::Shared(condition).is_bool_value_form()
         || matches!(
             condition.node(),
@@ -6760,6 +6811,12 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
                     to.clone()
                 }
                 AddressBase::ExternalObject(variable) if *variable == from => to.object_identity(),
+                AddressBase::Load(_) | AddressBase::SliceData(_) => {
+                    let written = address.written().ok()?;
+                    return Some(
+                        substitute_pointer_variable_in_pointer(written, from, to).into_shared(),
+                    );
+                }
                 _ => return Some(address.clone()),
             };
             Some(SharedAddress::new(
@@ -6825,7 +6882,19 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     substitution
         .condition_root(&condition.kernel_operand())
         .and_then(StoredConditionTerm::from_root)
-        .unwrap_or_else(|| condition.clone())
+        .unwrap_or_else(|| {
+            // The walk could not rebuild this condition. It may stay as
+            // written only when it does not mention the variable.
+            let written = Proposition::condition_is(condition.clone(), true);
+            if crate::kernel::proposition_variables(&written).contains(&from) {
+                refused_substitution(
+                    IntegerPureSubstitutionError::UnsupportedCarrier,
+                    condition.clone(),
+                )
+            } else {
+                condition.clone()
+            }
+        })
 }
 
 fn substitute_through_load_variable(
@@ -7033,7 +7102,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer(
     let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
     if matches!(
         pointer.base,
-        AddressBase::Load(_) | AddressBase::PureFunctionApplication(_)
+        AddressBase::Load(_) | AddressBase::SliceData(_) | AddressBase::PureFunctionApplication(_)
     ) {
         // Rewrite the defining load or call independently of the displacement.
         // Substituting a literal index must fold its scale just as it does
@@ -7727,7 +7796,10 @@ fn substitute_pointer_variable_in_pointer(
     from: Variable,
     to: &Address,
 ) -> Address {
-    if matches!(&pointer.base, AddressBase::PureFunctionApplication(_)) {
+    if matches!(
+        &pointer.base,
+        AddressBase::PureFunctionApplication(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+    ) {
         return rewrite_substitution_address(
             pointer,
             crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to),
@@ -7818,6 +7890,8 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .iter()
                 .map(|block| substitute_pointer_variable_in_block(block, from, to))
                 .collect(),
+            // Heap blocks only: no pointer variable names one.
+            retired_heap_blocks: memory.forgotten.retired_heap_blocks.clone(),
             // Carried unrewritten, for the reason given in
             // `substitute_bitvector_variable_in_memory_contents`.
             forgotten_from: memory.forgotten.forgotten_from,

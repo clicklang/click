@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// artifacts.  This is deliberately separate from source and compiler
 /// identities: changing the authority interpretation must invalidate an old
 /// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 75;
+pub const RESOURCE_SEMANTICS_VERSION: u32 = 77;
 
 pub mod assumptions;
 mod difference_graph;
@@ -65,6 +65,7 @@ pub use functions::memory_range_is_initialized;
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
 pub use functions::unfold_resource_instance_naming_cells;
+pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_resource_contained_value_domains, instance_body_memory_children,
@@ -273,6 +274,7 @@ pub use reasoning::memory_resolution::with_closure_failure_memo;
 pub(crate) use reasoning::memory_resolution::{ClosureFactCheck, closure_memoized_fact_check};
 pub use reasoning::resolve_load_variables_from_registry;
 pub use reasoning::substitute_pointer_value_in_proposition;
+#[cfg(test)]
 pub(crate) use reasoning::substitute_pointer_variable_in_proposition;
 pub use reasoning::substitute_shared_integer_variable_in_pure_proposition;
 pub use reasoning::{LoweringIntroduction, LoweringIntroductions};
@@ -284,7 +286,7 @@ pub use termination::{
     IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
     ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,
     ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind, TerminationCause,
-    TerminationCheck, TerminationCheckReport, termination_predicate_spelling,
+    TerminationCheck, TerminationCheckReport, TerminationDispatch, termination_predicate_spelling,
 };
 pub use termination::{
     TerminationRefusal, TerminationVerdicts, UnsuitableCallback, program_function_callees,

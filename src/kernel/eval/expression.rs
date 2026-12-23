@@ -5079,15 +5079,22 @@ pub(in crate::kernel) fn program_truthiness_paths(
             };
             truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
-        ProgramValue::Int8(bits) => {
-            let is_zero = StoredConditionTerm::int32_is_zero(bits.operand_view());
+        // An 8- or 16-bit integer is tested at its own format, as in
+        // `StoredConditionTerm`'s truth of a program value.
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::UInt16(_)) => {
+            let (format, word) = value.written_integer_operand().expect("integer truthiness");
+            let zero = KernelTerm::machine_word(format, 0);
+            let is_zero = StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [word, MachineOperandView::Shared(&zero)],
+            );
             truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
-        value @ (ProgramValue::Int16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::UInt32(_)) => {
+        value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
             let (_, word) = value.written_integer_operand().expect("integer truthiness");
             let is_zero = StoredConditionTerm::int32_is_zero(word);
             truthiness_from_zero(is_zero, facts, obligations, assumptions)

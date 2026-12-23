@@ -548,7 +548,8 @@ fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryR
             bytes,
             crate::kernel::RangeIndexKind::Int32,
         ),
-        None => AllocationSize::of_layout(bytes).local_storage_range(pointer.clone()),
+        // An object of abstract size is requested as its declaration owns it.
+        None => MemoryRange::object(pointer.clone(), bytes),
     }
 }
 
@@ -604,7 +605,6 @@ fn memory_write_ownership_outcome(
     assumptions: &PureFactContext,
 ) -> Option<StatementOutcome> {
     let pointer = range.base();
-    // Only a block that requires explicit ownership looks up its owner.
     let held = || match range.single_element_width() {
         Some(bytes) => state
             .resources()
@@ -615,7 +615,22 @@ fn memory_write_ownership_outcome(
             .resources()
             .permits_object_access(&range, true, assumptions),
     };
-    if state.memory().requires_explicit_scalar_ownership(pointer) && !held() {
+    // An index whose bound is still an obligation has no covering owner yet.
+    // Owning the whole object decides it: the obligation keeps it inside.
+    let whole_object_held = || {
+        state
+            .memory()
+            .block_allocation_size(&pointer.base)
+            .is_some_and(|bytes| {
+                let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+                state.resources().permits_object_access(
+                    &bytes.local_storage_range(start),
+                    true,
+                    assumptions,
+                )
+            })
+    };
+    if state.memory().store_requires_held_owner(pointer) && !held() && !whole_object_held() {
         return Some(StatementOutcome::RuntimeError(
             RuntimeError::MissingResource {
                 resource: Box::new(ResourceFact::own_memory(range)),
@@ -1646,6 +1661,28 @@ fn memory_region_write_obligation_outcome(
     None
 }
 
+/// The object an aggregate copy's operand designates, or the outcome the copy
+/// ends in when evaluating the operand designates none. Every operand path
+/// yields one of the two: a dropped path would leave the others, and their
+/// facts, standing for the whole statement.
+fn aggregate_copy_operand(
+    outcome: ExpressionOutcome<ExecutionValue>,
+) -> Result<Pointer, StatementOutcome> {
+    match outcome {
+        ExpressionOutcome::Value(value) => match value.pointer() {
+            Some(pointer) if pointer.is_null() => Err(StatementOutcome::UndefinedBehavior(
+                UndefinedBehavior::InvalidMemory,
+            )),
+            Some(pointer) => Ok(pointer.clone()),
+            None => Err(StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)),
+        },
+        ExpressionOutcome::UndefinedBehavior(error) => {
+            Err(StatementOutcome::UndefinedBehavior(error))
+        }
+        ExpressionOutcome::RuntimeError(error) => Err(StatementOutcome::RuntimeError(error)),
+    }
+}
+
 /// `site` is the point the copy reads at: the point the atomic region it
 /// belongs to began at. `state` may have staged steps of that region.
 fn execute_program_aggregate_copy_paths(
@@ -1665,15 +1702,18 @@ fn execute_program_aggregate_copy_paths(
             facts: target_facts,
             obligations: target_obligations,
         } = target_path;
-        let ExpressionOutcome::Value(target_value) = target_outcome else {
-            continue;
+        let target_value = match aggregate_copy_operand(target_outcome) {
+            Ok(value) => value,
+            Err(refusal) => {
+                paths.push(StatementExecutionPath::new(
+                    refusal,
+                    target_facts,
+                    target_obligations,
+                ));
+                continue;
+            }
         };
-        let Some(target_pointer) = target_value.pointer() else {
-            continue;
-        };
-        if target_pointer.is_null() {
-            continue;
-        }
+        let target_pointer = &target_value;
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
         for source_path in
@@ -1693,15 +1733,14 @@ fn execute_program_aggregate_copy_paths(
             ) else {
                 continue;
             };
-            let ExpressionOutcome::Value(source_value) = source_outcome else {
-                continue;
+            let source_value = match aggregate_copy_operand(source_outcome) {
+                Ok(value) => value,
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(refusal, facts, obligations));
+                    continue;
+                }
             };
-            let Some(source_pointer) = source_value.pointer() else {
-                continue;
-            };
-            if source_pointer.is_null() {
-                continue;
-            }
+            let source_pointer = &source_value;
             let copy_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
             if let Some(refusal) = subobject_access_refusal(
                 source_pointer.address(),
@@ -1723,6 +1762,18 @@ fn execute_program_aggregate_copy_paths(
             }) {
                 paths.push(StatementExecutionPath::new(
                     StatementOutcome::UndefinedBehavior(refusal),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
+            // C11 6.7.3p6: a write to an object defined `const` is undefined.
+            if state
+                .memory()
+                .is_read_only_block(&target_pointer.address().base)
+            {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
                     facts,
                     obligations,
                 ));
@@ -1813,7 +1864,7 @@ fn execute_program_aggregate_copy_paths(
             refresh_scalar_local_after_memory_store(
                 &mut state,
                 target_pointer.address(),
-                layout.size_bytes(),
+                layout.size().extent(),
                 &copy_assumptions,
             );
             paths.push(StatementExecutionPath::new(
@@ -7008,12 +7059,15 @@ fn begin_aggregate_construction(
 /// uninitialized object stays uninitialized; other overlaps use a symbolic
 /// read of the current slot. Separate bytes leave the binding alone.
 ///
+/// A copy of an object of abstract size has no byte count. It is apart from
+/// the local only by a separation fact, and otherwise counts as overlapping.
+///
 /// Bounded: one slot lookup keyed by the written block, then the shared byte
 /// comparison against that one object. No scan of the frame.
 pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     state: &mut ExecutionState,
     pointer: &Address,
-    byte_width: u32,
+    bytes: impl Into<crate::kernel::AccessExtent>,
     assumptions: &PureFactContext,
 ) {
     let slot = pointer.with_offset(AddressOffset::constant(0));
@@ -7025,7 +7079,7 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     };
     let overlap = crate::kernel::reasoning::memory_resolution::access_byte_overlap(
         pointer,
-        byte_width,
+        bytes,
         &slot,
         program_type.byte_width(),
         assumptions,
@@ -7183,15 +7237,15 @@ fn refresh_scalar_local_binding(
         };
     let refreshed = if current.is_some() {
         current
-    } else if state.locals.is_uninitialized_object(&name)
-        && !state.memory().has_initialized_bytes_under(
-            &slot,
-            program_type.byte_width(),
-            assumptions,
-        )
-    {
+    } else if !state.memory().has_initialized_bytes_under(
+        &slot,
+        program_type.byte_width(),
+        assumptions,
+    ) {
         // A byte write cannot turn a partially initialized scalar binding
-        // into an unconstrained typed value. Allocation is not initialization.
+        // into an unconstrained typed value, and a representation copy from
+        // unwritten bytes takes an earlier value's initialization away. The
+        // memory's record decides, not what the binding held before.
         None
     } else if after_call
         && !object_volatile

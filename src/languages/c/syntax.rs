@@ -6704,6 +6704,30 @@ fn is_builtin_type_start(name: &str) -> bool {
     shared_type_keyword(name) || matches!(name, "enum" | "ptrdiff_t" | "typeof" | "__typeof__")
 }
 
+/// The type starts that are C keywords, which no declaration can redefine.
+/// The remaining ones are library typedef names, or `bool`.
+fn is_type_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "void"
+            | "_Bool"
+            | "struct"
+            | "union"
+            | "enum"
+            | "int"
+            | "unsigned"
+            | "signed"
+            | "char"
+            | "short"
+            | "long"
+            | "float"
+            | "double"
+            | "volatile"
+            | "typeof"
+            | "__typeof__"
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Token {
     Ident(String),
@@ -8517,12 +8541,7 @@ impl Parser {
     }
 
     fn is_type_start(&self) -> bool {
-        self.peek_ident().is_some_and(|name| {
-            name == "const"
-                || name == "volatile"
-                || is_builtin_type_start(name)
-                || self.typedefs.contains_key(name)
-        })
+        self.is_type_start_at(0)
     }
 
     /// The source position of the next unconsumed token, or of the end of
@@ -9551,6 +9570,20 @@ impl Parser {
                 )));
             }
         }
+        // GCC gives these two names their builtin meaning at exactly this
+        // type, so a call in this unit would not run an external body.
+        if definition
+            && !header.internal_linkage
+            && matches!(header.source_name.as_str(), "isinf" | "isnan")
+            && header.return_type == InterfaceType::Int32
+            && let [parameter] = header.parameters.as_slice()
+            && parameter.interface_type == InterfaceType::Float64
+        {
+            let name = &header.source_name;
+            return Err(self.error_at_position(header.name_position.clone(), format!(
+                "definition of `int {name}(double)` with external linkage is not supported: GCC compiles a call to it as its builtin `{name}` rather than this body, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function, or give it internal linkage with `static`"
+            )));
+        }
         if let Some(previous_source) = self.function_source_names.get(header.linkage_name())
             && previous_source != &header.source_name
         {
@@ -10344,6 +10377,24 @@ impl Parser {
         Ok(signature.pointer_type())
     }
 
+    /// The type of a library type name Click knows without a declaration.
+    fn library_type_name(&self, name: &str) -> Option<InterfaceType> {
+        Some(match name {
+            "bool" => InterfaceType::Bool,
+            "int8" | "int8_t" => InterfaceType::Int8,
+            "int16" | "int16_t" => InterfaceType::Int16,
+            "int32" | "int32_t" => InterfaceType::Int32,
+            "uint8" | "uint8_t" => InterfaceType::UInt8,
+            "uint16" | "uint16_t" => InterfaceType::UInt16,
+            "uint32" | "uint32_t" => InterfaceType::UInt32,
+            "int64" | "ssize_t" | "ptrdiff_t" => InterfaceType::Int64(LongRank::Long),
+            "uint64" | "size_t" | "uintptr_t" => InterfaceType::UInt64(LongRank::Long),
+            "int64_t" => InterfaceType::Int64(self.int64_t_rank),
+            "uint64_t" => InterfaceType::UInt64(self.int64_t_rank),
+            _ => return None,
+        })
+    }
+
     fn parse_named_type(&mut self, name: String) -> Result<ParsedType, CSyntaxError> {
         if name == "long" && self.peek_ident() == Some("double") {
             self.position += 1;
@@ -10376,6 +10427,8 @@ impl Parser {
         let interface_type = if let Some((interface_type, count)) = integer {
             self.position += count - 1;
             interface_type
+        } else if let Some(interface_type) = self.library_type_name(&name) {
+            interface_type
         } else {
             match name.as_str() {
                 // Only a header bookkeeping slot: opaque_builtin forbids
@@ -10383,17 +10436,7 @@ impl Parser {
                 // infer a layout. This does not model the real va_list ABI.
                 "__builtin_va_list" => InterfaceType::Void.ptr(),
                 "void" => InterfaceType::Void,
-                "_Bool" | "bool" => InterfaceType::Bool,
-                "int8" | "int8_t" => InterfaceType::Int8,
-                "int16" | "int16_t" => InterfaceType::Int16,
-                "int32" | "int32_t" => InterfaceType::Int32,
-                "uint8" | "uint8_t" => InterfaceType::UInt8,
-                "uint16" | "uint16_t" => InterfaceType::UInt16,
-                "uint32" | "uint32_t" => InterfaceType::UInt32,
-                "int64" | "ssize_t" | "ptrdiff_t" => InterfaceType::Int64(LongRank::Long),
-                "uint64" | "size_t" | "uintptr_t" => InterfaceType::UInt64(LongRank::Long),
-                "int64_t" => InterfaceType::Int64(self.int64_t_rank),
-                "uint64_t" => InterfaceType::UInt64(self.int64_t_rank),
+                "_Bool" => InterfaceType::Bool,
                 "float" => InterfaceType::Float32,
                 "double" => InterfaceType::Float64,
                 "volatile" => {
@@ -11554,7 +11597,25 @@ impl Parser {
                     })
                 }
                 Some(other) => {
-                    if other == allocator::FREE && self.peek_next() == Some(&Token::LParen) {
+                    let is_call = self.peek_next() == Some(&Token::LParen);
+                    if is_call && let Some(signature) = self.pointer_hiding_allocator(other) {
+                        let function = CExpression::Variable(self.resolve_name(other));
+                        let position = self.positions.get(self.position).cloned();
+                        self.position += 1;
+                        let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                        self.expect(Token::Semicolon)?;
+                        Ok(CStatement::IndirectCall {
+                            function,
+                            signature,
+                            arguments,
+                            position,
+                            site: CSite::NONE,
+                        })
+                    } else if is_call
+                        && other == allocator::FREE
+                        && !self.names_object(other)
+                        && self.call_target(other) == allocator::FREE
+                    {
                         self.position += 1;
                         let arguments = self.parse_call_arguments(Some(allocator::FREE))?;
                         self.expect(Token::Semicolon)?;
@@ -11568,9 +11629,9 @@ impl Parser {
                             pointer: pointer.clone(),
                             site: CSite::NONE,
                         })
-                    } else if self.peek_next() == Some(&Token::LParen) {
+                    } else if is_call {
                         let source_name = self.expect_ident("function name")?;
-                        if allocator::named(&source_name).is_some() {
+                        if allocator::named(&self.call_target(&source_name)).is_some() {
                             return Err(
                                 self.error_here("the allocation result may not be discarded")
                             );
@@ -11611,6 +11672,7 @@ impl Parser {
                         {
                             return Ok(statement);
                         }
+                        self.validate_named_callback_argument_order(&source_name, &arguments)?;
                         Ok(CStatement::Call {
                             function_name: self.call_target(&source_name),
                             arguments,
@@ -11738,24 +11800,8 @@ impl Parser {
         let mut declarations = Vec::new();
         let mut first_declarator = true;
         loop {
-            // C writes each declarator's pointer `*` with the declarator, not
-            // with the type specifier, so `struct rb_node *parent, *gparent;`
-            // repeats the star the type specifier already carries. Accept a
-            // repetition of exactly that depth, which gives every declarator
-            // the type the first one has, and refuse any other depth by name
-            // rather than typing a later declarator from the first one's.
             if !first_declarator {
-                let mut declarator_depth: usize = 0;
-                while self.peek() == Some(&Token::Star) {
-                    declarator_depth += 1;
-                    self.position += 1;
-                }
-                if declarator_depth != parsed_type.declarator_stars {
-                    return Err(self.error_here(format!(
-                        "a declarator with {declarator_depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
-                        parsed_type.declarator_stars
-                    )));
-                }
+                self.consume_later_declarator_stars(&parsed_type)?;
             }
             first_declarator = false;
             let source_name = self.expect_ident("local name")?;
@@ -11801,20 +11847,11 @@ impl Parser {
                         let initializer =
                             self.parse_struct_value_initializer(&name, &struct_name)?;
                         CStatement::Seq(Box::new(declaration), Box::new(initializer))
-                    } else if matches!(self.peek(), Some(Token::Ident(_)))
-                        && !matches!(
-                            self.peek_ident(),
-                            Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                        )
-                        && self.peek_next() == Some(&Token::LParen)
-                    {
+                    } else if self.starts_direct_call() {
                         let source_name = self.expect_ident("function name")?;
                         let arguments = self.parse_call_arguments(Some(&source_name))?;
-                        let call = self.call_assignment_statement(
-                            name.clone(),
-                            self.call_target(&source_name),
-                            arguments,
-                        )?;
+                        let call =
+                            self.call_assignment_statement(name.clone(), &source_name, arguments)?;
                         CStatement::Seq(Box::new(declaration), Box::new(call))
                     } else {
                         let expression = self.parse_expression_allow_direct_aggregate()?;
@@ -12016,14 +12053,7 @@ impl Parser {
                     } else {
                         CStatement::Seq(Box::new(declaration), Box::new(initializer))
                     }
-                } else if !object_constant
-                    && matches!(self.peek(), Some(Token::Ident(_)))
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                    )
-                    && self.peek_next() == Some(&Token::LParen)
-                {
+                } else if !object_constant && self.starts_direct_call() {
                     let call_start = self.position;
                     let source_name = self.expect_ident("function name")?;
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
@@ -12037,11 +12067,8 @@ impl Parser {
                     if !is_kernel_primitive
                         && matches!(self.peek(), Some(Token::Comma | Token::Semicolon))
                     {
-                        let call = self.call_assignment_statement(
-                            name.clone(),
-                            self.call_target(&source_name),
-                            arguments,
-                        )?;
+                        let call =
+                            self.call_assignment_statement(name.clone(), &source_name, arguments)?;
                         CStatement::Seq(Box::new(declaration), Box::new(call))
                     } else {
                         self.position = call_start;
@@ -12108,6 +12135,36 @@ impl Parser {
         }
         self.expect(Token::Semicolon)?;
         Ok(statement_sequence(declarations))
+    }
+
+    /// Consumes the pointer `*`s of a declarator after the first one in a
+    /// declaration. C writes each `*`, and a qualifier after it, with the
+    /// declarator and not with the type specifier, so
+    /// `struct rb_node *parent, *gparent;` repeats the star that
+    /// `parsed_type` already carries. Accept a repetition of exactly that
+    /// depth, which gives every declarator the type the first one has, and
+    /// refuse any other rather than typing a later declarator from the first.
+    fn consume_later_declarator_stars(
+        &mut self,
+        parsed_type: &ParsedType,
+    ) -> Result<(), CSyntaxError> {
+        let mut depth: usize = 0;
+        while self.peek() == Some(&Token::Star) {
+            depth += 1;
+            self.position += 1;
+        }
+        if depth != parsed_type.declarator_stars {
+            return Err(self.error_here(format!(
+                "a declarator with {depth} pointer `*` in a declaration whose type specifier writes {}; declare it separately",
+                parsed_type.declarator_stars
+            )));
+        }
+        if depth > 0 && parsed_type.is_constant {
+            return Err(self.error_here(
+                "a declarator after a `const` pointer declarator, which does not share its qualifier; declare it separately",
+            ));
+        }
+        Ok(())
     }
 
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -12348,6 +12405,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
         }
         self.expect(Token::Semicolon)?;
 
@@ -12607,6 +12665,7 @@ impl Parser {
                 break;
             }
             self.position += 1;
+            self.consume_later_declarator_stars(&parsed_type)?;
         }
         Ok(statement_sequence(initializers))
     }
@@ -12697,33 +12756,17 @@ impl Parser {
                     "struct value `{name}` only supports whole-value assignment"
                 )));
             }
-            if matches!(self.peek(), Some(Token::Ident(_)))
-                && !matches!(
-                    self.peek_ident(),
-                    Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                )
-                && self.peek_next() == Some(&Token::LParen)
-            {
+            if self.starts_direct_call() {
                 let source_name = self.expect_ident("function name")?;
                 let arguments = self.parse_call_arguments(Some(&source_name))?;
-                return self.call_assignment_statement(
-                    name,
-                    self.call_target(&source_name),
-                    arguments,
-                );
+                return self.call_assignment_statement(name, &source_name, arguments);
             }
             let expression = self.parse_expression_allow_direct_aggregate()?;
             return self.struct_value_copy_statement(&name, expression);
         }
         let expression = match operator {
             Token::Equal => {
-                if matches!(self.peek(), Some(Token::Ident(_)))
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof")
-                    )
-                    && self.peek_next() == Some(&Token::LParen)
-                {
+                if self.starts_direct_call() {
                     let call_start = self.position;
                     let source_name = self.expect_ident("function name")?;
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
@@ -12735,11 +12778,7 @@ impl Parser {
                         )?
                         .is_some();
                     if !is_kernel_primitive && self.peek() == Some(&Token::Semicolon) {
-                        return self.call_assignment_statement(
-                            name,
-                            self.call_target(&source_name),
-                            arguments,
-                        );
+                        return self.call_assignment_statement(name, &source_name, arguments);
                     }
                     self.position = call_start;
                 }
@@ -13065,9 +13104,11 @@ impl Parser {
     fn call_assignment_statement(
         &mut self,
         target: BindingName,
-        function_name: String,
+        source_name: &str,
         arguments: Vec<CExpression>,
     ) -> Result<CStatement, CSyntaxError> {
+        self.validate_named_callback_argument_order(source_name, &arguments)?;
+        let function_name = self.call_target(source_name);
         if self.call_return_pointee_is_constant(&function_name)
             && self
                 .variable_types
@@ -14450,11 +14491,37 @@ impl Parser {
         Ok((prefix, lowered_arguments))
     }
 
+    /// The same check for `f(...)` where `f` names a function-pointer
+    /// object. It runs while the name is still in scope.
+    fn validate_named_callback_argument_order(
+        &self,
+        source_name: &str,
+        arguments: &[CExpression],
+    ) -> Result<(), CSyntaxError> {
+        let name = self.resolve_name(source_name);
+        if self.variable_types.callback(&name).is_none() {
+            return Ok(());
+        }
+        self.validate_function_designator_argument_order(&CExpression::Variable(name), arguments)
+    }
+
     fn validate_function_designator_argument_order(
         &self,
         function: &CExpression,
         arguments: &[CExpression],
     ) -> Result<(), CSyntaxError> {
+        for argument in arguments {
+            for (updating, reading) in [(argument, function), (function, argument)] {
+                if let Some(position) = first_assignment_position(updating)
+                    && !self.updates_are_disjoint_from(updating, reading)
+                {
+                    return Err(self.error_at_position(
+                        Some(position),
+                        "an assignment expression and an unsequenced read in a function designator or its arguments are not supported",
+                    ));
+                }
+            }
+        }
         let argument_call_position = arguments.iter().find_map(first_embedded_call_position);
         if self.expression_reads_potentially_changed_value(function)
             && argument_call_position.is_some()
@@ -14730,6 +14797,10 @@ impl Parser {
         let right_rereads = (right_reads && left_position.is_some())
             .then(|| self.reread_storage_names(&right))
             .flatten();
+        // The second read below covers the call's effects only: an update in
+        // the call's own arguments must not reach the other operand.
+        let left_rereads = left_rereads.filter(|_| self.updates_are_disjoint_from(&right, &left));
+        let right_rereads = right_rereads.filter(|_| self.updates_are_disjoint_from(&left, &right));
         let (left_prefix, left) = self.lower_expression_calls(left)?;
         let (right_prefix, right) = self.lower_expression_calls(right)?;
         if let Some(names) = right_rereads
@@ -14899,6 +14970,34 @@ impl Parser {
         prefix
     }
 
+    /// Whether no object `updating` assigns outside its calls' bodies can be
+    /// one `reading` reads.
+    fn updates_are_disjoint_from(&self, updating: &CExpression, reading: &CExpression) -> bool {
+        if first_assignment_position(updating).is_none() {
+            return true;
+        }
+        let mut updated = Vec::new();
+        if !updated_names(updating, &mut updated)
+            && self.expression_reads_potentially_changed_value(reading)
+        {
+            return false;
+        }
+        let mut read = BTreeSet::new();
+        super::address_taken::mentioned_names(reading, &mut read);
+        if updated.iter().any(|name| read.contains(name)) {
+            return false;
+        }
+        // Reading other named objects cannot reach an updated one. A memory
+        // read can, unless no pointer to the updated names exists.
+        self.reread_storage_names(reading).is_some()
+            || !expression_reads_runtime_value(reading)
+            || !updated.iter().any(|name| self.name_is_addressable(name))
+    }
+
+    fn name_is_addressable(&self, name: &BindingName) -> bool {
+        self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
+    }
+
     fn reject_unsequenced_updated_memory_read(
         &self,
         expression: &CExpression,
@@ -14913,9 +15012,7 @@ impl Parser {
             return Err(self.error_at_position(Some(position),
                 "an expression update and a potentially aliased memory read require a separation model"));
         };
-        if targets.iter().any(|name| {
-            self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
-        }) {
+        if targets.iter().any(|name| self.name_is_addressable(name)) {
             return Err(self.error_at_position(Some(position),
                 "an expression update and a potentially aliased memory read require a separation model"));
         }
@@ -16125,6 +16222,33 @@ impl Parser {
                 })
     }
 
+    /// Whether an object or parameter in scope hides any function of this name.
+    fn names_object(&self, source_name: &str) -> bool {
+        self.variable_types
+            .contains_key(&self.resolve_name(source_name))
+    }
+
+    /// The function pointer a call to `source_name` calls, when an object
+    /// hides the allocator function of that name. Later stages recognize an
+    /// allocator call by its name, so such a call keeps its pointer.
+    fn pointer_hiding_allocator(&self, source_name: &str) -> Option<CallbackInterface> {
+        allocator::named(source_name)?;
+        self.variable_types
+            .callback(&self.resolve_name(source_name))
+            .cloned()
+    }
+
+    /// Whether the next tokens call a function by its name.
+    fn starts_direct_call(&self) -> bool {
+        self.peek_next() == Some(&Token::LParen)
+            && self.peek_ident().is_some_and(|name| {
+                !matches!(
+                    name,
+                    "sizeof" | "__builtin_types_compatible_p" | "__builtin_offsetof"
+                ) && self.pointer_hiding_allocator(name).is_none()
+            })
+    }
+
     /// The function a direct call to `source_name` names.
     fn call_target(&self, source_name: &str) -> String {
         self.resolve_function_name(source_name)
@@ -17133,6 +17257,16 @@ impl Parser {
                             ));
                         }
                     };
+                    if let Some(signature) = self.pointer_hiding_allocator(&source_name) {
+                        let arguments = self.parse_function_pointer_call_arguments(&signature)?;
+                        expression = CExpression::IndirectCall {
+                            function: Box::new(expression),
+                            signature,
+                            arguments,
+                            position: call_position,
+                        };
+                        continue;
+                    }
                     let arguments = self.parse_call_arguments(Some(&source_name))?;
                     if let Some(result) = self.parse_kernel_primitive_expression(
                         &source_name,
@@ -17142,7 +17276,11 @@ impl Parser {
                         expression = result;
                         continue;
                     }
-                    if let Some(result) = parse_float_classification_call(&source_name, &arguments)
+                    // A declaration of the name in this file is not the macro.
+                    if !self.names_object(&source_name)
+                        && !self.function_declarations.contains_key(&source_name)
+                        && let Some(result) =
+                            parse_float_classification_call(&source_name, &arguments)
                     {
                         expression = result.map_err(|reason| {
                             self.error_at_position(call_position.clone(), reason)
@@ -17183,6 +17321,7 @@ impl Parser {
                             format!("unsupported GNU builtin `{source_name}`"),
                         ));
                     }
+                    self.validate_named_callback_argument_order(&source_name, &arguments)?;
                     let function_name = self.call_target(&source_name);
                     expression = CExpression::Call {
                         function_name,
@@ -18530,12 +18669,23 @@ impl Parser {
         matches!(token, Token::Ident(name) if name == "inline" || name == "__always_inline")
     }
 
+    /// Whether `name` currently names an object, function or enumeration
+    /// constant. C keeps these in one name space with typedef names, so such
+    /// a declaration hides a type of the same spelling.
+    fn names_ordinary_identifier(&self, name: &str) -> bool {
+        self.visible_bindings.contains_key(name)
+            || self.is_file_scope_object(name)
+            || self.enum_constants.contains_key(name)
+            || self.function_declarations.contains_key(name)
+    }
+
     fn is_type_start_at(&self, offset: usize) -> bool {
         match self.peek_n(offset) {
             Some(Token::Ident(name)) => {
                 matches!(name.as_str(), "const" | "volatile")
-                    || is_builtin_type_start(name)
-                    || self.typedefs.contains_key(name)
+                    || is_type_keyword(name)
+                    || (is_builtin_type_start(name) || self.typedefs.contains_key(name))
+                        && !self.names_ordinary_identifier(name)
             }
             _ => false,
         }
@@ -19505,6 +19655,31 @@ fn first_effect_position(
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => None,
     }
+}
+
+/// Collects the names `expression` assigns outside called functions' bodies.
+/// Returns whether it assigns nothing there through a pointer.
+fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool {
+    let mut only_names = true;
+    let mut expressions = vec![expression];
+    let mut statements = Vec::new();
+    while let Some(expression) = expressions.pop() {
+        match expression {
+            CExpression::ScalarUpdate { name, .. }
+            | CExpression::Assignment {
+                target: CAssignmentTarget::Variable(name),
+                ..
+            } => names.push(name.clone()),
+            CExpression::Assignment { .. } => only_names = false,
+            _ => {}
+        }
+        super::address_taken::child_expressions(expression, &mut expressions, &mut statements);
+        // A compound literal's body holds its initializers.
+        while let Some(statement) = statements.pop() {
+            super::address_taken::child_statements(statement, &mut expressions, &mut statements);
+        }
+    }
+    only_names
 }
 
 /// The names a chain of simple assignments `a = b = value` assigns, when

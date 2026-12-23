@@ -904,9 +904,9 @@ impl LoopFinalExitCandidate {
 /// Written breaks, false tests and checked natural exits carry the state and
 /// facts they reached. They owe no back-edge invariant closure or decrease.
 /// One loop head of a proof-driven loop and the states its checked body
-/// reached when it returned there: the iterations no exit's path holds. The
-/// loop rule reads their writes from the memory history and records them on
-/// the loop's exits.
+/// reached when it returned there or left through the head's guard-false exit:
+/// the iterations no exit's path holds. The loop rule reads their writes from
+/// the memory history and records them on the loop's exits.
 #[derive(Clone, Debug)]
 pub struct LoopBackEdges {
     pub(super) head: std::sync::Arc<super::loops::LoopHead>,
@@ -1192,8 +1192,8 @@ mod loop_exit_sharing_tests {
 }
 
 impl LoopPreservationContext {
-    /// The states this context's checked body reached when it returned to
-    /// the head, for the loop rule. `exits_at_head` says whether some pass
+    /// The states this context's checked body reached when it returned to the
+    /// head or left through its exit, for the loop rule. `exits_at_head` says whether some pass
     /// may leave at a false guard and has no exit candidate of its own.
     pub fn back_edges(&self, states: Vec<ExecutionState>, exits_at_head: bool) -> LoopBackEdges {
         LoopBackEdges {
@@ -1202,6 +1202,17 @@ impl LoopPreservationContext {
             exits_at_head,
             next_kernel_variable: self.next_kernel_variable,
         }
+    }
+
+    /// Why a pass that returns to the head may not: it wrote memory the
+    /// head's abstraction still holds at its loop-entry value.
+    pub fn unabstracted_write(
+        &self,
+        state: &ExecutionState,
+        definitions: &[CompositeResourceDefinition],
+        assumptions: &PureFactContext,
+    ) -> Option<String> {
+        super::loops::unabstracted_loop_write(&self.head, state, definitions, assumptions)
     }
 
     pub fn restored_exit(

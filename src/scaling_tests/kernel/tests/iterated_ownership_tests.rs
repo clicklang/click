@@ -178,3 +178,40 @@ fn opening_and_closing_one_slot_is_constant_in_unrelated_owned_ranges() {
     assert_constant_plus_log("taking one element beside unrelated ranges", &taking, 4.0);
     assert_constant_plus_log("giving one element beside unrelated ranges", &giving, 4.0);
 }
+
+/// A write in one block visits the facts filed under it and the facts whose
+/// blocks a pointer value names, never the facts of other declared objects.
+#[test]
+fn a_guard_store_skips_facts_of_other_declared_objects() {
+    let written = SymbolicMemory::global_pointer("iterated-written");
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for unrelated in SIZES {
+        let resources = ResourceContext::new().unchecked_with_facts((0..unrelated).map(|index| {
+            fact_guarded_at(SymbolicMemory::global_pointer(format!(
+                "iterated-unrelated-{index}"
+            )))
+        }));
+        let state = ExecutionState::new().with_resource_context(resources);
+        let after = state
+            .memory()
+            .clone()
+            .store(written.clone(), int32_value(0));
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::plan_iterated_guard_store(
+                &state,
+                &written,
+                &int32_value(0).into(),
+                &assumptions,
+            )
+            .expect("no fact is guarded by the written object");
+            state
+                .resources()
+                .clone()
+                .invalidate_iterated_facts(state.memory(), &after, false, None)
+        });
+        assert!(kept.has_iterated_facts());
+        samples.push((unrelated, work));
+    }
+    assert_constant_plus_log("a store beside unrelated facts", &samples, 4.0);
+}

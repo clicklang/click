@@ -27,12 +27,13 @@ memory accesses must be covered by the current resource context:
   ordinary local access uses it without additional proof annotations,
 - ordinary record declarations and construction destinations create ownership
   of their complete byte size, including padding, without initializing fields;
-- legacy automatic arrays retain implicit local access.
+- automatic array declarations create ownership of the whole array.
 
-Scalar allocation ownership is independent of initialization. It can be lent to
+Allocation ownership is independent of initialization. It can be lent to
 an ordinary helper contract and is retired when storage leaves its scope or is
 re-declared. Folding or transferring the permission does not leave a second
-implicit capability for direct local access.
+implicit capability for a direct store, to an automatic object or to one with
+static storage.
 
 ## Resource context and families
 
@@ -158,6 +159,15 @@ authorities are held, `free` selects the one whose evaluated base pointer
 matches the argument; unrelated authorities remain available for later
 deallocation.
 
+A function that keeps an allocation at its exit leaks it, and Click refuses the
+exit. That includes a resource left folded when its body, or a resource it
+contains, may own an allocation. Return the resource, `unfold` it and free the
+block, or split on its guard so that Click sees the case in which it owns
+nothing
+(`mdtests/freeing_only_the_head_of_a_list_leaks_the_rest.md`,
+`mdtests/freeing_every_node_of_a_list_leaves_nothing_folded.md`,
+`mdtests/a_guarded_block_is_freed_or_shown_absent.md`).
+
 ## Owned memory
 
 An owned memory resource permits both loads and stores. An owner reads its own
@@ -204,7 +214,7 @@ adds the pure postconditions. It does not execute the callee body. The callee
 must therefore have a contract in the sidecar, as a function the sidecar
 verifies (in any order) or as an `extern` declaration; otherwise Click reports
 that the sidecar states no contract for it. A viewed range rooted in a caller
-local is borrowed from the caller frame's implicit ownership; external ranges
+local is borrowed from the caller frame's ownership of it; external ranges
 still require explicit resource facts.
 
 Postconditions are the caller's only knowledge of changes made by an opaque
