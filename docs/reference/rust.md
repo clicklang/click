@@ -2835,7 +2835,10 @@ generic function. Recursion through either is refused, since no measure ranks
 such a call: an implementation of `Shape::area` that calls `total(self)`, where
 `total` calls `area` through its bound, has no termination evidence. The check
 follows the interface and not the receiver, so an implementation that calls the
-same interface on another type's value is refused too.
+same interface on another type's value is refused too. A function pointer the
+reached body calls may run any function whose address the crate takes, so
+`fn run(x: i32) -> i32 { go(x, run, x) }` is refused when the generic `go`
+calls its `f: fn(i32) -> i32`.
 
 `tests/fixtures/rust-verification/recursive-countdown/r.click` verifies the
 unchanged `countdown(n - 1)` functions at both widths;

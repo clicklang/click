@@ -2384,6 +2384,9 @@ pub(in crate::surface) fn collect_click_proposition_referenced_names(
 /// Select lexical dependencies or exact program bindings with the same walk.
 /// Lexical binders remove only named dependencies, never physical declarations.
 pub(in crate::surface) trait ReferencedBinding: Ord + From<String> {
+    fn qualified(_name: &str) -> Option<Self> {
+        None
+    }
     fn program(binding: &crate::kernel::BindingName) -> Option<Self>;
     fn captured_value(_value: &crate::kernel::StoredProgramValue, _names: &mut BTreeSet<Self>)
     where
@@ -2547,7 +2550,14 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
                 collect_contract_expression_referenced_bindings(index, names);
             }
         }
-        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+        SyntaxTerm::ProgramBinding(name) => {
+            // The cached C fragment of a field, cast or subscript still
+            // reads the plain source name. Scalar checking also needs the
+            // qualified type when inferring a generic argument.
+            names.insert(name.clone().into());
+            names.extend(N::qualified(name));
+        }
+        SyntaxTerm::Binding(name) => {
             names.insert(name.clone().into());
         }
         SyntaxTerm::RangeFold {

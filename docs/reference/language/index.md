@@ -1235,7 +1235,7 @@ divisor.
 | an arm of a `match` or a branch of an `if` in an Integer position (the `if`'s condition is a proposition) | Integer |
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
-| an untyped `let s = ...` | none: arithmetic on a machine value in its value is refused; the binding has its value's type, so one whose value is an Integer is an Integer |
+| an untyped `let s = ...` | none. The initializer needs an annotation when both exact and machine arithmetic are possible |
 
 A [generic call](grammar.md#generic-calls) can supply all its types explicitly.
 For `identity<T>(x: T)`, `identity<uint8>(255 + 1)` computes at byte width
@@ -1245,25 +1245,41 @@ type. An independently typed argument must agree with it, so a `uint32`
 variable cannot supply `identity<uint64>` without a written conversion.
 See `mdtests/explicit_generic_arithmetic.md`.
 
-For `type_of(e)`, `pack(e)` and an argument `e` that determines an inferred
-parameter `T`, use the type of the expression on its own. An explicit
-`(e : Integer)` or `to_integer(e)` supplies `Integer`. A machine annotation
-such as `(e : uint8)` supplies that machine type. Ordinary machine
-arithmetic uses its usual promotions, so for `x: uint32` and `a: uint8`,
-`x + 1` gives `uint32` and `a + a` gives `int32`. An enclosing comparison
-cannot change arithmetic inside a call. A bare unsuffixed numeral for `T`
-takes the integer type determined by another argument in either order,
-and must fit it. With no other evidence, `1` and `1 + 2` still give `int32`.
-A suffixed literal supplies its own type. A sum of literals already
-supplies a type too. For `first<T>(x: T, y: T)` and `a: uint8`, both
-`first(1, a)` and `first(a, 1)` choose `uint8`. In `first(1 + 2, a)`,
-the sum supplies `int32` and conflicts with `uint8`. An untyped binding
-`let k = 1 + 2;` makes the sum exact, so `type_of(k)` gives `type(Integer)`.
-Write `let k: int32 = 1 + 2;` to preserve the type of the standalone sum.
-See `mdtests/generic_arithmetic.md`, `mdtests/generic_arithmetic_defaults.md`,
-`mdtests/generic_arithmetic_literal_range.md`,
-`mdtests/generic_arithmetic_conflict.md` and
-`mdtests/generic_arithmetic_sum_conflict.md`.
+Without a written type list, Click first collects types from independent
+arguments. A variable, suffixed literal, cast, resolved call or annotated
+expression supplies a type. A bare numeral or a calculation waiting for a
+domain can use the type fixed by another argument, in either order.
+An enclosing comparison, result type or proof cannot select that domain.
+
+The following calls use `first<T>(left: T, right: T)`, `a: uint8`, `x: uint32` and `n: Integer`.
+
+| Call | Meaning |
+| --- | --- |
+| `first(1 + 2, a)` or `first(a, 1 + 2)` | Check the sum at `uint8`. Each literal must fit. |
+| `first(x + 1, x)` | Add at `uint32`, wrapping at the upper bound. |
+| `first(x + 1, n)` | Observe `x` before adding one in `Integer`. |
+| `first(x + 1, a)` | Refuse the `uint32` operand in a `uint8` calculation. |
+| `first(x + 1, x + 2)` or `first(x + 1, 1)` | Request a domain. Neither argument fixes one. |
+
+The same ambiguity arises in `identity(x + 1)`, `type_of(x + 1)`,
+`pack(x + 1)` and `let k = x + 1;`. Choose `(x + 1 : Integer)` or
+`(x + 1 : uint32)`. To preserve a promoted sum of two bytes, convert
+each byte before adding, as in `((a as int32) + (a as int32) : int32)`.
+An `Integer` operand already fixes exact arithmetic in `n + x`.
+A typed branch can also fix the type of a flexible literal or literal sum.
+For example, `if flag == 0 { a } else { 1 + 2 }` has type `uint8` for
+`a: uint8`, in a binding, a generic argument, a query or a package.
+A static `type_of` checks the type. Evaluating `pack` also requires the
+calculation to be defined.
+
+With no independent argument, `1` and `1 + 2` still give `int32` in a generic
+call, `type_of` or `pack`. The binding `let k = 1 + 2;` makes the sum exact.
+Use `let k: int32 = 1 + 2;` to keep the standalone sum's type.
+See `mdtests/generic_arithmetic_inferred.md`,
+`mdtests/generic_arithmetic_program_names.md`,
+`mdtests/generic_arithmetic_two_sums.md`,
+`mdtests/generic_arithmetic_inferred_overflow.md` and
+`mdtests/generic_arithmetic_defaults.md`.
 
 <!-- verified-example: mdtests/a_typed_let_gives_machine_arithmetic_its_meaning.md -->
 ```click
@@ -4921,10 +4937,17 @@ and its body at the written arguments.
 Pass a resource count to a predicate as an explicit `int32` argument.
 In `one(count(ticket(p)))` the caller reads the count and supplies its value.
 The same rule applies in `requires`, `ensures`, and `have`. A predicate body
-cannot read a resource count, even inside another call. Resource definitions
-can still use counts in their invariants
+cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
+
+A resource `fact` may count a population only if the same body has an
+`owns authority(...)` clause for it, with the same family and the same first
+argument. The count then cannot change while the resource is folded. The
+condition of an `if` body cannot read a count
+(`mdtests/resource_field_records_a_count_it_owns.md`,
+`mdtests/resource_fact_counts_a_population_it_does_not_own_rejected.md`,
+`mdtests/resource_condition_reads_a_count_rejected.md`).
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click

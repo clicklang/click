@@ -71,5 +71,23 @@ pub fn run(n: i32) -> i32 {
     total(&looping, n);
     peek(&wrap);
     ping::<u32>(0, n);
+    handed(n);
+    relays(n);
     measure(&last, n)
+}
+
+pub fn relay<T: Copy>(x: T, f: fn(i32) -> i32, n: i32) -> i32 {
+    f(n)
+}
+
+pub fn handed(n: i32) -> i32 {
+    relay(n, handed, n)
+}
+
+pub fn given(n: i32) -> i32 {
+    7
+}
+
+pub fn relays(n: i32) -> i32 {
+    relay(n, given, n)
 }

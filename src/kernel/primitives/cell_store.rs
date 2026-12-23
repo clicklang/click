@@ -1378,6 +1378,9 @@ impl CellStore {
     /// Index checked whole-cell membership in an atomic parameter partition.
     /// Follow persistent cell deltas; unrelated members are not queried at
     /// every store. Run membership covers the entire span, including holes.
+    /// The partition holds only cells spelled from a parameter. A cell in any
+    /// other block the write may alias, such as one written through a loaded
+    /// pointer, is always selected for the caller's per-cell rule.
     /// Union views retain their ordinary rules.
     pub(in crate::kernel) fn parameter_store_candidates(
         &self,
@@ -1435,7 +1438,7 @@ impl CellStore {
                 owned: owned.clone(),
                 unknown: unknown.clone(),
             };
-            let selected = self
+            let mut selected = self
                 .ordered_store_candidates(pointer, bytes, candidates, assumptions, Some(domain))
                 .unwrap_or_else(|| {
                     let mut selected = candidates
@@ -1445,10 +1448,12 @@ impl CellStore {
                     collect_cells_outside_gaps(&owned, gap_kept, &mut selected);
                     selected
                 });
+            selected.extend(ordinary.entries(&self.concrete).map(|(key, _)| key.clone()));
             return Some((selected, runs));
         }
         let mut selected = candidates
             .entries(&index.unknown)
+            .chain(ordinary.entries(&self.concrete).map(|(key, _)| (key, &())))
             .map(|(key, _)| key.clone())
             .collect();
         for base in alias_bases {

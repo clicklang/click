@@ -21956,6 +21956,79 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
     let _ = fs::remove_dir_all(project);
 }
 
+/// The importer refuses recursion within one translation unit. A cycle of a
+/// virtual call and its override across two linked sources never returns
+/// either, and would prove `0 == 1`.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: exports two C++ sources twice"]
+fn linked_cpp_sources_refuse_recursion_through_a_virtual_method() {
+    let exporter = PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    );
+    let declarations = "struct Base {\n    virtual int put(Base& other, int x) noexcept = 0;\n};\nint apply(Base& base, int x) noexcept;\n";
+    let verify = |scratch: &str, override_body: &str, result: &str| {
+        let project = scratch_copy(scratch);
+        fs::write(
+            project.join("derived.cpp"),
+            format!(
+                "{declarations}struct Derived : Base {{\n    int put(Base& other, int x) noexcept override {{ {override_body} }}\n}};\nint use(Base& base, int x) noexcept {{ return apply(base, x); }}\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            project.join("apply.cpp"),
+            format!("{declarations}int apply(Base& base, int x) noexcept {{ return base.put(base, x); }}\n"),
+        )
+        .unwrap();
+        fs::write(
+            project.join("put.click"),
+            format!(
+                "verifying \"derived.cpp\";\nverifying \"apply.cpp\";\nextern int Base::put(Base& other, int x) {{ ensures {result}; }}\nint apply(Base& base, int x) {{ ensures {result}; }}\nint Derived::put(Base& other, int x) {{ ensures result == 1; }}\nint use(Base& base, int x) {{ ensures {result}; }}\n"
+            ),
+        )
+        .unwrap();
+        let project_file = project.join(click::project::FILE_NAME);
+        fs::write(
+            &project_file,
+            serde_json::json!({"units": {"put": {
+                "language": "c++",
+                "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                "sources": {
+                    "derived.cpp": {"functions": ["Derived::put", "use"]},
+                    "apply.cpp": {"functions": ["apply"]},
+                },
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        click::project::Project::load(&project_file)
+            .and_then(|unit| unit.lock_with_cpp_exporter(Some(&exporter)))
+            .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(["verify", "put.click"])
+            .current_dir(&project)
+            .env_remove("CLICK_CPP_EXPORTER")
+            .output()
+            .unwrap();
+        let _ = fs::remove_dir_all(project);
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let (verified, stderr) = verify("linked-virtual", "return 1;", "result == 1");
+    assert!(verified, "{stderr}");
+    let (verified, stderr) = verify("linked-virtual-cycle", "return apply(other, x);", "0 == 1");
+    assert!(!verified);
+    assert!(
+        stderr
+            .contains("the call to `Base::put` can execute a body that makes the same call again"),
+        "{stderr}"
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: native-interface unwritten reference entry and caller checks"]
