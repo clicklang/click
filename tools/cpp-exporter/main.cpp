@@ -506,9 +506,11 @@ private:
     if (!refuse_optimizer_promises(declaration))
       return std::nullopt;
     // Clang has checked the definition. Keep its real signature, and
-    // leave the body and its outgoing calls outside this capture.
+    // leave the body and its outgoing calls outside this capture. A pure
+    // virtual method has none, and dispatch needs its overrides.
     if (interfaces_.count(declaration->getQualifiedNameAsString()) &&
-        !declaration->isImplicit() && declaration->getBuiltinID() == 0)
+        !declaration->isPureVirtual() && !declaration->isImplicit() &&
+        declaration->getBuiltinID() == 0)
       return lower_axiom(declaration, /*external=*/true);
     auto source = executable_source(declaration->getLocation());
     if (!source) {

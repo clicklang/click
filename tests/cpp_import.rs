@@ -24134,8 +24134,9 @@ int32 probe() { ensures result == 0; }
     );
 }
 
-/// A class hierarchy may be split between a header and the source that uses
-/// it, on either side of an override, and its contracts are still checked.
+/// A project states a pure virtual method's contract in an interface file.
+/// Its class may be in the source or in a header, with or without the
+/// override, and the override's contract is still checked against it.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 fn a_virtual_method_and_its_override_may_be_in_different_files() {
@@ -24148,7 +24149,7 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
     let contracts = |area: &str| {
         format!(
             "verifying \"main.cpp\";\n\
-             int Shape::area(int scale) const {{ requires scale == 1; ensures result == 2; }}\n\
+             import \"shape.interface.click\";\n\
              Square::Square(int s) {{ owns *this; ensures this->side == s; }}\n\
              int Square::area(int scale) const {{ requires scale == 1; ensures {area}; }}\n\
              int measure(const Shape& shape) {{ ensures result == 2; }}\n\
@@ -24157,6 +24158,7 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
     };
     let include = "#include \"shape.h\"\n";
     for (header, source) in [
+        (String::new(), format!("{include}{shape}{square}{caller}")),
         (shape.to_string(), format!("{include}{square}{caller}")),
         (format!("{shape}{square}"), format!("{include}{caller}")),
     ] {
@@ -24166,6 +24168,12 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
                 ("shape.h", header.clone()),
                 ("main.cpp", source.clone()),
                 ("shapes.click", contracts(area)),
+                (
+                    "shape.interface.click",
+                    "int Shape::area(int scale) const {\n    \
+                     requires scale == 1;\n    ensures result == 2;\n}\n"
+                        .to_string(),
+                ),
                 (
                     click::project::FILE_NAME,
                     serde_json::json!({"units": {"shapes": {
