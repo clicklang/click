@@ -114,7 +114,7 @@ local libc++ copy, which is not included.
 | 17 | 19, 4, 20 | a program's own function or function-pointer parameter named `free`, `malloc`, `calloc`, `realloc`, `isnan`, `isinf`, `isfinite`, `iszero` or `issubnormal` is replaced by the builtin (`languages/c/syntax.rs` ~11547, ~17130) | small | PR #7600 |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
 | 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | FIXED, PR #7582 merged |
-| 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13 fixing |
+| 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13, written (about 230 lines), after 92 |
 | 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | PR #7603 |
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | lane 4 fixing |
 | 23 | 4 | a local that shadows a typedef name is still read as a type | small | lane 4 fixing |
@@ -186,7 +186,7 @@ local libc++ copy, which is not included.
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | PR #7597 |
-| 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, next PR |
+| 92 | 13 | a call accepts a half-written range as initialized, because only its first byte is checked (`functions/call_initialization.rs`, `check_range_initialization`) | small | lane 13, PR going up (174 source lines) |
 | 93 | 13, 17 | reading unwritten memory verifies when its address is written another way, such as `q[0]` with `q == p` (`primitives/memory_state.rs`, `may_read_uninitialized_object`) | size not settled | lane 13 |
 | 94 | 17 | after `realloc` grows a `calloc` block, a symbolic index into the new, unwritten part verifies (`primitives/memory_state.rs`, `is_uninitialized_heap_address`) | small | lane 17 |
 | 95 | 17 | a function can return unwritten `malloc` storage as initialized when the clause is guarded or inside a folded resource (`surface/checking.rs`, `produced_range_left_uninitialized`) | guarded form small; folded form LARGE, one decision with 46 | lane 17 guarded form; lane 13 measuring the rest |
@@ -215,7 +215,7 @@ local libc++ copy, which is not included.
 | 118 | 10, 29 | a guard inside a scope that shadows the `decreases` parameter restores its bound, so a function that never terminates is accepted and proves `0 == 1`; still open with #7585 applied (`add_condition_lower_bounds`) | small | PR #7605 |
 | 119 | 5 | a struct copy through a cast pointer can overwrite a `const` object; gcc -O2 disagrees with the proved value (same function as 112) | small | lane 5, fix ready, after #7596 |
 | 120 | 7 | a quantifier binder of a C type that shadows a datatype parameter still reads the parameter, so a theorem saying all bytes are equal verifies; inside a resource, `let`, match-arm, lambda, range and fold binders also read a field of the same name; no route to `false` found (`surface/parser.rs` ~18011, ~18028, ~10323) | small | lane 7, after 84 |
-| 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13 to judge |
+| 121 | 12 | a call whose contract returns bytes as `uninitialized` leaves the caller able to read them; needs a user-written `extern` contract so far, and the docs may conflict | unknown | lane 13: no false claim so far; one more test |
 | 122 | 24 | Rust: `assert_eq!` whose second operand reassigns the reference in the first checks the new target, so an assertion that panics verifies (`rust/charon/panics.rs`, `unpair_borrows`) | small | lane 24, after 101 |
 | 123 | 29 | C++: a default argument using `__builtin_LINE()` or similar is evaluated where it is written, not at the call; 3 at run time where 1 is proved; still open with #7588 applied | small | lane 21, with 70 |
 | 124 | 11 | SEVERE: the termination check for a loop's `decreases` uses saturating arithmetic where the program wraps, so a plain C loop that never ends is accepted and proves `0 == 1` (`kernel/termination.rs` ~3485, `ranking_affine_form`) | small, about 5 lines | lane 11 |
