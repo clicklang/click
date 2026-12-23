@@ -1331,6 +1331,39 @@ pub(super) fn copy_aggregate_fields_from(
             .collect();
         memory = memory.store_retained_union_views(destination_union, union.size_bytes(), views);
     }
+    if let LayoutSize::Bytes(size) = layout.size() {
+        let mut spans = layout
+            .fields()
+            .iter()
+            .filter_map(|field| match field.offset() {
+                LayoutOffset::Bytes(start) => {
+                    Some((start, start + field.program_type().byte_width()))
+                }
+                LayoutOffset::Field(..) => None,
+            })
+            .chain(layout.unions().iter().map(|union| {
+                (
+                    union.offset_bytes(),
+                    union.offset_bytes() + union.size_bytes(),
+                )
+            }))
+            .collect::<Vec<_>>();
+        if spans.len() == layout.fields().len() + layout.unions().len() {
+            spans.sort_unstable();
+            spans.push((size, size));
+            let mut end = 0;
+            for (start, stop) in spans {
+                if start > end {
+                    memory = memory.forget_padding(
+                        &destination.offset_by_bytes(end),
+                        start - end,
+                        assumptions,
+                    );
+                }
+                end = end.max(stop);
+            }
+        }
+    }
     memory
 }
 

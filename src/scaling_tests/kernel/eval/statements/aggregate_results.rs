@@ -104,6 +104,59 @@ fn opaque_exception_creation_ignores_unrelated_memory_and_types() {
 
 use crate::kernel::borrows::BorrowLedger;
 
+/// The copy forgets one padding run per gap in its own layout. Blocks it does
+/// not touch add no work, and more fields add work in proportion.
+#[test]
+fn aggregate_copy_forgets_padding_without_visiting_unrelated_memory() {
+    let measure = |fields: u32, unrelated: u32| {
+        let _session = VerificationSession::enter();
+        let (state, source, layout) = fixture(fields);
+        let target = SymbolicMemory::local_pointer("destination");
+        let mut memory = state
+            .memory()
+            .clone()
+            .with_block(target.base.clone(), layout.size_bytes());
+        for index in 0..unrelated {
+            let other = SymbolicMemory::local_pointer(format!("unrelated{index}"));
+            memory = memory
+                .with_block(other.base.clone(), 4)
+                .store(other, int32(index));
+        }
+        let state = state.with_memory(memory);
+        let target_expression = ProgramExpression::value(ProgramValue::typed_pointer(
+            target,
+            ProgramType::UInt8.ptr(),
+        ));
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            execute_program_aggregate_copy_paths(
+                &state,
+                &state.program_point(),
+                &target_expression,
+                &source,
+                &layout,
+                AggregateCopyDestination::Assignment,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::for_new_execution(),
+            )
+            .unwrap()
+        });
+        assert_eq!(paths.len(), 1);
+        assert!(matches!(paths[0].outcome, StatementOutcome::Normal(_)));
+        work
+    };
+    let unrelated = [1, 32, 1024].map(|size| measure(2, size));
+    assert!(
+        unrelated.iter().all(|work| *work <= unrelated[0] + 64),
+        "{unrelated:?}"
+    );
+    let fields = [2, 8, 32, 128].map(|size| (size as usize, measure(size, 1)));
+    let base = fields[0].1;
+    assert!(
+        fields.iter().all(|(size, work)| *work <= base * size),
+        "{fields:?}"
+    );
+}
+
 #[test]
 fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borrows() {
     let _session = VerificationSession::enter();

@@ -6087,13 +6087,18 @@ int32 drain(uint32 x) {
             "const_pointer_fields.md",
             include_str!("../../../mdtests/const_pointer_fields.md"),
         );
-        for source in ["h", "original"] {
-            let fact = format!("defined(at(statement(1).region(0).exit, {source}))");
+        // The copy reads its source as one step, so it owes no `defined`
+        // fact per field. The copied values still raise, and every fact does.
+        for fact in ["p == h.value", "p == original.inner.value"] {
             assert!(
-                lines.contains(&("same".to_string(), fact)),
-                "{source}: {lines:#?}"
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
             );
         }
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]
