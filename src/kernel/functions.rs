@@ -4275,6 +4275,11 @@ fn execute_verified_function_applications_with_suspension(
         // call's effect point together, and its initialization, liveness and
         // allocation effects then reach its exit.
         let mut post_state = entry_state.clone();
+        record_writes_through_local_aliases(
+            &mut post_state,
+            &transfer.memory_effects,
+            &effective_assumptions,
+        );
         post_state.stage_memory(memory);
         // The interface alone describes a fallible allocation. A callback
         // has no callee storage, but its result gets the same null check.
@@ -6118,6 +6123,49 @@ fn call_borrow_requirement(
         .with_context(context)
 }
 
+/// Records a call's or loop's writes to automatic objects under the objects'
+/// own addresses, where its write set names them by a pointer that only a fact
+/// equates with them. The fact may hold on this path alone, and a reader of the
+/// history has no facts. Work is one index lookup per effect, and the
+/// pointer's equality class where it holds a local.
+pub(super) fn record_writes_through_local_aliases(
+    state: &mut ExecutionState,
+    effects: &[MemoryRange],
+    assumptions: &PureFactContext,
+) {
+    let aliased = effects
+        .iter()
+        .filter(|range| {
+            !range.base().base.is_local_block()
+                && !assumptions
+                    .equality_graph
+                    .local_slot_alias_blocks(range.base())
+                    .is_empty()
+        })
+        .flat_map(|range| {
+            assumptions
+                .equality_graph
+                .pointer_spellings(range.base())
+                .into_iter()
+                .filter(|alias| alias.base.is_local_block())
+                .map(|alias| range.with_base(alias.clone()))
+        })
+        .collect::<Vec<_>>();
+    if aliased.is_empty() {
+        return;
+    }
+    let before = crate::kernel::intern_memory(state.memory().clone());
+    state.record_point_writes(crate::kernel::program_point::PointWrites::unconditional(
+        Arc::new(crate::kernel::RecordedWrites {
+            ranges: aliased
+                .into_iter()
+                .map(|range| (range, before.clone()))
+                .collect(),
+            ..Default::default()
+        }),
+    ));
+}
+
 fn refresh_call_written_locals(
     state: &mut ExecutionState,
     effects: &[MemoryRange],
@@ -6174,7 +6222,13 @@ fn exceptional_direct_function_path(
         .payload_type()
         .expect("exceptional interface");
     let payload = symbolic_call_result(payload_type, payload_identity);
-    let mut post_state = entry_state.clone().with_memory(memory.clone());
+    let mut post_state = entry_state.clone();
+    record_writes_through_local_aliases(
+        &mut post_state,
+        &transfer.memory_effects,
+        effective_assumptions,
+    );
+    let mut post_state = post_state.with_memory(memory.clone());
     post_state
         .locals
         .set_typed(CONTRACT_EXCEPTION, payload.clone(), payload_type);
