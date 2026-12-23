@@ -2429,10 +2429,13 @@ pub enum CStatement {
         /// Where the source statement was written; see [`CSite`].
         site: CSite,
     },
-    /// The byte accessed and the storage of a simultaneously updated cursor.
+    /// The storage accessed through `left` and the storage of the object at
+    /// `right`, updated without a sequence point between the two.
     AssertSeparate {
         left: CExpression,
         right: CExpression,
+        /// The types accessed at the two addresses.
+        access_types: [InterfaceType; 2],
         label: String,
         site: CSite,
     },
@@ -4105,14 +4108,15 @@ impl CStatement {
                 crate::kernel::program_heap_free(pointer.to_kernel_expression())
             }
             Self::AssertSeparate {
-                left, right, label, ..
+                left,
+                right,
+                access_types,
+                label,
+                ..
             } => crate::kernel::ProgramStatement::AssertSeparate {
                 left: left.to_kernel_expression(),
                 right: right.to_kernel_expression(),
-                access_types: [
-                    InterfaceType::UInt8.to_kernel_type(),
-                    InterfaceType::UInt8.ptr().to_kernel_type(),
-                ],
+                access_types: access_types.map(|ty| ty.to_kernel_type()),
                 label: label.clone(),
             },
             Self::Assert {
@@ -7006,6 +7010,12 @@ struct Parser {
     address_taken_variables: BTreeSet<BindingName>,
     /// Taking the address later would invalidate the recorded sequencing argument.
     value_only_parameters: BTreeMap<BindingName, &'static str>,
+    /// Open loops, outermost first: the token each starts at and the number
+    /// of scopes open there. A later iteration runs the loop's text again.
+    open_loops: Vec<(usize, usize)>,
+    /// Names an accepted evaluation order inside an open loop relied on
+    /// having no address formed yet, with the token of the latest such use.
+    assumed_unaddressed: BTreeMap<BindingName, usize>,
     next_static_binding: u32,
     file_static_bindings: BTreeMap<String, StaticBindingId>,
     /// The number the next call inside an expression gets: its result is
@@ -7474,6 +7484,8 @@ impl Parser {
             out_of_scope_names: BTreeSet::new(),
             address_taken_variables: BTreeSet::new(),
             value_only_parameters: BTreeMap::new(),
+            open_loops: Vec::new(),
+            assumed_unaddressed: BTreeMap::new(),
             next_static_binding: 0,
             file_static_bindings: BTreeMap::new(),
             next_call_result: 0,
@@ -8896,6 +8908,8 @@ impl Parser {
         );
         let previous_address_taken_variables = std::mem::take(&mut self.address_taken_variables);
         let previous_value_only_parameters = std::mem::take(&mut self.value_only_parameters);
+        let previous_open_loops = std::mem::take(&mut self.open_loops);
+        let previous_assumed_unaddressed = std::mem::take(&mut self.assumed_unaddressed);
         let previous_callback_sources = std::mem::take(&mut self.callback_statement_sources);
         let previous_source_regions = std::mem::replace(
             &mut self.source_regions,
@@ -8945,6 +8959,8 @@ impl Parser {
             previous_address_taken_variables,
         );
         self.value_only_parameters = previous_value_only_parameters;
+        self.open_loops = previous_open_loops;
+        self.assumed_unaddressed = previous_assumed_unaddressed;
         let (mut body, body_end_scope) = body_result?;
         self.pop_scope();
         self.out_of_scope_names.clear();
@@ -11377,11 +11393,16 @@ impl Parser {
                 Ok(statement)
             }
             Some(Token::Ident(_)) if self.peek_next() == Some(&Token::Colon) => {
+                let start = self.position;
                 let position = self.here();
                 let name = self.expect_ident("label")?;
                 self.expect(Token::Colon)?;
                 let direct_function_body =
                     self.function_block_depth == 1 && self.controlled_statement_depth == 0;
+                if direct_function_body {
+                    // A backward goto may return here from anywhere below.
+                    self.open_loops.push((start, self.scopes.len()));
+                }
                 self.controlled_statement_depth += 1;
                 self.source_label_body = true;
                 let statement = self.parse_statement();
@@ -11454,6 +11475,7 @@ impl Parser {
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
                     );
+                    self.open_loops.push((self.position, self.scopes.len()));
                     self.position += 1;
                     self.expect(Token::LParen)?;
                     let previous_repeatable_scope = self
@@ -11465,6 +11487,7 @@ impl Parser {
                     self.loop_contexts.push(CLoopContext::While);
                     let body = Box::new(self.parse_controlled_statement("while")?);
                     self.loop_contexts.pop();
+                    self.open_loops.pop();
                     Ok(CStatement::While {
                         test: None,
                         condition,
@@ -11491,6 +11514,7 @@ impl Parser {
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
                     );
+                    self.open_loops.push((self.position, self.scopes.len()));
                     self.position += 1;
                     self.loop_contexts.push(CLoopContext::DoWhile);
                     let body = self.parse_controlled_statement("do")?;
@@ -11507,6 +11531,7 @@ impl Parser {
                     self.repeatable_compound_literal_scope = previous_repeatable_scope;
                     self.expect(Token::RParen)?;
                     self.expect(Token::Semicolon)?;
+                    self.open_loops.pop();
                     Ok(CStatement::DoWhile {
                         test: None,
                         condition,
@@ -11526,6 +11551,7 @@ impl Parser {
                         loop_start,
                         std::sync::Arc::new(self.visible_bindings.clone()),
                     );
+                    self.open_loops.push((self.position, self.scopes.len()));
                     self.expect(Token::Semicolon)?;
                     let previous_repeatable_scope = self
                         .repeatable_compound_literal_scope
@@ -11542,6 +11568,7 @@ impl Parser {
                     self.loop_contexts.push(CLoopContext::For);
                     let body = self.parse_controlled_statement("for")?;
                     self.loop_contexts.pop();
+                    self.open_loops.pop();
                     let declarations = std::mem::take(
                         self.compound_literal_declarations
                             .last_mut()
@@ -14051,6 +14078,7 @@ impl Parser {
                 prior_result,
             } => {
                 let expression = self.convert_struct_array_decay(&name, expression);
+                self.reject_unsequenced_target_update(&name, &expression)?;
                 let (prefix, expression) = self.lower_expression_calls(expression)?;
                 Ok(prepend_statements(
                     prefix,
@@ -14161,7 +14189,17 @@ impl Parser {
                 pointee_constant,
                 site,
             } => {
-                let (prefix, pointer, value) = self.lower_store_operands(pointer, value)?;
+                let updated = self.stored_object_updates(&pointer, &value);
+                let stored_type = value_type.or_else(|| self.source_expression_type(&value));
+                let (mut prefix, pointer, value) = self.lower_store_operands(pointer, value)?;
+                if !updated.is_empty() {
+                    let Some(stored_type) = stored_type else {
+                        return Err(self.error_here(
+                            "a store with an unsequenced update requires a known stored type",
+                        ));
+                    };
+                    prefix.extend(self.stored_object_checks(updated, &pointer, stored_type));
+                }
                 Ok(prepend_statements(
                     prefix,
                     CStatement::Store {
@@ -14386,6 +14424,16 @@ impl Parser {
             }
             _ => None,
         };
+        if let Some(call) = arguments
+            .iter()
+            .position(|argument| first_embedded_call_position(argument).is_some())
+        {
+            for (index, argument) in arguments.iter().enumerate() {
+                if index != call {
+                    self.assume_unaddressed(argument);
+                }
+            }
+        }
         let mut prefix = Vec::new();
         let mut lowered_arguments = Vec::with_capacity(arguments.len());
         let mut earlier_call_position = None;
@@ -14456,10 +14504,25 @@ impl Parser {
     }
 
     fn validate_function_designator_argument_order(
-        &self,
+        &mut self,
         function: &CExpression,
         arguments: &[CExpression],
     ) -> Result<(), CSyntaxError> {
+        for argument in arguments {
+            for (updating, reading) in [(argument, function), (function, argument)] {
+                if first_embedded_call_position(updating).is_some() {
+                    self.assume_unaddressed(reading);
+                }
+                if let Some(position) = first_assignment_position(updating)
+                    && !self.updates_are_disjoint_from(updating, reading)
+                {
+                    return Err(self.error_at_position(
+                        Some(position),
+                        "an assignment expression and an unsequenced read in a function designator or its arguments are not supported",
+                    ));
+                }
+            }
+        }
         let argument_call_position = arguments.iter().find_map(first_embedded_call_position);
         if self.expression_reads_potentially_changed_value(function)
             && argument_call_position.is_some()
@@ -14694,6 +14757,7 @@ impl Parser {
                 checks.push(CStatement::AssertSeparate {
                     left: accessed_address.clone(),
                     right: address.clone(),
+                    access_types: [InterfaceType::UInt8, InterfaceType::UInt8.ptr()],
                     label: format!(
                         "byte accessed through `{access}` must be separate from the unsequenced update of `{cursor}`"
                     ),
@@ -14735,6 +14799,16 @@ impl Parser {
         let right_rereads = (right_reads && left_position.is_some())
             .then(|| self.reread_storage_names(&right))
             .flatten();
+        if right_position.is_some() {
+            self.assume_unaddressed(&left);
+        }
+        if left_position.is_some() {
+            self.assume_unaddressed(&right);
+        }
+        // The second read below covers the call's effects only: an update in
+        // the call's own arguments must not reach the other operand.
+        let left_rereads = left_rereads.filter(|_| self.updates_are_disjoint_from(&right, &left));
+        let right_rereads = right_rereads.filter(|_| self.updates_are_disjoint_from(&left, &right));
         let (left_prefix, left) = self.lower_expression_calls(left)?;
         let (right_prefix, right) = self.lower_expression_calls(right)?;
         if let Some(names) = right_rereads
@@ -14904,8 +14978,139 @@ impl Parser {
         prefix
     }
 
-    fn reject_unsequenced_updated_memory_read(
+    /// Records that an accepted evaluation order relies on no pointer to a
+    /// name `expression` mentions existing yet. Only a loop can run a later
+    /// address formation before this use.
+    fn assume_unaddressed(&mut self, expression: &CExpression) {
+        if self.open_loops.is_empty() {
+            return;
+        }
+        let mut names = BTreeSet::new();
+        super::address_taken::mentioned_names(expression, &mut names);
+        for name in names {
+            if !self.address_taken_variables.contains(&name) {
+                self.assumed_unaddressed.insert(name, self.position);
+            }
+        }
+    }
+
+    fn reject_address_assumed_unformed(&self, name: &BindingName) -> Result<(), CSyntaxError> {
+        let Some(used) = self.assumed_unaddressed.get(name) else {
+            return Ok(());
+        };
+        let depth = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.iter().any(|binding| &binding.kernel_name == name))
+            .unwrap_or(0);
+        if self
+            .open_loops
+            .iter()
+            .any(|(start, scopes)| start <= used && depth < *scopes)
+        {
+            return Err(self.error_here(format!(
+                "taking the address of `{name}` after an unsequenced use of it in the same loop is not supported"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether no object `updating` assigns outside its calls' bodies can be
+    /// one `reading` reads.
+    fn updates_are_disjoint_from(&mut self, updating: &CExpression, reading: &CExpression) -> bool {
+        if first_assignment_position(updating).is_none() {
+            return true;
+        }
+        let mut updated = Vec::new();
+        if !updated_names(updating, false, &mut updated) {
+            return false;
+        }
+        let mut read = BTreeSet::new();
+        super::address_taken::mentioned_names(reading, &mut read);
+        if updated.iter().any(|name| read.contains(name)) {
+            return false;
+        }
+        if self.reread_storage_names(reading).is_some() || !expression_reads_runtime_value(reading)
+        {
+            return true;
+        }
+        if updated.iter().any(|name| self.name_is_addressable(name)) {
+            return false;
+        }
+        for name in updated {
+            self.assume_unaddressed(&CExpression::Variable(name));
+        }
+        true
+    }
+
+    fn name_is_addressable(&self, name: &BindingName) -> bool {
+        self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
+    }
+
+    /// C leaves an assignment's store unsequenced relative to every other
+    /// side effect of the same expression, so an update of the assigned
+    /// object there is undefined (C11 6.5p2).
+    fn reject_unsequenced_target_update(
         &self,
+        target: &BindingName,
+        value: &CExpression,
+    ) -> Result<(), CSyntaxError> {
+        let Some(position) = first_assignment_position(value) else {
+            return Ok(());
+        };
+        let mut updated = Vec::new();
+        updated_names(value, true, &mut updated);
+        if updated.contains(target) {
+            return Err(self.error_at_position(
+                Some(position),
+                format!("`{target}` is assigned and updated in one expression without a sequence point between them"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The same rule for a store through a pointer: the updated names and
+    /// the stored object must be separate. A name with no address formed is.
+    fn stored_object_updates(
+        &mut self,
+        pointer: &CExpression,
+        value: &CExpression,
+    ) -> Vec<BindingName> {
+        let mut updated = Vec::new();
+        for operand in [pointer, value] {
+            if first_assignment_position(operand).is_some() {
+                updated_names(operand, true, &mut updated);
+            }
+        }
+        for name in &updated {
+            self.assume_unaddressed(&CExpression::Variable(name.clone()));
+        }
+        updated.retain(|name| self.name_is_addressable(name));
+        updated
+    }
+
+    fn stored_object_checks(
+        &self,
+        updated: Vec<BindingName>,
+        pointer: &CExpression,
+        stored_type: InterfaceType,
+    ) -> Vec<CStatement> {
+        updated
+            .into_iter()
+            .map(|name| CStatement::AssertSeparate {
+                left: pointer.clone(),
+                access_types: [stored_type, self.variable_types[&name]],
+                label: format!(
+                    "the object stored through the pointer must be separate from `{name}`, updated without a sequence point between them"
+                ),
+                right: CExpression::AddressOf(Box::new(CExpression::Variable(name))),
+                site: CSite::NONE,
+            })
+            .collect()
+    }
+
+    fn reject_unsequenced_updated_memory_read(
+        &mut self,
         expression: &CExpression,
     ) -> Result<(), CSyntaxError> {
         let Some(position) = first_assignment_position(expression) else {
@@ -14918,11 +15123,12 @@ impl Parser {
             return Err(self.error_at_position(Some(position),
                 "an expression update and a potentially aliased memory read require a separation model"));
         };
-        if targets.iter().any(|name| {
-            self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
-        }) {
+        if targets.iter().any(|name| self.name_is_addressable(name)) {
             return Err(self.error_at_position(Some(position),
                 "an expression update and a potentially aliased memory read require a separation model"));
+        }
+        for name in targets {
+            self.assume_unaddressed(&CExpression::Variable(name));
         }
         Ok(())
     }
@@ -14982,6 +15188,7 @@ impl Parser {
                 ..
             } => {
                 let value = self.convert_struct_array_decay(&name, *value);
+                self.reject_unsequenced_target_update(&name, &value)?;
                 let (mut prefix, value) = self.lower_expression_calls(value)?;
                 // The assignment is a step of its own; the expression's value
                 // is the target's value after it, which C gives the
@@ -15006,7 +15213,9 @@ impl Parser {
                 pointee_constant,
                 ..
             } => {
+                let updated = self.stored_object_updates(&pointer, &value);
                 let (mut prefix, pointer, value) = self.lower_store_operands(*pointer, *value)?;
+                prefix.extend(self.stored_object_checks(updated, &pointer, interface_type));
                 // Retain the converted value for both the store and the
                 // enclosing expression. Reading the member again would
                 // introduce an extra access.
@@ -16772,6 +16981,7 @@ impl Parser {
                         "cannot take the address of {reason} parameter `{name}`"
                     )));
                 }
+                self.reject_address_assumed_unformed(name)?;
                 self.address_taken_variables.insert(name.clone());
             }
             return Ok(CExpression::AddressOf(Box::new(target)));
@@ -18365,6 +18575,7 @@ impl Parser {
     /// expression is kept separate from the compound body until the ordinary
     /// expression-lowering pass can materialize its value in a temporary.
     fn parse_statement_expression(&mut self) -> Result<CExpression, CSyntaxError> {
+        let start = self.here();
         self.expect(Token::LParen)?;
         self.expect(Token::LBrace)?;
         self.push_scope();
@@ -18418,12 +18629,13 @@ impl Parser {
                     ));
                 }
                 let body = self.lower_call_expressions(body)?;
+                let (calls, assigns) = statement_outer_effects(&body);
                 let (body, scope_lifetimes) = self.compound_literal_block_storage(body);
                 self.pop_scope();
                 return Ok(CExpression::StatementExpression {
                     aggregate_lvalue: false,
-                    initializer_call: None,
-                    initializer_assignment: None,
+                    initializer_call: start.clone().filter(|_| calls),
+                    initializer_assignment: start.filter(|_| assigns),
                     scope_lifetimes,
                     body: Box::new(body),
                     value: Box::new(value),
@@ -19515,6 +19727,124 @@ fn first_effect_position(
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => None,
     }
+}
+
+/// Collects the names `expression` assigns outside called functions' bodies.
+/// With `unsequenced`, only those no sequence point separates from the value
+/// of the whole expression: a call, a logical operator, a conditional and a
+/// statement expression each complete some operand's side effects first
+/// (C11 6.5.2.2p10, 6.5.13p4, 6.5.14p4, 6.5.15p4). Returns whether the
+/// expression assigns no other object.
+fn updated_names(
+    expression: &CExpression,
+    unsequenced: bool,
+    names: &mut Vec<BindingName>,
+) -> bool {
+    let mut children = Vec::new();
+    let mut statements = Vec::new();
+    let mut only_names = true;
+    match expression {
+        CExpression::ScalarUpdate { name, .. } => names.push(name.clone()),
+        CExpression::Assignment { target, .. } => match target {
+            CAssignmentTarget::Variable(name) => names.push(name.clone()),
+            CAssignmentTarget::Field { .. } => only_names = false,
+        },
+        CExpression::Call { .. } | CExpression::IndirectCall { .. } if unsequenced => return true,
+        CExpression::And(_, right) | CExpression::Or(_, right) if unsequenced => {
+            return updated_names(right, unsequenced, names);
+        }
+        CExpression::Ternary {
+            then_branch,
+            else_branch,
+            ..
+        } if unsequenced => {
+            return updated_names(then_branch, unsequenced, names)
+                & updated_names(else_branch, unsequenced, names);
+        }
+        CExpression::StatementExpression {
+            aggregate_lvalue: false,
+            initializer_assignment,
+            value,
+            ..
+        } => {
+            if unsequenced {
+                return true;
+            }
+            return initializer_assignment.is_none() & updated_names(value, unsequenced, names);
+        }
+        _ => {}
+    }
+    super::address_taken::child_expressions(expression, &mut children, &mut statements);
+    // What remains is a compound literal, whose body stores its initializers.
+    while let Some(statement) = statements.pop() {
+        super::address_taken::child_statements(statement, &mut children, &mut statements);
+    }
+    for child in children {
+        only_names &= updated_names(child, unsequenced, names);
+    }
+    only_names
+}
+
+/// Whether a statement expression's lowered body can change memory, and
+/// whether it assigns a name declared outside it.
+fn statement_outer_effects(body: &CStatement) -> (bool, bool) {
+    fn stored_object(mut place: &CExpression) -> Option<&BindingName> {
+        loop {
+            place = match place {
+                CExpression::Variable(name) => return Some(name),
+                CExpression::AddressOf(place)
+                | CExpression::Cast {
+                    expression: place, ..
+                }
+                | CExpression::PointerOffsetBytes { pointer: place, .. }
+                | CExpression::Subobject { pointer: place, .. }
+                | CExpression::AggregateAddress { pointer: place, .. }
+                | CExpression::UnionAddress { pointer: place, .. }
+                | CExpression::Add(place, _) => place,
+                _ => return None,
+            };
+        }
+    }
+    let mut declared = BTreeMap::new();
+    let mut assigned = Vec::new();
+    let mut stored = Vec::new();
+    let mut memory = false;
+    let mut pending = vec![body];
+    while let Some(statement) = pending.pop() {
+        match statement {
+            CStatement::Declare {
+                name,
+                interface_type,
+                ..
+            } => {
+                declared.insert(name.binding(), interface_type.is_pointer());
+            }
+            CStatement::DeclareStructValue { name, .. } => {
+                declared.insert(name.binding(), false);
+            }
+            CStatement::Assign { name, .. } => assigned.push(name),
+            CStatement::HeapAllocate { target, .. } => {
+                assigned.push(target);
+                memory = true;
+            }
+            CStatement::Store { pointer, .. } => stored.push(stored_object(pointer)),
+            CStatement::AggregateCopy { target, .. } => stored.push(stored_object(target)),
+            CStatement::Call { .. }
+            | CStatement::CallResult { .. }
+            | CStatement::IndirectCall { .. }
+            | CStatement::HeapFree { .. }
+            | CStatement::SequentialStore { .. }
+            | CStatement::Update { .. } => memory = true,
+            _ => {}
+        }
+        super::address_taken::child_statements(statement, &mut Vec::new(), &mut pending);
+    }
+    // A store through a declared pointer leaves the body's own objects.
+    memory |= stored
+        .into_iter()
+        .any(|object| object.and_then(|name| declared.get(name)) != Some(&false));
+    let assigns = assigned.iter().any(|name| !declared.contains_key(name));
+    (memory, assigns)
 }
 
 /// The names a chain of simple assignments `a = b = value` assigns, when

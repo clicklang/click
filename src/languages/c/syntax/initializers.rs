@@ -77,8 +77,49 @@ impl Parser {
         self.finish_local_array_declaration(name, element_type, length, written, compact, constant)
     }
 
+    /// The initializers in one list are indeterminately sequenced (C11
+    /// 6.7.9p23). Lowering stores them in element order, so at most one may
+    /// have a side effect, and it must not reach what the others read.
+    pub(super) fn validate_initializer_order<'a>(
+        &mut self,
+        values: impl Iterator<Item = &'a CExpression>,
+    ) -> Result<(), CSyntaxError> {
+        let mut effect = None;
+        let mut others = Vec::new();
+        for value in values {
+            let position =
+                first_embedded_call_position(value).or_else(|| first_assignment_position(value));
+            if position.is_none() {
+                others.push(value);
+            } else if effect.replace((value, position.clone())).is_some() {
+                return Err(self.error_at_position(
+                    position,
+                    "multiple side effects in one initializer list are not supported",
+                ));
+            }
+        }
+        let Some((value, position)) = effect else {
+            return Ok(());
+        };
+        let calls = first_embedded_call_position(value).is_some();
+        for other in others {
+            if (calls && self.expression_reads_potentially_changed_value(other))
+                || !self.updates_are_disjoint_from(value, other)
+            {
+                return Err(self.error_at_position(
+                    position,
+                    "a side effect and a read it may change in one initializer list are not supported",
+                ));
+            }
+            if calls {
+                self.assume_unaddressed(other);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn finish_local_array_declaration(
-        &self,
+        &mut self,
         name: &BindingName,
         element_type: InterfaceType,
         length: u32,
@@ -86,6 +127,7 @@ impl Parser {
         compact: bool,
         constant: bool,
     ) -> Result<(Option<CZeroFill>, CStatement), CSyntaxError> {
+        self.validate_initializer_order(written.iter().map(|(_, value)| value))?;
         if !constant {
             return Ok(self.finish_local_array_initializer(
                 name,
@@ -224,6 +266,7 @@ impl Parser {
                 element_width,
                 false,
             )?;
+            self.validate_initializer_order(stored_values(&stores))?;
             if stores_do_not_read_the_object(name, &stores) {
                 let stores = zero_fill.without_its_own_stores(name, stores);
                 return Ok((Some(zero_fill), statement_sequence(stores)));
@@ -241,6 +284,7 @@ impl Parser {
             element_width,
             true,
         )?;
+        self.validate_initializer_order(stored_values(&stores))?;
         Ok((None, statement_sequence(stores)))
     }
 
@@ -1142,4 +1186,12 @@ fn dense_array_values(
     }
     values.resize(length as usize, zero);
     values
+}
+
+/// The initializer values an initializer list's stores write.
+pub(super) fn stored_values(stores: &[CStatement]) -> impl Iterator<Item = &CExpression> {
+    stores.iter().filter_map(|store| match store {
+        CStatement::Store { value, .. } => Some(value),
+        _ => None,
+    })
 }
