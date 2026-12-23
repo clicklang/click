@@ -822,6 +822,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 11:48 UTC: no bypass in #7682 (210 false claims), #7683 (47), #7675
+  (252 random programs) or #7674 (31). Untested: a pointer out of a datatype
+  (215), the Rust `impl` form and a resource that only `views` (210).
 - Lane 19, 11:44 UTC: nightly-only C++ and Rust import tests, d88f6c27: 1,077 of
   1,080 pass, and the 3 failures also fail at 8f808ba0 (its machine's
   `limits.h`, a missing license file). 78 that failed at 8f808ba0 now pass, most
