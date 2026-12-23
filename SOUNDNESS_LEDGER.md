@@ -875,6 +875,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- REGRESSION on master (3b01adf8): the library's generic `Box<T>` resource is refused, so generic Rust Box programs can't be verified (nightly test `charon_owned_generics_move_what_a_value_owns`); suspected cause #7720; lane 22 fixing
 - True programs that fold a resource over `&x` stop on master with the internal error "could not project folded resource facts" (`surface/proof/resources.rs:1122`); caused by #7719 (a resource still folded over a local when it ends); unfolding first verifies; row 56's fix (lane 16) decides the message
 - Widening a `_Bool` to a signed 64-bit type panics (`spec/result.rs:761`, `execution_value.rs:628`) and four other `_Bool` forms are refused though valid; the panic needs a new internal form (lanes 2, 23)
 - A 60-byte `b"..."` in a contract overflows an 8 MB stack in a debug build (`declaration_expansion.rs`); literals are capped at 64 bytes; release not checked
