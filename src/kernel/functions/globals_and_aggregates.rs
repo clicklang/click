@@ -756,6 +756,49 @@ pub(super) fn local_view_range_within_block(range: &MemoryRange, memory: &Symbol
     memory.access_in_bounds(&base, bytes)
 }
 
+/// Refuses reading the struct at `source` for a by-value copy, as an ordinary
+/// struct assignment does: outside the subobject the pointer designates, or
+/// without permission to read a member.
+fn aggregate_read_refusal(
+    state: &ExecutionState,
+    source: &Pointer,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Option<FunctionOutcome> {
+    if let Some(refusal) = crate::kernel::eval::subobject_access_refusal(
+        source.address(),
+        source,
+        layout.size().extent(),
+        &ExecutionFacts::new(),
+        &[],
+        assumptions,
+    ) {
+        return Some(FunctionOutcome::UndefinedBehavior(refusal));
+    }
+    crate::kernel::eval::missing_aggregate_copy_read_resource(state, source, layout, assumptions)
+        .map(|resource| {
+            FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
+                resource: Box::new(resource),
+            })
+        })
+}
+
+/// Check the read a `return` of a struct value makes before its copy into the
+/// caller's result object. A result constructed in place reads nothing.
+pub(super) fn aggregate_return_read_refusal(
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
+    assumptions: &PureFactContext,
+) -> Option<FunctionOutcome> {
+    if function.contract_interface().aggregate_return_mode() == AggregateReturnMode::Construction {
+        return None;
+    }
+    let layout = function.return_aggregate_layout()?;
+    let source = value.pointer()?;
+    aggregate_read_refusal(state, source, layout, assumptions)
+}
+
 /// Check actual argument reads before allocating the callee's private copy.
 pub(super) fn aggregate_argument_read_refusal(
     state: &ExecutionState,
@@ -773,29 +816,9 @@ pub(super) fn aggregate_argument_read_refusal(
         if is_prepared_aggregate_argument(state, source.address(), layout) {
             continue;
         }
-        if let Some(refusal) = crate::kernel::eval::subobject_access_refusal(
-            source.address(),
-            source,
-            layout.size().extent(),
-            &ExecutionFacts::new(),
-            &[],
-            assumptions,
-        ) {
-            return Some(FunctionOutcome::UndefinedBehavior(refusal));
-        }
-        // Actual calls use the same read boundary as ordinary aggregate
-        // assignment. Entry images are evaluated values, not caller reads.
-        if let Some(resource) = crate::kernel::eval::missing_aggregate_copy_read_resource(
-            state,
-            source,
-            layout,
-            assumptions,
-        ) {
-            return Some(FunctionOutcome::RuntimeError(
-                RuntimeError::MissingResource {
-                    resource: Box::new(resource),
-                },
-            ));
+        // Entry images are evaluated values, not caller reads.
+        if let Some(refusal) = aggregate_read_refusal(state, source, layout, assumptions) {
+            return Some(refusal);
         }
         if aggregate_copy_reads_uninitialized(state.memory(), source.address(), layout) {
             return Some(FunctionOutcome::UndefinedBehavior(
