@@ -380,6 +380,7 @@ local libc++ copy, which is not included.
 | 274 | 18 | NOT COUNTED, retracted: C++ caught `throw` past a local with a destructor; it was row 254, tested on a build without #7727; refused on db0936f8, true control verifies (`274`) | - | none |
 | 275 | 6 | low: `p - q` on struct pointers is read as pointer minus integer, so an undefined program (`p - 0`) verifies with a value that gcc and clang don't return (`275`, reproduced on db0936f8); no defined program known wrong | 9 lines | lane 6, small PR coming |
 | 276 | 25 | SEVERE: `branch ensuring` may promise `views *p` and `owns *q` for one cell when one arm sets `q = p`, so a write through `q` leaves `*p` known; 0 proved, 1 returned, plain C (`276`, reproduced on db0936f8); sibling of 273 with its own rule (`interface_join_resources`, `kernel/proof/execution.rs` ~4353); wider: no `owns` needed in the interface (`*r = 1` after joining `p = r`), also `switch` and proof `if ... ensuring`, and a view read through a loan that ends after the join | about 105 lines with 273 | lane 25, fixed with 273 on claude/soundness-25-loop-views (local), PR after #7737; refuses exporting only a read of one of two owned cells (export `owns`, or read in each arm); no mdtest does it |
+| 277 | 20 | C++: a `static` function in an `extern "C"` block keeps its plain name under g++, so `static __divti3` there takes over the compiler's own 128-bit division; 7 proved, g++ -O0 returns 5 (`277`); also `static memcpy` and struct copies | 10 lines | lane 20, with the `static` advice PR, auto-merge |
 
 ## Large findings
 
@@ -880,6 +881,8 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- For the user, docs only (lane 20): `cfg!(debug_assertions)` and `cfg!(panic = "abort")` are true in Click's Rust profile, so a claim can be false for a release build; rust.md states the profile but not that claims hold only for it
+- `std::span<int>::size` specialised in a project header with `#pragma GCC system_header` gets the library contract; undefined by the C++ standard
 - #83's branch also refuses `fold` of `views *a; owns *b` with a == b, both orders (lane 16)
 - 56/114 on db0936f8 + #83: gate mdtests and examples pass, 10,698 of 10,699 unit and scaling tests (one timeout under load, rerun pending); local, after #83; needs the user's yes ("end locals safely")
 - Internal errors on true or valid programs, also on master (lane 16): `with(top(p))` around a call ensuring `*q == old(*q)` where `top` nests a resource taking `p[0]` ("could not construct the postcondition's entry and exit views"; a written unfold/have/fold works); `with(top(p)) { loop { } }` ("no checked proof driver accepts this proof script's shape")
