@@ -1735,28 +1735,7 @@ fn aggregate_copy_overlap_duty(
     let left = Resource::Memory(written);
     let right = Resource::Memory(whole_object_element(from, layout));
     let apart = layout.size().bytes().is_some_and(|size| {
-        // Subobjects of one object at a constant distance, or elements of one
-        // array at the object's own stride. An address a fact states equal is
-        // as good, since only the two objects' bytes are compared.
-        let positioned = |to: &Address, from: &Address| {
-            crate::instrumentation::record_deterministic_work(1);
-            to.base == from.base
-                && (to
-                    .offset_from_base(from)
-                    .and_then(|distance| distance.as_const())
-                    .is_some_and(|distance| {
-                        distance == 0 || distance.unsigned_abs() >= u64::from(size)
-                    })
-                    || offset_beside_strides(&to.offset, size)
-                        == offset_beside_strides(&from.offset, size))
-        };
-        positioned(to, from)
-            || assumptions
-                .exact_pointer_aliases(to)
-                .any(|to| positioned(to, from))
-            || assumptions
-                .exact_pointer_aliases(from)
-                .any(|from| positioned(to, from))
+        whole_objects_by_position(to, from, size, assumptions)
             || assumptions.proves_stated_byte_separation(to, size, from, size)
     }) || assumptions.proves_held_resources_separate(state.resources(), &left, &right);
     (!apart).then(|| {
@@ -1773,23 +1752,64 @@ fn aggregate_copy_overlap_duty(
     })
 }
 
-/// The addends of `offset` that are not a whole number of `stride` bytes.
-fn offset_beside_strides(offset: &AddressOffset, stride: u32) -> Vec<&AddressOffset> {
-    let stride = i64::from(stride.max(1));
-    let mut rest = Vec::new();
-    let mut pending = vec![offset];
+/// Whether the `size` bytes at `to` and at `from` are the same or apart by
+/// where they lie: subobjects of one object at a constant distance, or
+/// elements of one array, or fields of such elements. Known pointer
+/// equalities may relate the two addresses, numeric ones included, since only
+/// the two objects' bytes are compared.
+fn whole_objects_by_position(
+    to: &Address,
+    from: &Address,
+    size: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let size = i64::from(size);
+    let distance = |to: &Address, from: &Address| {
+        assumptions
+            .pointer_at_known_constant_base(to, from)
+            .and_then(|aligned| aligned.offset_from_base(from)?.as_const())
+    };
+    if let Some(distance) = distance(to, from) {
+        return distance == 0 || distance.unsigned_abs() >= size.unsigned_abs();
+    }
+    let (to, to_stride) = address_beside_strides(to, size);
+    let (from, from_stride) = address_beside_strides(from, size);
+    // The indexes move the distance by unknown multiples of `stride`.
+    let stride = greatest_common_divisor(to_stride, from_stride);
+    stride >= size.max(1)
+        && distance(&to, &from).is_some_and(|distance| {
+            let beside = distance.rem_euclid(stride);
+            beside == 0 || (beside >= size && stride - beside >= size)
+        })
+}
+
+/// `address` without its indexes scaled by `size` bytes or more, and the
+/// greatest common divisor of their scales, 0 when there are none.
+fn address_beside_strides(address: &Address, size: i64) -> (Address, i64) {
+    let mut rest = AddressOffset::constant(0);
+    let mut stride = 0;
+    let mut pending = vec![&address.offset];
     while let Some(offset) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
         match offset.view() {
             OffsetView::Add(left, right) => pending.extend([right, left]),
-            OffsetView::Constant(bytes) if bytes % stride == 0 => {}
             OffsetView::Int32Scaled { byte_width, .. }
             | OffsetView::Int64Scaled { byte_width, .. }
-                if byte_width % stride == 0 => {}
-            _ => rest.push(offset),
+                if byte_width >= size.max(1) =>
+            {
+                stride = greatest_common_divisor(stride, byte_width);
+            }
+            _ => rest = AddressOffset::add(rest, offset.clone()),
         }
     }
-    rest
+    (address.with_offset(rest), stride)
+}
+
+fn greatest_common_divisor(mut left: i64, mut right: i64) -> i64 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
 }
 
 /// `site` is the point the copy reads at: the point the atomic region it
