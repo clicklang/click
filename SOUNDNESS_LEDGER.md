@@ -889,6 +889,7 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Nightly only (lane 19, d664ac7a, 613 of 615): `verify_distinguishes_unsupported_callbacks_from_other_termination_failures` (src/bin/click.rs:586) expects "contract error", gets "tactic error" since #7692; claim still refused. Restore the heading (keeps what the test protects) or accept the new one: user. The other failure is the container's GCC
 - Rerun on 1f780f94 (18:32): newly refused 214/a, 233/a and two_calls, 248, 258, 268, 275; still open 233/minimal, 178/put_get; nothing fixed came back (75 of the older programs still verify, 170 refused)
 - 18:33: hunting stopped; sessions 30-35, 38, 39 never got a machine and were archived
 - 18:29: #7747 (hang fix) merged. Queue runs of #7702 (second time) and #7753 lost their runner about 5.5 minutes into `prepare`; both rerun
