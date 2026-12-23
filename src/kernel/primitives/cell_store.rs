@@ -1140,6 +1140,19 @@ pub(crate) struct CellStore {
     ordered_index: std::sync::Mutex<Option<OrderedIndexCache>>,
     pointer_reachable_index: std::sync::Mutex<Option<PointerReachableIndex>>,
     parameter_partition_index: std::sync::Mutex<Option<ParameterPartitionIndex>>,
+    unowned_object_index: std::sync::Mutex<Option<UnownedObjectIndex>>,
+}
+
+/// The concrete cells outside the parameter block that no flat owner covers.
+/// A call visits these and skips the rest, which its caller kept owning.
+/// Kept beside the store and caught up by diffing the cells and the owners it
+/// was taken from, so a call pays for what changed since the last one. A
+/// changed owner re-reads only the cells of its own block.
+#[derive(Clone)]
+struct UnownedObjectIndex {
+    cells: HashedOrdMap<Address, StoredMemoryValue>,
+    resources: crate::kernel::ResourceContext,
+    unowned: HashedOrdMap<Address, ()>,
 }
 
 #[derive(Clone)]
@@ -1287,6 +1300,9 @@ impl Clone for CellStore {
             ),
             parameter_partition_index: std::sync::Mutex::new(
                 self.parameter_partition_index.lock().unwrap().clone(),
+            ),
+            unowned_object_index: std::sync::Mutex::new(
+                self.unowned_object_index.lock().unwrap().clone(),
             ),
         }
     }
@@ -1646,6 +1662,67 @@ impl CellStore {
         guard
     }
 
+    /// The non-parameter cells no flat owner in `resources` covers.
+    fn unowned_object_cells(
+        &self,
+        resources: &crate::kernel::ResourceContext,
+    ) -> HashedOrdMap<Address, ()> {
+        let assumptions = PureFactContext::new();
+        let mut guard = self.unowned_object_index.lock().unwrap();
+        let previous = guard.take();
+        let mut changes = BTreeSet::new();
+        let mut unowned = if let Some(index) = previous {
+            changes.extend(index.cells.diff(&self.concrete).filter_map(|change| {
+                let key = change.key();
+                (key.base != AddressBase::ExternalArgument).then(|| key.clone())
+            }));
+            let blocks = index
+                .resources
+                .flat_owned_memory_ranges()
+                .diff(resources.flat_owned_memory_ranges())
+                .map(|change| change.key().base().base.clone())
+                .filter(|block| *block != AddressBase::ExternalArgument)
+                .collect::<BTreeSet<_>>();
+            for block in &blocks {
+                changes.extend(
+                    AliasCandidates::only_block(block)
+                        .entries(&self.concrete)
+                        .map(|(key, _)| key.clone()),
+                );
+            }
+            index.unowned
+        } else {
+            changes.extend(
+                self.concrete
+                    .keys()
+                    .filter(|key| key.base != AddressBase::ExternalArgument)
+                    .cloned(),
+            );
+            HashedOrdMap::new()
+        };
+        for key in changes {
+            crate::instrumentation::record_deterministic_work(1);
+            let owned = self.concrete.get(&key).is_none_or(|value| {
+                assumptions.flat_owner_covers_access(
+                    resources,
+                    &key,
+                    crate::kernel::reasoning::nonzero_cell_access_width(value.byte_width()),
+                )
+            });
+            if owned {
+                unowned.remove(&key);
+            } else {
+                unowned.insert(key, ());
+            }
+        }
+        *guard = Some(UnownedObjectIndex {
+            cells: self.concrete.clone(),
+            resources: resources.clone(),
+            unowned: unowned.clone(),
+        });
+        unowned
+    }
+
     /// Select concrete cells outside proven byte gaps and, when the call
     /// has a retained frame, outside its flat parameter owners.
     pub(super) fn call_havoc_selection(
@@ -1670,7 +1747,8 @@ impl CellStore {
                 .map(|(key, _)| key.clone())
                 .collect()
         } else {
-            self.concrete_candidate_keys(&ordinary, cells_kept)
+            let unowned = self.unowned_object_cells(resources);
+            Self::candidate_keys(&unowned, &ordinary, cells_kept)
         };
         cells.extend(
             candidates
@@ -1695,13 +1773,21 @@ impl CellStore {
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
     ) -> Vec<Address> {
+        Self::candidate_keys(&self.concrete, candidates, cells_kept)
+    }
+
+    fn candidate_keys<V>(
+        cells: &HashedOrdMap<Address, V>,
+        candidates: &AliasCandidates,
+        cells_kept: &[(Address, Address)],
+    ) -> Vec<Address> {
         if cells_kept.is_empty() {
             return candidates
-                .entries(&self.concrete)
+                .entries(cells)
                 .map(|(key, _)| key.clone())
                 .collect();
         }
-        let (entries, visited) = candidates.entries_outside(&self.concrete, cells_kept);
+        let (entries, visited) = candidates.entries_outside(cells, cells_kept);
         crate::instrumentation::record_deterministic_work(visited);
         entries.into_iter().map(|(key, _)| key.clone()).collect()
     }

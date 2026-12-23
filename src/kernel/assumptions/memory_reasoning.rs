@@ -2273,6 +2273,21 @@ impl PureFactContext {
             .addresses_numerically_connected(left, right)
     }
 
+    /// Whether one flat owner in `resources` covers the whole access, whatever
+    /// object its address names.
+    pub(in crate::kernel) fn flat_owner_covers_access(
+        &self,
+        resources: &ResourceContext,
+        pointer: &Address,
+        bytes: u32,
+    ) -> bool {
+        additive_base_spellings(pointer).iter().any(|written_base| {
+            resources
+                .unique_owned_memory_member_with_base(written_base)
+                .is_some_and(|(_, range)| self.access_within_memory_range(pointer, bytes, range))
+        })
+    }
+
     pub(in crate::kernel) fn parameter_partition_cell_base(
         &self,
         resources: &ResourceContext,
