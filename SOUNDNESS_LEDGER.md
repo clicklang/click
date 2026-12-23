@@ -756,6 +756,9 @@ written and timed.
 
 ## Other notes
 
+- REGRESSION on master from #7596 (lane 5): copying a whole generic Rust
+  struct panics at `symbolic_layout.rs:183`; four nightly tests fail. Lane 5 is
+  fixing it first.
 - 07:56 UTC check: 23 sessions running, 6 waiting on merges or builds, none
   failed. Lanes 30 to 35, 38 and 39 are still waiting for a machine.
 - #7604 (the user's) was repaired at 07:35, passes, and is in the merge queue.
