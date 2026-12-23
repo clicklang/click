@@ -362,6 +362,7 @@ local libc++ copy, which is not included.
 | 256 | 13 | SEVERE: a resource body's guard such as `k < x` with `k: uint32` and a signed `x` is taken as the range `..x`, so the resource may state a fact about a cell it doesn't own; the caller then writes that cell and the old value is still proved (`256`) (`definition_validation.rs`, `quantified_index_interval`); second form with a signed `k` and unsigned bounds | +143/-37 | lane 13, fixed locally, full mdtest run going; one PR with 258 after #7702 merges |
 | 257 | 20 | a Rust `core::arch::global_asm!` that defines `memcpy` changes what an array copy does; accepted with #7721 too; wrong result at -O0 only | ~40 lines | lane 20, with 238's PR after #7721 |
 | 258 | 13 | SEVERE: a cast in an iterated clause is dropped, so a guard `(o[k] as int32) == 1` over bytes is read as a 4-byte cell the resource doesn't own; a function whose contract gives it nothing in `d` writes `d[1]` (`258`) (`iterated_lowering.rs`, `indexed_load_base`); same cause: `d[(k as uint8)..]` ignores the cast | ~20 lines | lane 13, same PR as 256 |
+| 259 | 11 | SEVERE: a callee writes a caller's local under a mutex, and the caller's name for the local keeps the old value; 2 proved, 5 returned by gcc -O2; same family as 225 and 248 but protected memory is forgotten elsewhere (`mutexes.rs:2010`); not yet reproduced here | probably small | lane 26, in #7722 if it stays small; lane 11 checking the other places that forget memory |
 
 ## Large findings
 
