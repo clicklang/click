@@ -33,6 +33,25 @@ fn operand_string(operand: &a::Operand) -> Option<&str> {
     }
 }
 
+/// Whether evaluating `value` may panic: an operation with its own check,
+/// or an index into an array or slice anywhere in it.
+fn may_panic(value: &a::Rvalue) -> bool {
+    let mut indexed = false;
+    value.dyn_visit(|projection: &a::ProjectionElem| {
+        indexed |= !matches!(
+            projection,
+            a::ProjectionElem::Deref
+                | a::ProjectionElem::Field(..)
+                | a::ProjectionElem::PtrMetadata
+        );
+    });
+    indexed
+        || matches!(
+            value,
+            a::Rvalue::BinaryOp(..) | a::Rvalue::UnaryOp(a::UnOp::Neg(_), _)
+        )
+}
+
 /// A body whose panicking blocks are emptied, with each one's message.
 pub(super) struct PanicBody {
     pub(super) body: u::ExprBody,
@@ -81,7 +100,8 @@ impl Adapter<'_> {
     }
 
     /// `body` with each block that can only reach a panic emptied and each
-    /// `expect` message unbuilt, or `None` when neither occurs.
+    /// `expect` message unbuilt, or `None` when neither occurs or a message
+    /// cannot be dropped.
     pub(super) fn panic_body(&self, body: &u::ExprBody) -> Option<PanicBody> {
         let blocks = &body.body;
         let mut panics: BTreeSet<u::BlockId> = blocks
@@ -90,7 +110,8 @@ impl Adapter<'_> {
             .map(|(id, _)| id)
             .collect();
         // `o.expect("...")`'s message serves its panic alone: the statements
-        // that build it are dropped with the panic.
+        // that build it are dropped with the panic. They also run when the
+        // call returns, so none may panic itself, as `["a", "b"][i]` does.
         let mut messages_built: BTreeMap<u::BlockId, BTreeSet<usize>> = BTreeMap::new();
         let mut message_locals = BTreeSet::new();
         for (id, block) in blocks.iter_enumerated() {
@@ -105,6 +126,9 @@ impl Adapter<'_> {
                         .as_local()
                         .is_some_and(|local| locals.contains(&local))
                 {
+                    if may_panic(value) {
+                        return None;
+                    }
                     built.insert(index);
                     value.dyn_visit(|local: &a::LocalId| {
                         locals.insert(*local);
