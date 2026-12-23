@@ -31,6 +31,37 @@ fn resource_fact_authority_extends_the_checked_prefix_once() {
 }
 
 #[test]
+fn a_clause_base_is_checked_against_the_clause_that_holds_its_pointer() {
+    let _session = crate::kernel::VerificationSession::enter();
+    // One clause holds every pointer, or each pointer has a clause of its own.
+    for shared in [true, false] {
+        let mut costs = Vec::new();
+        for count in [16, 32, 64] {
+            let rows = (0..count).map(|i| format!("owns q[{i}][0..1];\n"));
+            let pointers = if shared {
+                format!("owns q[0..{count}];")
+            } else {
+                (0..count).map(|i| format!("owns q[{i}];\n")).collect()
+            };
+            let source = format!(
+                "resource rows(q: int32**) {{ {}{pointers} }}",
+                rows.collect::<String>()
+            );
+            let file = parser::parse(&source).unwrap();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                validate_click_definitions(&file)
+            });
+            result.unwrap();
+            assert!(work > 0);
+            costs.push(work);
+        }
+        for pair in costs.windows(2) {
+            assert!(pair[1] <= 3 * pair[0], "shared {shared}: {costs:?}");
+        }
+    }
+}
+
+#[test]
 fn predicate_cycle_check_reads_each_body_once() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut costs = Vec::new();

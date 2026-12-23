@@ -1849,23 +1849,6 @@ fn validate_resource_fact_memory_read_authority(
     click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(), ClickError> {
-    let pointers = definition
-        .parameters()
-        .iter()
-        .filter(|parameter| {
-            matches!(
-                parameter.interface_type().to_kernel_type(),
-                ProgramType::Pointer(_)
-            )
-        })
-        .map(|parameter| parameter.binding_name())
-        .chain(
-            composite_body
-                .witnesses()
-                .iter()
-                .map(|witness| witness.name().into()),
-        )
-        .collect::<Vec<crate::kernel::BindingName>>();
     let abstract_objects = definition
         .parameters()
         .iter()
@@ -1905,7 +1888,7 @@ fn validate_resource_fact_memory_read_authority(
             definition.name(),
         );
         for clause in clauses {
-            collector.clause(clause, &pointers, &mut reads)?;
+            collector.clause(clause, &mut reads)?;
         }
         // A clause's plain `*p` of a type parameter reads the whole object,
         // `sizeof(T)` bytes, which may be none.
@@ -1972,8 +1955,8 @@ fn validate_resource_fact_memory_read_authority(
     // A contained resource's formation domains are part of the assumed body
     // while checking its fact declarations. Actual fold/use still owes them.
     // Set up one root before lowering the body and use it for declared facts.
-    // A clause that reads its arguments or quantity goes last, so that it may
-    // read a cell the body owns in a later clause.
+    // A clause that reads goes after those that read less, so that it may read
+    // a cell the body owns in a later clause.
     let mut ordered = composite_body.clone();
     ordered.contains.sort_by_cached_key(|clause| {
         let mut reads = Vec::new();
@@ -1983,10 +1966,8 @@ fn validate_resource_fact_memory_read_authority(
             click_function_definitions,
             definition.name(),
         )
-        .clause(clause, &pointers, &mut reads);
-        reads
-            .iter()
-            .any(|read| matches!(read.position, "argument" | "quantity"))
+        .clause(clause, &mut reads);
+        reads.len()
     });
     // A clause may read a cell that a resource the body owns holds in turn.
     if !clauses.is_empty() {
@@ -2055,19 +2036,34 @@ fn validate_resource_fact_memory_read_authority(
         }
         if !reads.is_empty() {
             let assumptions = extend(prior.clone(), &scalar_assumptions[start..]);
+            // A clause's read is usually of a cell another clause names
+            // exactly, so try that clause before the others.
+            let (contained, named_cells) = if fact.is_some() {
+                (composite_body.contains(), BTreeMap::new())
+            } else {
+                (
+                    ordered.contains(),
+                    clauses_by_first_cell(ordered.contains()),
+                )
+            };
             for read in reads {
-                let analysis = analyze_resource_fact_read_authority(
-                    &read,
-                    if fact.is_some() {
-                        composite_body.contains()
-                    } else {
-                        ordered.contains()
-                    },
-                    &assumptions,
-                    ContractEnvironment::new(&values, &array_refs),
-                    &at,
-                    spec_definitions,
-                );
+                let analyze = |contained| {
+                    analyze_resource_fact_read_authority(
+                        &read,
+                        contained,
+                        &assumptions,
+                        ContractEnvironment::new(&values, &array_refs),
+                        &at,
+                        spec_definitions,
+                    )
+                };
+                if named_cells
+                    .get(&(&read.base, &read.index))
+                    .is_some_and(|clause| analyze(std::slice::from_ref(*clause)).covered)
+                {
+                    continue;
+                }
+                let analysis = analyze(contained);
                 if !analysis.covered {
                     return Err(ClickError::new(resource_fact_read_authority_error(
                         definition.name(),
@@ -2466,7 +2462,6 @@ impl<'a> ResourceReadCollector<'a> {
     fn clause(
         &mut self,
         clause: &ResourceClause,
-        pointers: &[crate::kernel::BindingName],
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
         fn placed(reads: &mut [ResourceFactRead], first: usize, position: &'static str) {
@@ -2474,13 +2469,9 @@ impl<'a> ResourceReadCollector<'a> {
                 read.position = position;
             }
         }
-        fn segment(
-            segment: &ContractSegment,
-            pointers: &[crate::kernel::BindingName],
-            reads: &mut Vec<ResourceFactRead>,
-        ) {
+        fn segment(segment: &ContractSegment, reads: &mut Vec<ResourceFactRead>) {
             let first = reads.len();
-            collect_clause_base_reads(&segment.base, pointers, reads);
+            collect_clause_base_reads(&segment.base, reads);
             placed(reads, first, "base");
             let first = reads.len();
             collect_resource_fact_reads_from_program_expression(&segment.start, reads);
@@ -2495,16 +2486,16 @@ impl<'a> ResourceReadCollector<'a> {
                 let first = reads.len();
                 self.proposition(condition, reads)?;
                 placed(reads, first, "condition");
-                self.clause(resource, pointers, reads)
+                self.clause(resource, reads)
             }
-            ResourceClause::Named { resource, .. } => self.clause(resource, pointers, reads),
+            ResourceClause::Named { resource, .. } => self.clause(resource, reads),
             ResourceClause::ViewMemory(memory) | ResourceClause::OwnMemory(memory) => {
-                segment(memory, pointers, reads);
+                segment(memory, reads);
                 Ok(())
             }
             ResourceClause::MemoryAggregate { segments, .. } => {
                 for memory in segments {
-                    segment(memory, pointers, reads);
+                    segment(memory, reads);
                 }
                 Ok(())
             }
@@ -2512,7 +2503,7 @@ impl<'a> ResourceReadCollector<'a> {
                 let first = reads.len();
                 self.expression(quantity, reads)?;
                 placed(reads, first, "quantity");
-                self.clause(resource, pointers, reads)
+                self.clause(resource, reads)
             }
             ResourceClause::Declared {
                 arguments,
@@ -2527,7 +2518,7 @@ impl<'a> ResourceReadCollector<'a> {
                 }
                 placed(reads, first, "argument");
                 for resource in resource_type_arguments {
-                    self.clause(resource, pointers, reads)?;
+                    self.clause(resource, reads)?;
                 }
                 Ok(())
             }
@@ -2535,7 +2526,7 @@ impl<'a> ResourceReadCollector<'a> {
             // `validate_iterated_resource_clauses`.
             ResourceClause::Iterated(clause) => {
                 let first = reads.len();
-                segment(&clause.element, pointers, reads);
+                segment(&clause.element, reads);
                 leave_binders(&mut reads[first..], [&clause.binder]);
                 Ok(())
             }
@@ -2995,6 +2986,11 @@ fn collect_resource_fact_reads_from_program_expression(
     crate::kernel::program_expression::for_each_child(expression, |child| {
         collect_resource_fact_reads_from_program_expression(child, reads)
     });
+    reads.extend(direct_memory_read(expression));
+}
+
+/// The read that evaluating `expression` makes itself, besides its operands'.
+fn direct_memory_read(expression: &ProgramExpression) -> Option<ResourceFactRead> {
     let (base, index, extent) = match expression {
         ProgramExpression::Load(pointer) => (pointer, None, None),
         ProgramExpression::TypedLoad {
@@ -3007,12 +3003,12 @@ fn collect_resource_fact_reads_from_program_expression(
             Some(crate::kernel::AccessExtent::of_type(*value_type)),
         ),
         ProgramExpression::Index(base, index) => (base, Some(index.as_ref()), None),
-        _ => return,
+        _ => return None,
     };
     let index = index
         .cloned()
         .unwrap_or_else(|| ProgramExpression::value(crate::kernel::int32(0)));
-    reads.push(ResourceFactRead {
+    Some(ResourceFactRead {
         base: base.as_ref().clone(),
         written_index: describe_program_expression(&index),
         index,
@@ -3022,7 +3018,58 @@ fn collect_resource_fact_reads_from_program_expression(
         dimension: None,
         position: "fact",
         claimed_range: None,
+    })
+}
+
+/// Collect what forming a clause's `base` address reads: every pointer loaded
+/// on the way. An array inside an object is the exception, because naming it,
+/// or a row of it, gives its address and reads nothing: `s->cells` reads `s`'s
+/// memory no more than `&s->cells[0]` does.
+fn collect_clause_base_reads(base: &ProgramExpression, reads: &mut Vec<ResourceFactRead>) {
+    fn array_type(expression: &ProgramExpression) -> Option<ProgramType> {
+        let value_type = match expression {
+            ProgramExpression::TypedLoad { value_type, .. } => *value_type,
+            ProgramExpression::Index(array, _) => array_type(array)?.array_parts()?.0,
+            _ => return None,
+        };
+        value_type.array_parts().is_some().then_some(value_type)
+    }
+    let (place, read) = match base {
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
+            (place.as_ref(), None)
+        }
+        _ if array_type(base).is_some() => (base, None),
+        _ => (base, direct_memory_read(base)),
+    };
+    crate::kernel::program_expression::for_each_child(place, |operand| {
+        collect_clause_base_reads(operand, reads)
     });
+    reads.extend(read);
+}
+
+/// The memory clauses among `clauses`, by the base and index of the first cell
+/// each names. `owns q[i]`, held as one cell at `&q[i]`, names `q` at `i`.
+fn clauses_by_first_cell(
+    clauses: &[ResourceClause],
+) -> BTreeMap<(&ProgramExpression, &ProgramExpression), &ResourceClause> {
+    let zero = crate::kernel::program_expression::int32_literal(0);
+    clauses
+        .iter()
+        .filter_map(|clause| {
+            let (ResourceClause::OwnMemory(memory) | ResourceClause::ViewMemory(memory)) = clause
+            else {
+                return None;
+            };
+            let cell = match &memory.base {
+                ProgramExpression::AddressOf(place) if memory.start == zero => match &**place {
+                    ProgramExpression::Index(base, index) => (&**base, &**index),
+                    _ => return None,
+                },
+                base => (base, &memory.start),
+            };
+            Some((cell, clause))
+        })
+        .collect()
 }
 
 /// `clauses`, each followed by the memory its resource owns outright: the plain
@@ -3094,63 +3141,6 @@ fn with_nested_memory(
         }
     }
     all
-}
-
-/// Collect what a clause's `base` reads besides pointers. A clause may still
-/// name memory through a pointer it does not own, as
-/// `owns s->region->data[0..n]` does, so the loads that supply the base's own
-/// address are left out, and everything that offsets or selects them is not.
-///
-/// `pointers` are the names in scope that hold pointers. They tell `b + *n`
-/// from `*n + b`: either way `*n` selects the cell.
-fn collect_clause_base_reads(
-    base: &ProgramExpression,
-    pointers: &[crate::kernel::BindingName],
-    reads: &mut Vec<ResourceFactRead>,
-) {
-    fn is_pointer(expression: &ProgramExpression, pointers: &[crate::kernel::BindingName]) -> bool {
-        match expression {
-            ProgramExpression::Variable(name) => pointers.contains(name),
-            ProgramExpression::Cast { target_type, .. } => {
-                matches!(target_type, ProgramType::Pointer(_))
-            }
-            ProgramExpression::AddressOf(_)
-            | ProgramExpression::CheckedObjectAddress(..)
-            | ProgramExpression::PointerOffsetBytes { .. }
-            | ProgramExpression::Subobject { .. } => true,
-            ProgramExpression::Add(left, right) => {
-                is_pointer(left, pointers) || is_pointer(right, pointers)
-            }
-            ProgramExpression::Subtract(left, _) => is_pointer(left, pointers),
-            _ => false,
-        }
-    }
-    match base {
-        ProgramExpression::Load(pointer)
-        | ProgramExpression::TypedLoad { pointer, .. }
-        | ProgramExpression::AddressOf(pointer)
-        | ProgramExpression::CheckedObjectAddress(_, pointer)
-        | ProgramExpression::Cast {
-            expression: pointer,
-            ..
-        } => collect_clause_base_reads(pointer, pointers, reads),
-        ProgramExpression::Add(offset, pointer) if is_pointer(pointer, pointers) => {
-            collect_resource_fact_reads_from_program_expression(offset, reads);
-            collect_clause_base_reads(pointer, pointers, reads);
-        }
-        ProgramExpression::Index(pointer, offset)
-        | ProgramExpression::Add(pointer, offset)
-        | ProgramExpression::Subtract(pointer, offset) => {
-            collect_clause_base_reads(pointer, pointers, reads);
-            collect_resource_fact_reads_from_program_expression(offset, reads);
-        }
-        ProgramExpression::PointerOffsetBytes { .. } | ProgramExpression::Subobject { .. } => {
-            crate::kernel::program_expression::for_each_child(base, |pointer| {
-                collect_clause_base_reads(pointer, pointers, reads)
-            });
-        }
-        _ => collect_resource_fact_reads_from_program_expression(base, reads),
-    }
 }
 
 /// Whether `segment` is the whole object a typed read at its base reaches,
