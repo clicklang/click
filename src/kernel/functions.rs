@@ -5700,9 +5700,11 @@ fn execute_verified_function_applications_with_suspension(
             }
         };
 
-        let mut return_state = caller_state
-            .clone()
-            .with_call_return(&post_state, return_resources);
+        let mut return_state = caller_state.clone().with_call_return(
+            &post_state,
+            return_resources,
+            &effective_assumptions,
+        );
         refresh_call_written_locals(
             &mut return_state,
             &transfer.memory_effects,
@@ -6230,9 +6232,10 @@ fn exceptional_direct_function_path(
                 ));
             }
         };
-    let mut throw_state = caller_state
-        .clone()
-        .with_call_return(&post_state, resources);
+    let mut throw_state =
+        caller_state
+            .clone()
+            .with_call_return(&post_state, resources, effective_assumptions);
     refresh_call_written_locals(
         &mut throw_state,
         &transfer.memory_effects,
@@ -17353,6 +17356,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         {
             opened_iterated = Some(clause.clone());
         }
+        if let Resource::Iterated(clause) = fact.resource() {
+            facts.extend(clause.index_bound_facts());
+        }
         if let Some(coverage) = fact.allocation_bounds_fact(assumptions) {
             facts.push(coverage);
         }
@@ -23493,9 +23499,10 @@ fn function_outcome_from_body_with_resource_transfer(
         Ok(None) => {}
     }
 
-    let mut return_state = caller_state
-        .clone()
-        .with_call_return(&state, return_resources);
+    let mut return_state =
+        caller_state
+            .clone()
+            .with_call_return(&state, return_resources, assumptions);
     return_state.borrow_ledger = return_ledger;
     return_state.borrow_participant = return_participant;
     return_state = return_state.with_borrow_bindings(return_view_bindings);
