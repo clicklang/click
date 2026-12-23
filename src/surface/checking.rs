@@ -196,15 +196,15 @@ pub(super) fn prove_ensure_resource<'e>(
                 .with_proof_refusal(refusal));
             }
         };
-        if guard_deferred {
-            return Ok(CheckedResourceClaim::deferred(
+        if guard_active == Some(false) {
+            return Ok(CheckedResourceClaim::inactive(
                 checked_execution,
                 path_index,
                 claim_key,
             ));
         }
-        if guard_active == Some(false) {
-            return Ok(CheckedResourceClaim::inactive(
+        if guard_deferred && guard_active.is_none() {
+            return Ok(CheckedResourceClaim::deferred(
                 checked_execution,
                 path_index,
                 claim_key,
@@ -315,6 +315,13 @@ pub(super) fn prove_ensure_resource<'e>(
                 .unchecked_with_facts(expected.iter().cloned()),
                 deferred_guard: false,
             });
+        }
+        if guard_deferred {
+            return Ok(CheckedResourceClaim::deferred(
+                checked_execution,
+                path_index,
+                claim_key,
+            ));
         }
         let expected = expected
             .iter()

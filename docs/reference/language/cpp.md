@@ -497,7 +497,11 @@ chains such as `return echo(echo(echo(value)));`. Other arguments must be stable
 scalars: literals, locked compiler/constexpr constants, by-value scalar parameters
 or scalar locals, and supported integer/Boolean casts of these values. Their
 value cannot change across the nested call, and their evaluation is total, so
-all C++ argument orders agree. Namespace-scope signed-64 `constexpr` constants
+all C++ argument orders agree. When the nested call receives a pointer,
+reference or further call, the import therefore refuses a sibling that reads a
+local whose address the function takes or that it binds to a reference anywhere
+in its body, as in `h(l, g(&l))`; read the local in an earlier statement.
+Namespace-scope signed-64 `constexpr` constants
 with internal linkage are accepted with or without explicit `static`, under the
 existing bounded constant-graph checks. Concrete Boolean template substitutions
 also retain their resolved constant value. Field reads and supported casts of

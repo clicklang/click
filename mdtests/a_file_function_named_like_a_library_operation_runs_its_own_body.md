@@ -14,7 +14,7 @@ static int32 iszero(double x) {
     return 7;
 }
 
-int32 isnan(double x) {
+static int32 isnan(double x) {
     return 5;
 }
 

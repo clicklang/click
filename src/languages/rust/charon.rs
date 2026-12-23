@@ -4773,7 +4773,10 @@ pub(super) fn decode_with_interfaces(
         });
     }
     for (name, function) in adapter.core_methods.take() {
-        if used_names.contains(&name) {
+        // The crate `Box`'s own `new<T>` would take the contract of the
+        // library's, which its instances name alike, `Box::new<T>`.
+        let (generic, _) = super::names::split_type_arguments(&name);
+        if used_names.contains(&name) || used_names.contains(&generic) {
             return Err(unsupported("colliding proof function names"));
         }
         functions.push(function);

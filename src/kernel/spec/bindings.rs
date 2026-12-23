@@ -3,6 +3,10 @@ use super::*;
 
 type Values = crate::persistent::PersistentMap<BindingName, KernelTerm>;
 
+/// How many enclosing symbolic folds bind a name in one role: accumulator
+/// (`0`) or item (`1`).
+pub(super) type FoldBinders = crate::persistent::PersistentMap<(BindingName, u64), u64>;
+
 /// Fold and match bodies share one lexical handoff. Program-local fold
 /// bindings keep their existing C state semantics; selected match fields keep
 /// their common roots. Integer binders remain in the evaluator's typed stack.
@@ -11,6 +15,7 @@ pub(super) struct Scope<'a> {
     algebraic: std::borrow::Cow<'a, BTreeMap<BindingName, AlgebraicTerm>>,
     values: Values,
     loop_entry_state: Option<&'a ExecutionState>,
+    fold_binders: FoldBinders,
 }
 
 impl<'a> Scope<'a> {
@@ -23,7 +28,20 @@ impl<'a> Scope<'a> {
             algebraic: std::borrow::Cow::Borrowed(parent.algebraic_bindings),
             values: parent.without_values(names),
             loop_entry_state: parent.loop_entry_state,
+            fold_binders: parent.fold_binders.cloned().unwrap_or_default(),
         }
+    }
+
+    /// The variables a symbolic fold binds for its accumulator and item,
+    /// distinct from those of every symbolic fold around it.
+    pub(super) fn enter_symbolic_fold(&mut self, names: [&BindingName; 2]) -> [Variable; 2] {
+        [(names[0], 0), (names[1], 1)].map(|(name, role)| {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = (name.clone(), role);
+            let level = self.fold_binders.get(&key).copied().unwrap_or(0);
+            self.fold_binders.insert(key, level + 1);
+            spec_fold_bound_variable(name, role, level)
+        })
     }
 
     pub(super) fn bind_field(&mut self, name: &BindingName, value: &AlgebraicFieldResult) {
@@ -83,6 +101,7 @@ impl<'a> Scope<'a> {
             algebraic_bindings: &self.algebraic,
             values: Some(&self.values),
             loop_entry_state: self.loop_entry_state,
+            fold_binders: Some(&self.fold_binders),
         }
     }
 }
