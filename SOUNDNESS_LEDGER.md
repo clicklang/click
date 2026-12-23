@@ -46,7 +46,6 @@ finding has a row in the table, don't trace it again.
 | 79, 80, 117, 131 | 23 |
 | 133 | 25 |
 | 141 | 10 |
-| 141 | 10 |
 | 118 | 10 |
 | 128 | 10; no PR |
 | 84, 120 | 7 |
