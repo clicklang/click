@@ -4241,9 +4241,8 @@ fn execute_verified_function_applications_with_suspension(
             )?;
             // An entry-guarded `allocates` makes the result a new block only
             // where the caller's facts decide the guard.
-            let fresh = match interface.fresh_result_allocation_guard() {
-                None => interface.fresh_result_allocation(),
-                Some(guard) => {
+            let fresh = interface.fresh_result_allocation()
+                && interface.fresh_result_allocation_guards().all(|guard| {
                     evaluate_guarded_contract_condition_with_loop_entry(
                         guard,
                         &entry_state,
@@ -4251,8 +4250,7 @@ fn execute_verified_function_applications_with_suspension(
                         &effective_assumptions,
                         budget,
                     ) == Some(true)
-                }
-            };
+                });
             let result = stated
                 .unwrap_or_else(|| {
                     symbolic_contract_result_with_freshness(interface, result_identity, fresh)
@@ -7293,19 +7291,30 @@ fn prepare_verified_function_call<'a>(
     let mut obligations = argument_obligations;
     // A call from inside an open update must restore the body before
     // another contract can observe it.
-    for input in transfer
+    let observes_open_member = !caller_state.keeps_open_members(
+        caller_state.resources(),
+        &transfer.caller_resources_after_requirements,
+        &path_assumptions,
+    ) || transfer
         .borrowed_inputs
         .iter()
         .chain(&transfer.consumed_inputs)
-    {
-        if let Resource::Composite { name, arguments } | Resource::Token { name, arguments } =
-            input.fact.resource()
-            && caller_state.population_body_is_open(name, arguments)
-        {
-            return Ok(Err(FunctionPath::new(FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    "population body is open; pass explicit body pieces instead of population membership".into(),
-                )), facts, obligations)));
-        }
+        .any(|input| match input.fact.resource() {
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
+                caller_state.population_body_is_open(name, arguments)
+                    || input.fact.is_view()
+                        && caller_state.views_open_member(&input.fact, &path_assumptions)
+            }
+            _ => false,
+        });
+    if observes_open_member {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
+                super::population_access::OPEN_MEMBER_REFUSAL.into(),
+            )),
+            facts,
+            obligations,
+        )));
     }
     // Reuse an existing caller partition only for exact entry borrows.
     // Exposed callee pieces do not trigger another ownership inference here.
@@ -22852,6 +22861,34 @@ fn folded_allocation_owners<'a>(
     )
 }
 
+/// Whether `fact` owns an allocation or, unless its body opens at `state`
+/// without one, a folded resource that can.
+pub(in crate::kernel) fn may_hold_allocation(
+    fact: &ResourceFact,
+    function: &ProgramFunction,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let held = ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(fact.clone());
+    if held.has_owned_allocation_tokens() {
+        return true;
+    }
+    if folded_allocation_owners(&held, function).next().is_none() {
+        return false;
+    }
+    expand_composite_resource_fact(
+        &held,
+        fact,
+        function.composite_resource_definitions(),
+        &state.program_point(),
+        assumptions,
+    )
+    .is_none_or(|opened| {
+        opened.has_owned_allocation_tokens()
+            || folded_allocation_owners(&opened, function).next().is_some()
+    })
+}
+
 /// Skip allocation projection when neither a token nor a folded owner can
 /// supply one. A caller that needs to inspect its declared outputs retains
 /// the resulting partition for the escape check.
@@ -23488,7 +23525,11 @@ pub(crate) fn check_fresh_result(
         }
     }
     // Under a condition, `allocates` claims nothing where it is false.
-    if let Some(guard) = function.contract_interface.fresh_result_allocation_guard()
+    let mut guards = function
+        .contract_interface
+        .fresh_result_allocation_guards()
+        .peekable();
+    if guards.peek().is_some()
         && let Some(argument_values) = arguments
             .iter()
             .map(|argument| match argument {
@@ -23501,14 +23542,15 @@ pub(crate) fn check_fresh_result(
     {
         let mut output_state = with_contract_argument_views(state, function, &argument_values);
         set_function_result(&mut output_state, function, value.clone());
-        if evaluate_guarded_contract_condition_with_loop_entry(
-            guard,
-            &output_state,
-            Some(&entry_state),
-            assumptions,
-            budget,
-        ) == Some(false)
-        {
+        if guards.any(|guard| {
+            evaluate_guarded_contract_condition_with_loop_entry(
+                guard,
+                &output_state,
+                Some(&entry_state),
+                assumptions,
+                budget,
+            ) == Some(false)
+        }) {
             return Ok(());
         }
     }
@@ -24097,6 +24139,152 @@ pub(super) fn contract_exit_outcome(
     )
 }
 
+/// A caller reads a contract that names no member of a population as leaving
+/// that population unchanged. A body that created or destroyed members of a
+/// population it held at entry must therefore declare a member of it with
+/// `produces` or `consumes`. The exchange rules check the declared quantity of
+/// unnamed members; named ones are counted here against their recorded births
+/// and deaths.
+/// The exchange rules skip a contract with a guarded member clause, so its guard
+/// is decided and its quantity checked here.
+///
+/// One kind of contract has no caller to mislead: it takes the control and
+/// returns only memory. A direct call or tactic application refuses it, by the
+/// same `authority_supports_resource_contract` test as here, so a contract that
+/// becomes callable is checked from then on. A call through a named contract
+/// reads that contract instead, but gets no authority back from this body, so
+/// no later count can be read. The body must still hold the authority: one
+/// deposited in a mutex can be acquired again.
+fn check_entry_population_changes(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<(), RuntimeError>> {
+    let (Some(before), Some(after)) = (
+        entry.population_effects.creation.as_ref(),
+        exit.population_effects.creation.as_ref(),
+    ) else {
+        return Ok(Ok(()));
+    };
+    let swallows_control = contract_reaches_population(interface)
+        && !authority_supports_resource_contract(interface)
+        && interface
+            .resource_ensures()
+            .iter()
+            .all(|spec| matches!(spec.term(), ResourceTerm::Memory(_)));
+    let mut undeclared = after.imports_changed_since(before, swallows_control);
+    // Unnamed members that came and went need no clause. Named ones may still
+    // differ from a declared change that the body cancelled.
+    undeclared
+        .retain(|(population, change)| change.is_some() || !population.schema().is_fieldless());
+    let mut named = BTreeMap::<ResourceDescription, Vec<(ResourceDescription, i32)>>::new();
+    let inputs = interface
+        .resource_requires()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
+        .map(|spec| (entry, spec));
+    let outputs = interface
+        .resource_ensures()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Produce)
+        .map(|spec| (exit, spec));
+    for (state, spec) in inputs.chain(outputs) {
+        if undeclared.is_empty() {
+            break;
+        }
+        let term = match spec.term() {
+            ResourceTerm::Instance { resource, .. } => resource.as_ref(),
+            term => term,
+        };
+        let ResourceTerm::Composite { name, .. } = term else {
+            continue;
+        };
+        if !undeclared
+            .iter()
+            .any(|(population, _)| population.family() == name)
+        {
+            continue;
+        }
+        match resource_spec_guard_is_active(entry, state, spec, assumptions, budget)? {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => return Ok(Err(error)),
+        }
+        let fact = match evaluate_function_resource_spec_with_entry(
+            entry,
+            state,
+            spec,
+            assumptions,
+            budget,
+        )? {
+            Ok(fact) => fact,
+            Err(error) => return Ok(Err(error)),
+        };
+        let member = match fact.resource() {
+            Resource::Instance(instance) => ResourceDescription::from_instance(instance),
+            Resource::Composite { name, arguments } => ResourceDescription::new(
+                name.clone(),
+                arguments.clone(),
+                ResourceFieldSchema::new(vec![]).expect("empty schema"),
+            ),
+            _ => continue,
+        };
+        if let Some(population) = after.governing_authority(&member) {
+            if spec.guard().is_some() {
+                let produce = spec.role() == ResourceTransferRole::Produce;
+                if member.schema().is_fieldless()
+                    && !matches_member_exchange(entry, exit, &fact, produce, false, assumptions)
+                {
+                    continue;
+                }
+            }
+            if member.schema().is_fieldless() {
+                undeclared.retain(|(changed, _)| *changed != population);
+            } else {
+                let change = if spec.role() == ResourceTransferRole::Produce {
+                    1
+                } else {
+                    -1
+                };
+                named.entry(population).or_default().push((member, change));
+            }
+        }
+    }
+    undeclared.retain_mut(|(population, created)| {
+        let Some(declared) = named.get(population) else {
+            return created.is_some();
+        };
+        match after.undeclared_named_change(population, declared) {
+            Some(more) => {
+                *created = Some(more);
+                true
+            }
+            None => false,
+        }
+    });
+    Ok(match undeclared.first() {
+        None => Ok(()),
+        Some((population, created)) => {
+            let family = population.family();
+            let binder = if population.schema().is_fieldless() {
+                ""
+            } else {
+                "name: "
+            };
+            let (verb, clause) = if *created == Some(true) {
+                ("creates", "produces")
+            } else {
+                ("destroys", "consumes")
+            };
+            Err(RuntimeError::FunctionContract(format!(
+                "the body {verb} a member of {family}(...) that the contract does not declare; add `{clause} {binder}{family}(...)`"
+            )))
+        }
+    })
+}
+
 /// A helper body that acquires an authority-bearing control changes that
 /// population only under the acquired authority. Its contract must declare
 /// exactly that change: at most one produced or consumed member of the
@@ -24116,6 +24304,10 @@ pub(crate) fn check_acquired_control_member_effects(
     ) else {
         return Ok(Ok(()));
     };
+    if let Err(error) = check_entry_population_changes(entry, exit, interface, assumptions, budget)?
+    {
+        return Ok(Err(error));
+    }
     let acquired = after.opaque_imports_since(before);
     // Check each declared occurrence against the same contract views as
     // ordinary return resources. In particular, only outputs can use result.
@@ -25037,6 +25229,7 @@ mod provisional_ensure_obligation_tests;
 mod reference_binding_holds_tests;
 
 mod call_initialization;
+mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;

@@ -200,6 +200,14 @@ impl TerminationObligations {
                         diverging_contract: diverging_objects
                             .get(&object.into())
                             .or_else(|| diverging_objects.values().next())
+                            // The call's step refused such a contract unless
+                            // this function is marked; the requirement that
+                            // names it may be one its clauses do not spell.
+                            .or_else(|| {
+                                diverging_contracts
+                                    .first()
+                                    .filter(|_| declared_diverging.contains(name))
+                            })
                             .cloned(),
                     });
                 } else if functions.contains_key(callee) {

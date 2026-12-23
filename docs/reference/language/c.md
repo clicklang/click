@@ -233,9 +233,16 @@ kernel code: Linux builds its own `lib/string.c` freestanding, which no Click
 target models
 (`mdtests/a_kernel_target_definition_of_strlen_is_refused.md`,
 `mdtests/a_kernel_target_incompatible_declaration_of_strlen_is_refused.md`).
-The same refusal covers an external definition of `int isinf(double)` or
-`int isnan(double)`, whose calls GCC compiles as its builtins
-(`mdtests/an_external_definition_of_isinf_is_refused.md`,
+The same refusal covers an external definition with the name and type of
+another library function that GCC or Clang builds in, such as `abs`, `isdigit`,
+`isnan`, `floor` or `atoi`; the list is in
+`src/languages/c/syntax/compiler_builtins.rs`. It includes `putchar` and `puts`,
+which compilers call in place of some `printf` calls. A function of the same name at
+another type, such as `long remainder(long, long)`, is the program's own. There
+is no setting for a unit built with `-fno-builtin`, so C code that implements
+these functions, as a C library does, verifies only under other names
+(`mdtests/an_external_definition_of_abs_is_refused.md`,
+`mdtests/an_external_definition_of_isinf_is_refused.md`,
 `mdtests/an_external_definition_of_isnan_is_refused.md`).
 A `static` function of the same name is the program's own, and its calls
 execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
@@ -1111,6 +1118,9 @@ Supported C surface includes:
   the same value, so the read is defined in both orders and gives one result
   (`mdtests/a_call_that_keeps_a_global_read_in_the_other_operand_verifies_in_either_order.md`,
   `mdtests/a_call_that_changes_a_global_read_in_the_other_operand_is_refused.md`).
+  An automatic local whose address a loop or `goto` cycle takes only later
+  gets the same check
+  (`mdtests/an_address_taken_later_in_a_loop_reaches_an_earlier_call.md`).
   The same limits apply between a called function pointer and its arguments
   (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
@@ -1255,7 +1265,8 @@ Supported C surface includes:
   string literals, keyword aliases, and multi-token expressions; these are
   rescanned for exact identifier uses in translation-unit order. Comments in
   replacements become whitespace; quoted text is preserved. Backslash-newline
-  continuation is processed before comments and directives. `#undef NAME`
+  continuation, with optional white space between the two as in GCC and Clang,
+  is processed before comments and directives. `#undef NAME`
   removes a macro from later expansion and conditions.
 - one- to three-parameter function-like macros in C sources and local headers,
   such as `#define ADD(left, right) ((left) + (right))`; whitespace and block
@@ -1267,6 +1278,9 @@ Supported C surface includes:
   parameter occurrences. Character and string literal encoding prefixes are
   also preserved. Substituted arguments retain token boundaries, so
   adjacent operators such as `+` and `+` do not become `++`.
+  An invocation whose `(` lies on a later line, in another file, or after the
+  end of the replacement that names the macro is refused, and so is a
+  self-referential macro in an argument.
   Macro recursion, more than three
   parameters, empty arguments, stringification, and token pasting remain
   unsupported. Expansion is limited to depth 64 and one megabyte per expanded
@@ -1369,7 +1383,9 @@ Supported C surface includes:
   reads of one field across a store, subtract to the signed difference of
   their addresses in elements, whatever the facts say; a proof relates it to
   their offsets
-  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). GNU `void*` addition and subtraction use one-byte steps. See
+  (`mdtests/a_pointer_subtraction_across_a_preserved_field_read_verifies.md`). The
+  distance must be a whole number of elements, which such a subtraction owes
+  (`mdtests/pointer_subtraction_across_part_of_an_element_is_refused.md`). GNU `void*` addition and subtraction use one-byte steps. See
   `mdtests/c_unsigned_pointer_subtract.md` and
   `mdtests/c_unsigned_pointer_subtract_rejects_wrap.md`.
 - `__builtin_offsetof(struct_type, member)` for a direct member of a complete
@@ -2046,8 +2062,9 @@ pointer, the literal may also initialize, be assigned to, or be returned as a
 `mdtests/a_string_literal_assigned_to_a_uint8_pointer_reads_its_bytes.md`).
 Separate occurrences can share storage, including a common suffix.
 For example, `"hello" + 1` and `"ello"` may compare equal or unequal
-(`mdtests/overlapping_string_literals_undecided.md`). Each literal retains
-its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
+(`mdtests/overlapping_string_literals_undecided.md`), and no proof shows two
+occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
+Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is an object of its own,
@@ -2979,6 +2996,14 @@ separate; after the nested block ends, a use of the outer name resolves to
 the enclosing object again. Declarations in sibling blocks may reuse a name as
 well. This lexical resolution is an import detail: Click contracts continue to
 refer to the source name at the current proof state.
+
+A nested block, and the body of a GNU statement expression, ends the lifetimes
+of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
+pointer into one is an invalid access after the block.
+
+<!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
+<!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
+<!-- verified-example: mdtests/a_statement_expression_ends_its_local.md -->
 
 ## Local arrays
 
