@@ -511,8 +511,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let elaborator = lowerer.elaborator();
         let mut typing = TypingEnvironment::of(&context);
         typing.declare("x", word.clone());
-        let signed = ClickType::Program(InterfaceType::Int32);
-        typing.declare("last", signed.clone());
+        typing.declare("last", ClickType::Program(InterfaceType::Int32));
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
@@ -593,7 +592,7 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let mut arguments =
             CallArguments::from(vec![SyntaxTerm::IntegerLiteral("1".into()); width]);
         let (defaults, all_literals) = unify(&arguments);
-        assert_eq!(defaults.unwrap()["T"], signed);
+        assert_eq!(defaults.unwrap()["T"], ClickType::Integer);
         arguments[width - 1] = SyntaxTerm::Binding("x".into());
         let (resolved, last_binder) = unify(&arguments);
         assert_eq!(resolved.unwrap()["T"], word);
