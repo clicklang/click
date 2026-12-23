@@ -105,6 +105,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 99 | 28 | SEVERE: revealing a pure function at an earlier point reads current memory when its body uses `p->x` or a derived `let`, so `old(val(p)) == val(p)` closes across a write; proves `0 == 1` (`proof_object/resource_steps.rs` ~3755, `bound_function_body`) | refusal looks small; full fix needs a Surface form | lane 28, refusal first |
 | 100 | 22 | C++: the abstract `span_state` resource owns none of the span's bytes, so overwriting the span leaves its old size believed (`library/`) | LARGE, with 48 | needs user decision; lane 22 checking similar library resources |
 | 101 | 24 | Rust: a trait's default method with a contract but no `by` block is never checked against its body, and callers use the contract; only a generic `extern` assumption line shows (`surface/parser/rust_syntax.rs`, `parse_rust_trait_block`); not run natively | small if the fixture verifies | lane 24, after 49 |
+| 102 | 29 | a repeated designator for a whole struct or row keeps values the second initializer omits; C zeroes them (`languages/c/syntax/initializers.rs`) | small | unassigned; lane 4 after its PRs |
+| 103 | 28 | SEVERE: a theorem over two pointers is proved in one memory state but may be applied across two, so an old value survives a write; proves `0 == 1` (`surface/proof/pure_theorems.rs:819`) | LARGE until measured | lane 28 prototyping |
 
 ## Large findings
 
@@ -465,6 +467,30 @@ Options: `span_state` owns the bytes, or `empty()` and the copy constructor use
 the `std_span_data`/`std_span_size` model that `size()` and `data()` use. Both
 change a documented library contract. `vector_state` may have the same gap.
 Decide with 48.
+
+### 103. A theorem over two pointers mixes memory states
+
+```c
+int f(int *p) { p[0] = 0; return p[0]; }
+```
+```click
+theorem same(a: int32*, b: int32*) { requires a == b; requires a[0] == 1; ensures b[0] == 1 by { close(); } }
+int32 f(int32* p) { owns p[0..1]; requires p[0] == 1; ensures result == 1; } by {
+  step();
+  apply(same(old(p), p));
+  step(); close();
+}
+```
+
+Verifies; the program returns 0. A theorem is proved with every parameter read
+in one memory (`pure_theorem_context`, `surface/proof/pure_theorems.rs:819`),
+but `apply` lets each argument come from a different state, and existing proofs
+do that on purpose (`mdtests/branching_graph_dfs.md`).
+
+Suggested fix: each pointer parameter gets its own memory point, and every read
+rooted at a parameter uses it, field reads and derived `let`s included. That
+should cover 99 too. Risk: theorems that use `a == b` to equate reads stop
+verifying; 124 files have a theorem with two or more pointer parameters.
 
 ## Other notes
 
