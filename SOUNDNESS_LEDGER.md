@@ -372,6 +372,7 @@ local libc++ copy, which is not included.
 | 266 | 3 | SEVERE: a file-scope or `static` pointer set to `a + 4` points 4 bytes on, not 4 elements, so ordinary C proves a wrong value: 2 proved, 5 returned (`266`); `&a[4]` and `char` arrays are right (`static_address_expression` in `languages/c/syntax.rs`) | a few lines | lane 3 fixing, lane 2 opens the PR |
 | 267 | 18 | low severity: heap memory live when a call throws is leaked and the function still verifies if its contract has no `owns` or `views` (`267`); a leak only, no false value; what is left of 148 (`contract_claims/closing.rs:508`) | under 40 lines | lane 18 fixing |
 | 268 | 11 | SEVERE: `return *a;` of a struct needs no permission to read `*a`, so a proved function reads null or freed memory and crashes (`268`; also `return g;` for a global struct) (`complete_aggregate_return` in `kernel/functions/call_arguments.rs`) | looks small; contracts returning `*a` need `views *a` | lane 11 fixing |
+| 269 | 8 | SEVERE: memory a call hands back inside a recursive named resource keeps the value it had before the call (split from 178): 7 is proved for `f`, 9 is returned when `give` stores 9 (`269`) | LARGE: forgetting everything at such a call breaks the arena example and about 13 red-black tree files; the reference says a produced resource is made from the call's inputs | needs design, then a user decision; kin to 41 and 72 |
 
 ## Large findings
 
