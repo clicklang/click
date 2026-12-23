@@ -1,0 +1,1 @@
+{"units": {"u": {"language": "c++", "args": ["-O2", "-funsigned-char", "-ffreestanding", "-nostdinc", "-nostdinc++"], "sources": {"t.cpp": {"functions": ["caller"], "templates": ["Cell<T>"]}}}}}

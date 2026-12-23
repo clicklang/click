@@ -1,0 +1,220 @@
+01/a                               false    VERIFIES           <-- false claim still verifies
+01/b_true_control                  control  VERIFIES           
+02/a                               false    VERIFIES           <-- false claim still verifies
+02/b_stride1                       refuse   refused            
+02/c_true_control                  control  VERIFIES           
+03/a                               false    VERIFIES           <-- false claim still verifies
+03/b_simple                        refuse   refused            
+03/c_true_control                  control  VERIFIES           
+04/a                               false    VERIFIES           <-- false claim still verifies
+04/b_complement                    false    VERIFIES           <-- false claim still verifies
+04/c_true_control                  control  VERIFIES           
+05/a                               false    VERIFIES           <-- false claim still verifies
+05/b_true_control                  control  VERIFIES           
+06/a                               false    VERIFIES           <-- false claim still verifies
+06/b_true_control                  control  VERIFIES           
+06/c_plain_effect                  refuse   refused            
+07/a                               false    VERIFIES           <-- false claim still verifies
+07/b_true_control                  control  VERIFIES           
+08/a_free                          false    VERIFIES           <-- false claim still verifies
+08/b_one_past                      false    VERIFIES           <-- false claim still verifies
+08/c_loaded_before                 false    VERIFIES           <-- false claim still verifies
+08/d_true_control                  control  VERIFIES           
+08/e_pointer_compare               refuse   refused            
+08/f_realloc                       false    VERIFIES           <-- false claim still verifies
+08/g_sibling_scopes                false    VERIFIES           <-- false claim still verifies
+09/a_tactic                        false    VERIFIES           <-- false claim still verifies
+09/b_refinement                    false    VERIFIES           <-- false claim still verifies
+09/c_static_contract               false    VERIFIES           <-- false claim still verifies
+10/a                               false    VERIFIES           <-- false claim still verifies
+10/b_true_claim_refused            refuse   refused            
+10/c_true_control                  control  VERIFIES           
+11/a                               false    VERIFIES           <-- false claim still verifies
+11/b_true_control                  control  VERIFIES           
+12/a_call                          false    VERIFIES           <-- false claim still verifies
+12/b_deref                         false    VERIFIES           <-- false claim still verifies
+12/c_true_control                  control  VERIFIES           
+13/a                               false    VERIFIES           <-- false claim still verifies
+13/b_address_taken_first           refuse   refused            
+13/c_true_control                  control  VERIFIES           
+14/a                               false    VERIFIES           <-- false claim still verifies
+14/b_mutual                        false    VERIFIES           <-- false claim still verifies
+14/c_true_control                  control  VERIFIES           
+14/d_acyclic_false                 refuse   refused            
+15/a                               false    VERIFIES           <-- false claim still verifies
+15/b_true_control                  control  VERIFIES           
+16/a_integer_held                  false    VERIFIES           <-- false claim still verifies
+16/b_equal_by_fact                 false    VERIFIES           <-- false claim still verifies
+16/c_plain_pointer                 refuse   refused            
+16/d_true_control                  control  VERIFIES           
+17/a                               false    VERIFIES           <-- false claim still verifies
+17/b_true_control                  control  VERIFIES           
+18/a                               false    VERIFIES           <-- false claim still verifies
+18/b_payload                       false    VERIFIES           <-- false claim still verifies
+18/c_true_control                  control  VERIFIES           
+19/a                               false    VERIFIES           <-- false claim still verifies
+19/b_owns_impl                     refuse   refused            
+19/c_true_control                  control  VERIFIES           
+20/a                               false    VERIFIES           <-- false claim still verifies
+20/b_true_control                  control  VERIFIES           
+20/c_direct_uninit                 refuse   refused            
+21/a                               false    VERIFIES           <-- false claim still verifies
+21/b_struct                        false    VERIFIES           <-- false claim still verifies
+21/c_true_control                  control  VERIFIES           
+22/a                               false    VERIFIES           <-- false claim still verifies
+22/b_true_control                  control  VERIFIES           
+23/a                               false    VERIFIES           <-- false claim still verifies
+23/b_true_control                  control  VERIFIES           
+24/a                               false    VERIFIES           <-- false claim still verifies
+24/b_true_control                  control  VERIFIES           
+25/a                               false    VERIFIES           <-- false claim still verifies
+25/b_true_control                  control  VERIFIES           
+26/a                               false    VERIFIES           <-- false claim still verifies
+26/b_next_line                     false    VERIFIES           <-- false claim still verifies
+26/c_true_control                  control  VERIFIES           
+27/a                               false    VERIFIES           <-- false claim still verifies
+27/b_true_control                  control  VERIFIES           
+28/a                               false    VERIFIES           <-- false claim still verifies
+28/b_true_control                  control  VERIFIES           
+29/a                               false    VERIFIES           <-- false claim still verifies
+29/b_stdc                          false    VERIFIES           <-- false claim still verifies
+29/c_true_control                  control  VERIFIES           
+30/a                               false    VERIFIES           <-- false claim still verifies
+30/b_false_from_true               false    VERIFIES           <-- false claim still verifies
+30/c_exact                         refuse   refused            
+30/d_true_control                  control  VERIFIES           
+31/a                               false    VERIFIES           <-- false claim still verifies
+31/b_produces                      refuse   refused            
+31/c_true_control                  control  VERIFIES           
+32/a                               false    VERIFIES           <-- false claim still verifies
+32/b_true_control                  control  VERIFIES           
+32/c_produces                      refuse   refused            
+33/a                               false    VERIFIES           <-- false claim still verifies
+33/b_runtime                       false    VERIFIES           <-- false claim still verifies
+33/c_scalar_local                  refuse   refused            
+33/d_true_control                  control  VERIFIES           
+33/e_struct                        false    VERIFIES           <-- false claim still verifies
+33/f_global                        false    VERIFIES           <-- false claim still verifies
+34/a                               false    VERIFIES           <-- false claim still verifies
+34/b_heap                          false    VERIFIES           <-- false claim still verifies
+34/c_views_control                 control  VERIFIES           
+35/a                               false    VERIFIES           <-- false claim still verifies
+35/b_true_control                  control  VERIFIES           
+35/c_offset_2p61_minus_1           refuse   refused            
+36/a                               false    VERIFIES           <-- false claim still verifies
+36/b_not_nested                    refuse   refused            
+36/c_true_control                  control  VERIFIES           
+37/a                               false    VERIFIES           <-- false claim still verifies
+37/b_true_control                  control  VERIFIES           
+37/c_variable_template             false    VERIFIES           <-- false claim still verifies
+38/a                               false    VERIFIES           <-- false claim still verifies
+38/b_memset                        false    VERIFIES           <-- false claim still verifies
+38/c_true_control                  control  VERIFIES           
+38/d_null_nonzero                  refuse   refused            
+39/a_false_from_order              false    VERIFIES           <-- false claim still verifies
+39/b_ownership_below               false    VERIFIES           <-- false claim still verifies
+39/c_direct_call                   refuse   refused            
+39/d_true_control                  control  VERIFIES           
+40/a                               false    VERIFIES           <-- false claim still verifies
+40/b_direct_store                  refuse   refused            
+40/c_true_control                  control  VERIFIES           
+41/a                               false    VERIFIES           <-- false claim still verifies
+41/b_true_control                  control  VERIFIES           
+41/c_without_requires              refuse   refused            
+41/d_sequential                    false    VERIFIES           <-- false claim still verifies
+41/e_published                     false    VERIFIES           <-- false claim still verifies
+41/f_published_no_requires         refuse   refused            
+42/a                               false    VERIFIES           <-- false claim still verifies
+42/b_plain_load                    refuse   refused            
+42/c_true_control                  control  VERIFIES           
+43/a                               false    VERIFIES           <-- false claim still verifies
+43/b_bytes                         false    VERIFIES           <-- false claim still verifies
+43/c_plain_copy                    refuse   refused            
+43/d_true_control                  control  VERIFIES           
+44/a                               false    VERIFIES           <-- false claim still verifies
+44/b_neighbour_index               refuse   refused            
+44/c_true_control                  control  VERIFIES           
+44/d_member_array                  false    VERIFIES           <-- false claim still verifies
+45/a                               false    VERIFIES           <-- false claim still verifies
+45/b_true_control                  control  VERIFIES           
+45/c_param_instead_of_malloc       refuse   refused            
+46/a                               false    VERIFIES           <-- false claim still verifies
+46/b_direct                        refuse   refused            
+46/c_true_control                  control  VERIFIES           
+47/a                               false    VERIFIES           <-- false claim still verifies
+47/b_without_idle                  refuse   refused            
+47/c_true_control                  control  VERIFIES           
+48/a                               false    VERIFIES           <-- false claim still verifies
+48/b_true_control                  control  VERIFIES           
+48/c_without_size_bytes            refuse   refused            
+49/a                               false    VERIFIES           <-- false claim still verifies
+49/b_direct_drop                   refuse   refused            
+49/c_true_control                  control  VERIFIES           
+50/a                               false    VERIFIES           <-- false claim still verifies
+50/b_true_control                  control  VERIFIES           
+51/a_false                         false    VERIFIES           <-- false claim still verifies
+51/b_axiom_route                   false    VERIFIES           <-- false claim still verifies
+51/c_direct                        refuse   refused            
+51/d_true_control                  control  VERIFIES           
+52/a                               false    VERIFIES           <-- false claim still verifies
+52/b_struct_init                   refuse   refused            
+52/c_true_control                  control  VERIFIES           
+53/a                               false    VERIFIES           <-- false claim still verifies
+53/b_true_control                  control  VERIFIES           
+54/a                               false    VERIFIES           <-- false claim still verifies
+54/b_true_control                  control  VERIFIES           
+54/c_no_trait                      refuse   refused            
+54/d_interface_checked             refuse   refused            
+55/a_field                         false    VERIFIES           <-- false claim still verifies
+55/b_executes                      false    VERIFIES           <-- false claim still verifies
+55/c_direct                        refuse   refused            
+55/d_true_control                  control  VERIFIES           
+56/a                               false    VERIFIES           <-- false claim still verifies
+56/b_bare                          refuse   refused            
+56/c_true_control                  control  VERIFIES           
+57/a                               false    VERIFIES           <-- false claim still verifies
+57/b_if_body                       refuse   refused            
+57/c_true_control                  control  VERIFIES           
+58/a                               false    VERIFIES           <-- false claim still verifies
+58/b_true_control                  control  VERIFIES           
+59/a                               false    VERIFIES           <-- false claim still verifies
+59/b_true_control                  control  VERIFIES           
+60/a                               false    VERIFIES           <-- false claim still verifies
+60/b_true_control                  control  VERIFIES           
+61/a                               false    VERIFIES           <-- false claim still verifies
+61/b_true_control                  control  VERIFIES           
+62/a                               false    VERIFIES           <-- false claim still verifies
+62/b_owned_bound_store_refused     refuse   refused            
+62/c_true_control                  control  VERIFIES           
+62/d_base_pointer                  false    VERIFIES           <-- false claim still verifies
+63/a                               false    VERIFIES           <-- false claim still verifies
+63/b_same_instance                 refuse   refused            
+63/c_true_control                  control  VERIFIES           
+64/a                               false    VERIFIES           <-- false claim still verifies
+64/b_true_control                  control  VERIFIES           
+64/c_plain_read                    refuse   refused            
+65/a                               false    VERIFIES           <-- false claim still verifies
+65/b_renamed_binder                refuse   refused            
+65/c_true_control                  control  VERIFIES           
+66/a_likely                        false    VERIFIES           <-- false claim still verifies
+66/b_type                          false    VERIFIES           <-- false claim still verifies
+66/c_true_control                  control  VERIFIES           
+67/a                               false    VERIFIES           <-- false claim still verifies
+67/b_true_control                  control  VERIFIES           
+67/c_undefined_helper              refuse   refused            
+68/a                               false    VERIFIES           <-- false claim still verifies
+68/b_one_unit                      refuse   refused            
+69/a                               false    VERIFIES           <-- false claim still verifies
+69/b_no_cells                      refuse   refused            
+69/c_true_control                  control  VERIFIES           
+70/a                               false    VERIFIES           <-- false claim still verifies
+70/b_true_control                  control  VERIFIES           
+71/a                               false    VERIFIES           <-- false claim still verifies
+71/b_true_control                  control  VERIFIES           
+71/c_packed_parameter              refuse   refused            
+72/a                               false    VERIFIES           <-- false claim still verifies
+72/b_no_call                       false    VERIFIES           <-- false claim still verifies
+72/c_without_steps                 refuse   refused            
+72/d_true_control                  control  VERIFIES           
+72/e_true_result                   control  VERIFIES           
+false claims still verifying: 103; false claims refused: 0; unexpected controls: 0

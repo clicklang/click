@@ -61,6 +61,11 @@ and the user's own PRs share them. Run the mdtests, the unit tests for what you
 touched, rustfmt and clippy locally before you push, so one push is enough.
 Don't push only to update from `master`, reword or tidy.
 
+Rows 1 to 72 were each reproduced independently at 0cf8a7f8. The programs are in
+`soundness-repro/NN/` on this branch, labelled false, control or refuse. Use
+them to test your fix: `soundness-repro/run_all.sh <click binary> NN ...`. Row 48 also needs a
+local libc++ copy, which is not included.
+
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
 | 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | FIXED, PR #7576 merged |
@@ -634,3 +639,10 @@ initialized flag pointer as the user's assumption.
 - Lost true claims, PR #7592: some `==` tests such as
   `(unsigned long)(x - 1) == 3u` no longer decide `x`. Lane 2 to see whether
   they can be proved soundly at the same cost.
+- Independent check of 1 to 72, corrections: 34 does give wrong output (1 where
+  0 is proved, with a small pool allocator); 41 needs no threads (7 where 100 is
+  proved); 67 gives 9 where 1 is proved; 71 is misaligned at clang -O0; 28 is
+  wrong only against GCC and Clang, which splice backslash-space-newline, and
+  Click's reading looks like the standard one; 68 matches a limit `cpp.md`
+  states, and counts because both files are in one sidecar; 29 is partly
+  documented; 52 and 7 have no wrong output on any compiler tried.

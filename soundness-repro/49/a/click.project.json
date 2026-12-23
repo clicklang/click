@@ -1,0 +1,1 @@
+{"units": {"u": {"language": "rust", "sources": {"lib.rs": {}}, "crate": {"name": "dropgen", "edition": "2021", "features": [], "roots": ["dropgen::discard", "dropgen::caller"], "files": ["lib.rs"]}}}}

@@ -1,0 +1,1 @@
+{"optimization": "-O0", "units": {"u": {"language": "c++", "args": ["--sysroot=sysroot", "-nostdinc++", "-isystem", "libcxx/include/x86_64-unknown-linux-gnu/c++/v1", "-isystem", "libcxx/include/c++/v1"], "sources": {"t.cpp": {"functions": ["probe"], "dependencies": ["libcxx/include/c++/v1/span"]}}}}}
