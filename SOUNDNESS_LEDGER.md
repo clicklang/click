@@ -80,8 +80,8 @@ local libc++ copy, which is not included.
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | part of a 455-line change | needs user decision; branch claude/soundness-03-evaluation-order |
 | 8 | 17, 6, 8, 5, 1 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | FIXED, PR #7579 merged |
-| 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
-| 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
+| 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | FIXED, PR #7581 merged |
+| 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | FIXED, PR #7581 merged |
 | 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | FIXED, PR #7580 merged |
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | being sized | lane 3 sizing a version that uses the callee's contract |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | PR #7585 |
