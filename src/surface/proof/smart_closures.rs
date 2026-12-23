@@ -5,6 +5,8 @@ mod integer_algebra;
 mod integer_composition;
 mod pointer_offsets;
 mod quotient_shifts;
+mod requirements;
+pub(super) use requirements::OpenRequirements;
 mod signed_intervals;
 mod signed_order;
 mod specialized;
@@ -4071,36 +4073,42 @@ fn quantified_read_definedness_covers(written: &Proposition, required: &Proposit
 }
 
 // The selected source and requirement can use native or retained comparisons.
-// Compare their normalized direction and canonical read operands, without
-// exporting a retained arithmetic tree or consulting the proof context.
-fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bool {
+// Normalize their direction and canonical read operands without consulting
+// the proof context. Equality permits either order and either signedness.
+#[derive(Eq, Hash, PartialEq)]
+struct WordComparison {
+    relation: crate::kernel::machine_integer::Relation,
+    format: Option<MachineIntegerType>,
+    operands: [crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom; 2],
+}
+
+fn word_comparison(proposition: &Proposition) -> Option<WordComparison> {
     use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
-    let (Proposition::ConditionIs(a, av), Proposition::ConditionIs(b, bv)) = (left, right) else {
-        return false;
+    let Proposition::ConditionIs(condition, truth) = proposition else {
+        return None;
     };
-    let (Some(a), Some(b)) = (
-        comparison_field_view(a.producer_view(), *av),
-        comparison_field_view(b.producer_view(), *bv),
-    ) else {
-        return false;
-    };
-    if a.format.bits() != 32 || b.format.bits() != 32 || a.relation != b.relation {
-        return false;
+    let view = comparison_field_view(condition.producer_view(), *truth)?;
+    if view.format.bits() != 32 {
+        return None;
     }
-    let equality = matches!(a.relation, Relation::Equal | Relation::NotEqual);
-    if !equality && a.format != b.format {
-        return false;
+    let mut operands = [
+        Atom::from_canonical_operand(view.operands[0].operand_view())?,
+        Atom::from_canonical_operand(view.operands[1].operand_view())?,
+    ];
+    let equality = matches!(view.relation, Relation::Equal | Relation::NotEqual);
+    if equality {
+        operands.sort_unstable();
     }
-    let atoms = |view: &crate::kernel::machine_integer::comparison::NativeComparisonView| {
-        view.operands
-            .each_ref()
-            .map(|v| Atom::from_canonical_operand(v.operand_view()))
-    };
-    let ([Some(al), Some(ar)], [Some(bl), Some(br)]) = (atoms(&a), atoms(&b)) else {
-        return false;
-    };
-    al == bl && ar == br || equality && al == br && ar == bl
+    Some(WordComparison {
+        relation: view.relation,
+        format: (!equality).then_some(view.format),
+        operands,
+    })
+}
+
+fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bool {
+    word_comparison(left).is_some_and(|a| word_comparison(right).as_ref() == Some(&a))
 }
 
 // Null comparisons may lower with the null operand on the other side.
