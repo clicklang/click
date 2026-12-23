@@ -399,7 +399,9 @@ pub(super) fn freed_pointer_argument_conversion(
         .iter()
         .zip(values)
         .filter(|(parameter, _)| {
-            parameter.aggregate_layout().is_none() && !parameter.program_type().is_thin_pointer()
+            parameter.aggregate_layout().is_none()
+                && (crate::kernel::eval::addr_option() == b'C'
+                    || !parameter.program_type().is_thin_pointer())
         })
         .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
 }

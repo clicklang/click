@@ -2303,7 +2303,10 @@ fn signed_uint32_reading(operand: MachineOperandView<'_>) -> SignedUint32Reading
 /// later block may reuse, and one past a block's end may be another's start.
 /// No block lies at address zero, so a null pointer is not such a pair.
 fn addresses_differ_only_by_block(left: &Address, right: &Address) -> bool {
-    left.addresses_proven_distinct(right) && !left.is_in_null_block() && !right.is_in_null_block()
+    crate::kernel::eval::addr_option() != b'M'
+        && left.addresses_proven_distinct(right)
+        && !left.is_in_null_block()
+        && !right.is_in_null_block()
 }
 
 /// Numeric address words compare as their pointers, unless only the pointers'

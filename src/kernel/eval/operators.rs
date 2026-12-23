@@ -6241,10 +6241,19 @@ pub(super) fn apply_program_equality(
         let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
             return Vec::new();
         };
-        let condition = StoredConditionTerm::word64_equal_views([
-            MachineOperandView::Shared(&left),
-            MachineOperandView::Shared(&right),
-        ]);
+        let views = [&left, &right].map(MachineOperandView::Shared);
+        let mut condition = StoredConditionTerm::word64_equal_views(views);
+        if addr_option() == b'D'
+            && let [Some(a), Some(b)] = views.map(|view| view.integer_address())
+            && let (Ok(a), Ok(b)) = (a.written(), b.written())
+            && a.addresses_proven_distinct(b)
+            && live_and_inside(state, a, assumptions)
+            && live_and_inside(state, b, assumptions)
+            && pointer_at_block_end_condition(state, a).is_none()
+            && pointer_at_block_end_condition(state, b).is_none()
+        {
+            condition = pointer_equality_condition(a.clone(), b.clone());
+        }
         return condition_as_program_int32_paths_valued(
             condition,
             facts,
@@ -6281,7 +6290,7 @@ pub(super) fn apply_program_equality(
                     assumptions,
                     move |facts, obligations| {
                         condition_as_program_int32_paths_valued(
-                            program_pointer_comparison_condition(left, right),
+                            comparison_condition_for_option(state, left, right, assumptions),
                             facts,
                             obligations,
                             assumptions,
@@ -6749,6 +6758,74 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
     if left == Address::null() || right == Address::null() || left.addresses_proven_distinct(&right)
     {
         return pointer_equality_condition(left, right);
+    }
+    StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
+}
+
+/// PROTOTYPE: `CLICK_ADDR` selects which evidence decides that two addresses
+/// in distinct blocks differ. M master, A words undecided, B both operands
+/// name storage, C A plus refusing to pass or store a freed pointer,
+/// D both objects live and both pointers inside them.
+pub(in crate::kernel) fn addr_option() -> u8 {
+    static OPTION: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *OPTION.get_or_init(|| {
+        std::env::var("CLICK_ADDR")
+            .ok()
+            .and_then(|value| value.bytes().next())
+            .unwrap_or(b'A')
+    })
+}
+
+fn names_live_storage(state: &ExecutionState, pointer: &Address) -> bool {
+    matches!(
+        pointer.base,
+        AddressBase::Heap(_)
+            | AddressBase::Temporary(_)
+            | AddressBase::AutomaticLocal { .. }
+            | AddressBase::StaticObject { .. }
+            | AddressBase::Concrete(_)
+            | AddressBase::StringLiteral { .. }
+            | AddressBase::Function(_)
+    ) && !state.memory().is_ended_local_address(pointer)
+}
+
+/// Storage this function can see live, or a byte of a held range.
+fn live_and_inside(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    if names_live_storage(state, pointer) {
+        return !state
+            .memory()
+            .is_deallocated_heap_address(pointer, assumptions);
+    }
+    assumptions
+        .pointer_equality_component(pointer)
+        .into_iter()
+        .any(|(spelling, _)| {
+            assumptions
+                .readable_member_holding_access(state.resources(), &spelling, 1)
+                .is_some()
+        })
+}
+
+fn comparison_condition_for_option(
+    state: &ExecutionState,
+    left: Address,
+    right: Address,
+    assumptions: &PureFactContext,
+) -> StoredConditionTerm {
+    let decided = match addr_option() {
+        b'B' => names_live_storage(state, &left) && names_live_storage(state, &right),
+        b'D' => {
+            live_and_inside(state, &left, assumptions)
+                && live_and_inside(state, &right, assumptions)
+        }
+        _ => true,
+    };
+    if decided || left == Address::null() || right == Address::null() {
+        return program_pointer_comparison_condition(left, right);
     }
     StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
 }
