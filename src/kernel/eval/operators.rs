@@ -6313,14 +6313,7 @@ pub(super) fn apply_program_equality(
         let mut facts = facts;
         if let [Some(left), Some(right)] = views.map(|view| view.integer_address())
             && let (Ok(left), Ok(right)) = (left.written(), right.written())
-            && left.addresses_proven_distinct(right)
-            && [left, right].into_iter().all(|address| {
-                object_is_live(state, address, assumptions)
-                    && (is_object_byte(state, address)
-                        || state
-                            .resources()
-                            .permits_memory_read(address, 1, assumptions))
-            })
+            && live_objects_differ(state, left, right, true, assumptions)
         {
             facts.push(live_addresses_differ_fact(left, right));
         }
@@ -6340,10 +6333,12 @@ pub(super) fn apply_program_equality(
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
                 let mut facts = facts;
-                let distinct = left.addresses_proven_distinct(&right)
-                    && [&left, &right]
-                        .into_iter()
-                        .all(|pointer| object_is_live(state, pointer, assumptions));
+                // The adjacency guard below does not examine a block that may
+                // be empty, so such a pair needs a byte at each pointer.
+                let may_be_empty = [&left, &right]
+                    .iter()
+                    .any(|pointer| pointer.base.is_possibly_empty_heap());
+                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions);
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -6880,6 +6875,52 @@ fn object_is_live(
         _ => false,
     };
     visible
+        || state
+            .resources()
+            .permits_memory_read(pointer, 1, assumptions)
+}
+
+/// Whether `left` and `right` lie in different objects that are both shown to
+/// be live, and, when `at_bytes`, each addresses a byte of its object. Facts
+/// only establish that a byte exists; they do not choose the compared term.
+fn live_objects_differ(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    at_bytes: bool,
+    assumptions: &PureFactContext,
+) -> bool {
+    left.blocks_proven_distinct(right)
+        && [left, right].into_iter().all(|pointer| {
+            object_is_live(state, pointer, assumptions)
+                && (!at_bytes || holds_byte_at(state, pointer, assumptions))
+        })
+}
+
+/// Whether the live object of `pointer` has a byte there: a readable one, one
+/// its terms place inside a nonempty object, or the first byte of a block whose
+/// recorded size is shown positive.
+fn holds_byte_at(state: &ExecutionState, pointer: &Address, assumptions: &PureFactContext) -> bool {
+    let named = if pointer.base.is_possibly_empty_heap() {
+        state
+            .memory()
+            .live_heap_block_size(pointer)
+            .is_some_and(|size| {
+                let (format, zero) = match size.kind() {
+                    AllocationSizeKind::Int32 => (MachineIntegerType::Int32, int32_literal(0)),
+                    AllocationSizeKind::UInt64 => (MachineIntegerType::UInt64, uint64_literal(0)),
+                };
+                crate::kernel::quantity_comparison_holds_views(
+                    assumptions,
+                    format,
+                    CompareRelation::GreaterThan,
+                    [size.byte_operand(), MachineOperandView::Shared(&zero)],
+                )
+            })
+    } else {
+        is_object_byte(state, pointer)
+    };
+    named
         || state
             .resources()
             .permits_memory_read(pointer, 1, assumptions)

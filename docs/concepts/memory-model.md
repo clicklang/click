@@ -367,6 +367,12 @@ follow the same rule, and each must also be known to lie inside its object: one
 past the end of an object may be the start of another. Saved words with tag bits
 are never decided from the objects.
 
+A block a call returns under `allocates(result, n)` may be empty when the
+contract allows `n == 0`, and an empty block may share another's address. Such a
+block needs a byte shown at the comparison too: a readable first cell, or a size
+the facts there show positive, such as `requires n >= 1`
+(`mdtests/live_blocks_the_caller_knows_are_nonempty_differ.md`).
+
 ## Byte view of integer cells
 
 Known cells are typed: a store of an `unsigned int` records one four-byte
