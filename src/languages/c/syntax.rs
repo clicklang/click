@@ -9776,6 +9776,12 @@ impl Parser {
         header: &CFunctionHeader,
         definition: bool,
     ) -> Result<(), CSyntaxError> {
+        let name = header.source_name.as_str();
+        if definition && header.internal_linkage && compiler_builtins::called_implicitly(name) {
+            return Err(self.error_at_position(header.name_position.clone(), format!(
+                "`static` definition of `{name}` is not supported: GCC and Clang call `{name}` for ordinary object copies, clears and comparisons, even with `-ffreestanding` or `-fno-builtin`, and in this file those calls would run this body; rename the function"
+            )));
+        }
         if let Some((library, function)) = standard_library::declared(header) {
             let name = function.name;
             let prototype = function.declaration;
