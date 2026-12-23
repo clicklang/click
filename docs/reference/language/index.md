@@ -2162,6 +2162,12 @@ allocated for the borrow; `owns`, `consumes`, and
 These are resource facts, not classical predicates, and are carried in the
 verifier's resource context rather than copied as pure facts.
 
+Memory a call `produces` holds what the callee left there. The caller keeps no
+earlier value of it, so a contract states each value a caller needs
+(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
+write memory a call handed it, provided its own contract hands that memory back
+(`mdtests/a_function_may_write_memory_it_produces.md`).
+
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
 int32 write_next(int32 p[], int32 x) {
