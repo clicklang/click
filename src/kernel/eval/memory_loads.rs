@@ -435,7 +435,7 @@ fn evaluate_retained_memory_load_cases(
     let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -574,7 +574,7 @@ pub(in crate::kernel) fn evaluate_spec_memory_load_paths(
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let _assumptions_id_scope = assumptions.enter_id_scope();
-    if has_pending_reallocation_for_pointer(memory, &pointer) {
+    if memory.is_in_reallocating_block(&pointer) {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
             facts,
@@ -1577,17 +1577,6 @@ enum LoadPurpose {
     VolatileProgram,
     Logical,
     Validity,
-}
-
-pub(super) fn has_pending_reallocation_for_pointer(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-) -> bool {
-    memory
-        .heap
-        .pending_reallocations
-        .values()
-        .any(|pending| pending.old_pointer.base == pointer.base)
 }
 
 /// The shared load evaluator behind both entry points above.

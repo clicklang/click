@@ -5707,9 +5707,20 @@ impl SymbolicMemory {
             })
     }
 
-    /// Whether no allocation has been freed in this state.
-    pub(in crate::kernel) fn heap_has_no_deallocations(&self) -> bool {
-        self.heap.deallocated_allocations.is_empty()
+    /// Whether no allocation has been freed in this state, or may have been
+    /// by a `realloc` whose outcome is undecided.
+    pub(in crate::kernel) fn heap_has_no_stale_pointers(&self) -> bool {
+        self.heap.deallocated_allocations.is_empty() && self.heap.reallocating_blocks.is_empty()
+    }
+
+    /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
+    /// undecided. Asks the entries of `pointer`'s own block only.
+    pub(in crate::kernel) fn is_in_reallocating_block(&self, pointer: &Address) -> bool {
+        if self.heap.reallocating_blocks.is_empty() {
+            return false;
+        }
+        AliasCandidates::only_block(&pointer.base)
+            .any_entry(&self.heap.reallocating_blocks, |_, _| true)
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
@@ -5948,9 +5959,10 @@ impl SymbolicMemory {
             .copied_cells
             .iter()
             .any(|(_, cell)| cell.keeps_written_machine_producer());
-        std::sync::Arc::make_mut(&mut self.heap)
-            .pending_reallocations
-            .insert(base, pending);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.reallocating_blocks
+            .insert(pending.old_pointer.clone(), base.clone());
+        heap.pending_reallocations.insert(base, pending);
         self.record_diagnostic_transform(
             "register pending reallocation",
             vec![diagnostic_base],
@@ -6158,9 +6170,9 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
     ) -> Option<(Self, AllocationSize, Address, PendingReallocation)> {
         let diagnostic_base = self.clone();
-        let pending = std::sync::Arc::make_mut(&mut self.heap)
-            .pending_reallocations
-            .remove(base)?;
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let pending = heap.pending_reallocations.remove(base)?;
+        heap.reallocating_blocks.remove(&pending.old_pointer);
         self.record_diagnostic_transform(
             "consume pending reallocation",
             vec![diagnostic_base.clone()],
@@ -6528,6 +6540,7 @@ impl SymbolicMemory {
             return Err("interface arms disagree on pending heap object classes".to_string());
         }
         let pending_reallocations = first.heap.pending_reallocations.clone();
+        let reallocating_blocks = first.heap.reallocating_blocks.clone();
         if sibling_memories
             .iter()
             .any(|memory| memory.heap.pending_reallocations != pending_reallocations)
@@ -6772,6 +6785,7 @@ impl SymbolicMemory {
             zeroed_prefix_allocations,
             zeroed_pending_allocations,
             pending_reallocations,
+            reallocating_blocks,
             effective_types,
         });
         self.forget_zero_readings_under(forgotten_blocks.iter());

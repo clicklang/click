@@ -958,13 +958,7 @@ fn write_program_lvalue_paths_for_initialization(
                     obligations,
                 )]);
             }
-            if state
-                .memory()
-                .heap
-                .pending_reallocations
-                .values()
-                .any(|pending| pending.old_pointer.base == pointer.base)
-            {
+            if state.memory().is_in_reallocating_block(&pointer) {
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                     facts,
@@ -3075,7 +3069,7 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        if super::memory_loads::has_pending_reallocation_for_pointer(state.memory(), &old_pointer) {
+        if state.memory().is_in_reallocating_block(&old_pointer) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                 facts,
@@ -3523,13 +3517,7 @@ fn execute_program_heap_free_paths(
                 .equality_graph
                 .storage_address(pointer.address()),
         );
-        if state
-            .memory()
-            .heap
-            .pending_reallocations
-            .values()
-            .any(|pending| pending.old_pointer.base == pointer.base)
-        {
+        if state.memory().is_in_reallocating_block(pointer.address()) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
                 facts,
