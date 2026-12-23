@@ -1732,6 +1732,30 @@ fn resource_body_fields_as_parameters(
     }))
 }
 
+/// The indices a quantified fact's guard admits: `start <= k and k < end`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct QuantifiedIndexRange {
+    start: GuardBound,
+    end: GuardBound,
+    index: QuantifiedIndexType,
+}
+
+/// One bound a guard states for its index.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct GuardBound {
+    value: ProgramExpression,
+    /// Whether the guard compares the values themselves, as
+    /// `to_integer(k) < to_integer(n)` does, and not their conversions.
+    exact: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum QuantifiedIndexType {
+    Declared(crate::kernel::MachineIntegerType),
+    /// `(start..end).all(...)`: `uint64` when a bound is, otherwise `int32`.
+    OfRangeBounds,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ResourceFactRead {
     base: ProgramExpression,
@@ -1739,7 +1763,7 @@ struct ResourceFactRead {
     /// The index as written, for diagnostics.
     written_index: String,
     expression: String,
-    enclosing_range: Option<(ProgramExpression, ProgramExpression)>,
+    enclosing_range: Option<QuantifiedIndexRange>,
     /// The bytes a typed read reaches from its base, when it is one.
     extent: Option<crate::kernel::AccessExtent>,
     /// For one subscript of an array object read whole, the length of the
@@ -1785,10 +1809,16 @@ fn leave_binders<'a>(
         for read in &mut *reads {
             rename(&mut read.base, &from, &to);
             rename(&mut read.index, &from, &to);
-            for (start, end) in [&mut read.enclosing_range, &mut read.claimed_range]
-                .into_iter()
-                .flatten()
-            {
+            let bounds = read
+                .enclosing_range
+                .iter_mut()
+                .map(|range| (&mut range.start.value, &mut range.end.value))
+                .chain(
+                    read.claimed_range
+                        .iter_mut()
+                        .map(|(start, end)| (start, end)),
+                );
+            for (start, end) in bounds {
                 rename(start, &from, &to);
                 rename(end, &from, &to);
             }
@@ -2269,10 +2299,10 @@ impl<'a> ResourceReadCollector<'a> {
                     self.proposition(antecedent, reads)?;
                     let first_consequent_read = reads.len();
                     self.proposition(consequent, reads)?;
-                    if let Some((start, end)) = quantified_index_interval(body, name, click_type) {
+                    if let Some(range) = quantified_index_interval(body, name, click_type) {
                         for read in &mut reads[first_consequent_read..] {
                             if read.index == ProgramExpression::Variable((name.clone()).into()) {
-                                read.enclosing_range = Some((start.clone(), end.clone()));
+                                read.enclosing_range = Some(range.clone());
                             }
                         }
                     }
@@ -2303,6 +2333,15 @@ impl<'a> ResourceReadCollector<'a> {
                         "resource `{resource_name}` range fact has a non-C end"
                     ))
                 })?;
+                let [start, end] = [start, end].map(|value| GuardBound {
+                    value,
+                    exact: false,
+                });
+                let range = QuantifiedIndexRange {
+                    start,
+                    end,
+                    index: QuantifiedIndexType::OfRangeBounds,
+                };
                 let body_reads = &mut reads[first_body_read..];
                 let ranged = body_reads
                     .iter()
@@ -2316,7 +2355,7 @@ impl<'a> ResourceReadCollector<'a> {
                     .zip(ranged)
                     .filter(|(_, in_range)| *in_range)
                 {
-                    read.enclosing_range = Some((start.clone(), end.clone()));
+                    read.enclosing_range = Some(range.clone());
                 }
                 Ok(())
             }
@@ -2833,15 +2872,15 @@ fn quantified_index_interval(
     body: &SyntaxProposition,
     name: &SurfaceBinder,
     binder_type: &ClickType,
-) -> Option<(ProgramExpression, ProgramExpression)> {
+) -> Option<QuantifiedIndexRange> {
     let SyntaxProposition::Implies(antecedent, _) = body else {
         return None;
     };
     fn visit(
         proposition: &SyntaxProposition,
         name: &SurfaceBinder,
-        lower: &mut Option<ProgramExpression>,
-        upper: &mut Option<ProgramExpression>,
+        lower: &mut Option<GuardBound>,
+        upper: &mut Option<GuardBound>,
     ) {
         match proposition {
             SyntaxProposition::And(left, right) => {
@@ -2867,24 +2906,28 @@ fn quantified_index_interval(
                         _ => None,
                     }
                 }
-                let (left, right) = match (observed(left), observed(right)) {
-                    (Some(left), Some(right)) => (left, right),
-                    _ => (left, right),
+                let (left, right, exact) = match (observed(left), observed(right)) {
+                    (Some(left), Some(right)) => (left, right, true),
+                    _ => (left, right, false),
+                };
+                let bound = |side: &SyntaxTerm| {
+                    contract_expression_as_program_expression(side)
+                        .map(|value| GuardBound { value, exact })
                 };
                 let variable =
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.kernel_name()));
                 match operator {
                     ComparisonOperator::LessEqual if right == &variable => {
-                        *lower = contract_expression_as_program_expression(left);
+                        *lower = bound(left);
                     }
                     ComparisonOperator::GreaterEqual if left == &variable => {
-                        *lower = contract_expression_as_program_expression(right);
+                        *lower = bound(right);
                     }
                     ComparisonOperator::LessThan if left == &variable => {
-                        *upper = contract_expression_as_program_expression(right);
+                        *upper = bound(right);
                     }
                     ComparisonOperator::GreaterThan if right == &variable => {
-                        *upper = contract_expression_as_program_expression(left);
+                        *upper = bound(left);
                     }
                     _ => {}
                 }
@@ -2895,8 +2938,20 @@ fn quantified_index_interval(
     let mut lower = None;
     let mut upper = None;
     visit(antecedent, name, &mut lower, &mut upper);
-    let lower = lower.or_else(|| unsigned_binder_zero(binder_type))?;
-    Some((lower, upper?))
+    let start = lower.or_else(|| {
+        Some(GuardBound {
+            value: unsigned_binder_zero(binder_type)?,
+            exact: true,
+        })
+    })?;
+    let index = crate::kernel::MachineIntegerType::from_program_type(
+        binder_type.interface_type()?.to_kernel_type(),
+    )?;
+    Some(QuantifiedIndexRange {
+        start,
+        end: upper?,
+        index: QuantifiedIndexType::Declared(index),
+    })
 }
 
 /// The zero of an unsigned binder's type, spelled as the matching typed
@@ -3164,12 +3219,11 @@ fn analyze_resource_fact_read_authority(
     let mut notes = Vec::new();
     if let Some(length) = read.dimension {
         let [start, end] = [0, length].map(crate::kernel::program_expression::int32_literal);
-        let within = |first: &ProgramExpression, last: Option<&ProgramExpression>| {
+        let within = |required: RequiredCells<'_>| {
             symbolic_segment_covers(
                 &start,
                 &end,
-                first,
-                last,
+                required,
                 assumptions,
                 contract_environment,
                 at,
@@ -3177,7 +3231,7 @@ fn analyze_resource_fact_read_authority(
             )
         };
         let covered = constant_segment_covers_index(&start, &end, &read.index)
-            || within(&read.index, None)
+            || within(RequiredCells::Index(&read.index))
             || evaluated_index_is_inside_dimension(
                 &read.index,
                 length,
@@ -3188,7 +3242,7 @@ fn analyze_resource_fact_read_authority(
             || read
                 .enclosing_range
                 .as_ref()
-                .is_some_and(|(start, end)| within(start, Some(end)));
+                .is_some_and(|range| within(RequiredCells::Guarded(range)));
         if !covered {
             notes.push(format!(
                 "the available scalar facts do not prove that subscript `{}` is inside its dimension `0..{length}`",
@@ -3228,8 +3282,7 @@ fn analyze_resource_fact_read_authority(
                     || symbolic_segment_covers(
                         &segment.start,
                         &segment.end,
-                        start,
-                        Some(end),
+                        RequiredCells::Range(start, end),
                         assumptions,
                         contract_environment,
                         at,
@@ -3264,12 +3317,11 @@ fn analyze_resource_fact_read_authority(
             };
         }
         if same_cells {
-            if read.enclosing_range.as_ref().is_some_and(|(start, end)| {
+            if read.enclosing_range.as_ref().is_some_and(|range| {
                 symbolic_segment_covers(
                     &segment.start,
                     &segment.end,
-                    start,
-                    Some(end),
+                    RequiredCells::Guarded(range),
                     assumptions,
                     contract_environment,
                     at,
@@ -3284,8 +3336,7 @@ fn analyze_resource_fact_read_authority(
             if symbolic_segment_covers(
                 &segment.start,
                 &segment.end,
-                &read.index,
-                None,
+                RequiredCells::Index(&read.index),
                 assumptions,
                 contract_environment,
                 at,
@@ -3321,10 +3372,43 @@ fn analyze_resource_fact_read_authority(
             read.expression
         ));
     }
+    notes.extend(converted_guard_note(
+        read,
+        contract_environment,
+        at,
+        spec_definitions,
+    ));
     ResourceFactReadAuthorityAnalysis {
         covered: false,
         notes,
     }
+}
+
+/// Why a guard that looks like it bounds the index does not, for a refusal.
+fn converted_guard_note(
+    read: &ResourceFactRead,
+    contract_environment: ContractEnvironment<'_>,
+    at: &crate::kernel::ProgramPoint,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Option<String> {
+    let range = read.enclosing_range.as_ref()?;
+    let state = ExecutionState::at_point(at);
+    let [start, end] = [&range.start, &range.end].map(|bound| {
+        captured_segment_bound(&bound.value, contract_environment, &state, spec_definitions)
+    });
+    let index = &read.written_index;
+    Some(match converted_guard(range, &start?, &end?)? {
+        ConvertedGuard::Start => format!(
+            "the guard compares `{index}` as unsigned with `{}`, which a negative `{index}` passes; write a signed lower bound such as `0 <= {index}`",
+            describe_program_expression(&range.start.value)
+        ),
+        ConvertedGuard::End => {
+            let end = describe_program_expression(&range.end.value);
+            format!(
+                "the guard compares `{index}` with `{end}` as unsigned, where a negative `{end}` is large; state `fact 0 <= {end};` first or write `to_integer({index}) < to_integer({end})`"
+            )
+        }
+    })
 }
 
 fn resource_fact_read_authority_error(
@@ -3528,11 +3612,64 @@ fn segment_values_in_order(
     Some(order)
 }
 
+/// The bound whose comparison with the index may convert a negative value. A
+/// guard compares as C does, so a negative operand compared as unsigned counts
+/// as a large value: `0u32 <= k` admits `k: int32` at `-2`, and at `x == -1`,
+/// `k < x` admits nearly every `k: uint32`. Any other conversion leaves
+/// `start <= k < end` true of the values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConvertedGuard {
+    /// The index is converted, so `start` bounds nothing.
+    Start,
+    /// `end` is converted, which changes nothing when it is nonnegative.
+    End,
+}
+
+fn converted_guard(
+    range: &QuantifiedIndexRange,
+    start: &crate::kernel::ExecutionValue,
+    end: &crate::kernel::ExecutionValue,
+) -> Option<ConvertedGuard> {
+    use crate::kernel::MachineIntegerType;
+    // A Bool promotes to `int32`.
+    let [start_format, end_format] = [start, end].map(|value| {
+        MachineIntegerType::from_program_type(value.program_type())
+            .unwrap_or(MachineIntegerType::Int32)
+    });
+    let index = match range.index {
+        QuantifiedIndexType::Declared(format) => format,
+        QuantifiedIndexType::OfRangeBounds
+            if [start_format, end_format].contains(&MachineIntegerType::UInt64) =>
+        {
+            MachineIntegerType::UInt64
+        }
+        QuantifiedIndexType::OfRangeBounds => MachineIntegerType::Int32,
+    };
+    let compared_as_unsigned = |bound: MachineIntegerType| {
+        crate::kernel::machine_integer::conversion::usual_arithmetic_format(index, bound)
+            .is_none_or(|common| !common.is_signed())
+    };
+    if !range.start.exact && index.is_signed() && compared_as_unsigned(start_format) {
+        Some(ConvertedGuard::Start)
+    } else if !range.end.exact && end_format.is_signed() && compared_as_unsigned(end_format) {
+        Some(ConvertedGuard::End)
+    } else {
+        None
+    }
+}
+
+/// The cells a read needs covered: one index, a range, or all a guard admits.
+#[derive(Clone, Copy)]
+enum RequiredCells<'a> {
+    Index(&'a ProgramExpression),
+    Range(&'a ProgramExpression, &'a ProgramExpression),
+    Guarded(&'a QuantifiedIndexRange),
+}
+
 fn symbolic_segment_covers(
     available_start: &ProgramExpression,
     available_end: &ProgramExpression,
-    required_start: &ProgramExpression,
-    required_end: Option<&ProgramExpression>,
+    required: RequiredCells<'_>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     at: &crate::kernel::ProgramPoint,
@@ -3548,19 +3685,22 @@ fn symbolic_segment_covers(
     let Some(available_end) = evaluate(available_end) else {
         return false;
     };
-    let Some(required_start) = evaluate(required_start) else {
+    let Some(required_start) = evaluate(match required {
+        RequiredCells::Index(start) | RequiredCells::Range(start, _) => start,
+        RequiredCells::Guarded(range) => &range.start.value,
+    }) else {
         return false;
     };
     // An exclusive range end may equal the available end. A single
     // index must be strictly below it, and needs only one capture.
-    let end = match required_end {
-        Some(expression) => {
-            let Some(end) = evaluate(expression) else {
-                return false;
-            };
-            Some(end)
-        }
-        None => None,
+    let end = match required {
+        RequiredCells::Index(_) => None,
+        RequiredCells::Range(_, end) => Some(end),
+        RequiredCells::Guarded(range) => Some(&range.end.value),
+    };
+    let end = match end.map(evaluate) {
+        Some(None) => return false,
+        end => end.flatten(),
     };
     let (upper, relation) = match &end {
         Some(end) => (end, KernelComparisonOperator::LessEqual),
@@ -3569,7 +3709,7 @@ fn symbolic_segment_covers(
     let Some(zero) = evaluate(&crate::kernel::program_expression::int32_literal(0)) else {
         return false;
     };
-    let (Some(lower_bound), Some(upper_bound)) = (
+    let (Some(lower_bound), Some(mut upper_bound)) = (
         segment_values_in_order(
             &zero,
             &available_start,
@@ -3580,6 +3720,22 @@ fn symbolic_segment_covers(
     ) else {
         return false;
     };
+    if let (RequiredCells::Guarded(range), Some(end)) = (required, &end) {
+        match converted_guard(range, &required_start, end) {
+            None => {}
+            Some(ConvertedGuard::Start) => return false,
+            Some(ConvertedGuard::End) => {
+                let Some(nonnegative) = zero
+                    .comparison(KernelComparisonOperator::LessEqual, end)
+                    .ok()
+                    .flatten()
+                else {
+                    return false;
+                };
+                upper_bound = Proposition::And(Box::new(nonnegative), Box::new(upper_bound));
+            }
+        }
+    }
     crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
         && crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound)
 }
