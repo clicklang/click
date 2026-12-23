@@ -573,6 +573,7 @@ pub(super) fn symbolic_function_result(
     symbolic_contract_result(function.contract_interface(), variable)
 }
 
+#[cfg(test)]
 pub(super) fn symbolic_contract_result(
     interface: &FunctionContractInterface,
     variable: Variable,
