@@ -4738,6 +4738,52 @@ fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
 /// answered `false` here. That negative answer is not separation evidence:
 /// the free-retirement path separately requires separation before keeping a
 /// cached cell, and clears whole blocks for known aliases of the base.
+/// The bytes `[start, end)` of its block that a `byte_width` access at
+/// `pointer` stays within, for an offset that is one scaled index and a
+/// constant: the index's signed interval, or for an unsigned 64-bit index its
+/// unsigned interval, as the facts bound it.
+fn indexed_byte_bounds(
+    pointer: &Address,
+    byte_width: u32,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    let (atoms, shift) =
+        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&pointer.offset);
+    let [atom] = atoms.as_slice() else {
+        return None;
+    };
+    let (interval, scale) = match atom.view() {
+        OffsetView::Int32Scaled {
+            index: value,
+            byte_width: scale,
+        } => (
+            assumptions.signed_interval_view(value.operand_view()),
+            scale,
+        ),
+        // `values[x]` for an unsigned index scales its zero-extended
+        // 64-bit value; its range is the index's unsigned range.
+        OffsetView::Int64Scaled {
+            index: value,
+            byte_width: scale,
+            unsigned: true,
+        } => (
+            assumptions.unsigned_wide_index_interval_view(value.operand_view()),
+            scale,
+        ),
+        _ => return None,
+    };
+    if scale <= 0 {
+        return None;
+    }
+    let (low, high) = interval?;
+    let start = low.checked_mul(scale)?.checked_add(shift)?;
+    let end = high
+        .checked_mul(scale)?
+        .checked_add(shift)?
+        .checked_add(i64::from(byte_width))?;
+    Some((start, end))
+}
+
 fn heap_allocation_may_contain_pointer(
     base: &Address,
     pointer: &Address,
@@ -5429,16 +5475,15 @@ impl SymbolicMemory {
         candidates.any_element(&self.heap.uninitialized_allocations, |base| {
             heap_allocation_may_contain_pointer(base, pointer, assumptions)
         }) || candidates.any_entry(&self.heap.zeroed_prefix_allocations, |base, prefix| {
-            let Some(offset) = pointer.offset.as_const() else {
-                return false;
-            };
-            let Ok(offset) = u32::try_from(offset) else {
-                return false;
-            };
-            let Some(end) = offset.checked_add(byte_width) else {
-                return false;
-            };
-            heap_allocation_may_contain_pointer(base, pointer, assumptions) && end > *prefix
+            // Only bytes the facts place inside the prefix are known to be
+            // zero. An index they do not bound may reach the unwritten tail.
+            let in_prefix = pointer
+                .offset
+                .as_const()
+                .and_then(|start| Some((start, start.checked_add(i64::from(byte_width))?)))
+                .or_else(|| indexed_byte_bounds(pointer, byte_width, assumptions))
+                .is_some_and(|(start, end)| start >= 0 && end <= i64::from(*prefix));
+            !in_prefix && heap_allocation_may_contain_pointer(base, pointer, assumptions)
         })
     }
 
@@ -8676,47 +8721,9 @@ impl SymbolicMemory {
         if let Some(offset) = pointer.offset.as_const() {
             return self.written_interval(&pointer.base, offset, offset + i64::from(byte_width));
         }
-        let (atoms, shift) =
-            crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&pointer.offset);
-        let [atom] = atoms.as_slice() else {
-            return false;
-        };
-        let (interval, scale) = match atom.view() {
-            OffsetView::Int32Scaled {
-                index: value,
-                byte_width: scale,
-            } => (
-                assumptions.signed_interval_view(value.operand_view()),
-                scale,
-            ),
-            // `values[x]` for an unsigned index scales its zero-extended
-            // 64-bit value; its range is the index's unsigned range.
-            OffsetView::Int64Scaled {
-                index: value,
-                byte_width: scale,
-                unsigned: true,
-            } => (
-                assumptions.unsigned_wide_index_interval_view(value.operand_view()),
-                scale,
-            ),
-            _ => return false,
-        };
-        if scale <= 0 {
-            return false;
-        }
-        let Some((low, high)) = interval else {
-            return false;
-        };
-        let (Some(start), Some(end)) = (
-            low.checked_mul(scale)
-                .and_then(|bytes| bytes.checked_add(shift)),
-            high.checked_mul(scale)
-                .and_then(|bytes| bytes.checked_add(shift))
-                .and_then(|bytes| bytes.checked_add(i64::from(byte_width))),
-        ) else {
-            return false;
-        };
-        start < end && self.written_interval(&pointer.base, start, end)
+        indexed_byte_bounds(pointer, byte_width, assumptions).is_some_and(|(start, end)| {
+            start < end && self.written_interval(&pointer.base, start, end)
+        })
     }
 
     /// Whether any typed union overlay is recorded at exactly this pointer.
