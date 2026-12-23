@@ -8202,6 +8202,9 @@ pub enum ReturnedBorrowReason {
     NestedView,
     /// The output's `views` are under an `if` the caller has not decided.
     UndecidedView,
+    /// The output has a `views` and is counted: more than one unit, or one
+    /// of a family the call observes a count of.
+    CountedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
