@@ -2939,7 +2939,8 @@ pub(in crate::kernel) fn pointer_object_is_null_condition(
 /// Whether `defined(left - right)` follows without being stated: the pair
 /// shares an allocation, and an exact spelling of the two pointers either has
 /// one origin and explicit offsets in range, or displaces a pair whose
-/// distance is stated. Reads the two pointers' alias classes and proposes no
+/// distance is stated in the same direction: the opposite of a distance of
+/// `PTRDIFF_MIN` does not fit. Reads the two pointers' alias classes and proposes no
 /// other pointer.
 pub(in crate::kernel) fn pointer_distance_follows(
     assumptions: &PureFactContext,
@@ -2951,9 +2952,6 @@ pub(in crate::kernel) fn pointer_distance_follows(
             .equality_graph
             .knows_pointer_predicate(&pointer_distance_proposition(a, b))
     };
-    if stated(right, left) {
-        return true;
-    }
     if !assumptions.knows_same_allocation(left, right) {
         return false;
     }
@@ -2986,7 +2984,7 @@ pub(in crate::kernel) fn pointer_distance_follows(
                 left.clone().with_address(from),
                 right.clone().with_address(to),
             );
-            (stated(&origins.0, &origins.1) || stated(&origins.1, &origins.0))
+            stated(&origins.0, &origins.1)
                 && width
                     .is_some_and(|width| displaced_distance_guards(a, b, width).is_some_and(holds))
         })
