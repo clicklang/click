@@ -209,7 +209,7 @@ pub fn display_cpp_names(text: &str) -> std::borrow::Cow<'_, str> {
 /// The C++ path of each record of a program whose importer layout name
 /// differs from it, `Box__int__bool_false` for `Box<int, false>`, by layout
 /// name. A layout name is no encoding a diagnostic can decode.
-pub(crate) type RecordPaths = std::sync::Arc<BTreeMap<String, String>>;
+pub type RecordPaths = std::sync::Arc<BTreeMap<String, String>>;
 
 thread_local! {
     /// The record paths of the program this thread last loaded. Two programs
@@ -242,7 +242,7 @@ pub(super) fn register_record_paths(paths: &BTreeMap<String, String>) {
 
 /// Makes this thread print records as the program it now loads spells them:
 /// none, for a program with no such record or in another language.
-pub(crate) fn print_records_of(paths: &RecordPaths) {
+pub fn print_records_of(paths: &RecordPaths) {
     RECORD_PATHS.with_borrow_mut(|current| *current = Some(paths.clone()));
 }
 

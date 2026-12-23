@@ -225,7 +225,7 @@ pub struct PreparedExecution {
     /// `Stored<long long>`, is laid out as `Stored__long_long`.
     pub record_spellings: std::collections::BTreeMap<String, String>,
     /// The C++ path of each record whose layout name differs from it.
-    pub(crate) cpp_record_paths: cpp::names::RecordPaths,
+    pub cpp_record_paths: cpp::names::RecordPaths,
     /// The importer name of each C++ declaration named otherwise because
     /// another shares its path, as overloads do, by the name it has: a head
     /// at that path selects it by signature.
