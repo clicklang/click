@@ -452,8 +452,7 @@ impl ContractExitObligations {
         let mut proved = self.clone();
         match kind {
             ContractClosingGoal::ReturnedResources => {
-                if !outcome.is_exceptional
-                    && let FunctionOutcome::RuntimeError(error) = specification.outcome()
+                if let FunctionOutcome::RuntimeError(error) = specification.outcome()
                     && ((self.context.complete_boundary && self.checked_transition.is_none())
                         || !crate::kernel::functions::is_deferred_conditional_resource_effect_error(
                             error,
@@ -793,8 +792,11 @@ impl ContractExitObligations {
         for claim in &context.resource_claims {
             match claims.evidence(claim.key()) {
                 Some(crate::kernel::proof::ClaimGoalEvidence::Resource(receipt)) => {
+                    // A deferred clause names nothing it returns here. The
+                    // exit check below reads the clauses itself.
                     if receipt.defers_resource_transition {
-                        return Ok(());
+                        all_checked = false;
+                        continue;
                     }
                     returned = returned
                         .unchecked_with_facts(receipt.returned_resources.facts().iter().cloned());

@@ -497,7 +497,11 @@ chains such as `return echo(echo(echo(value)));`. Other arguments must be stable
 scalars: literals, locked compiler/constexpr constants, by-value scalar parameters
 or scalar locals, and supported integer/Boolean casts of these values. Their
 value cannot change across the nested call, and their evaluation is total, so
-all C++ argument orders agree. Namespace-scope signed-64 `constexpr` constants
+all C++ argument orders agree. When the nested call receives a pointer,
+reference or further call, the import therefore refuses a sibling that reads a
+local whose address the function takes or that it binds to a reference anywhere
+in its body, as in `h(l, g(&l))`; read the local in an earlier statement.
+Namespace-scope signed-64 `constexpr` constants
 with internal linkage are accepted with or without explicit `static`, under the
 existing bounded constant-graph checks. Concrete Boolean template substitutions
 also retain their resolved constant value. Field reads and supported casts of
@@ -1855,7 +1859,8 @@ against the contract the sidecar proves of that body. Clang's identity of the
 declaration must match too: a source's `static` function does not define one
 another source declares, nor `f(long)` a declared `f(long long)`, and the two
 are refused together. A project function that takes its symbol from an asm
-label, `alias`, `ifunc` or `weakref` is refused. The one-definition rule
+label, `alias`, `ifunc`, `weakref` or `#pragma redefine_extname` is refused.
+The one-definition rule
 is checked: two sources whose definitions of a function differ, whose
 declarations of it differ, or whose layouts of a record differ are refused,
 naming both sources. So are two sources that give a polymorphic class

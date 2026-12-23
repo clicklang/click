@@ -7558,10 +7558,6 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
-    pub(in crate::kernel) fn has_owned_composites(&self) -> bool {
-        self.storage.index.owned_composite_count != 0
-    }
-
     pub(in crate::kernel) fn has_folded_composites(&self) -> bool {
         // This index contains only composites and tokens, with composites first.
         self.storage
@@ -7570,6 +7566,60 @@ impl ResourceContext {
             .keys()
             .next()
             .is_some_and(|(family, _, _)| *family == ResourceFamily::Composite)
+    }
+
+    /// The owned folded resources, instances included, of each family `selects`
+    /// accepts. The shape indexes are keyed by family, so a family it refuses
+    /// costs one question, not a visit to its members.
+    pub(in crate::kernel) fn owned_folded_of_families<'a>(
+        &'a self,
+        selects: impl Fn(&str) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+        let composites = self
+            .storage
+            .index
+            .exact_shapes
+            .iter()
+            .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
+            .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .filter(move |((_, name, _), _)| selects(name))
+            .flat_map(|(_, entries)| entries.iter().copied());
+        let instances = self
+            .storage
+            .index
+            .instance_shapes
+            .iter()
+            .filter(move |((name, _), _)| selects(name))
+            .flat_map(|(_, entries)| entries.iter().copied());
+        composites
+            .chain(instances)
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|fact| fact.is_own())
+    }
+
+    /// The rights to receive a published payload, each with the payload's
+    /// family.
+    pub(in crate::kernel) fn owned_subscribers(
+        &self,
+    ) -> impl Iterator<Item = (&ResourceFact, &str)> {
+        self.storage
+            .index
+            .mutex_authorities
+            .iter()
+            .skip_while(|((family, _), _)| *family < ResourceFamily::Publication)
+            .take_while(|((family, _), _)| *family == ResourceFamily::Publication)
+            .flat_map(|(_, entries)| entries.iter().copied())
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter_map(|fact| match fact {
+                ResourceFact::Own(Resource::Publication(right), _)
+                    if right.side() == super::PublicationSide::Subscriber =>
+                {
+                    Some((fact, right.payload().family()))
+                }
+                _ => None,
+            })
     }
 
     /// Select folded composites without materializing unrelated memory facts.
@@ -7854,6 +7904,22 @@ impl ResourceContext {
         } else {
             Vec::new()
         }
+    }
+
+    /// [`Self::satisfies_fact`] for a fact that is handed on, so that its next
+    /// holder reads `start <= end` from its range
+    /// (`admitted_memory_range_span_facts`). Coverage does not order a viewed
+    /// range: its endpoints alone place a reversed one inside a held range.
+    pub fn supplies_fact_in_order(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.satisfies_fact(fact, assumptions)
+            && fact.memory_range().is_none_or(|range| {
+                self.storage.index.exact.contains_key(fact)
+                    || memory_range_runs_forward(range, assumptions)
+            })
     }
 
     pub fn satisfies_fact(&self, fact: &ResourceFact, assumptions: &PureFactContext) -> bool {
@@ -11058,14 +11124,22 @@ fn exact_resource_fact_entails(
 
 /// Whether `range` is proved to name no cell: its two endpoints are the same
 /// term or proved equal.
+///
+/// Such a range is supplied without a holder, so nothing else shows where it
+/// lies. A holder of 64-bit bounds also reads from them that the range ends
+/// within an object (`admitted_memory_range_span_facts`), so that has to be
+/// proved too. Otherwise the range needs a supplier like any other.
 pub(in crate::kernel) fn memory_range_is_proven_empty(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
     if let Some((start, end)) = range.wide_bound_operands() {
-        return crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
+        return (crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
             || assumptions.decide_boolean_operand(
                 StoredConditionTerm::word64_equal_views([start, end]).producer_view(),
+            ) == Some(true))
+            && assumptions.decide_boolean_operand(
+                super::contracts::wide_memory_range_end_is_in_an_object(range).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
@@ -12234,6 +12308,27 @@ fn byte_normalized_memory_range(range: &MemoryRange) -> MemoryRange {
     range.byte_normalized().with_carrier_of(range)
 }
 
+/// Whether [`byte_normalized_memory_range`] names every byte of an `Int32`
+/// range: neither its element count nor that count's bytes wrap.
+fn byte_count_is_exact(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    let width = range.element_width();
+    if let (Some(start), Some(end)) = (range.signed_constant_start(), range.signed_constant_end()) {
+        return (end - start)
+            .checked_mul(i64::from(width))
+            .is_some_and(|bytes| i32::try_from(bytes).is_ok());
+    }
+    let ends = [range.end_operand(), range.start_operand()];
+    let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, ends);
+    let width = KernelTerm::int32_literal(width);
+    let exact =
+        |operation, operands| assumptions.rebuilt_offset_operation_is_exact(operation, operands);
+    exact(crate::kernel::machine_integer::Operation::Subtract, ends)
+        && exact(
+            crate::kernel::machine_integer::Operation::Multiply,
+            [&count, &width].map(MachineOperandView::Shared),
+        )
+}
+
 /// Re-spells a range in another element width, naming the same bytes.
 ///
 /// `p[2..3]` at width 4 and `p[8..12]` at width 1 are two spellings of one
@@ -12922,11 +13017,15 @@ fn memory_range_covers_by_routes(
                 memory_range_covers_by_routes(&available, required, assumptions)
             });
         }
-        return memory_range_covers_by_routes(
-            &byte_normalized_memory_range(available),
-            &byte_normalized_memory_range(required),
-            assumptions,
-        );
+        // The byte count is a 32-bit product. A wrapped one still names only
+        // bytes an available range holds, but asks for too few of a required
+        // one's.
+        return byte_count_is_exact(required, assumptions)
+            && memory_range_covers_by_routes(
+                &byte_normalized_memory_range(available),
+                &byte_normalized_memory_range(required),
+                assumptions,
+            );
     }
     if available == required {
         return true;

@@ -511,12 +511,17 @@ private:
   std::optional<Json> lower_function(const clang::FunctionDecl *declaration) {
     if (is_axiom(declaration))
       return lower_axiom(declaration);
-    if (!refuse_other_symbol(declaration))
+    if (!check_function_attributes(declaration))
       return std::nullopt;
     if (is_external(declaration))
       return lower_axiom(declaration, /*external=*/true);
-    if (!refuse_optimizer_promises(declaration))
+    // `#pragma weak` marks a definition without a written attribute.
+    if (declaration->isWeak()) {
+      fail(declaration->getLocation(),
+           "a weak C++ function definition is not modeled: a call runs another "
+           "definition of the function when the program links one");
       return std::nullopt;
+    }
     // Clang has checked the definition. Keep its real signature, and
     // leave the body and its outgoing calls outside this capture. A pure
     // virtual method has none, and dispatch needs its overrides.
@@ -1532,6 +1537,22 @@ private:
     return false;
   }
 
+  // At an optimizing level Clang aligns each access through a pointer whose
+  // type is an alias declared `align_value`, and Click does not check that.
+  bool refuse_alias_promises(clang::QualType type, clang::SourceLocation location) {
+    if (!context_.getLangOpts().Optimize)
+      return true;
+    while (const auto *alias = type->getAs<clang::TypedefType>()) {
+      if (alias->getDecl()->hasAttr<clang::AlignValueAttr>()) {
+        fail(location, "the `align_value` attribute is an optimizer promise Click does not "
+                       "check; at an optimizing level Clang trusts it");
+        return false;
+      }
+      type = alias->desugar();
+    }
+    return true;
+  }
+
   std::optional<Json> lower_referent(clang::QualType type,
                                     clang::SourceLocation location,
                                     const clang::TypedefNameDecl *source_alias) {
@@ -1565,7 +1586,7 @@ private:
     }
     if (std_function_prototype(type) != nullptr)
       return lower_function_pointer_type(type, location);
-    if (!canonical_alignment(type, location))
+    if (!canonical_alignment(type, location) || !refuse_alias_promises(type, location))
       return std::nullopt;
     if (type->isVoidType()) {
       llvm::json::Object result;
@@ -7304,25 +7325,53 @@ private:
   }
 
   // At an optimizing level Clang trusts these attributes as promises from the
-  // programmer, and Click does not check them. A system-header function is an
-  // axiom whose contract Click supplies, so only the project's own
-  // declarations are refused (`docs/reference/cli/import.md#optimizer-promises`).
-  bool refuse_optimizer_promises(const clang::FunctionDecl *declaration) {
-    if (!context_.getLangOpts().Optimize)
-      return true;
-    auto refuse = [&](const clang::Attr *attribute) {
-      if (attribute->isImplicit())
-        return false;
-      if (!llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
+  // programmer, and Click does not check them.
+  static bool is_optimizer_promise(const clang::Attr *attribute) {
+    return llvm::isa<clang::NonNullAttr, clang::ReturnsNonNullAttr, clang::ConstAttr,
                      clang::PureAttr, clang::LeafAttr, clang::NoReturnAttr,
                      clang::CXX11NoReturnAttr, clang::C11NoReturnAttr,
                      clang::ReturnsTwiceAttr, clang::RestrictAttr, clang::AllocSizeAttr,
-                     clang::AllocAlignAttr, clang::AssumeAlignedAttr>(attribute))
+                     clang::AllocAlignAttr, clang::AssumeAlignedAttr, clang::AlignValueAttr,
+                     clang::NoEscapeAttr>(attribute);
+  }
+
+  // Attributes of a function or parameter that change neither which body a
+  // call runs nor what it does: diagnostics, inlining, placement and
+  // debugging. `override` and `final` are attributes to Clang too.
+  static bool is_neutral_attribute(const clang::Attr *attribute) {
+    return llvm::isa<clang::UnusedAttr, clang::WarnUnusedResultAttr, clang::DeprecatedAttr,
+                     clang::AnnotateAttr, clang::FormatAttr, clang::FormatArgAttr,
+                     clang::LifetimeBoundAttr, clang::NoInlineAttr, clang::AlwaysInlineAttr,
+                     clang::ColdAttr, clang::HotAttr, clang::FlattenAttr, clang::MinSizeAttr,
+                     clang::UsedAttr, clang::SectionAttr, clang::VisibilityAttr,
+                     clang::NoDebugAttr, clang::NoInstrumentFunctionAttr, clang::AbiTagAttr,
+                     clang::ExcludeFromExplicitInstantiationAttr, clang::OverrideAttr,
+                     clang::FinalAttr>(attribute);
+  }
+
+  // A system-header function is an axiom whose contract Click supplies, so
+  // only the project's own declarations are refused. An attribute that is
+  // neither a known promise nor known to be neutral is refused by name
+  // (`docs/reference/cli/capture.md#optimizer-promises`).
+  bool check_function_attributes(const clang::FunctionDecl *declaration) {
+    auto refuse = [&](const clang::Attr *attribute) {
+      // `#pragma redefine_extname` adds an implicit asm label, and a call then
+      // runs the function of that symbol.
+      if ((attribute->isImplicit() && !llvm::isa<clang::AsmLabelAttr>(attribute)) ||
+          is_neutral_attribute(attribute))
+        return false;
+      const std::string name = std::string("the `") + attribute->getSpelling() + "` attribute ";
+      if (!is_optimizer_promise(attribute)) {
+        fail(attribute->getLocation(),
+             name + "is not modeled on a C++ function or parameter: it may change what a "
+                    "call runs");
+        return true;
+      }
+      if (!context_.getLangOpts().Optimize)
         return false;
       fail(attribute->getLocation(),
-           std::string("the `") + attribute->getSpelling() +
-               "` attribute is an optimizer promise Click does not check; at an "
-               "optimizing level Clang trusts it");
+           name + "is an optimizer promise Click does not check; at an "
+                  "optimizing level Clang trusts it");
       return true;
     };
     for (const clang::FunctionDecl *redeclaration : declaration->redecls()) {
@@ -7334,23 +7383,6 @@ private:
           if (refuse(attribute))
             return false;
     }
-    return true;
-  }
-
-  // Sources are joined by what they declare, so a project function whose
-  // symbol an attribute takes from elsewhere is refused: a call would run
-  // another function. `#pragma redefine_extname` adds the same asm label.
-  bool refuse_other_symbol(const clang::FunctionDecl *declaration) {
-    for (const clang::FunctionDecl *redeclaration : declaration->redecls())
-      for (const clang::Attr *attribute : redeclaration->attrs())
-        if (llvm::isa<clang::AsmLabelAttr, clang::AliasAttr, clang::IFuncAttr,
-                      clang::WeakRefAttr>(attribute)) {
-          fail(attribute->getLocation().isValid() ? attribute->getLocation()
-                                                  : redeclaration->getLocation(),
-               "a C++ function of the project may not take its symbol from an asm "
-               "label, `alias`, `ifunc` or `weakref`");
-          return false;
-        }
     return true;
   }
 

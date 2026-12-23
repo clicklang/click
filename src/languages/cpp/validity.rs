@@ -4,8 +4,13 @@
 //! environments, or decides which lifetime combinations or integer widths Click
 //! supports. Local semantic validators reuse the metadata helpers for isolated
 //! validation; the function entry checks every node before profile rejection.
+//!
+//! Because it sees every node once, this pass also refuses a call whose result
+//! depends on the order its arguments are evaluated in: whether a local is
+//! exposed is known only once the whole function has been read.
 
 use super::schema::*;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 impl CppType {
@@ -125,6 +130,8 @@ pub(super) fn check_function_with_types(
         logical_source,
         alias_sources,
         type_check,
+        exposed_places: RefCell::default(),
+        unordered_loads: RefCell::default(),
     };
     identity(&function.declaration_id, &function.name, "function")?;
     function.span.validate(logical_source)?;
@@ -156,7 +163,8 @@ pub(super) fn check_function_with_types(
     for parameter in &function.parameters {
         checker.place(parameter)?;
     }
-    checker.body(&function.body)
+    checker.body(&function.body)?;
+    checker.unordered_loads_are_private()
 }
 
 fn identity(id: &str, name: &str, label: &str) -> Result<(), String> {
@@ -166,13 +174,75 @@ fn identity(id: &str, name: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The place a converted scalar load reads.
+fn scalar_load(expression: &CppExpression) -> Option<&CppPlaceReference> {
+    crate::instrumentation::record_deterministic_work(1);
+    match expression {
+        CppExpression::Load { place, .. } => Some(place),
+        CppExpression::LogicalNot { value, .. }
+        | CppExpression::IntegralCast { value, .. }
+        | CppExpression::EnumCast { value, .. }
+        | CppExpression::PointerQualification { value, .. }
+        | CppExpression::BytePointerCast { value, .. } => scalar_load(value),
+        _ => None,
+    }
+}
+
 struct Metadata<'a> {
     logical_source: &'a str,
     alias_sources: &'a BTreeSet<String>,
     type_check: &'a dyn Fn(&CppType) -> Result<(), String>,
+    /// The places whose address is taken or that a reference argument names.
+    exposed_places: RefCell<BTreeSet<String>>,
+    /// The identity and name of each scalar place an argument loads beside a
+    /// nested call that could reach it through a pointer or reference.
+    unordered_loads: RefCell<Vec<(String, String)>>,
 }
 
 impl Metadata<'_> {
+    fn expose(&self, place: &CppPlaceReference) {
+        self.exposed_places
+            .borrow_mut()
+            .insert(place.declaration_id.clone());
+    }
+
+    /// C++ leaves the order of a call's arguments unspecified, so a nested call
+    /// may run before or after a sibling load. The two orders agree only when
+    /// the call cannot write the loaded local. Any exposure in the function
+    /// counts: an address can be kept from an earlier statement or iteration.
+    fn record_unordered_loads(&self, arguments: &[CppCallArgument]) {
+        let reaches_storage = arguments.iter().any(|argument| match argument {
+            CppCallArgument::Call { arguments, .. }
+            | CppCallArgument::Construct { arguments, .. } => !scalar_only_arguments(arguments),
+            _ => false,
+        });
+        if !reaches_storage {
+            return;
+        }
+        for argument in arguments {
+            if let CppCallArgument::Value { value } = argument
+                && let Some(place) = scalar_load(value)
+            {
+                self.unordered_loads
+                    .borrow_mut()
+                    .push((place.declaration_id.clone(), place.name.clone()));
+            }
+        }
+    }
+
+    fn unordered_loads_are_private(&self) -> Result<(), String> {
+        let exposed = self.exposed_places.borrow();
+        for (declaration_id, name) in self.unordered_loads.borrow().iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if exposed.contains(declaration_id) {
+                return Err(format!(
+                    "C++ leaves the order of call arguments unspecified: an argument reads `{name}` beside a nested call that could write it, because the function takes its address or binds a reference to it; read `{name}` in an earlier statement"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn value_type(&self, value: &CppType) -> Result<(), String> {
         value.validate_aliases_in(self.alias_sources)?;
         (self.type_check)(value)
@@ -256,9 +326,13 @@ impl Metadata<'_> {
                 constant.span.validate(self.logical_source)?;
                 span
             }
-            CppExpression::Load { place, span, .. }
-            | CppExpression::AddressOf { place, span, .. } => {
+            CppExpression::Load { place, span, .. } => {
                 self.reference(place)?;
+                span
+            }
+            CppExpression::AddressOf { place, span, .. } => {
+                self.reference(place)?;
+                self.expose(place);
                 span
             }
             CppExpression::FunctionAddress { function, span, .. } => {
@@ -317,11 +391,15 @@ impl Metadata<'_> {
     }
 
     fn arguments(&self, arguments: &[CppCallArgument]) -> Result<(), String> {
+        self.record_unordered_loads(arguments);
         for argument in arguments {
             crate::instrumentation::record_deterministic_work(1);
             match argument {
                 CppCallArgument::Value { value } => self.expression(value)?,
-                CppCallArgument::Reference { place } => self.reference(place)?,
+                CppCallArgument::Reference { place } => {
+                    self.reference(place)?;
+                    self.expose(place);
+                }
                 CppCallArgument::RecordCopy {
                     place,
                     value_type,

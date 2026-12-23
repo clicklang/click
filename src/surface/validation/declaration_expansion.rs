@@ -581,7 +581,7 @@ pub(in crate::surface) fn reject_unimported_library_citations(
     // Library theorems are cited by their qualified identity, so a file
     // theorem may share a library theorem's bare name.
     let owners = library_theorem_owners()?;
-    let mut cited = BTreeSet::new();
+    let mut cited = crate::surface::AppliedProofs::default();
     for theorem in local.theorem_definitions() {
         for clause in theorem.ensures() {
             crate::surface::collect_applied_theorems_from_proof(&clause.proof, &mut cited);
@@ -595,6 +595,7 @@ pub(in crate::surface) fn reject_unimported_library_citations(
             crate::surface::collect_applied_theorems_from_proof(&clause.proof, &mut cited);
         }
     }
+    let cited = cited.theorems;
     if cited.is_empty() {
         return Ok(());
     }

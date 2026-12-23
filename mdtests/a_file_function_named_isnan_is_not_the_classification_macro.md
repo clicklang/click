@@ -3,7 +3,7 @@
 The function returns 5, a value the macro never has.
 
 ```c filename=a_file_function_named_isnan_is_not_the_classification_macro.c
-int32 isnan(double x) {
+static int32 isnan(double x) {
     return 5;
 }
 
