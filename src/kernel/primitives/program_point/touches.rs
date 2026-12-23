@@ -109,10 +109,15 @@ impl TouchObject {
         };
         let left = left.cloned().unwrap_or_else(untouched);
         let right = right.cloned().unwrap_or_else(untouched);
-        let origin = match (&left.origin, &right.origin) {
-            (Some(a), Some(b)) if a != b => return Self::stamped(touch),
-            (Some(a), _) | (None, Some(a)) => Some(a.clone()),
-            (None, None) => None,
+        // An object's cells are placed relative to its origin, where no origin
+        // means constant offsets into the object. Only an arm holding no
+        // cells can take the other's origin.
+        let origin = if left.origin == right.origin || right.cells.is_empty() {
+            left.origin.clone()
+        } else if left.cells.is_empty() {
+            right.origin.clone()
+        } else {
+            return Self::stamped(touch);
         };
         if !left.stamp.same(&right.stamp) {
             return Self::stamped(touch);
