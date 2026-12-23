@@ -779,6 +779,10 @@ written and timed.
 
 ## Other notes
 
+- `RECORD_DISPLAY` (process-wide C++ class names, exposed by #7613) fails up to
+  three `cpp_virtual_override*` mdtests when they share a process. Text only.
+  Fixed on `claude/soundness-22-record-names`; PR when #7630 merges. Until then
+  run gates with `--no-fail-fast`.
 - Crash, not a hole (lane 23): a call that returns a block whose size it writes
   itself (`allocates(result, n[0])`) panics in `fresh_result_claim`
   (`kernel/functions.rs`). Fixed locally, about 45 lines; one PR with the two
