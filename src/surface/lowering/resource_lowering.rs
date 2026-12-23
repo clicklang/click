@@ -766,7 +766,8 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
 
 /// Visits each cell of one struct object at `element_pointer` with its
 /// type: every scalar leaf at its own offset, the fields of an embedded
-/// struct flattened to its scalar leaves, and each union field whole.
+/// struct flattened to its scalar leaves. A union field has no cell: which
+/// member its bytes hold, and so their type, is chosen by each read.
 pub(in crate::surface) fn visit_struct_object_cells(
     layout: &crate::languages::interface::RecordLayout,
     element_pointer: &Address,
@@ -777,18 +778,6 @@ pub(in crate::surface) fn visit_struct_object_cells(
         memory = visit_typed_cells(
             element_pointer.offset_by_bytes(offset_bytes),
             interface_type.to_kernel_type(),
-            memory,
-            &mut visit,
-        );
-    }
-    for field in layout
-        .fields()
-        .values()
-        .filter(|field| field.interface_type().union_name().is_some())
-    {
-        memory = visit_typed_cells(
-            element_pointer.offset_by_bytes(field.offset_bytes()),
-            field.interface_type().to_kernel_type(),
             memory,
             &mut visit,
         );
