@@ -1090,11 +1090,12 @@ fn a_returned_temporary_renames_a_pointer_read_only_once_a_callee_receives_it() 
             .unchanged_since(&unplaced, 4)
             .and_then(|version| version.id())
     };
-    let call = |state: &ExecutionState, created: Option<&AddressBase>, received: &[&AddressBase]| {
-        let mut state = state.clone();
-        state.complete_staged_memory_as_call_effect(created, received);
-        state
-    };
+    let call =
+        |state: &ExecutionState, created: Option<&AddressBase>, received: &[&AddressBase]| {
+            let mut state = state.clone();
+            state.complete_staged_memory_as_call_effect(created, received);
+            state
+        };
     let entry = version(&start).expect("a version at entry");
     let temporary = AddressBase::Temporary(38_172);
     let created = call(&start, Some(&temporary), &[]);
