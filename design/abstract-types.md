@@ -2,9 +2,9 @@
 
 Status: approved (2026-12-01); section 2 revised the same day to zero-byte
 allocations; a declared type's value revised 2026-12-04 to include what it owns
-through itself. Steps 1-3 (`alignof(T)`, zero-byte ranges and allocations, and
-`Box<T>` at a type parameter) are implemented; step 4's groundwork is (4a
-below); the rest of step 4 and step 5 are not.
+through itself. Steps 1–4 and part of step 5 are implemented. See the
+[plan](#plan) for the Rust milestones and [generics](generics.md) for the
+proposal to share type resources and bounds across languages.
 
 ## Scope
 
@@ -20,7 +20,7 @@ design. It cannot verify a library once for its users, and an instance's
 proof would differ from its siblings' only where the generic code depends on
 facts the abstract proof cannot see.
 
-## Problem
+## Original problem
 
 `fn boxed<T>(x: T) -> Box<T> { Box::new(x) }` imports, and its contract
 calls the library's `Box::new<T>` at the abstract `T`. Two clauses of that
@@ -41,7 +41,7 @@ inner box too, and dropping the outer box drops it. A generic proof that
 cannot say "whatever `T` owns" verifies only containers of values that own
 nothing.
 
-## Today
+## Starting point
 
 - `sizeof(T)` is a term, `sizeof<T>`, that is each instance's own number
   (`TypeParameterName::size_term`). A raw pointer to a `T` designates
@@ -354,8 +354,7 @@ Each step is one pull request.
      returns `*b`. A whole `sizeof(T)` value a resource owns is one cell of
      type `T` (`ResourceCellLayout::name_range`), so `T(*self)` in `Box<T>`
      reads a value, and a `sizeof(T)` read is named by the last change to its
-     object (`ProgramPoint::unchanged_since_extent`). Moving a box out of a
-     box and acceptance case 3 remain.
+     object (`ProgramPoint::unchanged_since_extent`).
    - Moving a box out of a box (implemented; `unwrap_nested` in
      `design/charon-trial/owned-generics`).
    - A declared type's value includes its owned cells' values, and an
@@ -391,8 +390,8 @@ Each step is one pull request.
      `T((*b).value)`. A field of abstract type in a whole object of symbolic
      layout is held by that object.
 
-Paused here (2026-12-05) while the kernel's type representation is reworked
-in another thread. Two box special cases remain in
+Work paused here on 2026-12-05. The [kernel type migration](kernel-types.md)
+has since landed. Two box special cases remain in
 `src/surface/parser/rust_type_resources.rs`:
 
 - `Option<Box<R>>` is its own importer type (`Type::OptionBox`, the box's
