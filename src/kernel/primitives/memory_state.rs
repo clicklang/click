@@ -4837,6 +4837,19 @@ impl SymbolicMemory {
             .is_some_and(|block| block.declared_scalar_type.is_some())
     }
 
+    /// Whether a store at `pointer` must find the owner of the bytes it
+    /// writes. Every declared object, automatic or static, has one explicit
+    /// owner. Folding or transferring that owner leaves no second right to
+    /// write the object by name, so a folded fact cannot outlive its cells.
+    pub(in crate::kernel) fn store_requires_held_owner(&self, pointer: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.blocks.get(&pointer.base).is_some_and(|block| {
+            block.declared_scalar_type.is_some()
+                || pointer.base.is_local_block()
+                || pointer.base.is_static_storage_block()
+        })
+    }
+
     /// The declared class of the object `pointer` lies in, when its block
     /// records one (`design/effective-types.md`).
     pub(in crate::kernel) fn declared_class(

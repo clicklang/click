@@ -21,5 +21,5 @@ int32 increment() {
 ```
 
 ```expect
-fail: outside the mutable footprint
+fail: missing resource fact `owns calls[0..1]`
 ```

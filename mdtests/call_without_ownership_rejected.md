@@ -24,5 +24,5 @@ int32 bump() {
 ```
 
 ```expect
-fail: outside the mutable footprint
+fail: missing resource fact `owns g[0..1]`
 ```
