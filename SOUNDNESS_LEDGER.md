@@ -737,6 +737,9 @@ written and timed.
 
 ## Other notes
 
+- Reviewer: no bypass in #7610 or #7611. #7611 loses true resource definitions
+  with offset subscripts into a two-dimensional array (`m[1][k + 2]`); lane 14
+  to restore them.
 - #7609 loses one true claim: a loop that writes `produces`d memory with no
   `owns` clause. A mutex's protected resource can't hold a borrow (lane 29).
 - Crash (lanes 26 and 3; lane 27 taking it): "unsupported written UInt64
