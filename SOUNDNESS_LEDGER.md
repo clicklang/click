@@ -11,7 +11,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 5 | 3 | unary `+` does not promote | small | PR #7587 |
 | 6 | 3 | GNU statement expressions hide effects from the evaluation-order check | small | lane 3, PR B |
 | 7 | 3 | `x = x++` and similar unsequenced assignments accepted (undefined behavior; no wrong output seen) | small | lane 3, PR B |
-| 8 | 17, 6, 8 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
+| 8 | 17, 6, 8, 5 | integer addresses of different blocks decided never equal, even after free, across scopes, or one past the end | LARGE | needs user decision; lane 8 prototype refuses all false claims, checking what breaks |
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | PR #7579, auto-merge requested; also covers changed `static` functions and constant function tables |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
@@ -57,7 +57,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 51 | 1 | a pointer distance outside `ptrdiff_t` passes as `defined(q - p)`, so `false` follows from any non-null byte pointer (`assumptions.rs:3998`, `eval/operators.rs:2300`); the axiom `uint8_pointer_distance_of_offset_uint64` is a second route | LARGE | needs user decision; lane 1 may land the axiom bound alone and will measure option 1 |
 | 52 | 3 | array initializer lists have no evaluation-order check (unspecified by the standard; no wrong output seen) | small | lane 3, PR B |
 | 53 | 3 | a call through a function pointer ignores side effects in the arguments on the pointer; clang and gcc disagree | small | lane 3, PR B |
-| 54 | 11 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
+| 54 | 11, 24 | Rust recursion through a trait method is never checked for termination, so `0 == 1` verifies (`surface/verification.rs` ~2947, `kernel/termination.rs` ~4103) | expected small | lane 11 fixing first |
 | 55 | 11, 13 | a `diverges` contract reached through a struct field, implication, resource fact or `executes` theorem lets a function claim to return (`kernel/termination.rs` ~3940) | expected small | lane 11, second PR |
 | 56 | 16 | a folded resource outlives the local variable it owns, so a dangling read verifies (`eval/statements.rs` ~6654) | expected small | lane 16, after 33 |
 | 57 | 16, 8, 4, 5 | a bare `{ ... }` block never ends its locals' lifetimes, so a dangling read verifies with no written proof (`languages/c/syntax.rs` ~10610) | likely LARGE; may change step counts | lane 16 to measure |
@@ -66,7 +66,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 60 | 21 | C++ default arguments folded as constants though evaluated at run time (`__builtin_is_constant_evaluated`) | small | lane 21 |
 | 61 | 21 | C++ `__restrict` on references and `this`, and address spaces on referents, are ignored | small | lane 21 |
 | 62 | 14, 18 | SEVERE: a resource body may read memory it does not own in a bound, base, argument or quantity; change that cell while folded and ownership appears from nothing | size not settled; depends on shipped examples | lane 14 checking |
-| 63 | 11 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | expected small | lane 11, one PR with 54 |
+| 63 | 11, 24 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | expected small | lane 11, one PR with 54 |
 | 64 | 14 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | lane 14, one PR with 62 if the corpus allows |
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
 | 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
