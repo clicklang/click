@@ -3076,9 +3076,11 @@ impl ProgramPoint {
         format: MachineIntegerType,
     ) -> Option<Self> {
         let held = self.seen_memory().memory().known_retained_value(cell)?;
-        let (held_format, word) = held.written_machine()?;
-        let (point, address, _) = word.written_input_view().written_read_point()?;
-        (held_format == format && address == *cell).then(|| point.clone())
+        let (_, word) = held.written_machine()?;
+        let (point, address, kind) = word.written_input_view().written_read_point()?;
+        // Signed and unsigned 64-bit words share the same Bits64 read.
+        (LoadKind::of_type(format.program_type()) == Some(kind) && address == *cell)
+            .then(|| point.clone())
     }
 
     pub fn ordinary_typed_version(

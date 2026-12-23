@@ -12056,26 +12056,21 @@ fn synthesize_spelled_point_read(
                 None
             };
         }
-        // A typed word load can select another version than the changed-cell
-        // lookup used by a rewrite. `exact` names this recorded point when
-        // the ordinary typed load would not.
+        // Without an indexed version a load can return the cell's own
+        // stored read, or fall back to the ordinary cell walk. Preserve an
+        // inferred version when that walk selects it: pinning it with exact
+        // would prevent a later address rewrite from reselecting the cell.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
-            && MachineIntegerType::from_program_type(ty).is_some()
+            && let Some(format) = MachineIntegerType::from_program_type(ty)
             && version.is_cell_version()
             && state.program_point().names_exact_read(version)
-            && if matches!(pointer.base, AddressBase::Load(_)) {
-                !selects_at(state, ty)
-            } else {
-                // The memory can hold this cell's own value as it was read at
-                // another point; a plain load then returns that read.
-                MachineIntegerType::from_program_type(ty)
-                    .and_then(|format| {
-                        state
-                            .program_point()
-                            .materialized_word_read(pointer, format)
-                    })
-                    .is_some_and(|held| held != *version)
-            }
+            && (state
+                .program_point()
+                .materialized_word_read(pointer, format)
+                .is_some_and(|held| held != *version)
+                || matches!(pointer.base, AddressBase::Load(_))
+                    && !selects_at(state, ty)
+                    && !unchanged_at(state))
         {
             return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
         }

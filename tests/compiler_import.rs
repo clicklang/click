@@ -2761,3 +2761,104 @@ fn project_execution_boundary_for_capture_and_refresh() {
     );
     assert!(load().prepared_sources(&requested).unwrap().is_some());
 }
+
+#[test]
+fn replay_regression_symbolic_byte_through_a_published_pointer() {
+    let project = Project::new();
+    configure_userspace(&project);
+    // Taking p's address retires its local storage at return. The heap byte
+    // remains live. Expansion rewrites its address after citing the saved read.
+    let c = r"typedef struct { char *str; void *(*allocate)(unsigned long); } Buf;
+int f(Buf *b, unsigned long n, unsigned long j) {
+    unsigned char *p = b->allocate(n);
+    if (!p) return 0;
+    unsigned char **q = &p;
+    b->str = (char *)p;
+    return 1;
+}
+";
+    let proof = r#"verifying "main.c";
+contract void* Allocate(uint64 size) {
+    requires 0u64 < size and size <= 2147483647u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+int32 f(Buf* b, uint64 n, uint64 j) {
+    owns b->str;
+    views b->allocate;
+    requires Allocate(b->allocate);
+    requires j < n;
+    requires 0u64 < n and n < 2147483647u64;
+    if result != 0 {
+        produces allocation(b->str, n);
+    }
+    ensures true;
+} by {
+    step_until(statement(1).entry);
+    branch { true => { step_until(function.exit); } false => {} }
+    step_until(function.exit);
+    have at(statement(3).exit, (b->str as (uint8 *))[j]) == 7u8 implies
+        (b->str as (uint8 *))[j] == 7u8 by {
+        intro() {
+            have (b->str as (uint8 *)) == at(statement(3).exit, program::p) by { close(); }
+            rewrite((b->str as (uint8 *)), at(statement(3).exit, program::p));
+            close();
+        }
+    }
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    let path = project.0.join("main.click");
+    fs::write(&path, proof).unwrap();
+    create_lock(&project.config()).unwrap();
+    // The CLI replays the expanded claim with search disabled.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
+        .current_dir(&project.0)
+        .args(["expand", "--claim"])
+        .arg(claims::location(&path, "have at(statement(3).exit"))
+        .args(["--in-place", "main.click"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_ne!(project.proof(), proof);
+}
+
+#[test]
+fn replay_regression_integer_theorem_parameters_shadow_c_pointers() {
+    let project = Project::new();
+    configure_userspace(&project);
+    // Proving the indexed store applies a theorem about Integer parameters
+    // a and b. The caller's pointers have different element types.
+    let c = r"typedef struct { unsigned long len; char *str; } Buf;
+int f(Buf *b, Buf *s, unsigned char *a, unsigned long n) {
+    unsigned char *p = a;
+    if (!p) return 0;
+    p[n-1] = 0;
+    return 1;
+}
+";
+    let proof = r#"verifying "main.c";
+int32 f(Buf* b, Buf* s, uint8* a, uint64 n) {
+    owns b->str;
+    owns a[0u64..n];
+    owns b->len; owns s->len; views s->str;
+    requires 0u64 < n and n < 2147483647u64;
+    ensures true;
+} by {
+    step_until(statement(1).entry);
+    branch { true => { step_until(function.exit);
+} false => {} }
+    step_until(function.exit);
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    verify_c_prepared_sources(proof, &imports).unwrap();
+}
