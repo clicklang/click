@@ -17,7 +17,7 @@ int pointee(int *q) { int *p = 0; return *({ p = q; p; }); }
 verifying "order.c";
 int32 sum(int32 x, int32 y) {
     owns gx;
-    requires gx == 1 && x == 2 && y == 3;
+    requires gx == 1 and x == 2 and y == 3;
     ensures result == 3;
 }
 int32 own() { ensures result == 5; }
