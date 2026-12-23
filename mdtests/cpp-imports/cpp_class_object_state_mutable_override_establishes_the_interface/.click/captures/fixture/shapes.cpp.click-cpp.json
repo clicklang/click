@@ -639,7 +639,7 @@
         "start_line": 1
       },
       "virtual_methods": [
-        "virtual void set(int half) noexcept = 0"
+        "virtual void set(int half) noexcept = 0 // 193235df0cf21c819af3d65f74a496752680d3cac2b62d88f596798fe3874f2a"
       ]
     },
     {
@@ -700,7 +700,7 @@
         "start_line": 4
       },
       "virtual_methods": [
-        "void set(int half) noexcept override {\n    this->side = half;\n}\n"
+        "void set(int half) noexcept override {\n    this->side = half;\n}\n // 658ca2a9b6f07f5f1d9377fe641e7f7d93f26538d4ed65610fc862e15b731cbd"
       ]
     }
   ],

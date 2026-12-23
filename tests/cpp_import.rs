@@ -24879,7 +24879,7 @@ int32 probe() { ensures result == 0; }
 /// different virtual methods are refused, whichever of them a call reaches.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports sixteen C++ sources"]
+#[ignore = "nightly: exports thirty C++ sources"]
 fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
@@ -24897,6 +24897,14 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
     let two = "virtual int n(int k) const noexcept { return 3; } \
                virtual int p(int k) const noexcept { return 4; }";
     let out_of_line = "virtual int n(int k) const noexcept;";
+    let names_k = "virtual int n(int k) const noexcept { return (int)K; }";
+    let calls_h = "virtual int n(int k) const noexcept { return h(); }";
+    let template = |value: i32| {
+        format!(
+            "{base}template<class T> struct V : A {{ T v; explicit V(T a) noexcept : v(a) {{}} \
+             virtual int n(int k) const noexcept {{ return {value}; }} }};\nusing B = V<int>;\n"
+        )
+    };
     for (name, first, second, defined, refusal) in [
         ("same", class(two), class(two), "", None),
         (
@@ -24950,6 +24958,83 @@ fn linked_cpp_sources_agree_on_a_class_s_virtual_methods() {
             class("virtual int n(int k) const noexcept { return 4; }"),
             "",
             Some(DIFFERENT),
+        ),
+        // The same text, which means something else in each source.
+        (
+            "another constant",
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            format!("constexpr long K = 2;\n{}", class(names_k)),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another helper",
+            format!(
+                "static int h() noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "static int h() noexcept {{ return 2; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another constant below a helper",
+            format!(
+                "constexpr long K = 1; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "constexpr long K = 2; inline int h() noexcept {{ return (int)K; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another default argument",
+            format!(
+                "inline int h(long k = 1) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            format!(
+                "inline int h(long k = 2) noexcept {{ return 1; }}\n{}",
+                class(calls_h)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another inline body after the class",
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 3; }}\n",
+                class(out_of_line)
+            ),
+            format!(
+                "{}inline int B::n(int k) const noexcept {{ return 4; }}\n",
+                class(out_of_line)
+            ),
+            "",
+            Some(DIFFERENT),
+        ),
+        (
+            "another template body",
+            template(3),
+            template(4),
+            "",
+            Some("declare the virtual methods of `V<int>` differently"),
+        ),
+        (
+            "the same meaning",
+            format!(
+                "constexpr long K = 1; constexpr long J = 5;\n{}",
+                class(names_k)
+            ),
+            format!("constexpr long K = 1;\n{}", class(names_k)),
+            "",
+            None,
         ),
     ] {
         let project = scratch_copy("linked-classes");
