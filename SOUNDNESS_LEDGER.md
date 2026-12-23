@@ -85,7 +85,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
 | 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, with PR B |
-| 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | small | lane 25, after #7579 merges |
+| 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; lane 25 measuring one design |
 | 83 | 16 | folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290) | size not settled | lane 16, with lane 14 (same gap as part of 62) |
 | 84 | 7 | an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`) | small if no proof depends on it | lane 7, after 30 |
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9 fixing |
@@ -434,6 +434,19 @@ among them. Cause: `languages/c/source.rs` treats an unknown name as undefined.
 Suggested fix: refuse a conditional that tests a name the compiler or a
 modelled header defines and Click does not, unless the program defined it.
 That could refuse real sources that test `__GNUC__`.
+
+### 82. A contract proved for another file's function of the same name
+
+`a.c` and `b.c` each define `static int g(int x)`, returning 1 and 0. `g.click`
+proves `result == 1` for `a.c`'s copy; `b.click` imports it and verifies `b.c`,
+where `fb` calls `g`. `click verify <directory>` accepts `fb` returning 1; it
+returns 0. Refusing unless both sidecars verify the same source file also
+refuses at least 33 imported contracts in `examples/rbtree`, whose copies are
+textually identical, and `static inline` helpers from shared headers.
+
+Options: (1) compare a structural identity of the definition and everything it
+reaches; (2) the importing sidecar verifies the contract against its own body;
+(3) stopgap: print an assumption line for each such contract, refusing nothing.
 
 ## Other notes
 
