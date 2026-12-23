@@ -391,6 +391,23 @@ pub(super) fn exact_resource_interfaces_match(
             return Ok(false);
         }
     }
+    // The clauses left are read where the implementation has returned, so its
+    // guarantees may relate their guards. They say nothing about its inputs.
+    let mut returned = assumptions.clone();
+    if function
+        .resource_ensures()
+        .iter()
+        .any(|resource| resource.guard().is_some())
+    {
+        assume_contract_propositions(
+            function_post,
+            function_entry,
+            function.contract_ensures(),
+            &mut returned,
+            budget,
+        )?;
+    }
+    let assumptions = &returned;
     for (contract_resource, function_resource) in contract
         .resource_ensures()
         .iter()
@@ -463,7 +480,8 @@ fn clause_fits(
 
 /// Whether `supplier` applies wherever `receiver` does, for two clauses over
 /// the same resource. A clause with no `if` always applies. Each side is the
-/// clause with its entry and evaluation states.
+/// clause with its entry and evaluation states. The guards may be written
+/// differently: the supplier's is decided once, under the receiver's.
 fn clause_supplies(
     supplier: (&ResourceSpec, &ExecutionState, &ExecutionState),
     receiver: (&ResourceSpec, &ExecutionState, &ExecutionState),
@@ -473,24 +491,6 @@ fn clause_supplies(
     let Some(supplier_guard) = supplier.0.guard() else {
         return Ok(true);
     };
-    let mut applies = |guard, entry, state| {
-        evaluate_guarded_contract_condition_with_loop_entry(
-            guard,
-            state,
-            Some(entry),
-            assumptions,
-            budget,
-        )
-    };
-    if applies(supplier_guard, supplier.1, supplier.2) == Some(true) {
-        return Ok(true);
-    }
-    let Some(receiver_guard) = receiver.0.guard() else {
-        return Ok(false);
-    };
-    if applies(receiver_guard, receiver.1, receiver.2) == Some(false) {
-        return Ok(true);
-    }
     let mut lower = |guard, entry, state| {
         lower_spec_proposition_at_state_with_loop_entry(
             state,
@@ -500,12 +500,37 @@ fn clause_supplies(
             budget,
         )
     };
-    let supplier = lower(supplier_guard, supplier.1, supplier.2)?;
-    let receiver = lower(receiver_guard, receiver.1, receiver.2)?;
-    let ([supplier], [receiver]) = (supplier.as_slice(), receiver.as_slice()) else {
+    let supplied = lower(supplier_guard, supplier.1, supplier.2)?;
+    let [supplied] = supplied.as_slice() else {
         return Ok(false);
     };
-    Ok(supplier.proposition == receiver.proposition)
+    let mut where_received = assumptions.clone();
+    if let Some(receiver_guard) = receiver.0.guard() {
+        let received = lower(receiver_guard, receiver.1, receiver.2)?;
+        if let [received] = received.as_slice() {
+            if supplied.proposition == received.proposition {
+                return Ok(true);
+            }
+            assume_contract_proposition(&mut where_received, received.proposition.clone());
+        }
+        if evaluate_guarded_contract_condition_with_loop_entry(
+            receiver_guard,
+            receiver.2,
+            Some(receiver.1),
+            assumptions,
+            budget,
+        ) == Some(false)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(evaluate_guarded_contract_condition_with_loop_entry(
+        supplier_guard,
+        supplier.2,
+        Some(supplier.1),
+        &where_received,
+        budget,
+    ) == Some(true))
 }
 
 fn resource_fact_supports_framed_refinement(resource: &ResourceFact) -> bool {

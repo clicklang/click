@@ -1249,6 +1249,7 @@ pub(super) fn function_refines_named_contract_in_case(
                 .fresh_result_allocation_guards()
                 .next()
                 .is_none(),
+        function_interface.fresh_result_allocation_possibly_empty(),
     );
     // The post states carry the post instances, so a guarantee written over
     // `t.model` reads the fields the call produced while `old(t.model)` still

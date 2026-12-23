@@ -4251,9 +4251,16 @@ fn execute_verified_function_applications_with_suspension(
                         budget,
                     ) == Some(true)
                 });
+            let may_be_empty =
+                fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = stated
                 .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(interface, result_identity, fresh)
+                    symbolic_contract_result_with_freshness(
+                        interface,
+                        result_identity,
+                        fresh,
+                        may_be_empty,
+                    )
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {

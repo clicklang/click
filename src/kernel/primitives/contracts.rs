@@ -836,15 +836,22 @@ impl FunctionContractInterface {
     /// differ from others' (`AddressBase::possibly_empty_heap`). Read from
     /// the contract's text, so it is fact-stable.
     pub(crate) fn fresh_result_allocation_possibly_empty(&self) -> bool {
-        if !self.fresh_result_allocation {
-            return false;
-        }
-        self.result_allocations()
-            .filter_map(|(_, arguments)| arguments.get(1))
-            .any(Self::allocation_size_may_be_zero)
+        self.fresh_result_sizes_not_shown_positive()
+            .next()
+            .is_some()
     }
 
-    fn allocation_size_may_be_zero(bytes: &SpecExpression) -> bool {
+    /// The sizes `n` of `allocates(result, n)` whose text allows zero.
+    pub(crate) fn fresh_result_sizes_not_shown_positive(
+        &self,
+    ) -> impl Iterator<Item = &SpecExpression> {
+        self.result_allocations()
+            .filter(|_| self.fresh_result_allocation)
+            .filter_map(|(_, arguments)| arguments.get(1))
+            .filter(|bytes| Self::allocation_size_may_be_zero(bytes))
+    }
+
+    pub(crate) fn allocation_size_may_be_zero(bytes: &SpecExpression) -> bool {
         let crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value)) =
             bytes
         else {
