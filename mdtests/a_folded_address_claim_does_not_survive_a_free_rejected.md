@@ -23,5 +23,5 @@ int32 f(int32* q) {
 ```
 
 ```expect
-fail: cannot claim pointer arithmetic
+fail: cannot claim an element's address
 ```

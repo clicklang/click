@@ -1922,8 +1922,8 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::IndeterminatePointeeType => {
             "pointer operation has no known pointee type".to_string()
         }
-        crate::kernel::RuntimeError::PointerArithmeticDefinedness => {
-            crate::kernel::RuntimeError::POINTER_ARITHMETIC_DEFINEDNESS_MESSAGE.to_string()
+        crate::kernel::RuntimeError::ElementAddressDefinedness => {
+            crate::kernel::RuntimeError::ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE.to_string()
         }
         crate::kernel::RuntimeError::ThinPointerRequired { operation } => {
             crate::kernel::RuntimeError::thin_pointer_required_message(operation)

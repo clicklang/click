@@ -17,5 +17,5 @@ int32 f() { ensures result == 7; }
 ```
 
 ```expect
-fail: cannot claim pointer arithmetic
+fail: cannot claim an element's address
 ```

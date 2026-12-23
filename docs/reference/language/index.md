@@ -2121,10 +2121,10 @@ nothing of their own, owing their right side's domain only where the left
 does not decide the result. A form with no operand expressions, such as a
 variable or a literal, is defined.
 
-`defined(...)` cannot claim pointer arithmetic: `defined(p + i)` and
-`defined(&p[i])` are refused, even where the object is known. C defines such an
-address only inside the object, or one past its end, and a state that does not
-know the object could not tell. State the bounds of `i`, or `defined(p[i])` for
+`defined(...)` cannot claim an element's address: `defined(&p[i])` is refused,
+even where the object is known. C defines such an address only inside the
+object, or one past its end, and a state that does not know the object could
+not tell. State the bounds of `i`, or `defined(p[i])` for
 the element's read
 (`mdtests/defined_of_an_address_is_not_a_theorem_about_every_pointer_rejected.md`).
 
