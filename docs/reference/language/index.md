@@ -2403,6 +2403,14 @@ A contract's net transfer of members is checked against the same facts:
 a one-member release, so these clauses cannot mint or drop a member without
 the corresponding counter update.
 
+A loop reads the counts and members of its head on every pass, so a back edge
+must return each population to the head's count with the same members held.
+A body may create a member and destroy it again
+(`mdtests/a_loop_body_may_create_and_destroy_a_member.md`), but may not keep
+one (`mdtests/a_loop_body_cannot_keep_a_member_it_created.md`) or spend the
+one the head holds
+(`mdtests/a_loop_cannot_spend_one_member_on_every_pass.md`).
+
 `create(authority(object_ref(obj)))` establishes an empty population and
 `destroy(authority(object_ref(obj)))` retires one whose count is zero
 (`mdtests/authority_count_after_cleanup.md`; the lifecycle of a heap

@@ -1096,7 +1096,9 @@ fn loop_state_components_match_at_back_edge_inner(
     ) {
         changed.push("resource ownership");
     }
-    if !crate::kernel::api::population_observations_equal(top_state, next_state) {
+    if !crate::kernel::api::population_observations_equal(top_state, next_state)
+        || !next_state.returns_populations_of(top_state)
+    {
         changed.push("counted resource populations");
     }
     if top_state.borrow_ledger != next_state.borrow_ledger {
