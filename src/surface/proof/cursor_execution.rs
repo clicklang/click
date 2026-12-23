@@ -99,7 +99,7 @@ pub(super) fn check_concrete_branch_interface(
                 if !is_observed_core
                     && !state
                         .resources()
-                        .satisfies_fact(&expected, concrete_facts.assumptions())
+                        .supplies_fact_in_order(&expected, concrete_facts.assumptions())
                 {
                     return Err(ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `{interface_name}` did not establish resource fact: {}",

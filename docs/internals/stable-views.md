@@ -38,7 +38,9 @@ cell does not protect the pointee unless the resource body includes it. An
 empty range grants no dereference, protects nothing, and proves neither
 nonnullness nor a live allocation. A call requirement whose range endpoints
 are equal under the checked context needs no backing or borrow transition,
-matching the resource algebra's empty-range entailment. Unknown endpoints
+matching the resource algebra's empty-range entailment. With 64-bit endpoints
+the context must also show that the end lies within an object, because the
+callee may use that bound and no backing supplies it. Unknown endpoints
 continue through ordinary backing checks.
 
 ## Laws
