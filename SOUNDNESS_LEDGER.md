@@ -85,6 +85,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 79 | 23 | Rust: a discarded expression loses its panic check, so `let _ = a / b;` verifies with `b == 0` (`rust/charon/temporaries.rs`, `remove_unused`) | small | lane 23, next PR |
 | 80 | 23 | Rust: a slice argument is read after a later argument reassigns the slice (same file, `resolve`) | small | lane 23, same PR as 79 |
 | 81 | 3 | `(gx + x) + bump(x = 5)` verifies with one order; re-reading a global around a call returns before the assignment-against-read check; not compiled | small | lane 3, with PR B |
+| 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | small | lane 25, after #7579 merges |
 
 ## Large findings
 
