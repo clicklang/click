@@ -3165,8 +3165,11 @@ fn pointer_offsets_equal_with_resolved_atoms(
             if let OffsetView::Int32Scaled { index, byte_width } = atom.view()
                 && let Some(known) =
                     assumptions.known_signed_constant_after_normalization_view(index.operand_view())
+                && let Some(sum) = known
+                    .checked_mul(byte_width)
+                    .and_then(|bytes| constant.checked_add(bytes))
             {
-                constant += known * byte_width;
+                constant = sum;
                 continue;
             }
             unresolved.push(atom);

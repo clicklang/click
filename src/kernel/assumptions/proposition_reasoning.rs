@@ -3235,7 +3235,14 @@ impl PureFactContext {
         proposition: &Proposition,
         condition: BooleanOperandView<'_>,
     ) -> Vec<Proposition> {
-        let Proposition::ForAll { var, body, .. } = proposition else {
+        // The candidates are `int32` words, so no other binder takes them.
+        let Proposition::ForAll {
+            var,
+            sort: Sort::INT32,
+            body,
+            ..
+        } = proposition
+        else {
             return Vec::new();
         };
         Self::guided_forall_condition_candidates(**var, body, condition)

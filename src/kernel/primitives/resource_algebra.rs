@@ -4453,6 +4453,7 @@ impl ResourceContext {
                     &available,
                 ))
                 && memory_range_covers_by_routes(&available, required, assumptions)
+                && supplied_range_fits_one_span(&available, required, assumptions)
         } else {
             resource_fact_entails(available, required, assumptions)
         }
@@ -4637,8 +4638,8 @@ impl ResourceContext {
         Some((next, supports, next_origins))
     }
 
-    /// A whole object of a symbolic layout reserved from its pieces: the
-    /// object held with holes and, for each hole, that whole field. By the
+    /// An object of a symbolic layout reserved from its pieces: the object
+    /// held with more holes and, for each further hole, that whole field. By the
     /// layout's rule the field fills its hole and no other field's bytes, so
     /// together they are the object, as `symbolic_object_with_field` joins
     /// them. The pieces are found by their `SymbolicField` keys, one index
@@ -4650,7 +4651,7 @@ impl ResourceContext {
     ) -> Option<(Self, Vec<ResourceOccurrenceId>)> {
         let range = required.memory_own_range()?;
         let layout = range.symbolic_object()?;
-        if range.has_holes() || required.owned_quantity()? != 1 {
+        if required.owned_quantity()? != 1 {
             return None;
         }
         let base = range.base().clone();
@@ -4685,7 +4686,12 @@ impl ResourceContext {
         }
         let object = object?;
         let mut joined = self.fact(object).memory_own_range()?.clone();
-        let holes = joined.holes().to_vec();
+        let holes = joined
+            .holes()
+            .iter()
+            .copied()
+            .filter(|hole| !range.holes().contains(hole))
+            .collect::<Vec<_>>();
         let mut pieces = vec![object];
         for hole in &holes {
             let field = *fields.get(hole)?;
@@ -4696,7 +4702,10 @@ impl ResourceContext {
             )?;
             pieces.push(field);
         }
-        if holes.is_empty() || !symbolic_object_covers_object(&joined, range) {
+        if holes.is_empty()
+            || joined.holes() != range.holes()
+            || !symbolic_object_covers_object(&joined, range)
+        {
             return None;
         }
         let supports = pieces.iter().map(|entry| self.occurrence(*entry)).collect();
@@ -4735,7 +4744,8 @@ impl ResourceContext {
                 .checked_sub(range.signed_constant_start()?)?
                 .checked_mul(i64::from(range.element_width()))?,
         };
-        if end <= 0 {
+        // The pieces cover the bytes, but no piece bounds the whole request.
+        if end <= 0 || !range.has_wide_bounds() && !int32_range_fits_one_span(range, assumptions) {
             return None;
         }
         let start = range.start_pointer();
@@ -8040,10 +8050,15 @@ impl ResourceContext {
             // on a persistent branch. The caller retains every occurrence;
             // indexed selection stops at a gap instead of normalizing candidates.
             if fact.owned_quantity() == Some(1) {
-                return self
+                let consumed = self
                     .clone()
                     .consume_unit_owned_memory(fact, assumptions, None, true)
                     .is_some();
+                // An object with fields taken out is also covered by one
+                // held object that has them, which the candidates decide.
+                if consumed || !range.has_holes() {
+                    return consumed;
+                }
             }
             let candidates = self.memory_fact_candidates(range, fact.is_own(), assumptions);
             if candidates.entries.iter().any(|entry| {
@@ -8805,6 +8820,9 @@ impl ResourceContext {
                 .is_some_and(|support| {
                     support.memory_range() == Some(range)
                         || memory_range_runs_forward(range, assumptions)
+                            && support.memory_range().is_none_or(|support| {
+                                supplied_range_fits_one_span(support, range, assumptions)
+                            })
                 });
             return supported.then_some(self);
         }
@@ -8886,6 +8904,14 @@ impl ResourceContext {
             )
         {
             return Some(self);
+        }
+        // The object of a symbolic layout can be held as its fields.
+        if range.symbolic_object().is_some()
+            && let Some((remaining, _)) = self
+                .clone()
+                .reserve_symbolic_object_from_pieces(required, assumptions)
+        {
+            return Some(remaining);
         }
         // A constant request can cross a symbolic partition boundary.
         if range.has_symbolic_bounds()
@@ -10994,6 +11020,7 @@ fn memory_resource_fact_entails(
                 return false;
             };
             memory_range_covers(&available, required, assumptions)
+                && supplied_range_fits_one_span(&available, required, assumptions)
         }
         (_, _) if required.memory_own_range().is_some() => {
             let Some(available) = available.memory_own_range() else {
@@ -11001,6 +11028,7 @@ fn memory_resource_fact_entails(
             };
             let required = required.memory_own_range().expect("checked above");
             memory_range_covers(available, required, assumptions)
+                && supplied_range_fits_one_span(available, required, assumptions)
         }
         _ => false,
     }
@@ -11050,12 +11078,15 @@ fn consume_memory_resource_fact(
             .is_some_and(|available| {
                 memory_range_covers(&available, required, assumptions)
                     && (available == *required || memory_range_runs_forward(required, assumptions))
+                    && supplied_range_fits_one_span(&available, required, assumptions)
             })
             .then_some(ResourceFactConsumption::Preserve);
     }
     if let Some(required) = required.memory_own_range() {
         let available = available.memory_own_range()?;
-        if !memory_range_covers(available, required, assumptions) {
+        if !memory_range_covers(available, required, assumptions)
+            || !supplied_range_fits_one_span(available, required, assumptions)
+        {
             return None;
         }
         return Some(ResourceFactConsumption::Replace(
@@ -15047,22 +15078,74 @@ fn merge_abutting_memory_ranges(
     let [left_start, left_end] = left.stored_bounds();
     let [right_start, right_end] = right.stored_bounds();
     let joined = |start: &StoredMachineTerm, end: &StoredMachineTerm| {
-        MemoryRange::from_bound_operands(
+        let range = MemoryRange::from_bound_operands(
             left.base().clone(),
             start.clone(),
             end.clone(),
             left.element_width(),
             RangeIndexKind::Int32,
         )
-        .with_carrier_of(left)
+        .with_carrier_of(left);
+        int32_range_fits_one_span(&range, assumptions).then_some(range)
     };
     if bitvector_operands_proven_equal(left.end_operand(), right.start_operand(), assumptions) {
-        return Some(joined(left_start, right_end));
+        return joined(left_start, right_end);
     }
     if bitvector_operands_proven_equal(right.end_operand(), left.start_operand(), assumptions) {
-        return Some(joined(right_start, left_end));
+        return joined(right_start, left_end);
     }
     None
+}
+
+/// Whether `required` keeps the 32-bit span bound when taken from `available`.
+///
+/// Part of a range that has the bound has it too. A range with 64-bit bounds
+/// does not, and an allocated block can be longer than any `Int32` range.
+fn supplied_range_fits_one_span(
+    available: &MemoryRange,
+    required: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    !available.has_wide_bounds()
+        || required.has_wide_bounds()
+        || int32_range_fits_one_span(required, assumptions)
+}
+
+/// Whether an `Int32` range is proved to fit one range's 32-bit byte span.
+///
+/// Every holder of a range reads that bound from it
+/// (`admitted_memory_range_span_facts`), so it is proved where a range is
+/// formed: from several pieces, since each having it says nothing about their
+/// sum, and from a 64-bit supplier ([`supplied_range_fits_one_span`]). Byte
+/// ranges need nothing: `int32` endpoints that run forward are always less
+/// than `2^32` bytes apart.
+pub(in crate::kernel) fn int32_range_fits_one_span(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = range.element_width();
+    if width == 1 {
+        return true;
+    }
+    let (start, end) = (range.start_operand(), range.end_operand());
+    let limit = super::contracts::memory_range_element_count_limit(width);
+    if let Some(count) =
+        crate::kernel::assumptions::affine_bitvector_difference_constant_views(end, start)
+    {
+        return count.rem_euclid(1i64 << 32) <= i64::from(limit);
+    }
+    let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, [end, start]);
+    super::contracts::memory_range_element_count_guard_views(
+        MachineOperandView::Shared(&count),
+        width,
+    )
+    .into_iter()
+    .all(|guard| match guard {
+        Proposition::ConditionIs(condition, true) => {
+            quantity_condition_holds(assumptions, condition)
+        }
+        _ => false,
+    })
 }
 
 /// `range` restated over `base`, naming exactly the same elements.
@@ -15955,6 +16038,7 @@ mod shared_wide_bound_tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );
