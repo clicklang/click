@@ -15119,7 +15119,10 @@ fn supplied_range_fits_one_span(
 /// sum, and from a 64-bit supplier ([`supplied_range_fits_one_span`]). Byte
 /// ranges need nothing: `int32` endpoints that run forward are always less
 /// than `2^32` bytes apart.
-pub(in crate::kernel) fn int32_range_fits_one_span(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+pub(in crate::kernel) fn int32_range_fits_one_span(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
     let width = range.element_width();
     if width == 1 {
         return true;
