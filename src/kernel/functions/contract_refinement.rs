@@ -100,6 +100,20 @@ pub(super) fn check_refinement_interfaces(
             budget,
         )?;
     }
+    if !refinement_initialization::refinement_preserves_initialization(
+        contract,
+        function,
+        contract_entry,
+        function_entry,
+        contract_post,
+        function_post,
+        assumptions,
+        budget,
+    )? {
+        return Err(ContractRefinementPreparationError::Incompatible(
+            "the source contract reads memory the target contract leaves unwritten, or returns unwritten memory the target contract promises initialized",
+        ));
+    }
     check_refinement_write_ranges(
         contract,
         function,
@@ -184,6 +198,18 @@ pub(super) fn checked_access_mode_refinement_adapter(
     }
     if !own_to_view {
         return Ok(None);
+    }
+    if !refinement_initialization::refinement_preserves_initialization(
+        contract,
+        function,
+        contract_entry,
+        function_entry,
+        contract_post,
+        function_post,
+        assumptions,
+        budget,
+    )? {
+        return Ok(Some(false));
     }
 
     // Evaluate both sides into checked contexts before planning.  Supplying

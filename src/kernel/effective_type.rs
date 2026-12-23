@@ -311,10 +311,13 @@ impl CAccessClass {
                 let container = &access.0;
                 container == object || object.may_embed(container) || container.may_embed(object)
             }
-            (Self::Member(access), _) => access
-                .1
-                .as_ref()
-                .is_none_or(|member| member.may_access(object)),
+            // An unclassed member is a function pointer or a pointer to a
+            // union. No classed object has such a type, and `void *` stands
+            // for any pointer.
+            (Self::Member(access), _) => match &access.1 {
+                Some(member) => member.may_access(object),
+                None => *object == Self::VOID_POINTER,
+            },
             (_, Self::Struct(object)) => object.may_contain(self),
             (Self::Pointer { .. }, Self::Pointer { .. }) => {
                 *self == Self::VOID_POINTER || *object == Self::VOID_POINTER
@@ -331,8 +334,12 @@ impl CAccessClass {
     /// is consistent with what a member access through that struct may
     /// touch, so a pointer to a member of an enclosing struct is accepted.
     pub fn may_designate(&self, object: &Self) -> bool {
-        match self {
-            Self::Struct(container) => Self::member(container.clone(), None).may_access(object),
+        match (self, object) {
+            (Self::Struct(container), Self::Struct(_)) => {
+                Self::member(container.clone(), None).may_access(object)
+            }
+            // Which member the callee accesses is not known here.
+            (Self::Struct(_), _) => true,
             _ => self.may_access(object),
         }
     }
@@ -491,5 +498,15 @@ mod tests {
         let callbacks = CAccessClass::Struct(contents.build("ops"));
         assert!(pointer(CScalarClass::Int, true, 1).may_access(&callbacks));
         assert!(!LONG.may_access(&callbacks));
+        let CAccessClass::Struct(ops) = callbacks.clone() else {
+            unreachable!()
+        };
+        let callback = CAccessClass::member(ops, None);
+        assert!(callback.may_access(&callbacks));
+        assert!(callback.may_access(&CAccessClass::VOID_POINTER));
+        assert!(!callback.may_access(&pointer(CScalarClass::Int, true, 1)));
+        assert!(!callback.may_access(&LONG));
+        // A call does not say which member it accesses.
+        assert!(callbacks.may_designate(&LONG));
     }
 }
