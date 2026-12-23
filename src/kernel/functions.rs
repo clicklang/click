@@ -6212,46 +6212,20 @@ fn refresh_call_written_locals<'a>(
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only blocks named by this effect or its checked alias
-    // class, never the caller's unrelated local environment.
-    let mut refreshed_blocks = BTreeSet::new();
+    // memory. Visit only the local this effect names, or those its pointer
+    // may reach, never the caller's unrelated local environment. The callee
+    // writes only what it was given, so a local whose cell the caller `kept`
+    // is not one of them.
+    let mut refreshed = BTreeSet::new();
     for range in effects {
-        // Unnamed memory can hold any local the caller folded away. One the
-        // caller still holds itself is not in it.
-        if range.is_unnamed_footprint() {
-            let forgotten = state
-                .locals
-                .automatic_slots()
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter(|slot| {
-                    state.memory().known_value(slot).is_none()
-                        && state
-                            .locals
-                            .name_for_slot(slot)
-                            .and_then(|name| state.locals.scalar_object_type(name))
-                            .is_some_and(|ty| {
-                                assumptions
-                                    .owned_member_holding_access(kept, slot, ty.byte_width())
-                                    .is_none()
-                            })
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            for slot in forgotten {
+        let base = range.base();
+        if base.base.is_local_block() {
+            if refreshed.insert(base.base.clone()) {
+                let slot = Address::new(base.base.clone(), AddressOffset::constant(0));
                 crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
-            continue;
-        }
-        for block in std::iter::once(range.base().base.clone()).chain(
-            assumptions
-                .equality_graph
-                .local_slot_alias_blocks(range.base()),
-        ) {
-            if !refreshed_blocks.insert(block.clone()) {
-                continue;
-            }
-            let slot = Address::new(block, AddressOffset::constant(0));
-            crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
+        } else if refreshed.insert(base.base.clone()) {
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, kept, assumptions);
         }
     }
 }
