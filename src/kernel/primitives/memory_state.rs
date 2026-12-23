@@ -5134,6 +5134,24 @@ impl SymbolicMemory {
         )
     }
 
+    /// The unwritten objects recorded in `block` itself, with their sizes in
+    /// bytes. Seeks to the block and charges one work unit for each object.
+    pub(in crate::kernel) fn unwritten_objects_in_block<'a>(
+        &'a self,
+        block: &'a AddressBase,
+    ) -> impl Iterator<Item = (&'a Address, u32)> + 'a {
+        self.heap
+            .uninitialized_objects
+            .range::<_, Address>((
+                std::ops::Bound::Included(Address::first_key_of(block)),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(move |(object, _)| object.base == *block)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .filter(|(_, size)| **size != 0)
+            .map(|(object, size)| (object, *size))
+    }
+
     pub(in crate::kernel) fn with_block_or_read_only(
         self,
         block: impl Into<AddressBase>,
