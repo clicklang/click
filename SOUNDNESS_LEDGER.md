@@ -807,6 +807,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- `loop ensuring { fact 0 == 1; }` is silently not checked when the guard is
+  `a && b`, and in one `do`/`while` with a `break` (lane 12). The fact can't be
+  used later, so no false claim follows, but nothing tells the user. Lane 12
+  tracing it. 177, 178, 188, 194 and 197 add no new hole inside loops.
 - Nightly: `resource_field_memory_endpoint_rejects_out_of_bounds_fold` fails
   since #7590 (lane 19 built both sides): still refused, less helpful message.
   Lane 14 restores the message or updates the fixture, with 65 and 96.
