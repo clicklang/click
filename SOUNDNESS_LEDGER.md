@@ -343,6 +343,7 @@ local libc++ copy, which is not included.
 | 237 | 22 | C++: a `const int` initialized by a function trusted through its interface file may be evaluated at compile time and take the `__builtin_is_constant_evaluated()` branch; 1 proved, 2 returned; another route to 60 (not rerun here) | about 90 lines, written; system-header functions stay trusted | lane 22, PR after #7698 merges |
 | 238 | 20 | low: a global variable named like a library function (`int strlen;` in another file) takes its symbol, so the call jumps into data and crashes with gcc while the caller is proved to return (`238`) | probably small | lane 20, after the 226 PR |
 | 239 | 9 | a resource's `fact viewable(q[..])` about memory the resource doesn't hold stays true after that memory is freed; by hand-written fold and unfold (`239`); same family: `fact live(q)` through a predicate or a rebound name lets such a resource be lent (`definition_validation.rs` ResourceReadCollector, `expression_analysis.rs`) | small | lane 9 fixing |
+| 240 | 22 | low, C++: a `static` `extern "C"` function in a namespace, marked `used`, takes the symbol of a declared `extern "C"` function of that name under g++ -O2 (2 where 1 is proved; clang gives 1); also definitions spelled `_Z1gv` (a reserved name) | small | lane 22, after 236 and 237 |
 
 ## Large findings
 
