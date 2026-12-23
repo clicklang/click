@@ -56,11 +56,11 @@
         "sources": {
           "boxed.cpp": {
             "artifact": {
-              "bytes": 21075,
+              "bytes": 21211,
               "path": ".click/captures/fixture/boxed.cpp.click-cpp.json",
-              "sha256": "572f4003775f2b5cb2b972d84d3125f9a715b136ab685193cb3a870402db4b0c"
+              "sha256": "184baf58689f7cb50e9fe5ea122cf82b086388742d016e79e2ea8e7bb340fd1e"
             },
-            "identity": "ce211f2ef2a4c70e6240124534491dc4cceb9b5e7333a9becd5098df6aec7504",
+            "identity": "2d7fada033eb7260a50d874c1cb5dae0491d3ed04394012c82caf420642d9958",
             "inputs": {
               "$unit/boxed.cpp": "74d19ffd27d1578263bd4ab552a1106b0fe7fa50b517647a4c6d7a33b016bbe9"
             }
