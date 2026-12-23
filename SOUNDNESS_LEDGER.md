@@ -822,6 +822,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Reviewer, 11:36 UTC: no bypass and nothing lost in #7681 (293 false claims) or
+  #7678 (111; the one accepted is row 74, now with a loop-body form,
+  `74/loop_body`, where gcc and clang return 4 and 5 is claimed).
 - #7682 (215) refuses one true program master verifies (`215/control`): a loop
   that writes a local through a pointer equal to its address only by a fact.
   Lane 12 restores it together with 16/d in its next PR.
