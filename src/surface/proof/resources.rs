@@ -1488,6 +1488,13 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     };
     let mut surface_substitutions =
         resource_argument_substitutions(definition, resource, claim_label, tactic_index)?;
+    let mut state = state;
+    crate::kernel::select_opened_instance(
+        &abstract_resource,
+        function.composite_resource_definitions(),
+        &mut state,
+        available_pure_facts.assumptions(),
+    );
     extend_substitutions_with_witnesses(
         &mut surface_substitutions,
         definition,
@@ -1903,6 +1910,7 @@ fn project_held_resource_observable_facts(
     available_pure_facts: &mut ProofResourcePureFacts,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<SymbolicMemory, String> {
+    let resource = &ResourceContext::one_held_unit(resource);
     let (name, resource_arguments) = match resource.resource() {
         Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
             return Ok(state.memory().clone());
@@ -2674,6 +2682,42 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     let composite_body = definition
         .composite_body()
         .expect("composite_resource_law_definition should require a composite body");
+    let mut abstract_resource = lower_resource_clause_at_state_with_assumptions(
+        resource,
+        parameter_binding,
+        &state,
+        result,
+        available_pure_facts.assumptions(),
+        Some(spec_definitions),
+    )?;
+    let requested_quantity = abstract_resource.owned_quantity_stored().cloned();
+    let assumptions = available_pure_facts.assumptions().clone();
+    if let Some(authority) = state
+        .resources()
+        .directly_supporting_fact(&abstract_resource, &assumptions)
+        .or_else(|| {
+            (!matches!(resource, ResourceClause::Quantified { .. }))
+                .then(|| {
+                    let viewed = ResourceFact::View(abstract_resource.resource().clone());
+                    state
+                        .resources()
+                        .directly_supporting_fact(&viewed, &assumptions)
+                })
+                .flatten()
+        })
+    {
+        abstract_resource = authority.clone();
+    }
+    // Everything below reads the body of this one instance.
+    abstract_resource = crate::kernel::select_opened_instance(
+        &abstract_resource,
+        crate::surface::verification::compiled_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+        &mut state,
+        &assumptions,
+    );
     let mut substitutions =
         resource_argument_substitutions(definition, resource, claim_label, tactic_index)?;
     extend_substitutions_with_witnesses(
@@ -2695,14 +2739,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         claim_label,
         tactic_index,
     )?);
-    let mut abstract_resource = lower_resource_clause_at_state_with_assumptions(
-        resource,
-        parameter_binding,
-        &state,
-        result,
-        available_pure_facts.assumptions(),
-        Some(spec_definitions),
-    )?;
     let body_active = composite_resource_body_is_active_with_assumptions(
         definition,
         abstract_resource.resource(),
@@ -2752,24 +2788,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &[]
     };
     let one = crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::Int32, 1);
-    let requested_quantity = abstract_resource.owned_quantity_stored().cloned();
-    let assumptions = available_pure_facts.assumptions().clone();
-    if let Some(authority) = state
-        .resources()
-        .directly_supporting_fact(&abstract_resource, &assumptions)
-        .or_else(|| {
-            (!matches!(resource, ResourceClause::Quantified { .. }))
-                .then(|| {
-                    let viewed = ResourceFact::View(abstract_resource.resource().clone());
-                    state
-                        .resources()
-                        .directly_supporting_fact(&viewed, &assumptions)
-                })
-                .flatten()
-        })
-    {
-        abstract_resource = authority.clone();
-    }
     let opening_view = abstract_resource.is_view();
     let borrowed_parent_binding = if opening_view {
         unique_borrowed_resource_dependency(&state, &abstract_resource).map_err(|message| {
@@ -3569,7 +3587,11 @@ fn fold_composite_resources_on_outcome_with_facts(
             }
         }
         let resource = &frozen_resource;
-        if !composite_body.witnesses().is_empty() {
+        // Another instance with these arguments may be held. When the resource
+        // hides a pointer that one is a separate resource, which this fold
+        // leaves alone; it is this body's own only while its body is open.
+        let held_beside_its_body;
+        let folded_instance = {
             let resource = match resource {
                 ResourceClause::Quantified { resource, .. } => resource.as_ref(),
                 _ => resource,
@@ -3582,6 +3604,21 @@ fn fold_composite_resources_on_outcome_with_facts(
                 pure_facts.assumptions(),
                 Some(spec_definitions),
             )?;
+            held_beside_its_body = matches!(closure, ResourceBodyClosure::CloseOpen { .. })
+                || current
+                    .resources()
+                    .satisfies_fact(&target, pure_facts.assumptions())
+                    && (composite_body.witnesses().is_empty()
+                        || matches!(
+                            target.resource(),
+                            Resource::Composite { name, arguments }
+                                if current.population_body_is_open(name, arguments)
+                        ));
+            if held_beside_its_body {
+                // The folded resource was held while its body was open, so
+                // nothing named before it closes speaks of the body.
+                current.renew_witness_names();
+            }
             let held = current.resources().clone();
             crate::kernel::choose_fold_witnesses(
                 &target,
@@ -3592,8 +3629,14 @@ fn fold_composite_resources_on_outcome_with_facts(
                 current,
                 &held,
                 pure_facts.assumptions(),
-            );
-        }
+            )
+            .ok_or_else(|| {
+                ClickError::new(format!(
+                    "`{claim_label}` path {path_index}: could not bind the witnesses of `fold({})`",
+                    describe_resource_clause(resource)
+                ))
+            })?
+        };
         let state = &*current;
         let mut substitutions =
             resource_argument_substitutions(definition, resource, claim_label, path_index)?;
@@ -3692,7 +3735,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 )));
             }
             body_active &= quantity_is_positive;
-            if state.resources().satisfies_fact(&population, assumptions) {
+            if held_beside_its_body {
                 // Exact execution preserves the abstract contract resource
                 // while the proof may still carry its exposed body. This is
                 // representation state, independent of whether the resource
@@ -4194,7 +4237,9 @@ fn fold_composite_resources_on_outcome_with_facts(
             .map_err(refuse)?
         };
         let mut written_contained = Vec::new();
-        for (source, mut lowered) in contained_clauses.iter().zip(children) {
+        let mut folded_children = Vec::new();
+        let mut taken_instances = BTreeSet::new();
+        for (clause, (source, mut lowered)) in contained_clauses.iter().zip(children).enumerate() {
             let written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
                 ClickError::new(format!(
                     "`{claim_label}` path {path_index}: could not instantiate `fold({})`: {message}",
@@ -4324,6 +4369,16 @@ fn fold_composite_resources_on_outcome_with_facts(
                     lowered = viewed;
                 }
             }
+            if lowered.is_own()
+                && let Some(held) = post_state
+                    .resources()
+                    .held_instance_of(&lowered, &taken_instances)
+                && let Some(instance) = held.owned_held_instance()
+            {
+                lowered = held.clone();
+                taken_instances.insert(instance);
+                folded_children.push((clause, lowered.clone()));
+            }
             lowered_contained.push(lowered);
             written_contained.push(written);
         }
@@ -4368,7 +4423,11 @@ fn fold_composite_resources_on_outcome_with_facts(
                 result,
                 pure_facts.assumptions(),
                 Some(spec_definitions),
-            )?;
+            )?
+            .as_instance_of(&folded_instance);
+            for (clause, child) in &folded_children {
+                post_state.nest_instance(&folded_instance, *clause, child);
+            }
             // Move only the selected principal views. A whole group can reuse
             // its hold. If siblings remain, give the head a separate hold so
             // consuming it cannot end the siblings' borrow.
@@ -4569,6 +4628,12 @@ fn fold_composite_resources_on_outcome_with_facts(
                         .map_err(ClickError::new)?,
                 );
             }
+        }
+        if !closing_view
+            && (folded_representation_already_present
+                || matches!(closure, ResourceBodyClosure::CloseOpen { .. }))
+        {
+            post_state.replace_held_instance(&folded_instance);
         }
         // The checker must name exactly the resource whose captured arguments
         // were used for this exchange, rather than reevaluating the source

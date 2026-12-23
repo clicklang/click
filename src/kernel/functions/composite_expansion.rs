@@ -57,6 +57,10 @@ pub(super) fn expand_composite_resource_tree(
     if !context.facts().contains(composite) {
         return Ok(context.clone());
     }
+    // One fact stands for the instance here, so its body, its relations and
+    // its facts name the same pointers.
+    let identified = context.identified(composite, None);
+    let composite = &identified;
     let Resource::Composite { name, .. } = composite.resource() else {
         return Ok(context.clone());
     };
@@ -377,8 +381,9 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             })?;
         bind_composite_witnesses(
             definition,
-            &arguments.native_values(),
+            &arguments,
             &mut population_state,
+            WitnessedBody::Held,
             assumptions,
         )
         .ok_or_else(|| internal("could not bind the resource witnesses"))?;
@@ -589,8 +594,9 @@ fn composite_resource_relation_propositions(
         .ok()?;
     bind_composite_witness_values(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
+        WitnessedBody::Held,
         None,
         assumptions,
         None,
@@ -683,8 +689,9 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
         .ok()?;
     bind_composite_witnesses(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
+        WitnessedBody::Held,
         assumptions,
     )?;
     let mut budget = ExecutionBudget::beside_live_state();
@@ -929,8 +936,9 @@ pub fn lower_composite_resource_required_facts(
     };
     bind_composite_witness_values(
         definition,
-        &arguments.native_values(),
+        arguments,
         &mut state,
+        WitnessedBody::Described,
         None,
         assumptions,
         None,
@@ -1016,6 +1024,7 @@ pub fn lower_composite_resource_contained(
                 index + 1
             )
         })?;
+        let child = identify_nested_instance(composite.instance_mark(), index, child, &state);
         state.resources = state
             .resources
             .clone()
@@ -1301,8 +1310,9 @@ fn bind_composite_resource_body<'d>(
     };
     bind_composite_witness_values(
         definition,
-        &arguments.native_values(),
+        arguments,
         &mut state,
+        WitnessedBody::Described,
         None,
         assumptions,
         None,
@@ -1368,9 +1378,10 @@ fn instantiate_composite_resource_facts_in_state(
         .ok()?;
     bind_composite_witness_values(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
-        Some(resources),
+        WitnessedBody::Held,
+        None,
         assumptions,
         None,
         anonymous_witnesses,

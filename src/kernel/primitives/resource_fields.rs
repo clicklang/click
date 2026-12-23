@@ -191,8 +191,36 @@ fn retained_pointer(value: &RetainedProgramValue) -> Option<&Pointer> {
     }
 }
 
+/// The fields of a resource. As the arguments of a held composite they also
+/// say which instance the fact is ([`InstanceMark`]), which is no part of
+/// their equality, hashing or order.
 #[derive(Clone)]
-pub struct ResourceFieldValues(Arc<FieldData>);
+pub struct ResourceFieldValues(Arc<FieldData>, InstanceMark);
+
+/// Which instance of a composite a held fact is. Two instances can have equal
+/// arguments and hide different pointers, so the pointers one hides are named
+/// by its identity. The mark travels with every copy of the fact.
+///
+/// A fact lowered from a clause has no identity: it says what is asked for,
+/// and the resource context gives one to each fact it takes in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InstanceMark {
+    pub(in crate::kernel) identity: Option<HeldInstance>,
+    /// The definition hides a pointer, so equal instances never merge.
+    pub(in crate::kernel) hides_pointer: bool,
+}
+
+/// The identity of one held instance, unique in the session.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct HeldInstance(std::num::NonZeroU64);
+
+impl HeldInstance {
+    pub(in crate::kernel) fn fresh() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(std::num::NonZeroU64::new(next).expect("instance identities exhausted"))
+    }
+}
 struct FieldData {
     values: FieldStorage,
     keys: std::sync::OnceLock<Box<[FieldKey]>>,
@@ -415,10 +443,22 @@ impl ResourceFieldValues {
                 .all(|(root, (_, ty))| root.matches_type(&ty.value_type()))
     }
     fn new(values: FieldStorage) -> Self {
-        Self(Arc::new(FieldData {
-            values,
-            keys: Default::default(),
-        }))
+        Self(
+            Arc::new(FieldData {
+                values,
+                keys: Default::default(),
+            }),
+            InstanceMark::default(),
+        )
+    }
+
+    pub(in crate::kernel) fn mark(&self) -> InstanceMark {
+        self.1
+    }
+
+    pub(in crate::kernel) fn with_mark(mut self, mark: InstanceMark) -> Self {
+        self.1 = mark;
+        self
     }
 
     fn keys(&self) -> &[FieldKey] {

@@ -12858,13 +12858,46 @@ impl ExecutionState {
     }
 
     /// See [`super::program_point::PathLink::renew_witness_names`].
-    pub(in crate::kernel) fn renew_witness_names(&mut self) {
+    pub fn renew_witness_names(&mut self) {
         self.state_at_mut().point.renew_witness_names();
     }
 
     /// See [`super::program_point::PathLink::choose_witness`].
     pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: Address) {
         self.state_at_mut().point.choose_witness(name, pointer);
+    }
+
+    pub(in crate::kernel) fn select_instance(&mut self, key: u64, instance: super::HeldInstance) {
+        self.state_at_mut().point.select_instance(key, instance);
+    }
+
+    pub(in crate::kernel) fn propose_witness(&mut self, key: u64, index: usize, pointer: Address) {
+        self.state_at_mut()
+            .point
+            .propose_witness(key, index, pointer);
+    }
+
+    /// Record that the fold of `outer` put the instance of `inner` at clause
+    /// `index`, when it did: that instance is no longer held on its own.
+    /// Opening `outer` on this stretch of the path exposes it again.
+    ///
+    /// An inner instance that hides nothing, directly or in turn, has nothing
+    /// to remember.
+    pub fn nest_instance(&mut self, outer: &ResourceFact, index: usize, inner: &ResourceFact) {
+        let hides = inner.instance_mark().hides_pointer;
+        if let (Some(outer), Some(inner)) =
+            (outer.owned_held_instance(), inner.owned_held_instance())
+            && (hides || self.path_link().nests_instances(inner))
+            && !self.resources.holds_instance(inner)
+        {
+            self.state_at_mut().point.nest_instance(outer, index, inner);
+        }
+    }
+
+    /// A folded resource that was held while its body was open is closed again
+    /// as `folded`, a new instance: the body may have changed since.
+    pub fn replace_held_instance(&mut self, folded: &ResourceFact) {
+        self.resources = self.resources.clone().with_held_instance_replaced(folded);
     }
 
     /// Ends a contract call's value effects: the state moves to the call's

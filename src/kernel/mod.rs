@@ -72,7 +72,7 @@ pub use functions::{
     instance_body_memory_children, instantiate_composite_resource_facts_at,
     instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
     lower_composite_resource_condition, lower_composite_resource_contained,
-    lower_composite_resource_required_facts,
+    lower_composite_resource_required_facts, select_opened_instance,
 };
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;

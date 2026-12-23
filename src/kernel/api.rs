@@ -2611,8 +2611,9 @@ pub fn composite_resource_witness_values(
         .prefer_symbolic_external_loads();
     super::functions::bind_composite_witnesses(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
+        super::functions::WitnessedBody::Described,
         &assumptions,
     )
 }

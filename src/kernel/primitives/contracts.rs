@@ -1954,6 +1954,14 @@ impl ProgramFunction {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.composite_definitions_need_entry_cases = prepared.need_entry_cases;
         interface.composite_resource_definitions = Arc::clone(&prepared.definitions);
+        for clause in interface
+            .resource_requires
+            .iter_mut()
+            .chain(&mut interface.resource_ensures)
+            .chain(&mut interface.resource_constructors)
+        {
+            mark_hidden_pointer(clause, &prepared.definitions);
+        }
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
@@ -6060,11 +6068,41 @@ pub struct PreparedCompositeResourceDefinitions {
     need_entry_cases: bool,
 }
 
+/// Whether `clause` names a resource of `definitions`, sorted by name, whose
+/// body hides a pointer.
+fn clause_hides_pointer(clause: &ResourceSpec, definitions: &[CompositeResourceDefinition]) -> bool {
+    clause.family() == ResourceFamily::Composite
+        && clause.declared_name().is_some_and(|name| {
+            definitions
+                .binary_search_by(|definition| definition.name().cmp(name))
+                .is_ok_and(|index| !definitions[index].witnesses().is_empty())
+        })
+}
+
+fn mark_hidden_pointer(clause: &mut ResourceSpec, definitions: &[CompositeResourceDefinition]) {
+    clause.hides_pointer = clause_hides_pointer(clause, definitions);
+}
+
 impl PreparedCompositeResourceDefinitions {
     pub fn new(mut definitions: Vec<CompositeResourceDefinition>) -> Self {
         definitions.sort_by(|left, right| left.name().cmp(right.name()));
         super::super::thread_confinement::propagate_thread_confinement(&mut definitions);
         super::super::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
+        let hiding = definitions
+            .iter()
+            .map(|definition| {
+                definition
+                    .contains
+                    .iter()
+                    .map(|clause| clause_hides_pointer(clause, &definitions))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        for (definition, hiding) in definitions.iter_mut().zip(hiding) {
+            for (clause, hides) in definition.contains.iter_mut().zip(hiding) {
+                clause.hides_pointer = hides;
+            }
+        }
         let need_entry_cases = definitions.iter().any(|definition| {
             definition.is_recursive()
                 || definition.condition().is_some()

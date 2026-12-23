@@ -437,7 +437,7 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
+pub use resource_fields::{HeldInstance, InstanceMark, ResourceFieldValue, ResourceFieldValues};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -13057,6 +13057,9 @@ pub(super) struct ResourceContextIndex {
     /// Exclusive occurrence identities: named instances and conditional loop
     /// guard custody. Shape/pointer indexes below contain only named instances.
     pub(super) instances: PersistentMap<InstanceId, ResourceEntryIds>,
+    /// The owned composite each instance identity names. No two entries share
+    /// an identity.
+    pub(super) held_instances: PersistentMap<HeldInstance, ResourceEntryId>,
     /// Only duplicated or malformed mutex authority atoms need a validity check.
     pub(super) suspect_mutex_authorities: PersistentMap<Resource, ()>,
     pub(super) invalid_mutex_authority_access: PersistentMap<Resource, usize>,
@@ -14744,6 +14747,9 @@ pub struct ResourceSpec {
     /// Source spellings for declared-resource arguments, used only when an
     /// argument cannot be evaluated. They do not affect contract identity.
     source_arguments: Option<Arc<[String]>>,
+    /// The clause names a resource whose definition hides a pointer. Read off
+    /// the definitions when they are installed, so no part of equality.
+    pub(in crate::kernel) hides_pointer: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -14878,6 +14884,7 @@ impl ResourceSpec {
         let spec = Self {
             term,
             cell_layout: None,
+            hides_pointer: false,
             mutex_authority_binding: None,
             resource_arguments: Arc::from([]),
             access,

@@ -945,20 +945,39 @@ pub struct PathLink(
 ///   thread's join and a published payload. Each renews the names where it adds
 ///   the resource.
 ///
-/// `since` identifies the start of the stretch. `chosen` holds the pointers
-/// folds on it closed a body with, by name. Links share one value until a fold
-/// chooses.
+/// Within a stretch a name also belongs to one held instance
+/// ([`super::HeldInstance`]), since two instances with equal arguments can hide
+/// different pointers.
+///
+/// Links share one value until a fold or an opening adds to it, so arms that
+/// did neither meet with the names they split with.
 #[derive(Clone, Default)]
 struct WitnessNames {
+    /// The start of the stretch.
     since: Option<ProgramPointId>,
+    /// The pointers folds on the stretch closed a body with, by name.
     chosen: imbl::HashMap<u64, super::Address>,
+    /// The instance a fold or an opening of these arguments last selected: the
+    /// one a clause that names no instance means until the next.
+    selected: imbl::HashMap<u64, super::HeldInstance>,
+    /// The instances a fold put inside another, by the outer instance and the
+    /// position of the clause.
+    nested: imbl::HashMap<
+        super::HeldInstance,
+        Arc<std::collections::BTreeMap<usize, super::HeldInstance>>,
+    >,
+    /// The pointers last seen in a body of these arguments, by arguments and
+    /// witness position. A fold may propose one, and then owes the body of it.
+    /// No opening reads them, so they outlive the stretch.
+    proposals: imbl::HashMap<(u64, usize), super::Address>,
 }
 
 impl WitnessNames {
-    fn starting_at(id: ProgramPointId) -> Option<Arc<Self>> {
+    fn starting_at(id: ProgramPointId, before: Option<&Arc<Self>>) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
             since: Some(id),
-            chosen: imbl::HashMap::new(),
+            proposals: before.map_or_else(Default::default, |names| names.proposals.clone()),
+            ..Self::default()
         }))
     }
 }
@@ -1355,7 +1374,7 @@ impl PathLink {
     /// Another owner may have replaced a folded resource here, so the
     /// witnesses of a body opened from now on are new.
     pub(in crate::kernel) fn renew_witness_names(&mut self) {
-        self.3 = WitnessNames::starting_at(ProgramPointId::fresh());
+        self.3 = WitnessNames::starting_at(ProgramPointId::fresh(), self.3.as_ref());
     }
 
     /// The stretch of the path a witness named here belongs to.
@@ -1378,8 +1397,65 @@ impl PathLink {
     /// Record the pointer a fold closes a body with. Only a fold may: the
     /// body is checked for `pointer`, so opening it again finds `pointer`.
     pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: super::Address) {
-        let names = Arc::make_mut(self.3.get_or_insert_default());
-        names.chosen.insert(name, pointer);
+        self.witness_names_mut().chosen.insert(name, pointer);
+    }
+
+    fn witness_names_mut(&mut self) -> &mut WitnessNames {
+        Arc::make_mut(self.3.get_or_insert_default())
+    }
+
+    /// The instance a clause with the arguments `key` hashes means.
+    pub(in crate::kernel) fn selected_instance(&self, key: u64) -> Option<super::HeldInstance> {
+        self.3.as_ref()?.selected.get(&key).copied()
+    }
+
+    pub(in crate::kernel) fn select_instance(&mut self, key: u64, instance: super::HeldInstance) {
+        self.witness_names_mut().selected.insert(key, instance);
+    }
+
+    /// The instance a fold on this stretch put at clause `index` of `outer`.
+    pub(in crate::kernel) fn nested_instance(
+        &self,
+        outer: super::HeldInstance,
+        index: usize,
+    ) -> Option<super::HeldInstance> {
+        self.3.as_ref()?.nested.get(&outer)?.get(&index).copied()
+    }
+
+    /// Whether a fold on this stretch put an instance inside `outer`.
+    pub(in crate::kernel) fn nests_instances(&self, outer: super::HeldInstance) -> bool {
+        self.3
+            .as_ref()
+            .is_some_and(|names| names.nested.contains_key(&outer))
+    }
+
+    pub(in crate::kernel) fn nest_instance(
+        &mut self,
+        outer: super::HeldInstance,
+        index: usize,
+        inner: super::HeldInstance,
+    ) {
+        let nested = &mut self.witness_names_mut().nested;
+        Arc::make_mut(nested.entry(outer).or_default()).insert(index, inner);
+    }
+
+    pub(in crate::kernel) fn proposed_witness(
+        &self,
+        key: u64,
+        index: usize,
+    ) -> Option<&super::Address> {
+        self.3.as_ref()?.proposals.get(&(key, index))
+    }
+
+    pub(in crate::kernel) fn propose_witness(
+        &mut self,
+        key: u64,
+        index: usize,
+        pointer: super::Address,
+    ) {
+        self.witness_names_mut()
+            .proposals
+            .insert((key, index), pointer);
     }
 
     /// Whether this is a contract call's effect point.
@@ -1511,7 +1587,7 @@ impl PathLink {
             {
                 first.3.clone()
             }
-            _ => WitnessNames::starting_at(id),
+            arms => WitnessNames::starting_at(id, arms.first().and_then(|arm| arm.3.as_ref())),
         };
         let node = Arc::new(PointNode {
             id,
@@ -1600,7 +1676,7 @@ impl PathLink {
                 .is_some_and(|log| !log.keeps_folded_resources);
         let witnesses = match predecessors.as_ref() {
             [parent] if !replaced => parent.3.clone(),
-            _ => WitnessNames::starting_at(id),
+            arms => WitnessNames::starting_at(id, arms.first().and_then(|arm| arm.3.as_ref())),
         };
         let node = Arc::new({
             let edge = indexed_transition(&predecessors, steps.as_deref(), &memory, transition);

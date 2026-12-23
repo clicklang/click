@@ -1298,6 +1298,7 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
             }
         }
     }))
+    .with_mark(fields.mark())
 }
 
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
@@ -2218,6 +2219,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
         ))
     });
     substituted.cell_layout = resource.cell_layout.clone();
+    substituted.hides_pointer = resource.hides_pointer;
     match resource.mutex_authority_binding() {
         Some((identity, binder)) => substituted
             .with_mutex_authority_binding(identity, binder.to_string())
