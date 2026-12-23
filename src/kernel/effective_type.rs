@@ -311,10 +311,12 @@ impl CAccessClass {
                 let container = &access.0;
                 container == object || object.may_embed(container) || container.may_embed(object)
             }
-            (Self::Member(access), _) => access
-                .1
-                .as_ref()
-                .is_none_or(|member| member.may_access(object)),
+            // An unclassed member is a function pointer, so it is no access to
+            // a scalar object; `CStructClass::may_contain` reads it the same way.
+            (Self::Member(access), _) => match &access.1 {
+                Some(member) => member.may_access(object),
+                None => !matches!(object, Self::Scalar(_)),
+            },
             (_, Self::Struct(object)) => object.may_contain(self),
             (Self::Pointer { .. }, Self::Pointer { .. }) => {
                 *self == Self::VOID_POINTER || *object == Self::VOID_POINTER
@@ -491,5 +493,12 @@ mod tests {
         let callbacks = CAccessClass::Struct(contents.build("ops"));
         assert!(pointer(CScalarClass::Int, true, 1).may_access(&callbacks));
         assert!(!LONG.may_access(&callbacks));
+        let CAccessClass::Struct(ops) = callbacks.clone() else {
+            unreachable!()
+        };
+        let callback = CAccessClass::member(ops, None);
+        assert!(callback.may_access(&callbacks));
+        assert!(callback.may_access(&pointer(CScalarClass::Int, true, 1)));
+        assert!(!callback.may_access(&LONG));
     }
 }
