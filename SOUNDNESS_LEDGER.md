@@ -290,6 +290,7 @@ local libc++ copy, which is not included.
 | 184 | 9 | `defined(...)` of an operation the kernel has no rule for (`(x as uint128) & 1`) becomes `false`, so `not defined(a & a)` verifies and a true requirement proves `false`; same cause as 84 (`spec/operation_defined.rs`, `definedness_claim`) | small | lane 9, written; PR after #7636 and #7625 |
 | 185 | 11 | SEVERE: a pure function whose inner variable reuses the name of its `decreases` measure is accepted though it never ends, and its definition proves `0 == 1` (`validation/expression_analysis.rs`, `RecursionValidator`) | small, about 40 lines | DUPLICATE of 118, closed by #7605 (found on an older build) |
 | 186 | 26 | when two arms of a `branch` join, a heap block that one arm still owns can be dropped, so a function that never frees or returns it verifies (`kernel/proof/execution.rs` ~4337, `interface_join_resources`) | likely 20 to 50 lines | lane 26, after #7640 |
+| 187 | 6 | two string literals are proved `separate`, though `c.md` says they may share storage; 1 with gcc and clang where 0 is proved (`primitives/resource_algebra.rs` ~2079 and ~5482, `memory_reasoning.rs` ~3826) | expected about 20 lines | lane 6, after 88 |
 
 ## Large findings
 
