@@ -2055,3 +2055,4 @@ generated in resource bodies. Speed not measured.
 - 20:12 (real): row 295 b2354720 merged locally with master: lane 3 attack HOLDS (C). Waiting lane 23 final head.
 - 20:12 (real): #7894 (312) auto-merge ON: lane 28 probed traits/default methods/instances/externs/resources, no way through; resources rest on the parser refusing instances at owning types (recheck if added). TRAP: #7886 says 108 like #7893 -> re-merge to 109/111 before auto-merge.
 - 20:13 (real): #7710 ON HOLD: lane 17: 8fdab2fb69 alone proves 1 == 7 (separate(r(0), *b) outlives a refold around b; soundness-repro/7710-refold). New order: 72 first, then #7710 + step (fact names the held instance), lane 17 prototypes -> user. #7894 auto-merge on.
+- 20:16 (real): #7886 (244) ALL checks passed, auto-merge ON at v108 -> goes first. #7893 auto-merge OFF, bump to 109 once 7886 is in; #7894 then 110.
