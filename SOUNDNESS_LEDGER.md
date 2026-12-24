@@ -1693,3 +1693,4 @@ generated in resource bodies. Speed not measured.
 - 07:18 (real): lane 16 #7815 follow-up ready: 4dfeb2c3, +25/-5 kernel, gate pass; PR text in its 07:15 message; asked the user together with the #7771 repair. cJSON lane 1, Rust lane 11, attack lane 14.
 - 07:21 (real): row 298 OPENED as #7857 649bf2b6 (lane 24), gate pass; auto-merge OFF until json-c and cJSON.
 - 07:22 (real): versions: master 84, 85 #7842, 86 #7857 (298), 87 row 299, 88 lane 14 (228), 89 lane 17 (72). Any fix that refuses more must raise it, or old certificates stay valid; #7828 raised nothing but 84 covers it. Check #7827 for this too.
+- 07:23 (real): cJSON passes for row 298 on its old head 9c5872a6 (merged head 649bf2b6 in lane 1 next build with f9f6e17d and 4dfeb2c3) and for row 228 trial c81ffba8 (25/25, same time as master). #7816 full gate running.
