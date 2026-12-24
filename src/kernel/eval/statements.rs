@@ -4173,6 +4173,42 @@ pub(in crate::kernel) fn return_authority_refusal(
     }
 }
 
+/// What a `return` of the address of the function's own local leaves the
+/// caller: a pointer to an ended object, of which nothing else is known. GCC
+/// returns null for it, while other copies of the address keep their value,
+/// so it is not the local's address (C11 6.2.4p2).
+fn own_local_address_return(
+    state: &ExecutionState,
+    value: StoredExecutionValue,
+) -> (StoredExecutionValue, ExecutionState) {
+    let mut state = state.clone();
+    let Some(pointer) = value.pointer() else {
+        return (value, state);
+    };
+    if state.returns_record
+        || !pointer.program_type().is_thin_pointer()
+        || !pointer.address().base.is_local_block()
+        || !state.locals().has_slot_in_block(&pointer.address().base)
+    {
+        return (value, state);
+    }
+    // The generation counter only grows along a path, through joins and calls,
+    // so no two of these addresses share a variable.
+    let lifetime = state.next_local_lifetime();
+    assert!(
+        lifetime != u64::MAX,
+        "ran out of automatic-object generations"
+    );
+    state = state.with_next_local_lifetime(lifetime + 1);
+    let block = Variable::produced(Producer::EndedLocalAddress, lifetime);
+    let mut memory = state.memory().clone();
+    memory.end_unknown_local(AddressBase::Symbolic(block));
+    state.set_memory(memory);
+    let returned =
+        ProgramValue::typed_pointer(Address::symbolic(block), pointer.program_type()).into();
+    (returned, state)
+}
+
 fn execute_program_return_expression_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -4252,9 +4288,10 @@ fn execute_program_return_expression_paths(
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                 } else {
+                    let (value, state) = own_local_address_return(state, value.into());
                     StatementOutcome::Return {
-                        value: value.into(),
-                        state: Box::new(state.clone()),
+                        value,
+                        state: Box::new(state),
                     }
                 };
                 paths.push(StatementExecutionPath::new(outcome, facts, obligations));

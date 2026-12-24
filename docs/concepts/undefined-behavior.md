@@ -141,6 +141,14 @@ is not a use, and a load or store through it is an invalid memory access.
 
 <!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
 
+A `return` of the address of the function's own local leaves the caller a
+pointer whose address is unknown. No contract,
+invariant or `have` can prove it null, non-null, or equal to or different from
+another pointer, including a copy of the same address stored elsewhere: GCC
+returns null for `return &x;` and Clang does not
+(`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
+returns a record by value returns its contents and is unaffected.
+
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
 (`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
