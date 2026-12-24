@@ -1548,3 +1548,4 @@ generated in resource bodies. Speed not measured.
 - 02:46: the ten Adler/zlib failures have TWO causes: #7789 (repair ready but for its gate; fixes at least canonical_seed and full_stream), and an older break at `adler2/public-demo.click:3863` between 50b6018b and d3245084 (lane 20 bisecting). Asked the user to let the first go in alone.
 - 02:47: #7812 repair + row 289 READY (lane 21, claude/soundness-21-asm-redirect de6cada9, +94/-30, allowlist); four forms closed; gate, rbtree 15/15 pass; cJSON run with lane 1, json-c with lane 19; possible further hole: omitted asm filling `.init_array` (lane 21 to test). Asked the user.
 - 02:48: count is now 285 found.
+- 02:49: group 3 (4 tests, refused `apply`, no Surface form): caused by #7654 (lane 28), confirmed by builds; lane 19 has an about-30-line trial, not built; no PR until the user says yes.
