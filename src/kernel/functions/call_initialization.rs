@@ -96,6 +96,30 @@ pub(super) fn call_input_initialization<'a>(
     Ok(unresolved)
 }
 
+/// The first memory clause of a resource body that claims initialized bytes
+/// the state has not written. Folding such a body would hide them from the
+/// checks at calls and returns, which see only the folded resource. `children`
+/// pairs each evaluated range with the index of the clause that wrote it.
+pub(in crate::kernel) fn unwritten_body_range<'a>(
+    state: &ExecutionState,
+    clauses: &[ResourceSpec],
+    children: impl IntoIterator<Item = (usize, &'a MemoryRange)>,
+    assumptions: &PureFactContext,
+) -> Option<&'a MemoryRange> {
+    children.into_iter().find_map(|(index, range)| {
+        let segment = clauses.get(index).and_then(|spec| spec.term().memory_segment());
+        (!segment.is_some_and(MemorySegment::is_uninitialized)
+            && !memory_range_is_initialized(
+                state.memory(),
+                &state.memory_point(),
+                range,
+                segment.and_then(MemorySegment::value_runs),
+                assumptions,
+            ))
+        .then_some(range)
+    })
+}
+
 /// The parameter a segment's address is computed from.
 fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
     match expression {

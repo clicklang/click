@@ -4159,13 +4159,31 @@ fn fold_composite_resources_on_outcome_with_facts(
                     pure_facts.assumptions(),
                 )?;
             }
-            crate::kernel::lower_composite_resource_contained(
+            let children = crate::kernel::lower_composite_resource_contained(
                 target.resource(),
                 compiled,
                 &post_state,
                 pure_facts.assumptions(),
             )
-            .map_err(refuse)?
+            .map_err(refuse)?;
+            if let Some(range) = crate::kernel::composite_body_unwritten_range(
+                target.resource(),
+                compiled,
+                &children,
+                &post_state,
+                pure_facts.assumptions(),
+            ) {
+                return Err(ClickError::new(format!(
+                    "`{claim_label}` path {path_index}: `fold({})` holds `{}` as initialized memory, but this function has not initialized every byte of it; a body that may hold unwritten bytes holds them as `uninitialized(...)`",
+                    describe_resource_clause(resource),
+                    render_resource_fact_diagnostic(
+                        &ResourceFact::own_memory(range.clone()),
+                        parameter_binding
+                    )
+                    .trim_start_matches("owns "),
+                )));
+            }
+            children
         };
         let mut written_contained = Vec::new();
         for (source, mut lowered) in contained_clauses.iter().zip(children) {

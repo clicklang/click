@@ -1027,6 +1027,32 @@ pub fn lower_composite_resource_contained(
     Ok(children)
 }
 
+/// The first of `children`, as [`lower_composite_resource_contained`] returned
+/// them, whose clause claims initialized bytes that `state` has not written.
+pub fn composite_body_unwritten_range<'a>(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    children: &'a [ResourceFact],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<&'a MemoryRange> {
+    let Resource::Composite { name, .. } = composite else {
+        return None;
+    };
+    let index = definitions
+        .binary_search_by(|definition| definition.name().cmp(name))
+        .ok()?;
+    call_initialization::unwritten_body_range(
+        state,
+        definitions[index].contains(),
+        children
+            .iter()
+            .enumerate()
+            .filter_map(|(index, child)| Some((index, child.memory_range()?))),
+        assumptions,
+    )
+}
+
 /// The memory children of a held instance's body that its premises decide,
 /// each with the arm variant and the index of the clause that produced it.
 ///

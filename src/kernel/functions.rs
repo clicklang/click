@@ -17449,6 +17449,20 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             super::api::describe_certification_runtime_error(&error)
         ))
     })?;
+    if !unfold
+        && call_initialization::unwritten_body_range(
+            state,
+            body_specs,
+            evaluated.iter().filter_map(CheckedResourceFact::memory_section),
+            assumptions,
+        )
+        .is_some()
+    {
+        return Err(ResourceRewriteRefusal::OwnedMessage(format!(
+            "`{tactic}` of `{}` holds memory as initialized that this function has not initialized",
+            instance.name()
+        )));
+    }
     if !authorities.is_empty() {
         body = body
             .try_compose_into_valid_context_delaying_normalization(authorities, assumptions)
