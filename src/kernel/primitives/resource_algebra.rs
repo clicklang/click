@@ -8422,7 +8422,13 @@ impl ResourceContext {
                     })
             })
         };
-        let borrowed = self.borrowed_memory_member(supplier).is_some();
+        // A view opened from a resource this frame owns names no lender. It
+        // was held apart from the frame's other clauses. A loop body's views
+        // may be of what the enclosing frame kept.
+        let opened = self.withheld.is_none()
+            && self.borrow_dependency(self.occurrence(source)).is_none()
+            && !read.is_own();
+        let borrowed = opened || self.borrowed_memory_member(supplier).is_some();
         if let Some(owners) = self.owners_of_object(object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))
