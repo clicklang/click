@@ -3022,3 +3022,55 @@ fn a_call_that_moves_a_produced_resource_ignores_unrelated_stored_cells() {
         "forgetting a moved resource should not visit unrelated cells: {extra:?}"
     );
 }
+
+#[test]
+fn placing_lent_resources_by_unchanged_fields_is_linear_in_the_contract() {
+    // `give` lends `lent` windows and states `filler` ensures about nothing
+    // they are placed by. Every ensure is read once however many are lent.
+    let work = |lent: usize, filler: usize| {
+        let list = |piece: &dyn Fn(usize) -> String, separator: &str| {
+            (0..lent).map(piece).collect::<Vec<_>>().join(separator)
+        };
+        let c = format!(
+            "struct s {{ int *d; int n; }};\nvoid give({0}, int *q);\n\
+             int f({0}, int *q) {{\n    give({1}, q);\n    return 0;\n}}\n",
+            list(&|i| format!("struct s *a{i}"), ", "),
+            list(&|i| format!("a{i}"), ", "),
+        );
+        let parameters = list(&|i| format!("struct s* a{i}"), ", ");
+        let owned = list(&|i| format!("owns r{i}: win(a{i});"), " ");
+        let unchanged = list(
+            &|i| {
+                format!(
+                    "ensures r{i}.lo == old(r{i}.lo); ensures r{i}.hi == old(r{i}.hi); \
+                     ensures a{i}->d == old(a{i}->d);"
+                )
+            },
+            " ",
+        );
+        let fillers = (0..filler)
+            .map(|i| format!("ensures *q != {i};"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let proof = format!(
+            "verifying \"give.c\";\n\
+             resource win(a: struct s*) {{ field lo: int32; field hi: int32; \
+             owns a->d; owns a->d[lo..hi]; fact 0 <= lo; fact lo < hi; }}\n\
+             extern void give({parameters}, int32* q) {{ owns *q; {owned} {unchanged} {fillers} }}\n\
+             int32 f({parameters}, int32* q) {{ owns *q; {owned} ensures result == 0; }} by {{\n    \
+             step_until(call(give, 0).entry); step(give, {{ {} }}); step_until(function.exit); close(); }}\n",
+            list(&|i| format!("r{i}: r{i}"), ", "),
+        );
+        last_step_work(&proof, &c)
+    };
+    let ensures = [8, 32, 128].map(|filler| work(2, filler));
+    let lent = [2, 4, 8].map(|lent| work(lent, 8));
+    assert!(
+        ensures[2] - ensures[1] <= 5 * (ensures[1] - ensures[0]),
+        "each ensure should cost the same: {ensures:?}"
+    );
+    assert!(
+        lent[2] - lent[1] <= 3 * (lent[1] - lent[0]),
+        "each lent resource should cost about the same: {lent:?}"
+    );
+}
