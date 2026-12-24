@@ -2143,3 +2143,4 @@ generated in resource bodies. Speed not measured.
 - 22:19 (real): row 320 NEW, serious, on master: byte store inside an int by a call keeps old value; lane 28 cause by 23:00. #7902 repair drops the byte 1-3 part (~50 lines, not 60).
 - 22:20 (real): lane 8: four older expansion failures fixed, efeb8961fc local (+34/-26 source, 127/-32 total); NOT approved, user list. Still red on master: 3 rust_slice, adler2 public-demo deduce; bisect asked.
 - 22:20 (real): opened #7913 (repair 3, 75 lines, 985b124f81), auto-merge ON. observe cost grows with same-shape owners since #7869 (744/792/984 at 4/16/64): with lane 2 slowdown fix.
+- 22:22 (real): row 320 cause (lane 28): range_proven_disjoint_from_pointer in assumptions/memory_reasoning.rs ignores the kept value width; present since at least 12 Dec; loops use same test. Fix <150 lines coming.
