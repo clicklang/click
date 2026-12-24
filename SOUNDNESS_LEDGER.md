@@ -1780,3 +1780,4 @@ generated in resource bodies. Speed not measured.
 - 10:16 (real): row 62 READY: 1d24327c55 on lane 15 branch, master 9f9771bf, v99, gate 10,976; text pr62.md, title "Require a resource to hold every pointer its clauses load".
 - 10:18 (real): #7827 rework 9b6fee7f: json-c 8/8, 39 s vs 43 s. Left: lane 5 lookup cost, lane 21 attack, row-301-like claim; final head needs reruns if kernel code changes.
 - 10:20 (real): folded-facts fix READY (lane 12): 2d4db4a4b0 `claude/soundness-12-folded-facts-beside-buffer`, prfold.md, title "Open a held resource beside unwritten bytes"; gate 10,975, all 8,195 mdtests same; asked as 6th.
+- 10:22 (real): row 302 d551a9407c BROKEN by lane 24: other spellings of a local address (`&f.local(0)`, module-qualified, alias, `.storage(implicit) as`). Never merge that head. Lane 20 moves the decision to where names are resolved.
