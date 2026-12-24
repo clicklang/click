@@ -1806,3 +1806,4 @@ generated in resource bodies. Speed not measured.
 - 11:21 (real): rows 7/52/75/150 opened as PR #7866 (b8c02a55, v108, 267 src lines, user-approved), NO auto-merge until json-c + cJSON on the merging head. Row 52 only PARTLY closed ({ next(), next() } still left-to-right).
 - 11:25 (real): cJSON repair (lane 1): verifier-side, keep the non-null mark on the whole class of equal allocations; no proof edit; only cjson-byte-cursors fails of 30. Result ~11:35.
 - 11:28 (real): row 295 (lane 23) e19f47eb: +689/-45 (~200 kernel); false claims refused, linux-rbtree needs no edits; NEEDS USER: one mdtest contract line, arena edits at 6 calls + a new close() frame rule for one arena step. Next: merge master (v112), frame-rule design check, nightly mdtests.
+- 11:30 (real): row 281 Rust 562/562 at 0662f024 (lane 11); lane 7 later ab025ea3 not rerun there.
