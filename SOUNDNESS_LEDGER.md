@@ -1759,3 +1759,4 @@ generated in resource bodies. Speed not measured.
 - 09:34 (real): #7816 (51) MERGED; master version now 98: 151/160, 62, 302 etc. must take max+1 at merge time.
 - 09:36 (real): lane 2 full nightly on f0e9bf2e: 16 failures, all owned: 4 #7654 (repaired), 4 #7771 (lane 22), 1 #7845 (lane 27), 2 #7833 (lane 2 repair building: literal-false guard dropped at a call, small kernel change), 5 setup only. mdtests 3 = #7654. To rerun on newest master after the repairs.
 - 09:38 (real): #7827 rework 9b6fee7f: cJSON 30/30, 85 s vs 89 s master.
+- 09:40 (real): row 228 (lane 14): the extra raise-lower line is an old master defect (`h(n).cell as uint64` read back with a doubled cast); small fix so an opened named resource refolds under another/no name; still open: a NAMED refold after a write to the hidden cell. New head after the gate, ~1 h.
