@@ -15,6 +15,7 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 &state,
                 function.contract_interface(),
+                &[],
                 &mut post_state,
                 &assumptions,
                 &mut budget,
@@ -124,10 +125,22 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
     let pointer = parameter_address(990_000);
     let mut memory = SymbolicMemory::new();
     let mut assumptions = PureFactContext::new();
+    // Each other parameter's cell is owned by a clause of its own. Nothing
+    // else says two parameters differ.
+    let own = |at: &Address| {
+        let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+        let cell = MemoryRange::new_with_element_width(at.clone(), &first, &end, 4);
+        ResourceFact::own_memory(cell)
+    };
+    let mut clauses = ResourceContext::new().unchecked_with_fact(own(&pointer));
     for index in 1..=objects {
         let variable = Variable(1_000_000 + u64::from(index));
         let object = match place {
-            UnwrittenPlace::OtherParameter => parameter_address(variable.0),
+            UnwrittenPlace::OtherParameter => {
+                let other = parameter_address(variable.0);
+                clauses = clauses.unchecked_with_fact(own(&other));
+                other
+            }
             UnwrittenPlace::ConstantIndex => pointer.offset_by_bytes(index * 4),
             UnwrittenPlace::SymbolicIndex => {
                 let index = crate::kernel::test_terms::int32_var(variable);
@@ -156,8 +169,14 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
     let (spelled, before) = crate::instrumentation::measure_deterministic_work(|| {
         memory.may_read_uninitialized_object(&pointer, 4)
     });
+    let authority = match place {
+        UnwrittenPlace::OtherParameter => {
+            clauses.designated_memory_read(&pointer, None, 4, &assumptions)
+        }
+        _ => false.into(),
+    };
     let (meets, after) = crate::instrumentation::measure_deterministic_work(|| {
-        super::read_may_meet_unwritten_object(&memory, &pointer, 4, &assumptions)
+        super::read_may_meet_unwritten_object(&memory, &pointer, 4, authority, &assumptions)
     });
     assert!(!spelled && !meets);
     [before, after]
@@ -171,15 +190,15 @@ fn reading_beside_unwritten_objects_asks_the_facts_once() {
             after - before
         })
     };
-    let elsewhere = [
-        added(UnwrittenPlace::OtherParameter),
-        added(UnwrittenPlace::ConstantIndex),
-    ];
-    let first = elsewhere[0][0];
-    assert!(
-        elsewhere.iter().flatten().all(|&work| work == first),
-        "{elsewhere:?}"
-    );
+    let constant = added(UnwrittenPlace::ConstantIndex);
+    let first = constant[0];
+    assert!(constant.iter().all(|&work| work == first), "{constant:?}");
+    // Another parameter's object is apart only because another clause owns it:
+    // one lookup for each object, and no question to the facts.
+    let elsewhere = added(UnwrittenPlace::OtherParameter);
+    for (size, work) in [1, 8, 64, 512].into_iter().zip(elsewhere) {
+        assert!(work <= first + size, "{elsewhere:?}");
+    }
     // Only an object at a symbolic index of the same pointer asks for its
     // place, at a bounded cost for each.
     let symbolic = added(UnwrittenPlace::SymbolicIndex);
@@ -222,6 +241,7 @@ fn struct_copy_work(fields: u32, objects: u32, written: bool) -> usize {
             &point,
             &source,
             &layout,
+            None,
             &assumptions,
         )
     });
@@ -238,5 +258,157 @@ fn a_struct_copy_check_is_linear_in_its_members() {
         }
         let beside = [1, 8, 64, 512].map(|objects| struct_copy_work(8, objects, written));
         assert!(beside.iter().all(|work| *work == beside[0]), "{beside:?}");
+    }
+}
+
+/// Work of `reads` reads of `p[0]` beside `objects` unwritten cells under
+/// other pointers. The cells are apart because all are owned together, or by
+/// one stated separation each. `by_clause` also gives the entry that permits
+/// the read, so that entry decides.
+fn separated_read_work(objects: u32, reads: u32, stated: bool, by_clause: bool) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = |variable: u64| {
+        MemoryRange::new_with_element_width(
+            parameter_address(variable),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(4),
+            1,
+        )
+    };
+    let read = cell(990_000);
+    let mut memory = SymbolicMemory::new();
+    let mut held = ResourceContext::new().unchecked_with_fact(if stated {
+        ResourceFact::view_memory(read.clone())
+    } else {
+        ResourceFact::own_memory(read.clone())
+    });
+    let mut assumptions = PureFactContext::new();
+    for index in 0..objects {
+        let object = cell(1_000_000 + u64::from(index));
+        memory = memory.with_uninitialized_object(object.base().clone(), 4);
+        held = held.unchecked_with_fact(ResourceFact::own_memory(object.clone()));
+        if stated {
+            assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(object)),
+                right: Box::new(Resource::Memory(read.clone())),
+            });
+        }
+    }
+    if !stated && !by_clause {
+        assumptions =
+            assumptions.assume_proposition(Proposition::ResourceComposition(held.clone()));
+    }
+    let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+        (0..reads).any(|_| {
+            let authority = if by_clause {
+                held.designated_memory_read(read.base(), None, 4, &assumptions)
+            } else {
+                false.into()
+            };
+            super::read_may_meet_unwritten_object(&memory, read.base(), 4, authority, &assumptions)
+        })
+    });
+    assert!(
+        !meets,
+        "{objects} objects, stated: {stated}, by clause: {by_clause}"
+    );
+    work
+}
+
+#[test]
+fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
+    for (stated, by_clause) in [(false, false), (true, false), (false, true), (true, true)] {
+        let work = |objects, reads| separated_read_work(objects, reads, stated, by_clause);
+        let beside = [16, 32, 64, 128].map(|objects| work(objects, 4));
+        let reads = [4, 8, 16, 32].map(|reads| work(16, reads));
+        eprintln!("stated: {stated}, by clause: {by_clause}: {beside:?}, {reads:?}");
+        for work in [beside, reads] {
+            for sizes in work.windows(2) {
+                assert!(
+                    sizes[1] <= 2 * sizes[0] + 64,
+                    "{stated}, {by_clause}: {work:?}"
+                );
+            }
+        }
+    }
+}
+
+/// One equality puts an object inside the element. Every read beside many
+/// other unwritten objects still asks the facts once.
+#[test]
+fn reads_with_an_equality_inside_the_element_add_the_same_work_beside_any_objects() {
+    let pointer = parameter_address(990_000);
+    let inside = parameter_address(990_001);
+    let samples = [1u32, 64, 512].map(|objects| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(inside.clone(), 2);
+        for index in 0..objects {
+            let other = parameter_address(1_200_000 + u64::from(index));
+            memory = memory.with_uninitialized_object(other, 4);
+        }
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&pointer.offset_by_bytes(2), &inside),
+            true,
+        );
+        [1u32, 16].map(|reads| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                for _ in 0..reads {
+                    assert!(super::read_may_meet_unwritten_object(
+                        &memory,
+                        &pointer,
+                        4,
+                        false.into(),
+                        &assumptions
+                    ));
+                }
+            })
+            .1
+        })
+    });
+    for ([one, many], objects) in samples.into_iter().zip([1usize, 64, 512]) {
+        assert!(one <= samples[0][0] + objects, "{samples:?}");
+        assert!(many <= 16 * one, "{samples:?}");
+    }
+}
+
+/// A call that consumes memory no range names drops each written record that
+/// may lie in it, so the next such call finds none to visit.
+#[test]
+fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
+    let unnamed = [MemoryRange::unnamed_footprint()];
+    let named = [MemoryRange::new_with_element_width(
+        parameter_address(990_000),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(1),
+        4,
+    )];
+    let work = |records: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        for index in 0..records {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory
+                .with_uninitialized_object(object.clone(), 4)
+                .with_initialized_object(&object, 4);
+        }
+        let mut forget = |consumed: &[MemoryRange]| {
+            let before = memory.clone();
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                before.forgetting_writes_in_unnamed(consumed)
+            });
+            memory = after;
+            work
+        };
+        [forget(&named), forget(&unnamed), forget(&unnamed)]
+    };
+    let small = work(8);
+    for records in [32, 128, 512] {
+        let [named, first, second] = work(records);
+        assert_eq!(named, small[0], "{records}");
+        assert!(
+            first <= small[1] * (records as usize / 8) + 8,
+            "{records}: {first}"
+        );
+        assert_eq!(second, small[2], "{records}");
     }
 }

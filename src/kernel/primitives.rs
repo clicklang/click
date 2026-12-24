@@ -13110,6 +13110,11 @@ pub(super) struct ResourceContextStorage {
     /// index still decides which changed facts it actually supplies.
     pub(super) observable_projection_source:
         Option<(std::sync::Arc<()>, std::sync::Arc<ResourceContextStorage>)>,
+    /// In a loop body, what the enclosing frame holds and the loop did not
+    /// take. It grants nothing, and is omitted from semantic equality, hashing
+    /// and ordering: it says only that those bytes are not the body's. A loop
+    /// exit rebuilds the enclosing frame's own context, without it.
+    pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,

@@ -338,13 +338,23 @@ fn check_range_initialization(
         u32::MAX - offset.unwrap_or(0)
     });
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || memory.may_read_uninitialized_object(&start, tracked_width)
+        || if bytes.is_none() && start.base == AddressBase::ExternalArgument {
+            // The range question below places the objects of this block.
+            memory.another_block_may_be_unwritten(&start.base)
+        } else {
+            memory.may_read_uninitialized_object(&start, tracked_width)
+        }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)
-            .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
+            .any(|alias| {
+                // The question above placed the objects of the range's block.
+                memory.written_block_may_be_uninitialized(alias, heap_width)
+                    || (alias.base != start.base
+                        && memory.written_storage_may_be_uninitialized(alias, heap_width))
+            });
     if !tracked {
         return true;
     }
@@ -438,7 +448,9 @@ fn elements_are_initialized(
     }
     (0..bytes / width).all(|index| {
         let element = start.offset_by_bytes(index * width);
+        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
         written(memory, &element, width, assumptions)
+            || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {
                 assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
             })
@@ -454,19 +466,24 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
     point: &crate::kernel::program_point::PathLink,
     source: &Address,
     layout: &AggregateLayout,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     use super::unwritten_overlap::{base_spellings, read_may_meet_unwritten_object};
     let aliases = base_spellings(source, assumptions);
+    let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    let authority = |at: &Address, bytes: u32| match resources {
+        _ if !memory.has_unwritten_objects() => false.into(),
+        _ if is_contract_text => ReadAuthority::contract_text(),
+        Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
+        None => false.into(),
+    };
     let tracked = |offset: LayoutOffset, bytes: u32| {
+        let at = source.offset_by_layout(offset);
         aliases.iter().skip(1).any(|alias| {
             memory.written_storage_may_be_uninitialized(&alias.offset_by_layout(offset), bytes)
-        }) || read_may_meet_unwritten_object(
-            memory,
-            &source.offset_by_layout(offset),
-            bytes,
-            assumptions,
-        )
+        }) || read_may_meet_unwritten_object(memory, &at, bytes, authority(&at, bytes), assumptions)
     };
     // One question for the whole object settles nearly every copy.
     if let LayoutSize::Bytes(size) = layout.size()

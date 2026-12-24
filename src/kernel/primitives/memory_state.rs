@@ -5410,6 +5410,53 @@ impl SymbolicMemory {
         self
     }
 
+    /// Drops the evidence that the `size` bytes at `pointer` were written: a
+    /// call took them, so a read needs a store, a produced clause or `defined`
+    /// evidence after it. Evidence at an offset of the same object that is not
+    /// a constant away goes too.
+    pub(in crate::kernel) fn without_written_record(
+        mut self,
+        pointer: &Address,
+        size: u32,
+    ) -> Self {
+        let mut record = self.heap.initialized.clone();
+        if record.forget_in_object(pointer, size) {
+            std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+        }
+        self
+    }
+
+    /// The same for memory a call consumed that no range names, such as a
+    /// list: any written record it may alias goes. Each record visited is
+    /// dropped, so this costs no more than making them did. Cells the caller
+    /// still holds stay cached, and are evidence of their own.
+    pub(in crate::kernel) fn forgetting_writes_in_unnamed(
+        mut self,
+        consumed: &[MemoryRange],
+    ) -> Self {
+        if consumed.iter().any(MemoryRange::is_unnamed_footprint) {
+            let candidates = call_havoc_candidates(consumed);
+            std::sync::Arc::make_mut(&mut self.heap)
+                .initialized
+                .retain_candidates(&candidates, |_, _| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    false
+                });
+        }
+        self
+    }
+
+    /// Whether an unwritten object of another block may alias `block`.
+    pub(in crate::kernel) fn another_block_may_be_unwritten(&self, block: &AddressBase) -> bool {
+        AliasCandidates::of_block(block).any_entry(
+            &self.heap.uninitialized_objects,
+            |object, size| {
+                crate::instrumentation::record_deterministic_work(1);
+                *size != 0 && object.base != *block
+            },
+        )
+    }
+
     /// Is the selected range covered by an unwritten input footprint
     /// with no initialized bytes to invalidate? Check the two indices
     /// directly, declining if even one recorded write could intervene.
@@ -5444,16 +5491,17 @@ impl SymbolicMemory {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
-        self.any_unwritten_object_meets(pointer, bytes, |_, _| false)
+        self.any_unwritten_object_meets(pointer, bytes, |_, _, by_spelling| by_spelling)
     }
 
-    /// The same query, in the same walk, where `argument_meets` may also place
-    /// a pointer parameter's read in an object its own spelling does not.
+    /// The same query, in the same walk, where `elsewhere_meets` decides for
+    /// an object under another unknown pointer. It is told what the spellings
+    /// alone say: two pointer parameters are apart, any other two may meet.
     pub(in crate::kernel) fn any_unwritten_object_meets(
         &self,
         pointer: &Address,
         bytes: u32,
-        mut argument_meets: impl FnMut(&Address, u32) -> bool,
+        mut elsewhere_meets: impl FnMut(&Address, u32, bool) -> bool,
     ) -> bool {
         if bytes == 0 {
             return false;
@@ -5484,11 +5532,21 @@ impl SymbolicMemory {
                     && pointer.base == AddressBase::ExternalArgument
                 {
                     return external_argument_offset_derives_from(base, pointer)
-                        || argument_meets(base, *size);
+                        || elsewhere_meets(base, *size, false);
+                }
+                if base.base != pointer.base
+                    && base.has_symbolic_block()
+                    && pointer.has_symbolic_block()
+                {
+                    return elsewhere_meets(base, *size, true);
                 }
                 true
             },
         )
+    }
+
+    pub(in crate::kernel) fn has_unwritten_objects(&self) -> bool {
+        !self.heap.uninitialized_objects.is_empty()
     }
 
     /// The unwritten objects recorded in `block` itself, with their sizes in
@@ -5829,9 +5887,32 @@ impl SymbolicMemory {
         })
     }
 
+    /// Whether another pointer to `block` may name storage not yet written: a
+    /// tracked object or allocation, or a local, which no parameter names.
+    pub(in crate::kernel) fn may_hold_unwritten_storage_for(&self, block: &AddressBase) -> bool {
+        *block != AddressBase::ExternalArgument
+            || !self.heap.uninitialized_objects.is_empty()
+            || !self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty()
+    }
+
     /// Check the written storage identity for a possibly uninitialized read.
     /// The address itself chooses the allocation record.
     pub(in crate::kernel) fn written_storage_may_be_uninitialized(
+        &self,
+        pointer: &Address,
+        width: u32,
+    ) -> bool {
+        self.written_block_may_be_uninitialized(pointer, width)
+            || self
+                .heap
+                .uninitialized_objects
+                .get(&pointer.object_base())
+                .is_some_and(|size| *size != 0)
+    }
+
+    /// The same for a local or an allocation, whatever objects are recorded.
+    pub(in crate::kernel) fn written_block_may_be_uninitialized(
         &self,
         pointer: &Address,
         width: u32,
@@ -5841,11 +5922,6 @@ impl SymbolicMemory {
         }
         let base = pointer.object_base();
         self.heap.uninitialized_allocations.contains(&base)
-            || self
-                .heap
-                .uninitialized_objects
-                .get(&base)
-                .is_some_and(|size| *size != 0)
             || self
                 .heap
                 .zeroed_prefix_allocations
