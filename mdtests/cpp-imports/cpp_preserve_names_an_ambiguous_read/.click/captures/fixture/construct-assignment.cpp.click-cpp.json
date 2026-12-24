@@ -333,6 +333,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probeR4Viewi",
       "name": "probe",
       "parameter_type_spellings": [
         "View &",
@@ -617,6 +618,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4lastRK4View",
       "name": "last",
       "parameter_type_spellings": [
         "const View &"
@@ -779,6 +781,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6resizeRK4Viewi",
       "name": "resize",
       "parameter_type_spellings": [
         "const View &",
@@ -1012,6 +1015,7 @@
         "record_declaration_id": "c:@S@View",
         "record_name": "View"
       },
+      "link_symbol": "_ZN4ViewC1EPii",
       "name": "View_constructor",
       "parameter_type_spellings": [
         "int *",
@@ -1143,6 +1147,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8identityPi",
       "name": "identity",
       "parameter_type_spellings": [
         "int *"

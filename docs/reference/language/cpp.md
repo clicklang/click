@@ -1916,9 +1916,11 @@ source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
 against the contract the sidecar proves of that body. Clang's identity of the
-declaration must match too: a source's `static` function does not define one
-another source declares, nor `f(long)` a declared `f(long long)`, and the two
-are refused together. Click checks the
+declaration and its linker symbol must match too: a source's `static` function
+does not define one another source declares, nor `f(long)` a declared
+`f(long long)`, nor an instance of `template<class T> int f(T)` a declared
+instance of `template<class T> T f(T)`, and the two are refused together. So
+are two functions of different names with one symbol. Click checks the
 one-definition rule only on what the linked captures contain: two sources whose
 definitions of a function differ, whose declarations of it differ, or whose
 layouts of a record differ are refused, naming both sources. It does not notice
@@ -2061,7 +2063,9 @@ be `int`, `unsigned int`, `unsigned char` or `std::byte`, each possibly
 `const`; a `std::span<const T>` holds a `const T*`, and its element accessors
 return `const` references. They cover a
 dynamic-extent span's `size`, `size_bytes`, `data`, `front`, `back`,
-`operator[]`, `first`, `last` and `subspan(offset, count)`:
+`operator[]`, `first`, `last` and `subspan(offset, count)`. Its pointer and
+count constructor requires `count * sizeof(T) <= 18446744073709551615`, so a
+caller passing a runtime count must bound it:
 
 A dynamic-extent `subspan` retains the catalog's implication-shaped count
 precondition. Before recovering its returned view, the implicit closer proves

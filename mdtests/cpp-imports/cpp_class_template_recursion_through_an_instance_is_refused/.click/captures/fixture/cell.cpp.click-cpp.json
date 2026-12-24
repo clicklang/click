@@ -70,6 +70,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4pickR4CellIlERS_IiE",
       "name": "pick",
       "parameter_type_spellings": [
         "Cell<long> &",
@@ -195,6 +196,7 @@
           "start_line": 5
         }
       },
+      "link_symbol": "_ZN4CellIlE4spinERS_IiE",
       "name": "Cell__long_spin",
       "parameter_type_spellings": [
         "Cell<int> &"
@@ -330,6 +332,7 @@
         "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
         "record_name": "Cell__param_T"
       },
+      "link_symbol": "_ZN4CellI9__click_TE4spinERS_IiE",
       "name": "Cell__param_T_spin",
       "parameter_type_spellings": [
         "Cell<int> &"
@@ -416,6 +419,7 @@
           "start_line": 5
         }
       },
+      "link_symbol": "_ZN4CellIiE4spinERS0_",
       "name": "Cell__int_spin",
       "parameter_type_spellings": [
         "Cell<int> &"

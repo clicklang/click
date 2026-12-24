@@ -298,6 +298,16 @@ new capture, even when the source files are unchanged.
    a new capture. Review trusted contracts after dependency updates. A
    matching signature alone cannot establish that the behavior is unchanged.
 
+Click compiles with its own fixed flags, not the `rustflags` in Cargo's
+configuration. Capture asks Cargo which settings that configuration makes for
+the verification target and refuses a `--cfg` that Click did not compile with,
+because it could select different source; a build script's `rustc-cfg` is
+supported instead. Other flags are ignored, including `-C target-cpu` and
+`-C target-feature`, so code under `#[cfg(target_feature = ...)]` can differ
+from what your build compiles. Capture does not see a `RUSTFLAGS` environment
+variable, and a later change to the configuration requires a new capture. A
+build whose flags select other source is not the program that was proved.
+
 Click checks the dependency calls reached from the selected roots. If a
 contract is missing, the error names the function to import from an
 `.interface.click` file. Dependency types and methods are unsupported.
@@ -1150,8 +1160,11 @@ crate does not write. The names are in
 of the crate, its workspace members and its generated sources, whether the roots
 reach the item or not. It also refuses either attribute where the symbol cannot
 be read: in a macro the crate defines, as `#![no_mangle]` inside a function, or
-with a value other than a plain string, such as `concat!(...)`. Click does not look for such items in
-the code of crates.io dependencies, or in assembly
+with a value other than a plain string, such as `concat!(...)`. `asm!`,
+`global_asm!` and `naked_asm!` may hold only instructions, numbered labels and
+data, in plain string literals: a named label, or a directive such as `.globl` or
+`.set`, can define any symbol. Click does not look for such items in the code of
+crates.io dependencies
 (`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
 
 ### `extern` block functions
