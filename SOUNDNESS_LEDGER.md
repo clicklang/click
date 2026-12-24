@@ -1971,3 +1971,4 @@ generated in resource bodies. Speed not measured.
 - 18:34 (real): lane 5: 7827 repair 76febbda gate running. ROW 301 WORSE on master 2411003d: a form that 52ff6477 refused now verifies (x == o[0]; o[0] == p), and a form that crashed now verifies; lane 21 finds which change. Row '115' (variable-length call) 7cb035d9 +78/-5 clean; needs USER (15 correct write-then-pass-through-other-pointer programs refused; lane 5 tries to recover).
 - 18:35 (real): USER OK: row 309 at 300 lines, merge once CI, cJSON, json-c, rbtree, Rust pass.
 - 18:40 (real): MERGED 7882 (v105). Lane 20 told to push 309. Next 7866 (waits for lane 3's push).
+- 18:45 (real): row 309 = PR #7888 (848ad37a, v119, 300 lines); waits gate, cJSON, json-c/rbtree, Rust+attack.
