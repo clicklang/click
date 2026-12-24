@@ -9515,6 +9515,26 @@ fn forget_produced_memory(
         None,
         None,
     );
+    // A record passed by value is an object of the caller's, and a contract
+    // reads its fields as they were passed.
+    let passed = interface
+        .parameters()
+        .iter()
+        .zip(argument_values.native_values().unwrap_or_default())
+        .filter_map(|(parameter, value)| {
+            let crate::kernel::LayoutSize::Bytes(bytes) = parameter.aggregate_layout()?.size()
+            else {
+                return None;
+            };
+            Some((bytes, value.pointer()?.address()))
+        });
+    let probe = passed.fold(probe, |probe, (bytes, object)| {
+        known_cells_of(&memory, object, bytes)
+            .filter(|(cell, _)| held(cell))
+            .fold(probe, |probe, (cell, value)| {
+                probe.store(cell.clone(), value.clone())
+            })
+    });
     let places = produced_places_by_contract(
         post_state,
         probe,
@@ -9533,6 +9553,22 @@ fn forget_produced_memory(
     }
     places.extend(local_alias_ranges(&places, assumptions));
     Ok((forget(&places), places))
+}
+
+/// The known cells of `memory` in the `bytes` at `object`, one range query.
+fn known_cells_of<'a>(
+    memory: &'a SymbolicMemory,
+    object: &Address,
+    bytes: u32,
+) -> impl Iterator<Item = (&'a Address, &'a ProgramValue)> {
+    let start = object.offset.as_const();
+    start.into_iter().flat_map(move |start| {
+        let at = |offset| object.with_offset(AddressOffset::constant(offset));
+        memory
+            .cells
+            .range(at(start)..at(start.saturating_add(i64::from(bytes))))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    })
 }
 
 /// The places outside the call's inputs where its outputs lie, as its
@@ -11120,14 +11156,39 @@ fn add_verified_function_ensure_facts(
     )
 }
 
-/// A coordinate ensure that reads no field of a named resource, so it can be
-/// stated before the call's outputs exist.
+/// An ensure that places memory and reads no field of a named resource, so it
+/// can be stated before the call's outputs exist: a coordinate ensure, or an
+/// equality of whole values such as `result == old(*slot)`, whose payload
+/// pointers place the memory a value owns. A record's equality is the
+/// conjunction of its fields' equalities.
 fn memory_coordinate_ensure(ensure: &SpecProposition) -> bool {
-    return_coordinate_ensure(ensure)
-        && spec_tree_all(SpecNode::Proposition(ensure), |node| match node {
-            SpecNode::Expression(SpecExpression::ResourceField { .. }) => Visit::Stop(()),
-            _ => Visit::Descend,
-        })
+    spec_tree_all(SpecNode::Proposition(ensure), |node| {
+        crate::instrumentation::record_deterministic_work(1);
+        let allowed = match node {
+            SpecNode::Proposition(proposition) => matches!(
+                proposition,
+                SpecProposition::Comparison { .. }
+                    | SpecProposition::ResourceSeparate { .. }
+                    | SpecProposition::AlgebraicComparison { equal: true, .. }
+                    | SpecProposition::And(..)
+            ),
+            SpecNode::Expression(expression) => {
+                memory_coordinate(expression)
+                    || matches!(expression, SpecExpression::AggregateFieldValue { .. })
+            }
+            SpecNode::Algebraic(value) => matches!(
+                value.node,
+                SpecAlgebraicExpressionNode::ProgramValue(_)
+                    | SpecAlgebraicExpressionNode::Constructor { .. }
+            ),
+            _ => true,
+        };
+        if allowed {
+            Visit::Descend
+        } else {
+            Visit::Stop(())
+        }
+    })
 }
 
 /// The field of a named resource an ensure says is what it was before the
@@ -11176,6 +11237,26 @@ fn unchanged_field_ensure(ensure: &SpecProposition) -> Option<(InstanceRef, usiz
     .then_some((left.identity, left.field_index))
 }
 
+/// An expression that spells an address or an offset from the caller's
+/// values and its memory.
+fn memory_coordinate(expression: &SpecExpression) -> bool {
+    matches!(
+        expression,
+        SpecExpression::Value(_)
+            | SpecExpression::ProgramExpression(_)
+            | SpecExpression::MemoryLoad { .. }
+            | SpecExpression::LoopEntryState(_)
+            | SpecExpression::Cast(..)
+            | SpecExpression::PointerCoercion(..)
+            | SpecExpression::Subobject { .. }
+            | SpecExpression::PointerOffset { .. }
+            | SpecExpression::ObjectAddress(_)
+            | SpecExpression::Add(..)
+            | SpecExpression::Subtract(..)
+            | SpecExpression::Multiply(..)
+    )
+}
+
 fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {
     matches!(
         ensure,
@@ -11188,21 +11269,7 @@ fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {
             SpecNode::Expression(SpecExpression::ResourceField { projection, .. }) => {
                 projection.children.is_empty()
             }
-            SpecNode::Expression(expression) => matches!(
-                expression,
-                SpecExpression::Value(_)
-                    | SpecExpression::ProgramExpression(_)
-                    | SpecExpression::MemoryLoad { .. }
-                    | SpecExpression::LoopEntryState(_)
-                    | SpecExpression::Cast(..)
-                    | SpecExpression::PointerCoercion(..)
-                    | SpecExpression::Subobject { .. }
-                    | SpecExpression::PointerOffset { .. }
-                    | SpecExpression::ObjectAddress(_)
-                    | SpecExpression::Add(..)
-                    | SpecExpression::Subtract(..)
-                    | SpecExpression::Multiply(..)
-            ),
+            SpecNode::Expression(expression) => memory_coordinate(expression),
             _ => true,
         };
         if allowed {
