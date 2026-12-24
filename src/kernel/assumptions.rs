@@ -5474,6 +5474,7 @@ impl PureFactContext {
         self.store_owners = None;
         self.composition_members = Default::default();
         self.composition_object_resources = Default::default();
+        self.defined_cell_versions = crate::persistent::PersistentMap::default();
         self.memory_read_defined_facts = crate::persistent::PersistentMap::default();
         self.memory_loadable_facts = crate::persistent::PersistentMap::default();
         self.memory_loadable_object_facts = crate::persistent::PersistentMap::default();
@@ -5551,6 +5552,13 @@ impl PureFactContext {
                 .get(&key)
                 .cloned()
                 .unwrap_or_default();
+            if let Some(version) =
+                crate::kernel::memory_history::cell_version_at(memory, point, pointer, *value_type)
+            {
+                self.defined_cell_versions = self
+                    .defined_cell_versions
+                    .with_inserted((key.0.clone(), key.1, version), pointer.clone());
+            }
             // The evaluator asks about validity of a memory view. The exact
             // fact store separately retains the observation's point.
             let validity = Proposition::MemoryReadDefined {

@@ -9317,7 +9317,7 @@ fn returning_malloc_result_expands_to_checkable_statement_steps() {
             resource maybe_allocated_int32s(data: int32*, count: int32) {
                 if data != 0 {
                     owns allocation(data, count * 4);
-                    owns data[0..count];
+                    owns uninitialized(data[0..count]);
                 }
             }
 

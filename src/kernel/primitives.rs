@@ -17689,6 +17689,16 @@ pub struct PureFactContext {
     /// separation by ownership reads the compositions that can answer rather
     /// than every one the path stated.
     pub(super) composition_members: composition_member_index::CompositionMemberIndex,
+    /// The address of a `defined` fact about each version of a cell: a version
+    /// names bytes no recorded step wrote since, wherever it is read.
+    pub(super) defined_cell_versions: crate::persistent::PersistentMap<
+        (
+            Address,
+            ProgramType,
+            crate::kernel::program_point::ProgramPointId,
+        ),
+        Address,
+    >,
     /// Memory-view keys for validity checking, with the original point-bound
     /// propositions retained as sources for explicit proof construction.
     pub(super) memory_read_defined_facts: crate::persistent::PersistentMap<

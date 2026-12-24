@@ -159,21 +159,25 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
     let mut symbolic = Vec::new();
     let mut recorded = Vec::new();
     for (segment, range) in written {
-        let runs = segment.value_runs();
-        if memory_range_is_initialized(
-            state.memory(),
-            &state.memory_point(),
-            range,
-            runs,
-            assumptions,
-        ) {
+        let (runs, start) = (segment.value_runs(), range.start_pointer());
+        // Bytes with no unwritten record under this address need none that
+        // says they are written.
+        let memory = state.memory();
+        if memory
+            .unwritten_objects_in_block(&start.base)
+            .next()
+            .is_none()
+            && !own_storage_is_tracked(memory, &start, 1, widest_span(range), assumptions)
+        {
+            continue;
+        }
+        if memory_range_is_initialized(memory, &state.memory_point(), range, runs, assumptions) {
             continue;
         }
         let Some(bytes) = range.constant_byte_count() else {
             symbolic.push((segment, range));
             continue;
         };
-        let start = range.start_pointer();
         recorded.extend(
             runs.unwrap_or(&[(0, bytes)])
                 .iter()
@@ -242,6 +246,33 @@ pub(super) fn representation_copy_source_is_initialized(
     check_range_initialization(memory, point, range, None, assumptions, true)
 }
 
+/// The bytes a range may span: to the end of any object when its length is
+/// known only at the call.
+fn widest_span(range: &MemoryRange) -> u32 {
+    range.constant_byte_count().unwrap_or_else(|| {
+        let offset = range
+            .start_pointer()
+            .offset
+            .as_const()
+            .and_then(|at| u32::try_from(at).ok());
+        u32::MAX - offset.unwrap_or(0)
+    })
+}
+
+/// Whether the record may call bytes at `start` unwritten, by the address as
+/// written and without asking which other pointers equal it.
+fn own_storage_is_tracked(
+    memory: &SymbolicMemory,
+    start: &Address,
+    tracked_width: u32,
+    heap_width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    (start.base.is_local_block() && memory.has_block(&start.base))
+        || memory.may_read_uninitialized_object(start, tracked_width)
+        || memory.is_uninitialized_heap_address(start, heap_width, assumptions)
+}
+
 fn check_range_initialization(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
@@ -259,16 +290,8 @@ fn check_range_initialization(
     };
     // `realloc` grows a zeroed block by unwritten bytes, so a range that starts
     // in the zeroed prefix may still end past it.
-    let heap_width = bytes.unwrap_or_else(|| {
-        let offset = start
-            .offset
-            .as_const()
-            .and_then(|at| u32::try_from(at).ok());
-        u32::MAX - offset.unwrap_or(0)
-    });
-    let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || memory.may_read_uninitialized_object(&start, tracked_width)
-        || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
+    let heap_width = widest_span(range);
+    let tracked = own_storage_is_tracked(memory, &start, tracked_width, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()

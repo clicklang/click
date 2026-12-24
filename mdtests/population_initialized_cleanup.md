@@ -33,7 +33,7 @@ authorized resource child_ref(obj: struct child*) {}
 
 resource child_storage(obj: struct child*) {
     owns allocation(obj, sizeof(struct child));
-    owns *obj;
+    owns uninitialized(*obj);
     owns authority(child_ref(obj));
 }
 

@@ -96,7 +96,7 @@ fn authority_member_private_heap_body_round_trip() {
     "#;
     let click_source = r#"
         authorized resource reference(p: int32*) {
-            owns p[0..1];
+            owns uninitialized(p[0..1]);
         }
         verifying "private_body.c";
 

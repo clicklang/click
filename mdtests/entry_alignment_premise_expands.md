@@ -99,7 +99,7 @@ resource arena_initialized_access(
     initialized: int32
 ) {
     if initialized == 1 {
-        owns data[0..capacity];
+        owns uninitialized(data[0..capacity]);
         owns occupied[0..capacity];
     }
 }
