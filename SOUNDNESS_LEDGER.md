@@ -1644,3 +1644,4 @@ generated in resource bodies. Speed not measured.
 - 05:54 (real UTC; earlier notes tonight run ~20 min fast): MERGED #7839 (row 293). #7828 queued.
 - 05:55: 6b49f8b6 (precision fix for #7827) is UNSOUND (lane 26; soundness-repro/291-precision): NOT to be merged. Lane 5 to decide by the clause that permits the read. Whether #7827 itself (8bdc8098) accepts it: lane 26 checking.
 - 05:59: row 300 added (on master, older than #7713). #7827 (291) waits for the common rule. #7797 repair being moved to master. Struct copy handed to lane 20.
+- 06:00: #7771 repair (lane 22): 7bddf8ae on claude/soundness-22-expansion-integer-annotations, +128/-41, four broken tests pass, 13,198 of 13,202 lib tests (the 4 are known); Bitcoin read32, all mdtests, Clippy running; then ask the user.
