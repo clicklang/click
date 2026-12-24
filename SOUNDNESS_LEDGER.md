@@ -2172,3 +2172,4 @@ generated in resource bodies. Speed not measured.
 - 22:46 (real): check-in; #7913 merged; next ~23:40.
 - 22:47 (real): opened #7916 (opaque messages, lane 20, 8bdeb35c6e); auto-merge after lane 20 confirms check.sh. Master now has user #7912 (bound laws).
 - 22:52 (real): #7914 MERGED. #7902 a1393d08ca: CI green, lane 19 rbtree 13/13, json-c 8/8, Bitcoin 15 ok. Left: lane 21 sweep, 1 cJSON+cost, 11 Rust, 24, 26, 3, 5, USER YES.
+- 22:57 (real): #7916 CI green, auto-merge on.
