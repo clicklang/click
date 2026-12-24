@@ -27212,7 +27212,7 @@ int32* same(int32* q) {
 }
 
 int32 f() {
-    ensures result == 3;
+    ensures result == 30;
 }
 "#;
     let sources = [(
@@ -27229,12 +27229,15 @@ struct triple make_triple(int x) {
     return made;
 }
 int *same(int *q) { return q; }
-int f(void) { return *same(make_triple(3).inner.right); }
+int f(void) { return *same(make_triple(3).inner.right) * 10; }
 ",
     )];
-    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result == 3");
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result == 30");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
-    assert!(expanded.contains(".result.inner.right"), "{expanded}");
+    assert!(
+        expanded.contains("statement(0).call(make_triple, 0).result.inner.right"),
+        "{expanded}"
+    );
     assert!(!expanded.contains(".result.inner.left"), "{expanded}");
     crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
         .unwrap();

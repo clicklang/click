@@ -16035,18 +16035,16 @@ fn synthesize_returned_array_member(value: &crate::kernel::Pointer) -> Option<Sy
         let layout = points.source_layout.as_ref()?;
         let index = points.result_region_index(&region).ok()?;
         let (path, field) = layout.aggregate_result_array(index, offset, width, element)?;
-        Some(
-            path.split('.')
-                .fold(SyntaxTerm::RegionResult(region), |base, name| {
-                    SyntaxTerm::Field {
-                        base: Box::new(base),
-                        field: name.to_owned(),
-                        field_type: None,
-                        lowered: crate::kernel::program_expression::int32_literal(0),
-                        offset_bytes: field.offset_bytes().into(),
-                    }
-                }),
-        )
+        Some(path.split('.').fold(
+            SyntaxTerm::RegionResult(points.source_call_region(region)),
+            |base, name| SyntaxTerm::Field {
+                base: Box::new(base),
+                field: name.to_owned(),
+                field_type: None,
+                lowered: crate::kernel::program_expression::int32_literal(0),
+                offset_bytes: field.offset_bytes().into(),
+            },
+        ))
     })
 }
 
