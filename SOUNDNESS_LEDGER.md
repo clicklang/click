@@ -1863,3 +1863,4 @@ generated in resource bodies. Speed not measured.
 - 13:56 (real): cJSON culprit = #7866 b8c02a55 alone (24/30; separation check for `*output_pointer++ = v` cannot be raised). PR set to DRAFT. Lane 3 repairs. Row 62 + lane 12 under test.
 - 13:58 (real): #7771 repair READY 31d2cd8e, title "Print Integer and packed arguments so that expanded proofs read back", text pr7771.md; gate 10,978, audit 9 failures all known. Row 302 350cc333 cleared by lane 24.
 - 14:00 (real): #7827 7c7cb26a SUPERSEDED: wrongly refuses reads in a loop holding part of a lent view beside an unwritten buffer; one-rule fix (accept more) in gate, new head ~14:25.
+- 14:03 (real): #7866 repaired locally (339 src lines): cJSON 29/30 unchanged; escape-run needs one extra `step();` in 5 places. USER must approve that proof edit (option A; B = field in kernel statement, 75 places). Push to draft after gate.
