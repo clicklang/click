@@ -1846,7 +1846,7 @@ fn verify_contract_refinement_theorem(
         .cloned()
         .map(ProgramExpression::value)
         .collect::<Vec<_>>();
-    let parameters = contract_parameters
+    let mut parameters = contract_parameters
         .iter()
         .map(|parameter| {
             crate::languages::interface::ImportedParameter::new(
@@ -1863,6 +1863,18 @@ fn verify_contract_refinement_theorem(
         contract_signature.name().to_string(),
         parameters.clone(),
     );
+    // A clause names the fields of a parameter's pointee record.
+    if let Some(resources) = spec_definitions.resources {
+        for parameter in &mut parameters {
+            if let Some(layout) = parameter
+                .interface_type()
+                .pointee()
+                .and_then(|pointee| resources.struct_layouts().get(pointee.struct_name()?))
+            {
+                *parameter = parameter.clone().with_pointee_struct_layout(layout.clone());
+            }
+        }
+    }
     let proof_goal = obligations.proposition().clone();
     let mut presentation =
         super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(

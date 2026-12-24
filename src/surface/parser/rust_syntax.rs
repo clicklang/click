@@ -2637,6 +2637,31 @@ mod call_selector_tests {
         saved.install();
     }
 
+    /// The path of a method in another module's `impl` block omits that
+    /// module, so the selector keeps the name it can be read back from.
+    #[test]
+    fn a_selector_whose_path_omits_a_module_is_printed_with_its_exact_name() {
+        use crate::surface::diagnostics::{CapturedRustSpelling, enter_rust_spelling};
+
+        let file = crate::surface::parser::parse(
+            r#"verifying "sum.rs"; fn read(x: u32) -> u32 { ensures result == x; }"#,
+        )
+        .unwrap();
+        let constant = names::inherent_method_name(
+            Some(&names::qualified_name(["adler2", "algo"])),
+            &names::qualified_name(["adler2", "Adler32"]),
+            &names::method_path_name(&["compute", "CHUNK_SIZE"]),
+        );
+        let steps = vec![SourcePathStep::Call(constant, 0)];
+        let saved = CapturedRustSpelling::capture();
+        enter_rust_spelling(Some(file.function_blocks()[0].signature()));
+        let printed = crate::surface::diagnostics::describe_code_region_ref(&CodeRegionRef::Path(
+            steps.clone(),
+        ));
+        saved.install();
+        assert_eq!(parse_and_print(&printed).0, steps);
+    }
+
     #[test]
     fn a_rust_call_selector_names_its_function_as_the_importer_does() {
         let cell = names::qualified_name(["box_fields", "Cell"]);
