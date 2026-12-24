@@ -248,7 +248,10 @@ fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
             facts = facts.assume_proposition(coverage(&p, 64 + 8 * i, 68 + 8 * i));
         }
         let facts = facts.assume_proposition(coverage(&p, 0, 8));
-        let end = |bytes| p.opaque_position_fact(&p.address().offset_by_bytes(bytes)).unwrap();
+        let end = |bytes| {
+            p.opaque_position_fact(&p.address().offset_by_bytes(bytes))
+                .unwrap()
+        };
         [
             (coverage(&p, 4, 8), true),
             (coverage(&p, 6, 10), false),
