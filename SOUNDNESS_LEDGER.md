@@ -2196,3 +2196,4 @@ generated in resource bodies. Speed not measured.
 - 23:36 (real): #7902 01911842 lane 3 attack CLEAN (~320+57 programs; 9 false ones are row 325). cJSON 30/30, CI green, clippy ok. Left: gate (21), 26, 24, 11 (Rust subset), 19, cost lane 1, USER YES. 295: equal-parameters loss (a == b, write, `produces box(*p)`) -> USER asked.
 - 23:37 (real): 305+323 one branch on 01911842 (v115, +103/-18), third commit returned-through-chain (305 family, +34/-4) allowed in the same PR if <=150 and no new loss.
 - 23:39 (real): #7902 01911842 lane 11 attack CLEAN (499). Rust subset ~23:50. `e + i == r + i` two params (real uninit read, master too) -> lane 5.
+- 23:40 (real): #7902 01911842 gate 11,044/11,044 + clippy + CI ok. Left: 26 (00:15), 24, 19 (23:45), 1 cost, 11 Rust, USER YES. Version: whichever of #7752/#7902 is ready first takes 113.
