@@ -2123,3 +2123,4 @@ generated in resource bodies. Speed not measured.
 - 21:48 (real): opened #7906 (310), auto-merge ON.
 - 21:48 (real): #7710 with full rule = +1,664/-249 (rule +137/-16), NAMES ALSO REFUSED (I had told the user names work), viewable too; asked user again. #7906 head cdf60559.
 - 21:50 (real): check-in; next ~22:45.
+- 21:52 (real): opened draft #7907 (295) v114; lanes 11,19,1,3,24 on edc5ed91.
