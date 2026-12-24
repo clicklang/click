@@ -807,6 +807,7 @@ impl Iterator for MemoryAccessCandidates {
 /// Explicit footprint composition keeps its separate, output-sensitive iterator.
 pub(super) struct SelectedMemoryAccess {
     source: MemoryAccessCandidates,
+    bounded_alias: Option<Address>,
     entry: ResourceEntryId,
 }
 impl SelectedMemoryAccess {
@@ -814,7 +815,9 @@ impl SelectedMemoryAccess {
         self.entry
     }
     pub(super) fn address(&self) -> Option<Address> {
-        self.source.address(self.entry)
+        self.bounded_alias
+            .clone()
+            .or_else(|| self.source.address(self.entry))
     }
 }
 impl MemoryAccessCandidates {
@@ -824,6 +827,7 @@ impl MemoryAccessCandidates {
         let entry = self.next()?;
         Some(SelectedMemoryAccess {
             source: self,
+            bounded_alias: None,
             entry,
         })
     }
@@ -2745,8 +2749,42 @@ impl ResourceContext {
         bytes: u32,
         assumptions: &PureFactContext,
     ) -> Option<SelectedMemoryAccess> {
-        self.access_entries(pointer, bytes, assumptions, false)?
-            .select()
+        let mut selected = self
+            .access_entries(pointer, bytes, assumptions, false)?
+            .select()?;
+        // For a zero-based view, prefer the explicitly bounded spelling of
+        // this same address. Neither the supplier nor the checked span changes.
+        if !selected.source.entries.exact()
+            && let Some(range) = selected
+                .source
+                .index
+                .resources
+                .facts
+                .get(&selected.entry())
+                .and_then(ResourceFact::memory_range)
+            && range.has_wide_bounds()
+            && let (start, end) = range.retained_bounds()
+            && start.operand_view().uint64_constant() == Some(0)
+            && let Some(aliases) = assumptions
+                .equality_graph
+                .admitted
+                .address_base_aliases
+                .get(pointer)
+            && let Some(index) = assumptions
+                .checked_order_bounds
+                .sole_unsigned_index_below(end.operand_view())
+        {
+            let candidate = range.base().offset_by_typed_elements(
+                index.operand_view(),
+                range.element_width(),
+                true,
+                true,
+            );
+            if aliases.get(&candidate).is_some() {
+                selected.bounded_alias = Some(candidate);
+            }
+        }
+        Some(selected)
     }
 
     // Follow only the query's explicit additive prefixes. The relative
