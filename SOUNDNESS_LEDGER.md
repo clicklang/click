@@ -2192,3 +2192,4 @@ generated in resource bodies. Speed not measured.
 - 23:22 (real): lane 26: 105 symbolic-offset cases newly accepted on OLD 7902 heads (never land them); new head 01911842 clippy ok, gate running, verdict 26 ~00:15. New named loss: written back through q with q + i == gb + i.
 - 23:28 (real): 281+311 lane 7 3c53a8fe5f (+937/-164 vs ~860 approved): NEW: Vec<T> std allocator = 24 bytes rule (needed for user #7905 owned-vectors, 23 proofs), view read of unknown-size value (~20 kernel lines, accepts more), 8 recaptures not 5. USER asked. Gate/clippy/nightly rust running.
 - 23:30 (real): row 325 NEW, severe regression on master.
+- 23:33 (real): row 72 merged with master+#7902 01911842 = 144b1d1680 (v115), 148 mdtests ok, prior merge gate ok bar 30 s timeout, work units identical to master. Last full run after #7902 lands. rbtree 7 augmentation failures are masters (lane 19). 281+311 head bc271b6be9 (+946).
