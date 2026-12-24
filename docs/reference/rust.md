@@ -2235,7 +2235,7 @@ complete Rust borrow protocol or infer ownership contracts from Rust types.
 The adapter supports moving a reference field out of a plain local struct.
 It still excludes general partial moves with cleanup, nested owned fields,
 nested aggregate arguments or returns, unstructured control flow, heap owners
-other than the [`Box`](#boxes) and a [`Vec`](#vec-values) of scalars, and panic
+other than [`Box<T>`](#boxes) and [`Vec<T>`](#vec-values), and panic
 unwinding. Arithmetic, owned values, and loops use the
 same native body representation; there is no whole-function coverage switch.
 
@@ -2458,6 +2458,10 @@ value. The library declares [`Box<T>`](library/index.md#boxt) with
 empty. For an unbounded type parameter it is a separate abstract resource.
 Only library declarations can define `type` resources.
 
+The library can seal an entire owner with `abstract;`, as in
+[`Vec<T>`](#vec-values). A function can transfer this owner or borrow
+a view. A caller cannot create it by folding facts about the value.
+
 An imported enum derives its resource from the fields of the active
 variant. `Option<Box<T>>(slot)` owns `Box<T>(b)` when `slot` is `Some(b)`.
 It owns nothing inside `None`. The slot's storage is separate from both.
@@ -2602,9 +2606,13 @@ and compiler-generated drop glue for its fields
 
 ## Option values
 
-A Rust `Option<T>` of `&str`, `i32`, `u8`, `u16`, `u32`, `usize`, `bool`, a
-[box](#type-resources) or a function's own type parameter is a value of the library's [`spec enum Option<T>`](library/index.md#clickoption) at `T`,
-imported like a crate enum (see [Enums and `match`](#enums-and-match)): `Some(x)`
+A Rust `Option<T>` is a value of the library's
+[`spec enum Option<T>`](library/index.md#clickoption) at `T`. Its payload
+can be a supported scalar, `&str`, a function's type parameter, a
+[box](#type-resources), an imported enum or a [vector](#vec-values).
+In particular, popping a `Vec<Option<Box<T>>>` yields
+`Option<Option<Box<T>>>`. Popping a `Vec<Vec<T>>` yields `Option<Vec<T>>`.
+Click imports the option like a [crate enum](#enums-and-match). `Some(x)`
 and `None` construct it, and `match`, `if let` and `matches!` on it step and
 split as on any enum. A sidecar writes the type as Rust does, `Option<u32>`,
 and a parameter or `result` of that type is an `Option` value: compare it with
@@ -2679,14 +2687,14 @@ a variable. The same fixture borrows a local of a type parameter in
 
 ## Result values
 
-A Rust `Result<T, E>` whose `T` and `E` are each `i32`, `u8`, `u16`, `u32`,
-`usize` or `bool`, a non-generic enum of the selected file, or in generic code
-the function's own type parameters, is a value of the library's
-[`spec enum Result<T, E>`](library/index.md#clickresult):
+A Rust `Result<T, E>` is a value of the library's
+[`spec enum Result<T, E>`](library/index.md#clickresult). Each argument
+can name a supported scalar, an imported enum, a [box](#type-resources),
+a [vector](#vec-values) or one of the function's type parameters.
 `Ok(x)` and `Err(e)` construct it, and `match`, `if let` and `matches!` on it
 step and split as on any enum. A sidecar writes the type as Rust does,
 `Result<u32, u8>`, and constructs `Result<u32, u8>::Ok(x)`; a pattern is
-`Result::Ok(v)`. A `Result` of another type, such as a record, is refused by
+`Result::Ok(v)`. An unsupported payload such as `[u8; 2]` is refused by
 name.
 
 A crate enum payload is that enum's own `spec enum`: `Result<u32, ParseError>`
@@ -2739,49 +2747,66 @@ work.
 
 ## Vec values
 
-A `Vec<T>` of an integer or `bool` is a value of the library's primitive
-[`Vec<T>`](library/index.md#rust-vectors): the sequence it holds, with no
-heap buffer or capacity in the model. A sidecar writes the type as Rust
-does, `Vec<u32>`, `&Vec<u32>` or `&mut Vec<u32>`, and a contract reads
-`v.len()` and `v[i]`, which are `vec::len(v)` and `vec::get(v, i)` (of `*v`
-for a reference). A signature that names a `Vec` brings the library module
-`click::rust::vec` in, so a sidecar needs no import to use them.
+A Rust vector has a [logical sequence](library/index.md#rust-vectors)
+and a [type resource](library/index.md#vect-methods). Write `Vec<T>`,
+`&Vec<T>` or `&mut Vec<T>` in a Rust signature. Click loads the
+`click::rust::vec` module for that signature. In contracts, `v.len()` and
+`v[i]` denote `vec::len(v)` and `vec::get(v, i)` with an automatic
+dereference for a reference. A contract can read an element's logical
+value without acquiring the resource that allows moving or dropping it.
 
-`Vec::new()`, `Vec::with_capacity(n)`, `v.push(x)`, `v.len()` and `v[i]`
-call external functions whose contracts Click supplies, the generic
-`extern fn` blocks `Vec::new<T>` ... `Vec::index<T>` of
-`library/rust/core.interface.click` written out at the element type, `Vec::push<u32>`:
+The library declares `type Vec<T> { abstract; }`. One opaque resource
+`Vec<T>(v)` covers the backing storage and `T(x)` for every initialized
+element `x`. Each live position counts once, including for a zero-sized
+element. Spare capacity contributes no element resources. The resource
+can move through calls. A proof cannot unfold it to access the allocation,
+and knowing a sequence's length and elements cannot create its owner.
 
-- `new` and `with_capacity` ensure `vec::len(result) == 0`; the reserved
-  capacity is not modeled.
-- `push` owns `*v`, requires `vec::len(*v)` below `u64::MAX`, and ensures
-  `*v == vec::push(old(*v), x)` together with what the library's axioms
-  say of that vector: its length is one more, its last element is `x`, and
-  every earlier element is unchanged. A caller therefore reads the length
-  and elements after a push without citing an axiom.
-- `len` views `*v` and ensures `result == vec::len(old(*v))`.
-- `v[i]` views `*v`, requires `i < vec::len(*v)`, Rust's index panic, and
-  ensures `result == vec::get(old(*v), i)`. The compiler reads the element
-  through the reference `Index::index` returns; the importer reads the
-  element itself.
+A by-value argument transfers its owner to the callee. A result transfers
+its owner to the caller. By default, a shared reference grants both
+`views *v;` and `views Vec<T>(*v);`. A mutable reference grants
+`owns *v;`, `consumes Vec<T>(*v);` and `produces Vec<T>(*v);` for the
+entry and exit values. An explicit resource clause for a parameter
+replaces its defaults. In particular, `owns *v;` alone covers just the
+slot and cannot supply a push or pop.
 
-Dropping a `Vec` has no effect a contract reads. A local the body borrows,
-`let mut v = Vec::new(); v.push(x);`, keeps its value in its stack object,
-which a proof names `v` ([held values](#option-values)).
-[`design/charon-trial/vec-values`](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.click)
-verifies `single` (`result.len() == 1u64` and `result[0u64] == x` after
-`Vec::new` and one push), `count`, `first` (`v[0]` under `requires 0u64 <
-v.len();`), `append`, `pushed_len`, `empty_len`, `pair` over
-`Vec::with_capacity`, and `second_of_pair`, which indexes a vector a call
-returned; each false claim mutated into the sidecar is refused, and `first`
-without its requirement is refused as the index panic
-(`tests/rust_import.rs::charon_vec_values_read_as_the_library_vec`).
+- `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
+- `v.push(x)` moves `T(x)` into the vector. The old vector owner is
+  consumed and the extended vector owner returned. The length must be
+  below `u64::MAX`. The last element becomes `x`. To reason about an earlier
+  element, instantiate the contract's prefix preservation fact at its index.
+- `v.pop()` leaves an empty vector unchanged and returns `None`. Otherwise
+  it shortens the vector by one, preserves the prefix and returns
+  `Some(x)` with the resource of the removed element. When the element
+  type is itself an option, `Some(None)` is a successful pop.
+- `v.len()` borrows the vector. A Rust index expression `v[i]` also needs
+  `i < v.len()` and currently supports scalar reads.
+- Implicit and explicit drop consume the remaining vector through
+  `mem::drop`. Reallocation, capacity and the backing address stay private.
 
-An element before the last after two pushes, `pair`'s `result[0u64] == x`,
-needs the push contract's `forall` instantiated at that index, which `close()`
-does not do on its own. A `Vec` of anything but an integer or `bool`, a
-`Vec` field or `Vec` parameter taken by value and then borrowed, `&v` as a
-slice, iteration, and the other `Vec` methods remain later work.
+See the [scalar vector fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.click)
+and [generic vector fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.click).
+In `boxed` a proof pushes `Some(Box::new(x))` into a
+`Vec<Option<Box<T>>>`, pops it, unwraps twice, drops the vector and
+proves the pointee still equals `x`. The library's
+[intact transfers](language/index.md#read-and-write-resources) preserve
+the payload's allocations and contents. The caller must recover the
+owner to read through it. `pop_match` uses a nested pattern in place of
+the two unwraps. `owners` pops one of two boxes and drops the other
+with the vector. `double_vec` shows that the payload of the popped
+option can itself be a vector.
+
+`move_one` transfers an element between two borrowed vectors in one
+statement, `into.push(from.pop().unwrap())`. The proof uses separation
+of the source slot from the push's footprint to retain the source's
+new length. `same_contents` drops one of two vectors containing `None`
+and returns the other with its owner.
+
+`push_into` mutates a by-value vector parameter. The entry value
+remains available as `old(v)` in the proof. `twice<C: Copy>` can push
+the same element twice, including a zero-sized `Marker`. An unconstrained
+`T` requires its owner on each push. Borrowing a backing slice, iteration
+and arbitrary element layouts remain outside this interface.
 
 ## Tuples
 

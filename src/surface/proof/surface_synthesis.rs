@@ -12616,10 +12616,11 @@ fn synthesize_spelled_point_read(
             });
             return None;
         }
-        let Some((expression, ty)) = expression(recorded) else {
+        let Some((mut expression, ty)) = expression(recorded) else {
             note_reason(|| "point read: no place spells its cell at its point".to_string());
             return None;
         };
+        qualify_recorded_load_pointer(&mut expression, selector, pointer);
         Some((
             SyntaxTerm::At {
                 selector: selector.clone(),
@@ -12628,6 +12629,51 @@ fn synthesize_spelled_point_read(
             ty,
         ))
     }
+}
+
+/// The cell can predate the call that returned its address. Keep the
+/// memory at the selected point, but name that pointer at its own call's
+/// exit if the selected snapshot does not yet (or no longer) name it.
+fn qualify_recorded_load_pointer(
+    read: &mut SyntaxTerm,
+    selector: &ProgramPointSelector,
+    address: &Address,
+) {
+    let read = match read {
+        SyntaxTerm::Exact(inner) => inner.as_mut(),
+        other => other,
+    };
+    let SyntaxTerm::MemoryLoad { pointer, .. } = read else {
+        return;
+    };
+    let SyntaxTerm::RegionResult(region) = pointer.as_ref() else {
+        return;
+    };
+    let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        let points = points.as_ref()?;
+        let index = points.result_region_index(region).ok()?;
+        if !points.result_uses_snapshot(index) {
+            return None;
+        }
+        let at_point = points
+            .call_results_at(selector)
+            .and_then(|results| results.get(&index))
+            .and_then(|value| value.value().pointer());
+        at_point
+            .is_none_or(|value| value.address() != address)
+            .then(|| points.source_call_region(region.clone()))
+    }) else {
+        return;
+    };
+    **pointer = SyntaxTerm::At {
+        selector: ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Exit,
+        }
+        .into(),
+        expression: Box::new(SyntaxTerm::RegionResult(region)),
+    };
 }
 
 fn scalar_read_in_state(read: &WrittenMachineRead, state: &ExecutionState) -> bool {
@@ -17933,8 +17979,9 @@ fn synthesize_surface_algebraic_unaudited(
                     }
                 }
             };
-            // A parameter's own algebraic value is spelled by its name.
-            if let Some((parameter, _)) = parameter_binding
+            // The bare name of an addressable parameter reads its storage,
+            // which a call can have changed. The argument is its entry value.
+            if let Some((parameter, argument)) = parameter_binding
                 .parameters
                 .iter()
                 .zip(parameter_binding.arguments)
@@ -17942,9 +17989,11 @@ fn synthesize_surface_algebraic_unaudited(
                     matches!(argument, ProgramExpression::Value(value) if matches_variable(value.value()))
                 })
             {
-                return Some(program_operand(ProgramExpression::Variable(
-                    crate::surface::surface_parameter_binding(parameter.binding_name()),
-                )));
+                let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+                let entry = !parameter_names_its_argument(&name, argument, state)
+                    || state.locals().hides_parameter(name.source_name());
+                let value = program_operand(ProgramExpression::Variable(name));
+                return Some(if entry { SyntaxTerm::Old(Box::new(value)) } else { value });
             }
             // A value a call returned is spelled by its call.
             if let Some(results) = &state.step_results
