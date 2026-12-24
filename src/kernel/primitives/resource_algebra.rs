@@ -3179,6 +3179,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.with_inserted(entry, fact.clone()),
             next_entry_id,
             occurrence_by_entry: self
@@ -3464,6 +3465,7 @@ impl ResourceContext {
             self.storage.nonmemory_projections_by_fact.clone()
         };
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.without_key(&entry),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.without_key(&entry),
@@ -3545,6 +3547,7 @@ impl ResourceContext {
         history: Option<Arc<ResourceContextChange>>,
     ) {
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: self.storage.facts.clone(),
             next_entry_id: self.storage.next_entry_id,
             occurrence_by_entry: self.storage.occurrence_by_entry.clone(),
@@ -3664,6 +3667,7 @@ impl ResourceContext {
             }));
         }
         self.storage = std::sync::Arc::new(ResourceContextStorage {
+            withheld: self.storage.withheld.clone(),
             facts: replacement_facts,
             next_entry_id,
             occurrence_by_entry: replacement_occurrences,
@@ -8317,7 +8321,7 @@ impl ResourceContext {
 
     /// Records what the enclosing frame keeps while a loop body runs.
     pub(in crate::kernel) fn with_withheld(mut self, withheld: Self) -> Self {
-        self.withheld = Some(std::sync::Arc::new(withheld));
+        std::sync::Arc::make_mut(&mut self.storage).withheld = Some(std::sync::Arc::new(withheld));
         self
     }
 
@@ -8431,7 +8435,7 @@ impl ResourceContext {
         // lender: it was held apart from the frame's other clauses. In a loop
         // body, such a view may be of what the enclosing frame kept.
         let lent = self.borrow_dependency(self.occurrence(source)).is_some();
-        let borrowed = !read.is_own() && (lent || self.withheld.is_none());
+        let borrowed = !read.is_own() && (lent || self.storage.withheld.is_none());
         if let Some(owners) = self.owners_of_object(object, size, assumptions) {
             return owners.into_iter().all(|(owner, owned)| {
                 source != owner && (read.is_own() || borrowed || stated(owned))
@@ -8439,7 +8443,7 @@ impl ResourceContext {
         }
         // A loop body holds none of what the enclosing frame kept, except as
         // views of it and copies of its scalar owners.
-        let mut withheld = self.withheld.as_deref();
+        let mut withheld = self.storage.withheld.as_deref();
         while let Some(frame) = withheld {
             if let Some(owners) = frame.owners_of_object(object, size, assumptions) {
                 let kept = range.and_then(|range| {
@@ -8452,7 +8456,7 @@ impl ResourceContext {
                     None => read.is_own() || borrowed || stated(owned),
                 });
             }
-            withheld = frame.withheld.as_deref();
+            withheld = frame.storage.withheld.as_deref();
         }
         false
     }

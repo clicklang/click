@@ -21,7 +21,6 @@ impl ResourceContext {
             framed_origins: self.framed_origins.clone(),
             borrow_dependencies: self.borrow_dependencies.clone(),
             structural_witnesses: self.structural_witnesses.clone(),
-            withheld: self.withheld.clone(),
         }
     }
 
