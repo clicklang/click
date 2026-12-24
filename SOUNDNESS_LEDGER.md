@@ -2090,3 +2090,4 @@ generated in resource bodies. Speed not measured.
 - 21:04 (real): USER YES TO ALL FOUR: #7752 merge when checks pass + lane 10 tries path fix after; #7880 wait for combination, revert if not in by 02:00 UTC (combination needs own yes); new PR replacing #7890 (+close 7890/7891, drop .result.values); #309 merge when Rust suite, lane 20 checks, timing clean. #7887 not covered: leave.
 - 21:05 (real): opened #7900 (replaces #7890/#7891), auto-merge ON; close 7890+7891 when merged.
 - 21:05 (real): BLUNT RULE wins (lane 17): 5 lines on #7710, 8 proof lines deleted in 2 files, refuses all 28 attack programs; #7710 still needed for D. Closes 318 (with 72). Lane 14 assembles on 72+7710 -> USER LIST. Lane 26: revert regated 00:15-01:15; variable-length open = 26, not 27.
+- 21:06 (real): 313: 2 mdtests rescued by deleting 20+3 lines, ~150 source lines; examples/integrations/gate still to run before user list.
