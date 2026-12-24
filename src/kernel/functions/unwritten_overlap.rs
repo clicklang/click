@@ -126,6 +126,20 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
         })
 }
 
+/// Whether the bytes a read takes were written through a pointer the facts
+/// make equal to its own.
+pub(in crate::kernel) fn bytes_are_written_through_an_alias(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    base_spellings(pointer, assumptions)
+        .iter()
+        .skip(1)
+        .any(|alias| written.has_initialized_bytes_under(alias, width, assumptions))
+}
+
 /// Every spelling of `base` that a chain of exact equalities reaches, about
 /// the pointer itself or the one it was computed from. Each link is one
 /// indexed lookup, and each root pointer is visited once, so facts that

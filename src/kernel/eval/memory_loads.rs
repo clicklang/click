@@ -1983,21 +1983,49 @@ fn evaluate_retained_memory_load_case(
     // Construction storage remains unwritten under other possible pointer
     // spellings. Authority alone cannot enable the external-memory shortcut;
     // let ordinary alias resolution find actual writes first.
-    let allow_symbolic_external_load = read_authority.held
-        && (!crate::kernel::functions::read_may_meet_unwritten_object(
-            memory,
-            &pointer,
-            value_type.byte_width(),
-            read_authority,
-            assumptions,
-        ) || purpose == LoadPurpose::Logical
-            || written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
+    // Only the address as spelled may close this route: an object the facts
+    // alone place under it is asked about below, as an obligation.
+    let bytes_are_written = || {
+        written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
             || assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ));
+            )
+    };
+    let allow_symbolic_external_load = read_authority.held
+        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+            || purpose == LoadPurpose::Logical
+            || bytes_are_written());
+    // Storage only the facts place under this address owes its writes here:
+    // the route above returns before the checks below.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_object(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            read_authority,
+            assumptions,
+        )
+        && !bytes_are_written()
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
     // An ordinary external scalar fallback names the written state even
     // when the alias-resolution case is examining a projection of it.
     let reads_written_state = allow_symbolic_external_load
