@@ -25403,35 +25403,42 @@ fn returned_struct_pointer_lemmas_survive_expansion_and_retained_verification() 
 }
 
 #[test]
-fn a_rewritten_proof_may_write_an_address_and_gives_up_the_local() {
-    // The baseline protects `i`, whose address nothing writes. A rewrite may
-    // write it, and is then checked with `i` unprotected.
-    let proof = |body: &str| {
+fn a_rewritten_proof_may_not_change_which_locals_are_protected() {
+    // `f` relies on `i`, whose address nothing writes. No rewrite may write
+    // it, in `f` or in a theorem, or drop it again. `a` is an array, which is
+    // never protected, so its address changes nothing.
+    let file = |theorem: &str, f: &str| {
         format!(
-            "verifying \"f.c\";\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {body} step(); close(); }}\n"
+            "verifying \"f.c\";\n\ntheorem t() {{\n    ensures 1 == 1 by {{ {theorem} close(); }}\n}}\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {f} step_until(function.exit); close(); }}\n"
         )
     };
     let kept = "have forall (p: int32*) { at(before, p[0]) == p[0] } by { intro() { close(); } }";
-    let address = "have &i == &i by { close(); }";
-    let sources = [("f.c", "int f(void) { int i; i = 1; i = 2; return i; }\n")];
-    let baseline = proof(kept);
-    let (session, _) = ProgramVerificationSession::new(&baseline, &sources).unwrap();
-    let check = |body: &str| {
-        let source = proof(body);
-        let at = expansion::position_at_offset(&source, source.find("ensures").unwrap());
-        session.verify_at(&source, at.line, at.column)
+    let sources = [(
+        "f.c",
+        "int f(void) { int i; i = 1; i = 2; int a[2]; a[0] = 0; return i; }\n",
+    )];
+    let own = "have &i == &i by { close(); }";
+    let stored =
+        "have f.local(0).storage(implicit) == f.local(0).storage(implicit) by { close(); }";
+    let check = |baseline: &str, rewritten: &str, claim: &str| {
+        let (session, _) = ProgramVerificationSession::new(baseline, &sources).unwrap();
+        let at = expansion::position_at_offset(rewritten, rewritten.find(claim).unwrap());
+        session.verify_at(rewritten, at.line, at.column)
     };
-    check(kept).unwrap();
-    check(address).unwrap();
-    let error = check(&format!("{address} {kept}")).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("could not establish `at(statement(2).entry, p[0]) == p[0]`"),
-        "{error}"
-    );
-    // The baseline's protection returns with the baseline's text.
-    check(kept).unwrap();
+    let (theorem, function) = ("ensures 1 == 1", "ensures result == 2");
+    let baseline = file("", kept);
+    check(&baseline, &baseline, function).unwrap();
+    for (before, after, claim) in [
+        (&baseline, file("", &format!("{own} {kept}")), function),
+        (&baseline, file(stored, kept), theorem),
+        (&file("", own), file("", ""), function),
+        (&file(stored, ""), file("", ""), theorem),
+    ] {
+        let error = check(before, &after, claim).unwrap_err().to_string();
+        assert!(error.contains("outside the selected proof unit"), "{error}");
+    }
+    let array = "step(); have &a == &a by { close(); }";
+    check(&baseline, &file("", &format!("{kept} {array}")), function).unwrap();
 }
 
 #[test]

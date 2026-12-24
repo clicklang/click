@@ -1038,6 +1038,28 @@ pub(in crate::surface) fn proof_unit_erased_click_file(
     file
 }
 
+/// Whether the addresses two versions of a sidecar write leave different
+/// locals unaddressed. Every proof in the file relies on that set, whichever
+/// proof writes the address. An array or a record is never in it.
+fn protected_locals_changed(
+    baseline: &ClickFile,
+    rewritten: &ClickFile,
+    sources: &ProgramSourceContext<'_>,
+) -> Result<bool, ClickError> {
+    if baseline.addressed_names == rewritten.addressed_names {
+        return Ok(false);
+    }
+    let parsed = parse_verified_sources_context(rewritten, sources)?;
+    let protected = |names| {
+        let mut summary = crate::languages::c::address_taken::summarize_address_taken(
+            parsed.values().map(|(_, function)| function),
+        );
+        summary.take_names(names);
+        summary.never_taken()
+    };
+    Ok(protected(&baseline.addressed_names) != protected(&rewritten.addressed_names))
+}
+
 /// Whether `rewritten` differs from `baseline` outside the proof of
 /// `target`. Expansion also adds the `import click::...;` lines its written
 /// citations need; a library import only lets a proof cite that module's
@@ -1048,9 +1070,7 @@ fn changed_outside_proof_unit(
     target: &VerificationTarget,
 ) -> bool {
     let mut rewritten = proof_unit_erased_click_file(rewritten, target);
-    // An address the rewritten proof writes belongs to that proof. The replay
-    // takes the protected locals from the rewritten file, and no other proof
-    // can name this function's locals.
+    // Compared by the locals they leave protected, `protected_locals_changed`.
     rewritten
         .addressed_names
         .clone_from(&baseline.addressed_names);
@@ -2077,7 +2097,9 @@ impl ProgramVerificationSession {
                 "rewritten source location resolves to a proof unit absent from the baseline",
             ));
         }
-        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
+        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target)
+            || protected_locals_changed(&self.baseline_file, &rewritten_file, sources)?
+        {
             return Err(ClickError::new(
                 "rewritten sidecar changed source outside the selected proof unit",
             ));
