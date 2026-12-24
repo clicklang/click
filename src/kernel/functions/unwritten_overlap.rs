@@ -24,17 +24,20 @@ pub(super) fn range_may_meet_unwritten_object(
     if objects.peek().is_none() {
         return false;
     }
-    let bases = base_spellings(range.base(), assumptions);
-    let inner = InnerSpellings::of(&bases, assumptions);
+    let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
     objects.any(|(object, size)| {
-        object_may_meet(&bases, range, object, size, assumptions)
+        object_may_meet(&inner.bases, range, object, size, assumptions)
             || inner.put_unwritten(memory, range, object, size, assumptions)
     })
 }
 
 /// Where the equalities about addresses of one pointer put other pointers:
 /// `z == p` puts `z + 2` inside `*p`, and so does `z + 2 == p + 2`.
-struct InnerSpellings(Vec<InnerSpelling>);
+struct InnerSpellings {
+    /// The equal spellings of the pointer asked about.
+    bases: Vec<Address>,
+    inner: Vec<InnerSpelling>,
+}
 
 struct InnerSpelling {
     /// The pointer asked about, as `on_line` is spelled from it.
@@ -47,7 +50,7 @@ impl InnerSpellings {
     /// `bases` are the spellings of the pointer. Visits the equalities that
     /// name a constant displacement of one, or of the pointer it is an
     /// element of.
-    fn of(bases: &[Address], assumptions: &PureFactContext) -> Self {
+    fn of(bases: Vec<Address>, assumptions: &PureFactContext) -> Self {
         let mut inner = Vec::new();
         if let Some((pointer, aliases)) = bases.split_first() {
             inner.extend(aliases.iter().map(|alias| InnerSpelling {
@@ -56,7 +59,7 @@ impl InnerSpellings {
                 alias: alias.clone(),
             }));
         }
-        for base in bases {
+        for base in &bases {
             let root = base.object_base();
             let own_line = (root != *base).then_some(base);
             for on_line in std::iter::once(&root)
@@ -74,7 +77,7 @@ impl InnerSpellings {
                 }
             }
         }
-        Self(inner)
+        Self { bases, inner }
     }
 
     /// Whether they put unwritten bytes of `object` in `range`.
@@ -87,7 +90,7 @@ impl InnerSpellings {
         assumptions: &PureFactContext,
     ) -> bool {
         size != 0
-            && self.0.iter().any(|inner| {
+            && self.inner.iter().any(|inner| {
                 if object.base != inner.alias.base
                     || object.object_base() != inner.alias.object_base()
                 {
@@ -103,8 +106,9 @@ impl InnerSpellings {
                     return false;
                 }
                 // Only the shared bytes need writing, where they are known.
-                let at = place
-                    .offset_from_base(&inner.base)
+                let from_base = place.offset_from_base(&inner.base);
+                let at = from_base
+                    .as_ref()
                     .and_then(|at| at.as_const())
                     .zip(range.signed_constant_start())
                     .map(|(at, start)| at - start * i64::from(range.element_width()));
@@ -116,7 +120,17 @@ impl InnerSpellings {
                     }
                     _ => (0, size),
                 };
-                let shared = [object, &place].map(|spelling| spelling.offset_by_bytes(first));
+                // A write may name them from any equal spelling.
+                let from_bases = from_base.iter().flat_map(|at| {
+                    self.bases.iter().map(move |base| {
+                        base.with_offset(AddressOffset::add(base.offset.clone(), at.clone()))
+                    })
+                });
+                let shared: Vec<_> = [object.clone(), place.clone()]
+                    .into_iter()
+                    .chain(from_bases)
+                    .map(|spelling| spelling.offset_by_bytes(first))
+                    .collect();
                 !bytes_are_written(memory, &shared, bytes, assumptions)
             })
     }
@@ -147,14 +161,13 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
 ) -> bool {
     let mut read = None;
     memory.any_unwritten_object_meets(pointer, width, |object, size| {
-        let (bases, inner, range) = read.get_or_insert_with(|| {
+        let (inner, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
             let bases = base_spellings(pointer, assumptions);
-            let inner = InnerSpellings::of(&bases, assumptions);
-            (bases, inner, range)
+            (InnerSpellings::of(bases, assumptions), range)
         });
-        object_may_meet(bases, range, object, size, assumptions)
+        object_may_meet(&inner.bases, range, object, size, assumptions)
             || inner.put_unwritten(memory, range, object, size, assumptions)
     })
 }
@@ -215,7 +228,7 @@ pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
     here || (pointer.base == AddressBase::ExternalArgument && {
         let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
         let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
-        let inner = InnerSpellings::of(&spellings, assumptions);
+        let inner = InnerSpellings::of(spellings, assumptions);
         memory
             .unwritten_objects_in_block(&pointer.base)
             .any(|(object, size)| inner.put_unwritten(memory, &range, object, size, assumptions))
@@ -237,7 +250,7 @@ pub(in crate::kernel) fn bytes_are_written_through_an_alias(
 /// Whether the record covers the bytes, as one write or as a write of each:
 /// writes at an offset that is not constant are recorded apart, each under
 /// whichever of the equal `starts` the program or its owner named.
-fn bytes_are_written(
+pub(super) fn bytes_are_written(
     memory: &SymbolicMemory,
     starts: &[Address],
     bytes: u32,
