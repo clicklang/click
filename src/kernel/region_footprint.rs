@@ -65,6 +65,7 @@ pub struct RegionFootprint {
     pub before_point: ProgramPoint,
     pub after_point: ProgramPoint,
     pub before_resources: ResourceContext,
+    pub(crate) before_held: crate::kernel::HeldRecord,
     pub after_resources: ResourceContext,
     pub members: imbl::Vector<Resource>,
     pub complete: bool,
@@ -104,6 +105,11 @@ impl std::hash::Hash for RegionFootprint {
 }
 
 impl RegionFootprint {
+    /// The state the region starts in, as descriptions of resources name it.
+    pub(crate) fn entry_description(&self) -> crate::kernel::StateDescription {
+        crate::kernel::StateDescription::with_record(&self.before_point, Some(&self.before_held))
+    }
+
     pub(crate) fn transition(
         source: String,
         before: &ExecutionState,
@@ -324,6 +330,7 @@ impl RegionFootprint {
             before_point: before.program_point(),
             after_point: after.program_point(),
             before_resources: before.resources().clone(),
+            before_held: before.held_record(),
             after_resources: after.resources().clone(),
             members,
             complete,
@@ -348,6 +355,7 @@ impl RegionFootprint {
             before_point: statement.before_point.clone(),
             after_point: cleanup.after_point.clone(),
             before_resources: statement.before_resources.clone(),
+            before_held: statement.before_held.clone(),
             after_resources: cleanup.after_resources.clone(),
             members,
             complete: statement.complete && cleanup.complete,
@@ -408,6 +416,7 @@ impl RegionFootprint {
             before_point: before.program_point(),
             after_point: after.program_point(),
             before_resources: before.resources().clone(),
+            before_held: before.held_record(),
             after_resources: after.resources().clone(),
             members,
             complete,
@@ -531,31 +540,31 @@ pub(crate) fn separate_members(
                     left: Box::new(right.clone()),
                     right: Box::new(left.clone()),
                 };
-                // A member read from memory is what it covered at the region's
-                // entry; facts about such a resource always name a state.
-                let at_entry = |resource: &Resource| {
-                    entry.map_or_else(
-                        || resource.clone(),
-                        |fp| resource.described_in(&[], &fp.before, fp.before_point.path_link()),
-                    )
-                };
                 if available(&forward) || available(&reverse) {
                     continue;
                 }
-                let (entry_left, entry_right) = (at_entry(left), at_entry(right));
-                if entry_left == *left && entry_right == *right {
+                // A member read from memory is what it covered at the region's
+                // entry; facts about such a resource always name a state, and
+                // which kind its definition is, so each is asked for.
+                let Some(entry) = entry.map(|fp| fp.entry_description()) else {
+                    return false;
+                };
+                let lefts = left.descriptions_in(&entry);
+                let rights = right.descriptions_in(&entry);
+                if lefts[..] == [left.clone()] && rights[..] == [right.clone()] {
                     return false;
                 }
-                let (left, right) = (Box::new(entry_left), Box::new(entry_right));
-                let described = Proposition::ResourceSeparate {
-                    left: left.clone(),
-                    right: right.clone(),
+                let stated = |left: &Resource, right: &Resource| {
+                    available(&Proposition::ResourceSeparate {
+                        left: Box::new(left.clone()),
+                        right: Box::new(right.clone()),
+                    })
                 };
-                let described_reverse = Proposition::ResourceSeparate {
-                    left: right,
-                    right: left,
-                };
-                if !available(&described) && !available(&described_reverse) {
+                if !lefts.iter().any(|left| {
+                    rights
+                        .iter()
+                        .any(|right| stated(left, right) || stated(right, left))
+                }) {
                     return false;
                 }
             }

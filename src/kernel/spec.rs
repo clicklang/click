@@ -5027,25 +5027,21 @@ fn evaluate_spec_resource_at_state_in(
         let token = matches!(resource, SpecResource::Token { .. });
         let moment = match resource {
             SpecResource::Composite {
-                moment: Some(point),
+                moment: Some(moment),
                 ..
-            } => Some(match point {
-                SpecPoint::Current => crate::kernel::ResourceMoment {
-                    memory: crate::kernel::intern_memory_ref(scope.state.memory()),
-                    point: scope.state.memory_point(),
-                },
-                SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
-                    let entry = scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?;
-                    crate::kernel::ResourceMoment {
-                        memory: crate::kernel::intern_memory_ref(entry.memory()),
-                        point: entry.memory_point(),
+            } => Some((
+                match &moment.point {
+                    SpecPoint::Current => scope.state.description(),
+                    SpecPoint::FunctionEntry | SpecPoint::LoopEntry => scope
+                        .loop_entry_state
+                        .ok_or(ExecutionLimit::Paths)?
+                        .description(),
+                    SpecPoint::At(point) => {
+                        crate::kernel::StateDescription::with_record(point, Some(&moment.held))
                     }
-                }
-                SpecPoint::At(point) => crate::kernel::ResourceMoment {
-                    memory: point.seen_memory(),
-                    point: point.path_link().clone(),
                 },
-            }),
+                moment.while_held,
+            )),
             _ => None,
         };
         return Ok(evaluate_spec_retained_values_at_state_in(
@@ -5067,12 +5063,15 @@ fn evaluate_spec_resource_at_state_in(
                     arguments,
                 }
             } else {
-                Resource::Composite {
+                let plain = Resource::Composite {
                     name: name.clone(),
-                    arguments: match &moment {
-                        Some(moment) => arguments.with_moment(Some(moment.clone())),
-                        None => arguments,
-                    },
+                    arguments,
+                };
+                match &moment {
+                    Some((state, while_held)) => {
+                        plain.with_moment(Some(state.moment_of(&plain, *while_held)))
+                    }
+                    None => plain,
                 }
             };
             (resource, path.facts, path.obligations)

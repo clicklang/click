@@ -3938,8 +3938,7 @@ fn execute_verified_function_applications_with_suspension(
                 let describe = |resource: &Resource| {
                     Box::new(resource.described_in(
                         &interface.composite_resource_definitions,
-                        caller_state.memory(),
-                        &caller_state.memory_point(),
+                        &caller_state.description(),
                     ))
                 };
                 Proposition::ResourceSeparate {
@@ -25207,7 +25206,7 @@ pub(super) fn function_outcome_from_body(
             restore_ledgers(&mut caller_state);
         }
         if return_resources.is_none() {
-            caller_state.instance_field_scope = state.instance_field_scope;
+            caller_state.instance_field_scope = state.instance_field_scope.clone();
         }
         for block in &retired_local_blocks {
             let Some(bytes) = state
@@ -25225,7 +25224,7 @@ pub(super) fn function_outcome_from_body(
             );
         }
         caller_state.population_access = state.population_access.clone();
-        caller_state.observed_population_families = state.observed_population_families;
+        caller_state.observed_population_families = state.observed_population_families.clone();
 
         caller_state.restore_population_creation_after_call(
             original_creation.as_ref(),
@@ -25233,6 +25232,10 @@ pub(super) fn function_outcome_from_body(
         );
         caller_state.next_local_frame = state.next_local_frame;
         caller_state.next_local_lifetime = state.next_local_lifetime;
+        if return_resources.is_none() {
+            // Leaving the frame ends its automatic objects and nothing else.
+            caller_state.continue_held_since(&state);
+        }
         Ok(caller_state)
     };
     match outcome {

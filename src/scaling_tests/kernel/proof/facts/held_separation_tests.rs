@@ -121,7 +121,7 @@ fn exact_partition_known_ignores_unselected_members_and_refuses_two_views() {
             let facts = PureFactStore::default().with_exact_partition_separation(
                 &goal,
                 &resources,
-                &crate::kernel::SymbolicMemory::new(),
+                &ExecutionState::new().description(),
             );
             assert!(facts.contains(&goal));
             assert!(resources.proves_exact_partition_separation(&viewed, &owned));
@@ -220,8 +220,7 @@ fn held_folded_resource_separation_visits_no_other_owner_or_definition() {
             })),
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let described =
-                folded(size - 2).described_in(&definitions, state.memory(), &state.memory_point());
+            let described = folded(size - 2).described_in(&definitions, &state.description());
             assert_ne!(described, folded(size - 2));
             let goal = separation(described, range(size - 1, 1, 2, 8));
             assert!(

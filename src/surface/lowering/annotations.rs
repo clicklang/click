@@ -8885,7 +8885,7 @@ fn declared_resource(
     kind: ResourceKind,
     name: &str,
     arguments: Vec<SpecExpression>,
-    moment: Option<SpecPoint>,
+    moment: Option<crate::kernel::SpecResourceMoment>,
 ) -> SpecResource {
     match kind {
         ResourceKind::Composite => SpecResource::Composite {

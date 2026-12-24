@@ -40,7 +40,7 @@ pub(in crate::kernel) enum ResourceKey {
         String,
         Vec<ResourceArgumentKey>,
         /// The state the resource is described in.
-        Option<crate::kernel::SharedMemory>,
+        Option<crate::kernel::ResourceMoment>,
     ),
     Token(String, Vec<ResourceArgumentKey>),
     Exact(Resource),
@@ -72,7 +72,7 @@ impl ResourceKey {
             Resource::Composite {
                 arguments: described,
                 ..
-            } => Self::Composite(name.clone(), arguments, described.moment_memory().cloned()),
+            } => Self::Composite(name.clone(), arguments, described.moment().cloned()),
             _ => Self::Token(name.clone(), arguments),
         }
     }

@@ -1800,7 +1800,7 @@ fn an_earlier_resource_description_is_raised_by_its_own_point() {
                         name: "held".into(),
                         arguments: ResourceFieldValues::default(),
                     }
-                    .described_in(&[], state.memory(), &state.memory_point()),
+                    .described_in(&[], &state.description()),
                 );
             }
         }

@@ -1,0 +1,176 @@
+// Scaling tests of `src/kernel/primitives/held_since.rs`: deterministic work measured at several
+// input sizes. Included into its `scaling_tests` module; see "Scaling
+// tests" in `docs/internals/testing.md`.
+
+use super::*;
+use crate::kernel::PureFactContext;
+use crate::kernel::primitives::{Address, SymbolicMemory, Variable};
+use crate::kernel::test_terms as t;
+
+const SIZES: [u64; 4] = [16, 64, 256, 1024];
+
+fn folded(index: u64) -> Resource {
+    Resource::Composite {
+        name: format!("folded_{index:05}"),
+        arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
+    }
+}
+
+fn holding(count: u64) -> ExecutionState {
+    ExecutionState::new()
+        .with_memory(SymbolicMemory::new())
+        .with_resource_context(
+            ResourceContext::new()
+                .unchecked_with_facts((0..count).map(|index| ResourceFact::own(folded(index)))),
+        )
+}
+
+/// One step that writes a cell no held resource owns.
+fn write(state: &ExecutionState, index: u64) -> ExecutionState {
+    let mut after = state.clone().with_memory(state.memory().clone().store(
+        Address::symbolic(Variable(910_000 + index)),
+        t::int32_literal_value(1),
+    ));
+    after.continue_held_since(state);
+    after
+}
+
+/// A lookup or tree path may grow by one probe per doubling, and nothing by
+/// the inputs themselves.
+fn assert_logarithmic(what: &str, samples: &[usize]) {
+    assert!(samples.iter().all(|work| *work > 0), "{what}: {samples:?}");
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 24),
+        "{what} visited unrelated inputs: {samples:?}"
+    );
+}
+
+#[test]
+fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let (mut writes, mut refolds, mut lookups) = (Vec::new(), Vec::new(), Vec::new());
+    for size in SIZES {
+        let start = holding(size);
+        let first = start.description().moment_of(&folded(1), true);
+        let mut state = start;
+        for index in 0..size {
+            state = write(&state, index);
+        }
+        let mut after = write(&state, size);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            after.continue_held_since(&state)
+        });
+        // A step that changes nothing held has nothing to visit; the lookup
+        // below is what shows the record is live.
+        writes.push(work + 1);
+        let (moment, work) = crate::instrumentation::measure_deterministic_work(|| {
+            after.description().moment_of(&folded(1), true)
+        });
+        assert_eq!(moment, first);
+        assert_ne!(after.description().moment_of(&folded(1), false), first);
+        lookups.push(work);
+        // One resource given up and produced again starts at its new state.
+        let changed = after.clone().with_resource_context(
+            after
+                .resources()
+                .clone()
+                .without_fact(&ResourceFact::own(folded(2)), &PureFactContext::new())
+                .unwrap(),
+        );
+        let given_up = write(&changed, size + 1);
+        let returned = given_up.clone().with_resource_context(
+            given_up
+                .resources()
+                .clone()
+                .unchecked_with_facts([ResourceFact::own(folded(2))]),
+        );
+        let mut next = returned.clone().with_memory(state.memory().clone().store(
+            Address::symbolic(Variable(920_000)),
+            t::int32_literal_value(2),
+        ));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            next.continue_held_since(&returned)
+        });
+        refolds.push(work);
+        let described = next.description();
+        assert_eq!(described.moment_of(&folded(1), true), first);
+        assert_eq!(
+            described.moment_of(&folded(2), true).memory,
+            intern_memory_ref(given_up.memory())
+        );
+    }
+    assert_logarithmic("a write", &writes);
+    assert_logarithmic("a refold", &refolds);
+    assert_logarithmic("a description", &lookups);
+}
+
+#[test]
+fn loop_entry_and_a_join_visit_only_what_changed() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let (mut loops, mut joins) = (Vec::new(), Vec::new());
+    for size in SIZES {
+        let entry = write(&holding(size), 0);
+        let first = holding(size).description().moment_of(&folded(1), true);
+        let withheld = entry
+            .resources()
+            .clone()
+            .without_fact(&ResourceFact::own(folded(2)), &PureFactContext::new())
+            .unwrap();
+        let mut top = entry.clone().with_memory(entry.memory().clone().store(
+            Address::symbolic(Variable(930_000)),
+            t::int32_literal_value(3),
+        ));
+        let mut body = top.clone().with_resource_context(
+            ResourceContext::new().unchecked_with_facts([ResourceFact::own(folded(2))]),
+        );
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            ExecutionState::enter_loop_held_since(
+                &entry,
+                &mut top,
+                &mut body,
+                Some(&withheld),
+                true,
+            )
+        });
+        loops.push(work);
+        for state in [&top, &body] {
+            let described = state.description();
+            assert_eq!(described.moment_of(&folded(1), true).memory, first.memory);
+            assert_eq!(
+                described.moment_of(&folded(2), true).memory,
+                intern_memory_ref(top.memory())
+            );
+        }
+
+        let refolded = |state: &ExecutionState| {
+            let opened = state.clone().with_resource_context(withheld.clone());
+            let written = write(&opened, 1);
+            let resources = written
+                .resources()
+                .clone()
+                .unchecked_with_facts([ResourceFact::own(folded(2))]);
+            written.with_resource_context(resources)
+        };
+        let (left, right) = (refolded(&entry), write(&entry, 2));
+        for (left, right) in [(&left, &right), (&right, &left)] {
+            let mut joined = left.clone().with_memory(entry.memory().clone().store(
+                Address::symbolic(Variable(940_000)),
+                t::int32_literal_value(4),
+            ));
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                joined.join_held_since(&[left, right])
+            });
+            joins.push(work);
+            let described = joined.description();
+            assert_eq!(described.moment_of(&folded(1), true).memory, first.memory);
+            assert_eq!(
+                described.moment_of(&folded(2), true).memory,
+                intern_memory_ref(joined.memory())
+            );
+        }
+    }
+    assert_logarithmic("a loop entry", &loops);
+    let (left, right): (Vec<_>, Vec<_>) = joins.chunks(2).map(|pair| (pair[0], pair[1])).unzip();
+    assert_logarithmic("a join", &left);
+    assert_logarithmic("a join", &right);
+}

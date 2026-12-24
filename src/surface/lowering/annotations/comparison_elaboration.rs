@@ -2587,21 +2587,37 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 // A footprint read from memory is described in the state this
                 // spelling is read in.
-                let reads_memory = self
+                let while_held = match self
                     .spec_definitions
                     .resources
                     .and_then(|resources| resources.compiled_definitions.get())
-                    .is_none_or(|definitions| {
-                        crate::kernel::CompositeResourceDefinition::footprint_names_state(
+                {
+                    Some(definitions) => {
+                        crate::kernel::CompositeResourceDefinition::footprint_moment(
                             definitions,
                             name,
                         )
-                    });
-                let moment = reads_memory.then(|| {
-                    if environment.at_function_entry {
+                    }
+                    None => Some(false),
+                };
+                let moment = while_held.map(|while_held| {
+                    let point = if environment.at_function_entry {
                         SpecPoint::FunctionEntry
                     } else {
                         environment.current_point.clone()
+                    };
+                    let held = match &point {
+                        SpecPoint::At(_) => environment
+                            .reference_state
+                            .as_ref()
+                            .map(|state| state.held_record())
+                            .unwrap_or_default(),
+                        _ => Default::default(),
+                    };
+                    crate::kernel::SpecResourceMoment {
+                        point,
+                        while_held,
+                        held,
                     }
                 });
                 Ok(super::declared_resource(*kind, name, arguments, moment))

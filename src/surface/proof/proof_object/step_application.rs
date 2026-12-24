@@ -802,9 +802,11 @@ impl<'a> Proof<'a> {
             },
         };
         let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
-            let facts =
-                self.facts()
-                    .with_exact_partition_separation(goal, held.resources(), held.memory());
+            let facts = self.facts().with_exact_partition_separation(
+                goal,
+                held.resources(),
+                &held.description(),
+            );
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()

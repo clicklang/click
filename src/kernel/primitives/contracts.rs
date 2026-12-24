@@ -2348,6 +2348,7 @@ impl CompositeResourceDefinition {
             may_own_allocation: false,
             owned_footprint_unnamed: false,
             footprint_reads_memory: true,
+            footprint_reads_only_owned_cells: false,
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -2668,8 +2669,9 @@ impl CompositeResourceDefinition {
 
     /// Whether a fact about the resource `name` names a memory state: its
     /// footprint is read from memory, or `definitions`, sorted by name, do
-    /// not define it.
-    pub fn footprint_names_state(definitions: &[Self], name: &str) -> bool {
+    /// not define it. `Some(true)` when the resource owns every cell its
+    /// footprint is read from.
+    pub fn footprint_moment(definitions: &[Self], name: &str) -> Option<bool> {
         let first = definitions.partition_point(|definition| {
             crate::instrumentation::record_deterministic_work(1);
             definition.name() < name
@@ -2678,7 +2680,13 @@ impl CompositeResourceDefinition {
             .iter()
             .take_while(|definition| definition.name() == name)
             .peekable();
-        named.peek().is_none() || named.any(Self::footprint_reads_memory)
+        if named.peek().is_none() {
+            return Some(false);
+        }
+        named
+            .filter(|definition| definition.footprint_reads_memory)
+            .map(|definition| definition.footprint_reads_only_owned_cells)
+            .reduce(|left, right| left && right)
     }
 
     /// Whether this definition's owned footprint reaches memory no clause

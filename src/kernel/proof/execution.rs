@@ -1860,14 +1860,9 @@ impl CheckedResourceRewrite {
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         for child in expanded.facts() {
             if let Some(owned) = child.owned_resource() {
-                let point = before_state.program_point();
-                let described = |resource: &Resource| {
-                    Box::new(resource.described_in(
-                        definitions,
-                        point.seen_memory().memory(),
-                        point.path_link(),
-                    ))
-                };
+                let state = before_state.description();
+                let described =
+                    |resource: &Resource| Box::new(resource.described_in(definitions, &state));
                 allowed.push(Proposition::ResourceContains {
                     parent: described(selected.resource()),
                     child: described(owned),
@@ -2245,6 +2240,7 @@ impl CheckedResourceRewrite {
                         selected,
                         function.composite_resource_definitions(),
                         &after_state.program_point(),
+                        &after_state.description(),
                         assumptions,
                     )
                 {
@@ -2742,12 +2738,9 @@ fn observed_containment_facts(
     children: &[ResourceFact],
     witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
     definitions: &[CompositeResourceDefinition],
-    at: &crate::kernel::ProgramPoint,
+    state: &crate::kernel::StateDescription,
 ) -> Vec<Proposition> {
-    let memory = at.seen_memory();
-    let described = |resource: &Resource| {
-        Box::new(resource.described_in(definitions, memory.memory(), at.path_link()))
-    };
+    let described = |resource: &Resource| Box::new(resource.described_in(definitions, state));
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
@@ -2941,6 +2934,7 @@ impl CheckedResourceObservation {
             (body.children, body.raw_children, body.anonymous_witnesses)
         };
         let observed_at = after_state.program_point();
+        let described = after_state.description();
         let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
             && raw_children
                 .iter()
@@ -3058,7 +3052,7 @@ impl CheckedResourceObservation {
             &raw_children,
             &witnesses,
             function.composite_resource_definitions(),
-            &observed_at,
+            &described,
         );
         if projects_body
             && let Some(propositions) =
@@ -7022,6 +7016,7 @@ fn retain_return_context(
                     &authority,
                     definition,
                     &published.program_point(),
+                    &published.description(),
                     executed_under,
                 )
             {
@@ -8169,8 +8164,7 @@ impl ExecutionProofCore {
                 // The region's footprint is what the bound covered at its entry.
                 parent: Box::new(bound.described_in(
                     function.composite_resource_definitions(),
-                    &footprint.before,
-                    footprint.before_point.path_link(),
+                    &footprint.entry_description(),
                 )),
                 child: Box::new(Resource::Footprint(footprint.clone())),
             })

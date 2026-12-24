@@ -1082,6 +1082,7 @@ fn loop_state_components_match_at_back_edge_inner(
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
+        held_since: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -3601,6 +3602,7 @@ fn loop_exit_state_difference(
         borrow_participant,
         // Provenance, like the mint log below.
         opened_resource_views: _,
+        held_since: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -4274,12 +4276,16 @@ fn execute_program_loop_exit_paths(
         path.loop_invariant_correspondence.head = Some(head_state.clone());
         if let Some(state) = path.outcome.state_mut() {
             for (head_point, writes) in &iterations {
+                let exit = state.clone();
                 state.record_point_writes(
                     crate::kernel::program_point::PointWrites::loop_iterations(
                         *head_point,
                         writes.clone(),
                     ),
                 );
+                // The head already accounts for these writes, and the exit's
+                // record starts there or at a resource they cannot reach.
+                state.continue_held_since(&exit);
             }
         }
     }
@@ -5366,8 +5372,10 @@ pub(crate) fn restore_loop_exit_state(
     frame: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    let mut state = state.clone();
+    state.leave_loop_held_since();
     if state.resources() == body {
-        return state.clone().with_resource_context(frame.clone());
+        return state.with_resource_context(frame.clone());
     }
     let Some(resources) = state
         .resources()
@@ -5375,9 +5383,9 @@ pub(crate) fn restore_loop_exit_state(
     else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
-        return state.clone();
+        return state;
     };
-    state.clone().with_resource_context(resources)
+    state.with_resource_context(resources)
 }
 
 /// Every composite resource definition this environment's functions declare,
@@ -5885,7 +5893,8 @@ pub(super) fn prepare_loop_top_state(
     // The loop's declarations are evaluated where the loop starts, over the
     // head's models: the clause arguments are the ones at loop entry, and the
     // models are the fresh ones an arbitrary visit carries.
-    if let Ok((declared, _)) = loop_declared_and_withheld_resources(
+    let mut kept_with_frame = None;
+    if let Ok((declared, withheld)) = loop_declared_and_withheld_resources(
         &head_state,
         &ordinary_specs,
         assumptions,
@@ -5901,6 +5910,7 @@ pub(super) fn prepare_loop_top_state(
             None,
         );
         top_state = top_state.with_resource_context(refreshed);
+        kept_with_frame = Some(withheld);
     }
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
@@ -5999,6 +6009,25 @@ pub(super) fn prepare_loop_top_state(
         assumptions,
         budget,
     )?;
+    let mut top_state = top_state;
+    let mut body_state = body_state;
+    let left_with_frame = (!resource_specs.is_empty())
+        .then(|| kept_with_frame.as_ref())
+        .flatten();
+    if resource_specs.is_empty() || left_with_frame.is_some() {
+        ExecutionState::enter_loop_held_since(
+            &entry_state,
+            &mut top_state,
+            &mut body_state,
+            left_with_frame,
+            include_mutable_summaries || writes_reachable_local(&entry_state, body),
+        );
+    } else {
+        top_state.forget_held_since();
+        body_state.forget_held_since();
+    }
+    let mut guard_state = guard_state;
+    guard_state.share_held_since_of(&top_state);
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -8621,6 +8650,18 @@ pub(super) fn statement_may_write_memory(
 
 #[cfg(test)]
 mod v10_tests;
+
+/// Whether `statement` assigns a local by name that a pointer, and so a held
+/// resource, can also name.
+fn writes_reachable_local(state: &ExecutionState, statement: &ProgramStatement) -> bool {
+    let mut names = BTreeSet::new();
+    collect_loop_modified_locals(statement, &mut names);
+    names.iter().any(|name| {
+        state.locals.slot(name).is_none_or(|slot| {
+            !crate::kernel::primitives::block_is_never_address_taken_local(&slot.base)
+        })
+    })
+}
 
 pub(super) fn collect_loop_modified_locals(
     statement: &ProgramStatement,

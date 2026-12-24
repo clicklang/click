@@ -388,6 +388,9 @@ pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
 mod memory_blocks;
 pub(crate) use memory_blocks::MemoryBlocks;
+mod held_since;
+pub(in crate::kernel) use held_since::HeldSince;
+pub use held_since::{HeldRecord, SpecResourceMoment, StateDescription};
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
@@ -5383,7 +5386,7 @@ pub enum SpecResource {
         name: String,
         arguments: Vec<SpecExpression>,
         /// The state a footprint read from memory is described in.
-        moment: Option<SpecPoint>,
+        moment: Option<SpecResourceMoment>,
     },
     Token {
         name: String,
@@ -7039,6 +7042,10 @@ pub struct CompositeResourceDefinition {
     /// arguments can cover other bytes in another state. Computed when
     /// definitions are installed (`owned_footprint_reach`).
     pub(super) footprint_reads_memory: bool,
+    /// Whether every cell that footprint is read from is one the instance
+    /// owns, so that nothing can change it while the instance is held folded.
+    /// Computed with `footprint_reads_memory`.
+    pub(super) footprint_reads_only_owned_cells: bool,
     /// Whether a body fact mentions an allocation-liveness claim
     /// (`loadable(...)`, directly or through a predicate). A borrow of the
     /// composite stabilizes its memory and tokens, not the liveness of
@@ -11710,6 +11717,8 @@ pub struct ExecutionState {
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
+    /// Since when the resources held here have covered what they cover now.
+    pub(super) held_since: Option<Arc<HeldSince>>,
     /// Live child completion rights travel with the C path through ordinary
     /// statements. `None` is the canonical state before any thread operation.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -11831,6 +11840,8 @@ impl ExecutionState {
             borrow_ledger,
             borrow_participant,
             opened_resource_views,
+            // Selects between descriptions of the same bytes.
+            held_since: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -13714,60 +13725,6 @@ impl MutexIdentity {
 }
 
 impl Resource {
-    /// This resource as a `contains` or `separate` fact about `memory` names
-    /// it: a named resource whose footprint is read from memory records the
-    /// state, and any other is unchanged. One indexed definition lookup per
-    /// operand; `definitions` is sorted by name.
-    pub fn described_in(
-        &self,
-        definitions: &[CompositeResourceDefinition],
-        memory: &SymbolicMemory,
-        point: &super::program_point::PathLink,
-    ) -> Self {
-        match self {
-            Self::Star(pair) => Self::star(
-                pair.0.described_in(definitions, memory, point),
-                pair.1.described_in(definitions, memory, point),
-            ),
-            Self::Composite { name, arguments }
-                if arguments.moment().is_none()
-                    && CompositeResourceDefinition::footprint_names_state(definitions, name) =>
-            {
-                self.with_moment(Some(ResourceMoment {
-                    memory: intern_memory_ref(memory),
-                    point: point.clone(),
-                }))
-            }
-            _ => self.clone(),
-        }
-    }
-
-    pub(in crate::kernel) fn with_moment(&self, moment: Option<ResourceMoment>) -> Self {
-        match self {
-            Self::Composite { name, arguments } => Self::Composite {
-                name: name.clone(),
-                arguments: arguments.with_moment(moment),
-            },
-            _ => self.clone(),
-        }
-    }
-
-    /// The resource held in `memory` that this description names: a
-    /// description of another state names none, and stays as it is.
-    pub(in crate::kernel) fn held_in(&self, memory: &SymbolicMemory) -> Self {
-        match self {
-            Self::Star(pair) => Self::star(pair.0.held_in(memory), pair.1.held_in(memory)),
-            Self::Composite { arguments, .. }
-                if arguments
-                    .moment()
-                    .is_some_and(|moment| moment.memory == intern_memory_ref(memory)) =>
-            {
-                self.with_moment(None)
-            }
-            _ => self.clone(),
-        }
-    }
-
     pub fn star(left: Self, right: Self) -> Self {
         Self::Star(super::resource_conjunction::intern(left, right))
     }

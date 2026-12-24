@@ -208,8 +208,41 @@ pub struct ResourceMoment {
     /// Where `memory` is the state; not part of the identity, as in
     /// `Proposition::ResourceViewable`.
     pub(in crate::kernel) point: super::program_point::PathLink,
+    /// Whether the resource owns every cell its footprint is read from. Fixed
+    /// by its definition, and part of the identity, so a description made
+    /// for the other kind of definition names nothing.
+    pub(in crate::kernel) while_held: bool,
+}
+impl std::fmt::Debug for ResourceMoment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ResourceMoment")
+    }
+}
+impl PartialEq for ResourceMoment {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+impl Eq for ResourceMoment {}
+impl Ord for ResourceMoment {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+impl PartialOrd for ResourceMoment {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Hash for ResourceMoment {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
 }
 impl ResourceMoment {
+    fn key(&self) -> (&SharedMemory, bool) {
+        (&self.memory, self.while_held)
+    }
     pub fn is_of(&self, memory: &SymbolicMemory) -> bool {
         self.memory == intern_memory_ref(memory)
     }
@@ -466,11 +499,7 @@ impl ResourceFieldValues {
     /// Whether both descriptions name the same memory state, or neither names
     /// one. Equal arguments alone do not make two descriptions equal.
     pub(in crate::kernel) fn same_moment(&self, other: &Self) -> bool {
-        self.moment_memory() == other.moment_memory()
-    }
-
-    pub(in crate::kernel) fn moment_memory(&self) -> Option<&SharedMemory> {
-        self.0.moment.as_ref().map(|moment| &moment.memory)
+        self.moment() == other.moment()
     }
 
     fn keys(&self) -> &[FieldKey] {
@@ -522,7 +551,7 @@ impl PartialEq for ResourceFieldValues {
         if self.shares_storage_with(other) {
             return true;
         }
-        if self.moment_memory() != other.moment_memory() {
+        if !self.same_moment(other) {
             return false;
         }
         match (&self.0.values, &other.0.values) {
@@ -541,7 +570,7 @@ impl Ord for ResourceFieldValues {
             (FieldStorage::Input(left), FieldStorage::Input(right)) => left.cmp(right),
             _ => self.keys().cmp(other.keys()),
         }
-        .then_with(|| self.moment_memory().cmp(&other.moment_memory()))
+        .then_with(|| self.moment().cmp(&other.moment()))
     }
 }
 impl PartialOrd for ResourceFieldValues {
@@ -555,8 +584,8 @@ impl Hash for ResourceFieldValues {
         for key in self.keys() {
             key.hash(state);
         }
-        if let Some(memory) = self.moment_memory() {
-            memory.hash(state);
+        if let Some(moment) = self.moment() {
+            moment.hash(state);
         }
     }
 }

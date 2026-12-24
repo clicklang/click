@@ -9980,7 +9980,7 @@ pub(super) fn synthesize_surface_resource_subject(
         // A resource described in another state is spelled `at(P, R)`, for
         // the point `P` that recorded the state.
         if let Some(moment) = arguments.moment()
-            && !moment.is_of(state.memory())
+            && !resource.names_resource_of(&state.description())
         {
             let raise_at = |selector: ProgramPointSelector, recorded: &ExecutionState| {
                 Some(ResourceSubject::At {

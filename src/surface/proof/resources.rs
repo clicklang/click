@@ -1663,9 +1663,8 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     if !active {
         return Ok(());
     }
-    let described = |resource: &Resource| {
-        Box::new(resource.described_in(compiled, fact_state.memory(), &fact_state.memory_point()))
-    };
+    let state = fact_state.description();
+    let described = |resource: &Resource| Box::new(resource.described_in(compiled, &state));
     let parent_subject = resource_clause_subject(resource);
     let mut owned_children = Vec::new();
     // The children are the compiled definition's at the instance's
@@ -2273,9 +2272,8 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
 ) {
-    let described = |resource: &Resource| {
-        Box::new(resource.described_in(definitions, state.memory(), &state.memory_point()))
-    };
+    let state = state.description();
+    let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
     let owned_children = contained_resources
         .facts()
         .iter()
