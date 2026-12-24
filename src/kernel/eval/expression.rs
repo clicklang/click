@@ -4264,10 +4264,10 @@ fn read_retained_lvalue_paths_without_ranges(
                     ProgramType::Parameter(parameter) if parameter.has_abstract_size());
                 let read_authority: ReadAuthority = if !(is_external || require_owned) {
                     false.into()
-                } else if returned_aggregate
-                    || (!require_owned && assumptions.should_allow_symbolic_contract_loads())
-                {
+                } else if returned_aggregate {
                     true.into()
+                } else if !require_owned && assumptions.should_allow_symbolic_contract_loads() {
+                    ReadAuthority::contract_text()
                 } else {
                     crate::kernel::api::with_extended_dag_bridging(|| {
                         if abstract_object {
@@ -4280,12 +4280,14 @@ fn read_retained_lvalue_paths_without_ranges(
                                 )
                                 .into()
                         } else {
-                            state.resources().designated_memory_read(
+                            let mut authority = state.resources().designated_memory_read(
                                 pointer,
                                 lvalue.access_provenance(),
                                 lvalue.value_type.byte_width(),
                                 &effective_assumptions,
-                            )
+                            );
+                            authority.is_contract_text = SpecificationAccessScope::is_active();
+                            authority
                         }
                     })
                 };

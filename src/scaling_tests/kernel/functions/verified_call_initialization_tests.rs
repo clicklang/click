@@ -222,6 +222,7 @@ fn struct_copy_work(fields: u32, objects: u32, written: bool) -> usize {
             &point,
             &source,
             &layout,
+            None,
             &assumptions,
         )
     });

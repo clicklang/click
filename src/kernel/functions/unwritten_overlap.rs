@@ -78,6 +78,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
             return by_spelling;
         }
         !separate_from_object(object, size, pointer, width, assumptions)
+            && (by_spelling || !authority.is_contract_text)
     })
 }
 

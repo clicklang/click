@@ -675,20 +675,24 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
     point: &crate::kernel::program_point::PathLink,
     source: &Address,
     layout: &AggregateLayout,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     use super::unwritten_overlap::{base_spellings, read_may_meet_unwritten_object};
     let aliases = base_spellings(source, assumptions);
+    let is_contract_text = assumptions.should_allow_symbolic_contract_loads()
+        && !assumptions.should_require_owned_expression_loads();
+    let authority = |at: &Address, bytes: u32| match resources {
+        _ if !memory.has_unwritten_objects() => false.into(),
+        _ if is_contract_text => ReadAuthority::contract_text(),
+        Some(resources) => resources.designated_memory_read(at, None, bytes, assumptions),
+        None => false.into(),
+    };
     let tracked = |offset: LayoutOffset, bytes: u32| {
+        let at = source.offset_by_layout(offset);
         aliases.iter().skip(1).any(|alias| {
             memory.written_storage_may_be_uninitialized(&alias.offset_by_layout(offset), bytes)
-        }) || read_may_meet_unwritten_object(
-            memory,
-            &source.offset_by_layout(offset),
-            bytes,
-            false.into(),
-            assumptions,
-        )
+        }) || read_may_meet_unwritten_object(memory, &at, bytes, authority(&at, bytes), assumptions)
     };
     // One question for the whole object settles nearly every copy.
     if let LayoutSize::Bytes(size) = layout.size()
