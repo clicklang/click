@@ -1801,3 +1801,4 @@ generated in resource bodies. Speed not measured.
 - 11:08 (real): row 244 trial: merge exposed a refusal bug (`defined((p + k) as (int32 *))`), fixed locally; gate, nightly comparison, audit rerunning; json-c/cJSON to repeat on the new head. Due 17:00 UTC. The 3 nightly mdtests it names = #7654, repaired by #7840/#7842.
 - 11:10 (real): row 72 970b230b: json-c 8/8, 41 vs 39 s. Expansion audit on 52ff6477 started (~2 h, lane 19).
 - 11:12 (real): #7833 repair (lane 2): two small kernel changes (literal-false guard dropped at any call; shared literal node no longer charged to whichever thread builds it), one mdtest changed; 300-run check + full nightly on 9f9771bf next.
+- 11:14 (real): rows 82/253/285 = #7752 READY FOR THE LIST: bef18da8, v99, CI green, +2,288/-148 (~1,560 verifier code), no slowdown; six kinds of correct programs refused (list in lane 10 message 11:07 / PR text). cJSON+json-c to rerun on the merging head.
