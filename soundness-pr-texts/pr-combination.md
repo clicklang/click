@@ -28,9 +28,9 @@ These land together: the first alone makes programs reachable that the second mu
 
 **Still open.** Each of these is still accepted, on `master` too:
 - Unwritten bytes folded into a plain clause and handed on, including a function that returns `owns box(p)` over them. A separate fix is in progress.
-- An equality at a variable offset: with `k == 2` and `z == x + k`, the byte is not found.
+- An equality at a variable offset: with `k == 2` and `z == x + k`, the byte is not found. File-scope objects are affected too, such as `r == &gg + i`.
 - A returned pointer displaced from its argument, such as `result == a + 2`.
-- A pointer linked to the unwritten bytes only through a chain of stored pointers (`qq == pp`, `pp[0] == p`, `z == qq[0]`), when it is lent to a call or the unwritten range has a variable length.
+- Unwritten bytes can still be lent to a call or returned as written through a pointer whose only link to them is a chain of stored pointers (`oo == o; o[0] == p; q == oo[0]`), and read through it when the unwritten range has a variable length.
 - Memory given up in one call and handed back unwritten by a later, assumed one, when only `ensures result == o` says it is the same memory. The earlier write still counts.
 - One byte of an `int` handed back unwritten, when it isn't the first: the function can still return `owns *p`. A call that changes such a byte also leaves the old `int` value believed; that is a separate defect with its own fix.
 
