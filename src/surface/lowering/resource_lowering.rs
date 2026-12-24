@@ -904,12 +904,18 @@ fn mark_uninitialized_resource_memory(
                             end.operand_view().written_input_view().written_word32(),
                         ) {
                             (Some(start), Some(end)) => {
+                                // Bounds are signed: `p[-2..0]` holds two cells.
+                                let (start, end) = (start as i32, end as i32);
                                 if end <= start {
                                     continue;
                                 }
-                                (end - start).checked_mul(element_width).ok_or_else(|| {
-                                    ClickError::new("`uninitialized` segment overflows byte count")
-                                })?
+                                end.abs_diff(start)
+                                    .checked_mul(element_width)
+                                    .ok_or_else(|| {
+                                        ClickError::new(
+                                            "`uninitialized` segment overflows byte count",
+                                        )
+                                    })?
                             }
                             _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
                         };
