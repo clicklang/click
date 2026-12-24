@@ -2007,3 +2007,4 @@ generated in resource bodies. Speed not measured.
 - 19:18 (real): row 72: lane 17 adds literal guard (one condition + must-fail test), new head to come; also timing standard_library_theorems entry-point test (27-32 s, 30 s limit) vs master. Row 314 -> lane 24 (also accepted with the second literal named at whole size).
 - 19:18 (real): row 312: lane 28 reproduced, four more forms; fix building, not pushed; gave them the exact source of the standing approval (event 37ceb6c2).
 - 19:18 (real): CORRECTION lane 24: of the '20' only 4 are refused by 9f9771bf, 16 crash it (counted as refusals). 14 false refused by 037be70f and accepted by 76febbda; cause being isolated. ea46b27f recounted: 259+98 truly refused, no crash.
+- 19:20 (real): row 309 head 58ac2076 HOLDS against lane 11's attacks. Left: lane 20's written argument + gate, Rust suite; then ask user for 343 lines.
