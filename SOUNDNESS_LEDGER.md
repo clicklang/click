@@ -1691,3 +1691,4 @@ generated in resource bodies. Speed not measured.
 - 07:15 (real): CORRECTION: row 72 f442c8ea NOT ready: lane 24's loop hole (`writes_reachable_local`) is not fixed in it; lane 17 fixing, then lane 24 re-attacks, then checks on current master.
 - 07:16 (real): row 301 also covers lane 12's form (`defined(p->b)` survives a call producing `uninitialized(p->b)` when unrelated memory is held; no aliasing needed). Lane 5 says its #7827 prototype refuses it; lane 21 checks its extern programs there. #7820 C++ check clean.
 - 07:18 (real): lane 16 #7815 follow-up ready: 4dfeb2c3, +25/-5 kernel, gate pass; PR text in its 07:15 message; asked the user together with the #7771 repair. cJSON lane 1, Rust lane 11, attack lane 14.
+- 07:21 (real): row 298 OPENED as #7857 649bf2b6 (lane 24), gate pass; auto-merge OFF until json-c and cJSON.
