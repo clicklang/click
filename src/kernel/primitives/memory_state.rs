@@ -5099,8 +5099,9 @@ impl SymbolicMemory {
     }
 
     /// The bytes the owner of the automatic object at `slot` covers, spelled as
-    /// its declaration spells them: a value of a type whose size is not known
-    /// is owned as one value, and every other object as its bytes.
+    /// its declaration spells them: a value of a type whose size is not known,
+    /// and a record holding one, are owned as one value, and every other object
+    /// as its bytes.
     pub(in crate::kernel) fn automatic_owner_range(&self, slot: &Address) -> Option<MemoryRange> {
         crate::instrumentation::record_deterministic_work(1);
         let block = self.blocks.get(&slot.base)?;
@@ -5108,9 +5109,15 @@ impl SymbolicMemory {
             Some(ty @ ProgramType::Parameter(parameter)) if parameter.has_abstract_size() => {
                 Some(MemoryRange::access(slot.clone(), ty))
             }
-            _ => self
-                .block_allocation_size(&slot.base)
-                .map(|size| size.local_storage_range(slot.clone())),
+            _ => {
+                let size = block.allocation_size();
+                let object = size.byte_range(slot.clone());
+                Some(if object.symbolic_object().is_some() {
+                    object
+                } else {
+                    size.local_storage_range(slot.clone())
+                })
+            }
         }
     }
 
@@ -10304,6 +10311,13 @@ impl SymbolicMemory {
                 .any(|block| !block.is_local_block() && !block.is_havoc_block())
     }
 
+    /// Records an ended object whose address is unknown.
+    pub(in crate::kernel) fn end_unknown_local(&mut self, base: AddressBase) {
+        let forgotten = std::sync::Arc::make_mut(&mut self.forgotten);
+        forgotten.ended_local_blocks.insert(base.clone());
+        forgotten.ended_addressable_local_blocks.insert(base);
+    }
+
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
@@ -10721,7 +10735,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10800,6 +10814,10 @@ impl ExecutionState {
             (
                 "whether an enclosing frame holds locals",
                 self.enclosing_frame_holds_locals != other.enclosing_frame_holds_locals,
+            ),
+            (
+                "whether the function returns a record",
+                self.returns_record != other.returns_record,
             ),
             ("the state", self != other),
         ];
@@ -10880,6 +10898,7 @@ impl ExecutionState {
             }
             && self.next_local_lifetime == other.next_local_lifetime
             && self.enclosing_frame_holds_locals == other.enclosing_frame_holds_locals
+            && self.returns_record == other.returns_record
     }
 
     /// Check restoration at a proof-only join. Compare the resource
@@ -15183,6 +15202,23 @@ mod cell_label_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+    }
+
+    #[test]
+    fn a_retired_record_of_unknown_size_is_the_object_its_declaration_owns() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let layout = LayoutSize::Of(crate::kernel::SymbolicLayoutName::intern(
+            "RetiredGenericRecord",
+            vec![("byte".into(), ProgramType::UInt8)],
+        ));
+        for size in [layout, LayoutSize::Bytes(12)] {
+            let slot = SymbolicMemory::local_pointer("retired_record");
+            let memory = SymbolicMemory::new().with_block(slot.base.clone(), size);
+            assert_eq!(
+                memory.automatic_owner_range(&slot),
+                Some(MemoryRange::object(slot.clone(), size))
+            );
+        }
     }
 
     #[test]

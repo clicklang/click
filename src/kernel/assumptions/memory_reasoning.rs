@@ -316,6 +316,11 @@ pub(in crate::kernel) fn signed_byte_sum_is_nonwrapping_views(
 }
 
 impl PureFactContext {
+    /// Whether any `defined` fact about a memory read is held.
+    pub(in crate::kernel) fn has_memory_read_defined_facts(&self) -> bool {
+        !self.memory_read_defined_facts.is_empty()
+    }
+
     /// A validity premise frames only across a lifetime-preserving, value-
     /// preserving memory edge. Value equalities alone are never authority.
     pub(crate) fn has_memory_read_defined_evidence(

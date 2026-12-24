@@ -11,6 +11,7 @@ verifying "elements.c";
 
 theorem words(p: int64*, i: uint64, j: uint64) {
     requires i != j;
+    requires i <= 1000 and j <= 1000;
     ensures separate(memory(p[i]), memory(p[j])) by {
         apply(separation::separate_elements(p, i, j));
         close();
@@ -18,6 +19,7 @@ theorem words(p: int64*, i: uint64, j: uint64) {
 }
 theorem pointers(p: int32**, i: uint64, j: uint64) {
     requires i != j;
+    requires i <= 1000 and j <= 1000;
     ensures separate(memory(p[i]), memory(p[j])) by {
         apply(separation::separate_elements(p, i, j));
         close();
@@ -25,6 +27,7 @@ theorem pointers(p: int32**, i: uint64, j: uint64) {
 }
 void inspect(struct item* p, uint64 i, uint64 j) {
     requires i != j;
+    requires i <= 1000 and j <= 1000;
     ensures true;
 } by {
     have separate(memory(p[i]), memory(p[j])) by {

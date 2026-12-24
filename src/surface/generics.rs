@@ -1002,6 +1002,67 @@ pub(super) fn instantiate_theorem_statement(
     instantiate_theorem_with_proof(definition, substitution, false)
 }
 
+/// Writes the byte size of each `T*` parameter's element for the `sizeof(T)`
+/// the statement names. `width` gives the size at this instance, and its
+/// refusal is reported only when the statement reads that size.
+pub(super) fn fix_element_sizes(
+    generic: &TheoremDefinition,
+    instance: &mut TheoremDefinition,
+    width: impl Fn(&str) -> Result<u32, String>,
+) -> Result<(), String> {
+    for name in generic
+        .parameters()
+        .iter()
+        .filter_map(FunctionParameter::element_type_parameter)
+        .collect::<BTreeSet<_>>()
+    {
+        let size = crate::kernel::TypeParameterName::intern(&name).size_expression();
+        let bytes = width(&name);
+        let literal = u64::from(*bytes.as_ref().unwrap_or(&0));
+        let equality = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(size),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint64_literal(literal),
+            ),
+        };
+        for proposition in statement_propositions(instance) {
+            if let Some(fixed) =
+                rewrite_click_proposition_by_surface_equality(proposition, &equality)
+            {
+                bytes.clone()?;
+                *proposition = fixed;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the statement reads the size of one of its elements.
+pub(super) fn reads_element_size(theorem: &TheoremDefinition) -> bool {
+    fix_element_sizes(theorem, &mut theorem.clone(), |_| Err(String::new())).is_err()
+}
+
+fn statement_propositions(
+    theorem: &mut TheoremDefinition,
+) -> impl Iterator<Item = &mut SyntaxProposition> {
+    let requires = theorem
+        .requires
+        .iter_mut()
+        .filter_map(|requirement| match requirement {
+            Requirement::Proposition(proposition) => Some(proposition),
+            _ => None,
+        });
+    let ensures = theorem
+        .ensures
+        .iter_mut()
+        .filter_map(|ensure| match &mut ensure.ensure {
+            Ensure::Proposition(proposition) => Some(proposition),
+            _ => None,
+        });
+    requires.chain(ensures)
+}
+
 fn instantiate_theorem_with_proof(
     definition: &TheoremDefinition,
     substitution: &TypeSubstitution,

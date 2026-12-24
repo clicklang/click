@@ -215,6 +215,20 @@ pub(super) fn declared(header: &CFunctionHeader) -> Option<(&'static Library, &'
     lookup(|name| name == header.linkage_name() || name == header.source_name)
 }
 
+/// Whether every call that meets the function's Click contract keeps the
+/// attribute's promise, so that its declaration may carry the attribute.
+pub(super) fn implies(header: &CFunctionHeader, attribute: &str) -> bool {
+    declared(header).is_some_and(|(_, function)| {
+        function.compatible(header)
+            && match function.name {
+                "memcpy" | "memset" | "memcmp" | "strcmp" | "strlen" => attribute == "nonnull",
+                "fabs" | "fabsf" | "__errno_location" => attribute == "const",
+                "__builtin_abort" => attribute == "noreturn",
+                _ => false,
+            }
+    })
+}
+
 /// Whether a library function that Click specifies, a function compilers call
 /// themselves, or a standard stream links by this name.
 pub(super) fn reserves_symbol(name: &str) -> bool {

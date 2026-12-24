@@ -449,6 +449,14 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 ),
             )
         })?;
+        // The operands' own types prove it, so no fact has to state it.
+        if let Proposition::ConditionIs(condition, true) = &lowered
+            && crate::kernel::machine_integer::range::order_holds_at_every_value(
+                condition.operand_view(),
+            )
+        {
+            continue;
+        }
         note_bare_replay_requirement(lowered.clone());
         for guard in crate::kernel::stated_loadable_span_guards(&lowered) {
             note_bare_replay_requirement(
@@ -1056,7 +1064,15 @@ fn instantiate_generic_theorem_application_definition(
         check_element_sizes(definition, &substitution, spec_definitions)?;
     }
     spec_definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
-    let concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
+    let mut concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
+    generics::fix_element_sizes(definition, &mut concrete, |name| {
+        match substitution.get(name) {
+            Some(ClickType::Program(element)) => {
+                spec_definitions.element_width(element.to_kernel_type())
+            }
+            _ => Err(format!("the size of `{name}` is not known here")),
+        }
+    })?;
     if matches!(
         definition.name(),
         "click::separation::separate_elements"
