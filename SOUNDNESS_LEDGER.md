@@ -1799,3 +1799,4 @@ generated in resource bodies. Speed not measured.
 - 11:04 (real): row 228 READY FOR THE LIST: #7710 draft 90886eaa05 (v111 next), +1,481/-218 src; four kinds of correct programs refused (folded before call/loop/branch reopens with new pointer; two hidden-only-token resources; equal resources names; named fold after write to hidden cell); CI green; Rust + cJSON to rerun on the final head.
 - 11:06 (real): lane 1 confirms #7816 broke cjson-byte-cursors (passes at f0774139); premises look sufficient, verifier-side fix first. RULE: cJSON + json-c on the exact head that merges.
 - 11:08 (real): row 244 trial: merge exposed a refusal bug (`defined((p + k) as (int32 *))`), fixed locally; gate, nightly comparison, audit rerunning; json-c/cJSON to repeat on the new head. Due 17:00 UTC. The 3 nightly mdtests it names = #7654, repaired by #7840/#7842.
+- 11:10 (real): row 72 970b230b: json-c 8/8, 41 vs 39 s. Expansion audit on 52ff6477 started (~2 h, lane 19).
