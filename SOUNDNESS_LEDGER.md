@@ -1684,3 +1684,4 @@ generated in resource bodies. Speed not measured.
 - 07:08: row 298 merged head 649bf2b6: exploits refused, corpus same; gate, json-c, cJSON running; PR text in scratchpad pr298.md; open when the gate passes.
 - 07:10: MERGED #7830 (130, 271, 278; version 84). #7842 next (lane 27 merges master, 85).
 - 07:12: struct copy (item 4) OPENED as #7854 (lane 12, cef49ab0), cJSON and json-c pass; auto-merge OFF until lane 12's nightly Rust tests.
+- 07:15: #7797 repair OPENED as #7855 (lane 5, f9f6e17d), auto-merge OFF until cJSON and json-c. Row 299: json-c 8/8, cJSON pass; waits for lane 26's gate and text. #7827 rework: 32 of 32 correct reads verify; false programs rerunning.
