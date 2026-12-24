@@ -18309,8 +18309,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             definition
                 .witnesses()
                 .iter()
-                .filter_map(|witness| {
-                    let value = retained_witnesses?.get(witness.name())?;
+                .enumerate()
+                .filter_map(|(index, witness)| {
+                    let value = match retained_witnesses {
+                        Some(values) => values.get(witness.name()),
+                        None => witness_values.get(index),
+                    }?;
                     AnonymousResourceWitness::of(
                         witness.name(),
                         witness.program_type(),
@@ -18426,7 +18430,8 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         next.resources
             .advance_prepared_memory_equalities(entry_assumptions);
     }
-    if retained_witnesses.is_some() && entry_assumptions.retains_required_obligations() {
+    let closes_witnesses = retained_witnesses.is_some() || (!unfold && !witness_values.is_empty());
+    if closes_witnesses && entry_assumptions.retains_required_obligations() {
         // A checked refold can use its opening's facts by exact lookup. Only
         // open clauses need a proof script or a spelling for the witness.
         body_clauses.retain(|clause| {
