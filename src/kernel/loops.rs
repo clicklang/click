@@ -1114,11 +1114,16 @@ fn loop_state_components_match_at_back_edge_inner(
         .resources()
         .clone()
         .without_owned_instance_read_views();
+    // The next pass starts in the memory this one ends in, so a named resource
+    // the head holds covers what its body reads there. Read in the head's own
+    // memory, `owns d[0..*n]` would be returned by the old cells after a store
+    // to `*n`.
+    let back_edge = next_state.program_point();
     if !crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
         composite_resource_definitions,
-        &top_state.program_point(),
+        &back_edge,
         &top_resources,
-        &next_state.program_point(),
+        &back_edge,
         &next_resources,
         assumptions,
     ) {
@@ -7983,9 +7988,14 @@ pub(super) fn push_false_loop_effect_obligation(
 }
 
 pub(super) fn false_equals_true_proposition() -> Proposition {
-    Proposition::Equal(
-        Term::Condition(crate::kernel::StoredConditionTerm::constant(false)),
-        Term::Condition(crate::kernel::StoredConditionTerm::constant(true)),
+    // Use the same Boolean equality as the written goal `false == true`.
+    use crate::kernel::StoredConditionTerm;
+    Proposition::condition_is(
+        StoredConditionTerm::boolean_equal_raw(
+            StoredConditionTerm::constant(false),
+            StoredConditionTerm::constant(true),
+        ),
+        true,
     )
 }
 

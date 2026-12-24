@@ -2188,8 +2188,6 @@ int caller(int *p, int *q) {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: two verifications of an 8s fixture"]
 fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
     let (source, sources) =
         mdtest_sources("mdtests/an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md");
@@ -2201,7 +2199,8 @@ fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
         .split_once("pending goal: ")
         .and_then(|(_, rest)| rest.lines().next())
         .unwrap_or_else(|| panic!("the refusal names its pending goal:\n{error}"));
-    let unstated = "    // The ownership boundary of the callback's view is not stated here.\n";
+    let unstated =
+        "    // The boundary between the lent range and what `f` keeps is not stated here.\n";
     assert!(source.contains(unstated), "{source}");
     let pasted = source.replace(unstated, &format!("    have {goal} by close();\n"));
     verify_c_sources(&pasted, &sources)
@@ -18755,15 +18754,15 @@ fn outcome_solve_materializes_selected_composite_separation_on_the_checked_proof
         }
     "#;
     let click_source = r#"
-        resource backing_buffer(owner: struct owner*) {
-            owns owner->data[0..owner->cap];
+        resource backing_buffer(data: int32*, cap: int32) {
+            owns data[0..cap];
         }
 
         resource nested_owned_buffer(owner: struct owner*) {
             owns owner->len;
             owns owner->cap;
             owns owner->data;
-            owns backing_buffer(owner);
+            owns backing_buffer(owner->data, owner->cap);
             fact 0 <= owner->len;
             fact owner->len <= owner->cap;
         }
@@ -18777,7 +18776,7 @@ fn outcome_solve_materializes_selected_composite_separation_on_the_checked_proof
                 memory(owner->data[0..owner->cap])
             ) by {
                 observe(nested_owned_buffer(owner));
-                observe(backing_buffer(owner));
+                observe(backing_buffer(owner->data, owner->cap));
                 step_until(function.exit);
                 close();
             }

@@ -5254,12 +5254,16 @@ impl PureFactContext {
         end: RangeBound<'_>,
         element_width: u32,
     ) -> bool {
-        // An owned range keeps its own base spelling. Once the trusted graph
-        // proves the access names that base, use that spelling for the range
-        // check; a late or transitive equality needs no alias walk. This
-        // changes address matching only: the range still supplies authority
-        // and its bounds still decide whether the access is covered.
-        let resolved = if pointer == base || self.pointers_known_equal(pointer, base) {
+        // An address already in the owner's native base needs no graph
+        // spelling. A retained additive alias can introduce a symbolic zero
+        // displacement that obscures concrete bounds of this same range.
+        // Other bases still use the graph's checked coordinate conversion.
+        let resolved = if pointer.base == base.base
+            && pointer.offset.as_const().is_some()
+            && base.offset.as_const().is_some()
+        {
+            pointer.clone()
+        } else if pointer == base || self.pointers_known_equal(pointer, base) {
             base.clone()
         } else {
             self.equality_graph

@@ -60,9 +60,34 @@ const AND: u8 = 3;
 const OR: u8 = 2;
 const IMPLIES: u8 = 1;
 
+use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+
+fn unsigned_call(op: Unsigned, ty: &str, args: &[String]) -> String {
+    match op {
+        Unsigned::Observe => format!("to_integer({})", args[0]),
+        Unsigned::Literal => format!("({} : {ty})", args[0]),
+        Unsigned::Add | Unsigned::Subtract | Unsigned::Multiply => {
+            let symbol = match op {
+                Unsigned::Add => "+",
+                Unsigned::Subtract => "-",
+                _ => "*",
+            };
+            format!("({} {symbol} {} : {ty})", args[0], args[1])
+        }
+        Unsigned::Bits | Unsigned::Max | Unsigned::Modulus | Unsigned::Wrap | Unsigned::Exact => {
+            let name = crate::surface::integer_conversions::unsigned_primitive_name(op)
+                .expect("a format query or conversion has a library name");
+            format!("{name}<{ty}>({})", args.join(", "))
+        }
+    }
+}
+
 /// Generic kernel names retain the full substitution. Use the same
 /// spelling as proof synthesis, including for an enclosing rigid binder.
 fn call_text(name: &str, arguments: &[String]) -> String {
+    if let Some((op, parameter)) = Unsigned::from_name(name) {
+        return unsigned_call(op, parameter, arguments);
+    }
     let values = arguments.join(", ");
     if name.contains("::<")
         && let Some((head, instance)) = crate::surface::generics::raise_call(name, Vec::new())
@@ -1761,7 +1786,7 @@ impl Printer<'_> {
         if name.len() > 256 {
             return None;
         }
-        if name.starts_with('$') && self.source_mode() {
+        if name.starts_with('$') && self.source_mode() && Unsigned::from_name(name).is_none() {
             self.labels.count_placeholder();
         }
         let read_at = arguments.iter().find_map(|argument| {
@@ -3707,7 +3732,7 @@ impl Printer<'_> {
         // A verifier-internal function, such as the integer-to-pointer
         // conversion `$integer-address`, has no Click spelling: a report
         // shows the fact's round-tripping Surface form instead.
-        if name.starts_with('$') && self.source_mode() {
+        if name.starts_with('$') && self.source_mode() && Unsigned::from_name(name).is_none() {
             self.labels.count_placeholder();
         }
         let arguments = arguments.collect::<Vec<_>>();
@@ -5115,6 +5140,26 @@ mod tests {
         let fact = predicate([current.memory(); 3]);
         assert_eq!(source(&fact, &mut labels), "same(cells, cells, cells)");
         assert_eq!(source(&fact, &mut labels), "same(cells, cells, cells)");
+    }
+
+    #[test]
+    fn unsigned_goals_spell_arithmetic_at_its_own_rigid_type() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call =
+            |op: Unsigned, args: &[String]| call_text(op.signature("T").unwrap().name(), args);
+        let sum = call(
+            Unsigned::Add,
+            &["x".into(), call(Unsigned::Literal, &["1".into()])],
+        );
+        assert_eq!(
+            call(Unsigned::Observe, &[sum]),
+            "to_integer((x + (1 : T) : T))"
+        );
+        assert_eq!(call(Unsigned::Modulus, &[]), "click::integer::modulus<T>()");
+        assert_eq!(
+            call(Unsigned::Exact, &["n".into()]),
+            "click::integer::from_integer<T>(n)"
+        );
     }
 
     #[test]

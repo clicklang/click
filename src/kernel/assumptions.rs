@@ -11025,7 +11025,11 @@ impl ProofObligation {
                 };
                 return established_bound(first) && established_bound(second);
             }
-            if assumptions.states_required_goal(goal) || reflexive_guard(goal) {
+            if assumptions.states_required_goal(goal)
+                || reflexive_guard(goal)
+                || crate::kernel::proof::fact_reasoning::uintn::checks(goal, &[])
+                || crate::kernel::proof::fact_reasoning::uintn::stated_endpoint(goal, assumptions)
+            {
                 return true;
             }
             match goal {

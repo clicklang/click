@@ -1055,7 +1055,7 @@ fn instantiate_generic_theorem_application_definition(
     {
         check_element_sizes(definition, &substitution, spec_definitions)?;
     }
-    spec_definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
+    spec_definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
     let concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
     if matches!(
         definition.name(),

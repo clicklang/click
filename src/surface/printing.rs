@@ -1535,7 +1535,12 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::CloseByFact => {
             line(output, &prefix, CLOSE_CALL)
         }
-        ProofTactic::ArithmeticUsing(premises) => write_deduce(output, premises, indent),
+        ProofTactic::CheckUintn(premises) => {
+            write_citations(output, "check_uintn", premises, indent)
+        }
+        ProofTactic::ArithmeticUsing(premises) => {
+            write_citations(output, "deduce", premises, indent)
+        }
         ProofTactic::IntroBlock { binder, body } => {
             let name = binder.as_ref().map(ToString::to_string).unwrap_or_default();
             line(output, &prefix, &format!("intro({name}) {{"));
@@ -1546,7 +1551,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::IntroAs(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::IntroBinder(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::Enumerate => line(output, &prefix, "enumerate();"),
-        ProofTactic::Deduce(deduce) => write_deduce(output, &deduce.premises, indent),
+        ProofTactic::Deduce(deduce) => write_citations(output, "deduce", &deduce.premises, indent),
 
         ProofTactic::CloseInvariants => line(output, &prefix, "close_invariants();"),
         ProofTactic::CloseInvariantsBy(body) => {
@@ -1620,7 +1625,7 @@ fn write_proof(output: &mut String, proof: &SourceProof, indent: usize) {
     output.push('}');
 }
 
-fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usize) {
+fn write_citations(output: &mut String, name: &str, premises: &[SyntaxProposition], indent: usize) {
     let arguments = premises
         .iter()
         .map(source_click_proposition)
@@ -1629,7 +1634,7 @@ fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usi
     wrapped_line(
         output,
         &"    ".repeat(indent),
-        &format!("deduce({arguments});"),
+        &format!("{name}({arguments});"),
     );
 }
 
@@ -1913,6 +1918,24 @@ mod tests {
             panic!("expected a requirement");
         };
         assert_eq!(original, roundtrip, "{written}");
+    }
+
+    #[test]
+    fn raised_uint128_literals_reparse_in_proof_source() {
+        let word = |n| {
+            SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint128_literal(n))
+        };
+        let proposition = SyntaxProposition::Comparison {
+            left: word(1 << 127),
+            operator: ComparisonOperator::LessEqual,
+            right: word(u128::MAX),
+        };
+        let source = source_click_proposition(&proposition);
+        assert!(
+            source.contains(&format!("({} : uint128)", u128::MAX)),
+            "{source}"
+        );
+        parser::parse(&format!("theorem wide() {{ ensures {source}; }}")).unwrap();
     }
 
     #[test]

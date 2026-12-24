@@ -1,5 +1,6 @@
 //! Program storage at function entry and aggregate values: static and global initialization, symbolic materialization of arrays and aggregate fields, zero initialization, and checked aggregate copies.
 
+use super::call_initialization::aggregate_copy_meets_unwritten_storage;
 use super::*;
 
 fn bind_array_object(
@@ -86,6 +87,7 @@ enum StaticContents<'a> {
 }
 
 struct StaticObject<'a> {
+    shared: bool,
     kernel_name: &'a BindingName,
     source_name: &'a str,
     constant: bool,
@@ -105,6 +107,7 @@ fn install_static_object(
 ) {
     use StaticContents::*;
     let StaticObject {
+        shared,
         kernel_name,
         source_name,
         constant,
@@ -141,11 +144,12 @@ fn install_static_object(
     };
     if !state.memory().has_block(&slot.base) {
         stage_static_storage(
-            state.memory().clone().with_classed_block_or_read_only(
+            state.memory().clone().with_static_block(
                 slot.base.clone(),
                 declared_class(),
                 bytes,
                 constant,
+                shared,
             ),
             state,
             staged,
@@ -278,11 +282,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, global.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
                     global.declared_class(),
                     global.program_type().byte_width(),
                     global.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -339,6 +344,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.name(),
                 constant: object.is_constant(),
@@ -355,6 +361,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -371,6 +378,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -387,10 +395,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, static_local.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
+                    None,
                     static_local.program_type().byte_width(),
                     static_local.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -453,6 +463,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -469,6 +480,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -485,6 +497,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -757,8 +770,9 @@ pub(super) fn local_view_range_within_block(range: &MemoryRange, memory: &Symbol
 }
 
 /// Refuses reading the struct at `source` for a by-value copy, as an ordinary
-/// struct assignment does: outside the subobject the pointer designates, or
-/// without permission to read a member.
+/// struct assignment does: outside the subobject the pointer designates,
+/// without permission to read a member, or where the facts place a member in
+/// storage nothing wrote.
 fn aggregate_read_refusal(
     state: &ExecutionState,
     source: &Pointer,
@@ -775,12 +789,28 @@ fn aggregate_read_refusal(
     ) {
         return Some(FunctionOutcome::UndefinedBehavior(refusal));
     }
-    crate::kernel::eval::missing_aggregate_copy_read_resource(state, source, layout, assumptions)
-        .map(|resource| {
-            FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
+    if let Some(resource) = crate::kernel::eval::missing_aggregate_copy_read_resource(
+        state,
+        source,
+        layout,
+        assumptions,
+    ) {
+        return Some(FunctionOutcome::RuntimeError(
+            RuntimeError::MissingResource {
                 resource: Box::new(resource),
-            })
-        })
+            },
+        ));
+    }
+    aggregate_copy_meets_unwritten_storage(
+        state.memory(),
+        state.path_link(),
+        source.address(),
+        layout,
+        assumptions,
+    )
+    .then_some(FunctionOutcome::UndefinedBehavior(
+        UndefinedBehavior::UninitializedRead,
+    ))
 }
 
 /// Check the read a `return` of a struct value makes before its copy into the
@@ -1079,7 +1109,15 @@ fn copy_aggregate_fields_checked_from(
             layout.fields(),
         );
     }
-    if aggregate_copy_reads_uninitialized(&memory, source, layout) {
+    if aggregate_copy_reads_uninitialized(&memory, source, layout)
+        || aggregate_copy_meets_unwritten_storage(
+            &memory,
+            site.path_link(),
+            source,
+            layout,
+            assumptions,
+        )
+    {
         return Err(UndefinedBehavior::UninitializedRead);
     }
     Ok(copy_aggregate_fields_from(
