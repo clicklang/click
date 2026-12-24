@@ -118,6 +118,18 @@ pub(super) fn input_may_meet_unwritten_object(
     })
 }
 
+/// Whether the facts leave `range` no byte.
+pub(super) fn is_empty(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    let (start, end) = range.retained_bounds();
+    let (start, end) = (start.operand_view(), end.operand_view());
+    let order = if range.has_wide_bounds() {
+        wide_index_comparison(CompareRelation::LessEqual, end, start)
+    } else {
+        index_comparison(CompareRelation::LessEqual, end, start)
+    };
+    assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+}
+
 /// Whether the clauses held together, or a stated separation, keep the whole
 /// object apart from the whole read.
 fn separate_from_object(

@@ -36,6 +36,38 @@ fn contract_primaries_do_not_retry_region_selectors() {
 }
 
 #[test]
+fn a_resource_quantity_lookahead_stops_at_its_own_clause() {
+    let work = [1, 16, 64, 256].map(|n| {
+        let others = "owns page(p); ".repeat(n);
+        let parser = Parser::new(&format!(
+            "authority(ticket(p)); {others}produces 2 of ticket(p);"
+        ))
+        .unwrap();
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.quantified_resource_target_follows()
+        });
+        assert!(!found);
+        work
+    });
+    assert!(
+        work[0] > 0 && work.iter().all(|w| *w == work[0]),
+        "{work:?}"
+    );
+    for target in ["page(p), 2 of ticket(p)", "of(p)", "s.of", "s->of"] {
+        assert!(
+            !Parser::new(target)
+                .unwrap()
+                .quantified_resource_target_follows()
+        );
+    }
+    assert!(
+        Parser::new("count(ticket(p)) + 1 of ticket(p);")
+            .unwrap()
+            .quantified_resource_target_follows()
+    );
+}
+
+#[test]
 fn comparison_lookahead_stops_at_its_proposition() {
     // Each `x < y` once scanned to the end of the file for a `>` followed by
     // `::`, so a file of comparisons parsed in quadratic time. A conjunction
