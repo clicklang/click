@@ -900,7 +900,7 @@ fn rewrite_guard(
         KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. }
     ) {
         use super::super::term_rewrite::{TermRewrite, folded_stored_machine_condition};
-        let mut walk = TermRewrite::for_bits(from, to);
+        let mut walk = TermRewrite::for_guard(from, to);
         let rewritten = walk.shared_boolean_operand(root)?;
         if walk.refusal().is_some() {
             return None;

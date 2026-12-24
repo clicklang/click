@@ -8263,10 +8263,13 @@ template<class T> bool std::span<T>::empty() const {
 
 
 The dynamic pointer/count constructor initializes the descriptor and establishes
-its address and count. Its contract grants no authority over the backing.
+its address and count. It requires the range's byte size to fit a `uint64`,
+which holds of every valid range and makes `size_bytes()` an exact product.
+Its contract grants no authority over the backing.
 
 ```click
 template<class T> std::span<T>::span<T *>(T* first, unsigned long count) {
+    requires count * sizeof(T) <= 18446744073709551615;
     consumes uninitialized(this[0..1]);
     produces this[0..1];
     ensures std_span_data(this) == first;

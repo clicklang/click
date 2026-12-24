@@ -321,15 +321,22 @@ fn libcxx_span_constructor_uses_the_catalogs_nonthrowing_contract() {
         .expect("span constructor");
     assert!(!constructor.declared_noexcept);
     assert!(constructor.body.is_empty());
-    let sidecar = "uint64 probe(int32* p, uint64 n) { ensures result == n; }";
+    let sidecar = "uint64 probe(int32* p, uint64 n) { requires n <= 4611686018427387903u64; ensures result == n; }";
     check(
         &root,
         &import,
         sidecar,
-        &[(
-            sidecar.replace("result == n", "result != n"),
-            "unclosed goal",
-        )],
+        &[
+            (
+                sidecar.replace("result == n", "result != n"),
+                "unclosed goal",
+            ),
+            // `size_bytes()` would wrap past this count.
+            (
+                sidecar.replace("903u64", "904u64"),
+                "(to_integer(n) * to_integer(4)) <= 18446744073709551615",
+            ),
+        ],
     );
     fs::remove_dir_all(root).unwrap();
 }

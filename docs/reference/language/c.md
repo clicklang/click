@@ -139,6 +139,10 @@ an owner-authorized store to disjoint external memory before its status branch.
 The selector alone does not prove a concurrent parent; the worker and every
 parent path still need proofs.
 
+Click does not check for deadlock. Two threads that take the same two mutexes
+in opposite order verify, and each is claimed to return, although the program
+can hang; keep a fixed lock order yourself.
+
 Another thread may write a global or `static` object at any time. Under this
 runtime a function that reads one needs `owns` or `views` for it in its
 contract, as it would for memory reached through a pointer
@@ -162,7 +166,9 @@ step(atomic_init, { payload: ready_payload(channel) });
 must have a body and no fields, and neither it nor a resource in it may have a
 `views`: a published borrow could never be given back
 (`mdtests/publication_payload_cannot_hold_a_borrow.md`). The flag storage is
-not returned: C has no atomic destroy.
+not returned: C has no atomic destroy. A local that holds a flag can therefore
+end only while its function still holds both rights
+(`mdtests/a_local_flag_with_both_rights_held_ends_with_its_function.md`).
 
 A release store of a value proven nonzero consumes the publisher right and a
 folded `ready_payload(channel)`. An acquire load returns an unconstrained
@@ -172,6 +178,9 @@ zero keeps it, and a branch that knows the value is nonzero receives
 `ready_payload(channel)` in its place. A spin loop
 `while (atomic_load_explicit(&f, memory_order_acquire) == 0) {}` therefore
 holds the subscriber right in its invariant and receives the payload on exit.
+Click does not check that the pointer passed to `atomic_load_explicit` is
+valid: a load through a null pointer verifies, so make sure yourself that it
+points to a live, initialized flag.
 Orders other than `memory_order_release` for the store and
 `memory_order_acquire` for the load are refused, including
 `memory_order_seq_cst`. The demonstration is
@@ -242,9 +251,8 @@ target models
 A global with external linkage may not be named after one of these functions, one
 that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
 would bind another file's use of the library's symbol to the object
-(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted, but
-Click does not check that the compiler's own calls to a function such as
-`memcpy` miss it.
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted,
+except `memcpy`, `memmove`, `memset` and `memcmp`.
 The same refusal covers an external definition with the name and type of
 another library function that GCC or Clang knows, such as `abs`, `isdigit`,
 `isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
@@ -268,9 +276,18 @@ functions, as a C library does, verifies only under other names
 `mdtests/a_function_named_remove_at_the_library_type_is_refused.md`,
 `mdtests/a_function_named_remove_at_another_type_verifies.md`,
 `mdtests/an_abs_of_a_struct_is_refused.md`).
-A `static` function of the same name is the program's own, and its calls
-execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
-`mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
+Click verifies a `static` function of the same name as the program's own, whose
+calls execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
+`mdtests/a_static_function_named_strlen_is_the_programs_own.md`). GCC compiles
+it so. Clang at `-O1` and above can still compile calls to a `static` function
+such as `floor`, `sqrt`, `abs` or `strlen` as the library's, so build that file
+with `-fno-builtin` under Clang.
+
+A `static` `memcpy`, `memmove`, `memset` or `memcmp` is refused. GCC and
+Clang call these for ordinary object copies, clears and comparisons, even with
+`-ffreestanding` or `-fno-builtin`, and in that file the calls reach the
+`static` body (`mdtests/a_static_memcpy_is_refused.md`,
+`mdtests/a_static_memset_is_refused.md`).
 
 The modeled `memcpy`, `memcmp` and `memset` take native object pointers through
 their `void *` parameters without source-level byte casts. Lowering supplies
@@ -784,8 +801,11 @@ rounding modes, `fenv` access, traps, excess precision, decimal floating point,
 and compiler-specific extended precision are unsupported.
 
 The model distinguishes finite values, signed zero, infinities, and NaNs;
-copies will preserve the value representation, while generated NaNs will use a
-documented canonical representation. As in C/IEEE arithmetic, `+0 == -0`, an
+copies preserve the value representation. Click gives a NaN that an operation
+produces one fixed bit pattern (`0x7ff8000000000000` for `double`), but real
+compilers and processors differ in its sign and payload, so do not rely on a
+claim about the bits of a NaN result, `==` between floats included; `isnan` of
+the result is reliable. As in C/IEEE arithmetic, `+0 == -0`, an
 ordered comparison with a NaN is false, and `!=` with a NaN is true.
 Click propositions use `ieee_eq(a, b)` for C equality and `a == b` for exact
 representation equality between same-width floats. IEEE
@@ -1332,7 +1352,17 @@ Supported C surface includes:
   Equality and inequality comparisons (`==` and `!=`) are supported
   between integer or character literals, literal-valued macros, and
   `defined(NAME)`, and can be combined with those boolean operators. Undefined
-  identifiers evaluate to zero, including after `#undef`. Arithmetic,
+  identifiers evaluate to zero, including after `#undef`. A conditional that
+  finds a standard macro undefined, even after `#undef`, is refused when a
+  compiler would define it there: `__STDC__`, `__STDC_VERSION__`, `__LINE__`
+  and the other macros C11 has the compiler define, and the C and POSIX macros
+  that an included system header defines and Click's version leaves out, such
+  as `INT32_MAX` after `<stdint.h>` or `bool` after `<stdbool.h>`
+  (`mdtests/c_ifdef_of_an_omitted_standard_macro_rejected.md`,
+  `mdtests/c_ifdef_of_a_compiler_defined_standard_macro_rejected.md`,
+  `mdtests/c_ifdef_of_project_and_modeled_macros.md`). Compiler-specific
+  macros such as `__GNUC__`, and those a command-line option defines, are
+  undefined unless the target defines them. Arithmetic,
   relational operators, and other general preprocessor expressions remain
   unsupported
 - the modeled system headers `#include <stdint.h>`, `#include <inttypes.h>`, and `#include <stdbool.h>`, which contribute the
@@ -2114,9 +2144,15 @@ occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
-through that pointer is undefined behavior. A literal is an object of its own,
-never a declared object, so a store to a local or static object does not
-change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
+through that pointer is undefined behavior. A literal is never a local or
+`static` object, so a store to one does not change it
+(`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). Clang can store
+a literal and a `const` object with external linkage once, so Click leaves
+undecided whether the two share storage
+(`mdtests/a_string_literal_may_be_an_external_constant_array.md`). A pointer
+comparison tells a literal from a writable object with external linkage
+(`mdtests/a_string_literal_is_not_a_writable_external_array.md`), but a
+comparison of their `uint64` addresses does not. The
 existing `viewable` byte-range interface can describe reads from the literal.
 
 A literal may also initialize an element of a `static`
@@ -2907,6 +2943,8 @@ requires x > -2147483648;
 Out-of-bounds memory accesses become proof obligations or undefined behavior
 depending on the symbolic execution path. Prove access safety with viewed or
 owned memory resources, `viewable(...)`, index bounds, and loop invariants.
+Alignment is not checked: a load or store through a misaligned pointer
+verifies, although C leaves it undefined and the compiled program can crash.
 
 Pointer arithmetic must stay inside the pointed-to object or reach the
 position one past its end (C11 6.5.6p8). A local array or heap allocation is

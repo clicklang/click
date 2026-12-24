@@ -24,6 +24,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/Mangle.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/Stmt.h"
@@ -445,6 +446,7 @@ public:
   // or section name into its assembly as it stands, so one may not hold more
   // than a name.
   bool VisitDeclaratorDecl(clang::DeclaratorDecl *declaration) {
+    record_plain_symbol(declaration);
     auto is_name = [](llvm::StringRef text) {
       return llvm::all_of(text, [](char c) {
         return llvm::isAlnum(c) || llvm::StringRef("_.$-@").contains(c);
@@ -470,6 +472,36 @@ public:
       fail(declaration->getLocation(), "a C++ `asm` label or section name may hold only a name: "
                                        "GCC writes the rest into its assembly");
     return true;
+  }
+
+  // GCC gives a `static` function of C language linkage its plain name in any
+  // namespace. A use of another function or variable with that symbol in this
+  // file then reaches the `static` one, whether or not anything calls it.
+  void record_plain_symbol(const clang::DeclaratorDecl *declaration) {
+    if (declaration->getIdentifier() == nullptr)
+      return;
+    const llvm::StringRef name = declaration->getName();
+    const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+    const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+    if (function != nullptr && !function->isExternallyVisible() &&
+        function->isInExternCContext())
+      static_symbols_.try_emplace(name, function->getLocation());
+    else if ((function != nullptr && function->isExternC()) ||
+             (variable != nullptr && variable->isExternallyVisible() &&
+              (variable->isExternC() || variable->getDeclContext()
+                                            ->getEnclosingNamespaceContext()
+                                            ->isTranslationUnit())))
+      external_symbols_.insert(name);
+  }
+
+  void check_plain_symbols() {
+    for (const auto &entry : static_symbols_)
+      // A C++ function's own symbol starts with `_Z`.
+      if (entry.getKey().starts_with("_Z") || external_symbols_.contains(entry.getKey()))
+        fail(entry.getValue(),
+             "a `static` function in an `extern \"C\"` block is not modeled when another "
+             "declaration has the symbol `" + entry.getKey().str() +
+                 "`: GCC gives both that symbol, and a use of the other reaches this one");
   }
 
   // `#pragma weak name = target` defines the symbol `name`. Without a target,
@@ -525,6 +557,7 @@ public:
   }
 
   void finish() {
+    check_plain_symbols();
     if (exception_behavior_ != "normal_only" &&
         !context_.getLangOpts().CXXExceptions) {
       fail({}, exception_behavior_ == "ios_failure"
@@ -567,7 +600,14 @@ public:
       functions.push_back(std::move(*function));
     }
     llvm::json::Array reachable_functions;
-    for (std::size_t index = 0; index < reachable_definitions_.size(); ++index) {
+    // The overrides a converted object carries come last, after everything the
+    // selected functions reach.
+    for (std::size_t index = 0, converted = 0;; ++index) {
+      while (index == reachable_definitions_.size() && converted < converted_records_.size())
+        if (!remember_overrides(converted_records_[converted++]))
+          return;
+      if (index == reachable_definitions_.size())
+        break;
       auto reachable = lower_function(reachable_definitions_[index]);
       if (!reachable) {
         return;
@@ -660,6 +700,9 @@ private:
 
   std::map<const clang::CXXMethodDecl *, std::vector<const clang::CXXMethodDecl *>>
       overriders_;
+  // The classes whose objects are held as a polymorphic base.
+  std::vector<const clang::CXXRecordDecl *> converted_records_;
+  std::set<const clang::CXXRecordDecl *> converted_known_;
 
   struct LoweredCall {
     llvm::json::Object callee;
@@ -1083,6 +1126,7 @@ private:
 
     llvm::json::Object result;
     result["declaration_id"] = declaration_id(declaration);
+    record_link_symbol(result, declaration);
     result["name"] = lambda_function_name ? *lambda_function_name
                      : ordinary_method       ? method_name(method)
                      : constructor == nullptr
@@ -1248,6 +1292,31 @@ private:
                : method;
   }
 
+  // Remembers every override an object of `record` carries. Code that holds
+  // the object as one of its bases, in this source or another, may run them.
+  bool remember_overrides(const clang::CXXRecordDecl *record) {
+    while (record != nullptr) {
+      for (const clang::CXXMethodDecl *method : record->methods()) {
+        if (!method->isVirtual() || llvm::isa<clang::CXXDestructorDecl>(method) ||
+            method->size_overridden_methods() == 0)
+          continue;
+        const clang::FunctionDecl *target = virtual_target(method);
+        if (target == nullptr) return false;
+        if (!executable_source(source_manager_.getSpellingLoc(target->getLocation()))) {
+          fail(method->getLocation(),
+               "an override an object converted to its base class carries must be in the "
+               "selected or dependency sources");
+          return false;
+        }
+        if (!remember_function(target)) return false;
+      }
+      if (record->getNumBases() == 0) break;
+      record = record->bases_begin()->getType()->getAsCXXRecordDecl();
+      if (record != nullptr) record = record->getDefinition();
+    }
+    return true;
+  }
+
   // The declaration a virtual method is exported from: its definition, or,
   // for a pure virtual method, its declaration.
   const clang::FunctionDecl *virtual_target(const clang::CXXMethodDecl *method) {
@@ -1265,6 +1334,8 @@ private:
       sema.PerformPendingInstantiations();
     }
     const clang::FunctionDecl *definition = method->getDefinition();
+    if (definition == nullptr && is_external(method))
+      return method->getCanonicalDecl();
     if (definition == nullptr)
       fail(method->getLocation(), "a C++ virtual method has no reachable definition");
     return definition;
@@ -7256,6 +7327,7 @@ private:
           const auto *owner = source_type->getAsCXXRecordDecl();
           if (owner != nullptr) owner = owner->getDefinition();
           std::vector<Json> edges;
+          const clang::CXXRecordDecl *converted = owner;
           if (cast->path_empty()) {
             fail(cast->getExprLoc(), "C++ base conversion requires an explicit nominal base path");
             return std::nullopt;
@@ -7297,6 +7369,8 @@ private:
             edges.push_back(Json(std::move(projection)));
             owner = target;
           }
+          if (converted != nullptr && owner->isPolymorphic() && converted_known_.insert(converted).second)
+            converted_records_.push_back(converted);
           for (auto iterator = edges.rbegin(); iterator != edges.rend(); ++iterator)
             if (!push(std::move(*iterator))) return std::nullopt;
         }
@@ -7388,6 +7462,14 @@ private:
       return {};
     }
     return result.str().str();
+  }
+
+  // The symbol the linker joins the function by. Clang's declaration identity
+  // leaves out ABI tags and, for a template's instance, the signature its
+  // template declares, so two functions the linker keeps apart can share one.
+  void record_link_symbol(llvm::json::Object &result, const clang::FunctionDecl *declaration) {
+    if (!is_axiom(declaration) && declaration->isExternallyVisible())
+      result["link_symbol"] = clang::ASTNameGenerator(context_).getName(declaration);
   }
 
   std::string object_self_id(const clang::CXXMethodDecl *method) {
@@ -7898,12 +7980,12 @@ private:
   // sidecar that also verifies the defining source proves.
   bool is_external(const clang::FunctionDecl *function) const {
     // A compiler builtin is declared implicitly where it is used; it is
-    // never another translation unit's function. A virtual method keeps
-    // dispatch's own rules: a pure one is only its interface.
+    // never another translation unit's function. A pure virtual method is
+    // only its interface, whichever source declares it.
     return function->getDefinition() == nullptr && !is_axiom(function) &&
            function->getBuiltinID() == 0 && !function->isImplicit() &&
            !(llvm::isa<clang::CXXMethodDecl>(function) &&
-             llvm::cast<clang::CXXMethodDecl>(function)->isVirtual()) &&
+             llvm::cast<clang::CXXMethodDecl>(function)->isPureVirtual()) &&
            function->isExternallyVisible() &&
            executable_source(source_manager_.getSpellingLoc(
                function->getLocation())).has_value();
@@ -8033,7 +8115,7 @@ private:
         declaration->getType()->getAs<clang::FunctionProtoType>();
     if (declaration->isDependentContext() || prototype == nullptr ||
         declaration->isVariadic() ||
-        (method != nullptr && (method->isVirtual() || method->isVolatile() ||
+        (method != nullptr && ((!external && method->isVirtual()) || method->isVolatile() ||
                                method->getRefQualifier() != clang::RQ_None)) ||
         (external && (constructor != nullptr || destructor != nullptr))) {
       fail(declaration->getLocation(),
@@ -8129,6 +8211,7 @@ private:
         declaration->getType().getCanonicalType().getAsString();
     llvm::json::Object result;
     result["declaration_id"] = declaration_id(declaration);
+    record_link_symbol(result, declaration);
     result["name"] = ordinary_method ? method_name(method)
                      : constructor == nullptr
                          ? (destructor == nullptr ? function_name(declaration)
@@ -8142,6 +8225,12 @@ private:
     result["declared_noexcept"] = prototype->isNothrow();
     result["span"] = span(declaration->getSourceRange());
     result["body"] = llvm::json::Array();
+    if (external && ordinary_method && method->isVirtual()) {
+      auto virtual_method = lower_virtual_method(method);
+      if (!virtual_method)
+        return std::nullopt;
+      result["virtual"] = std::move(*virtual_method);
+    }
     if (external)
       result["external"] = true;
     else
@@ -8325,6 +8414,8 @@ private:
   const clang::VarDecl *active_catch_binding_ = nullptr;
   ExportState &state_;
   std::map<std::string, std::vector<clang::FunctionDecl *>> matches_;
+  llvm::StringMap<clang::SourceLocation> static_symbols_;
+  llvm::StringSet<> external_symbols_;
   std::unordered_set<const clang::FunctionDecl *> known_functions_;
   std::vector<const clang::FunctionDecl *> reachable_definitions_;
   std::unordered_set<const clang::CXXRecordDecl *> known_records_;

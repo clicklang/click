@@ -2970,9 +2970,11 @@ impl AddressBase {
                 && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
         };
         // A literal can overlap another literal (including a suffix)
-        // but is never a declared object or a function.
+        // but is never a function or a declared object, except that clang
+        // merges one into a constant object with external linkage.
         let literal_versus_declared = |left: &Self, right: &Self| {
             matches!(left, Self::StringLiteral { .. })
+                && !matches!(right, Self::Concrete(name) if Self::is_global_name(name))
                 && matches!(
                     right,
                     Self::AggregateReturn { .. }
@@ -8205,6 +8207,9 @@ pub enum ReturnedBorrowReason {
     NestedView,
     /// The output's `views` are under an `if` the caller has not decided.
     UndecidedView,
+    /// The output has a `views` and is counted: more than one unit, or one
+    /// of a family the call observes a count of.
+    CountedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
@@ -8377,6 +8382,11 @@ pub enum RuntimeError {
         alignment: u32,
     },
     UnsupportedMutexStorageRetirement,
+    /// A local's lifetime ends while a resource or another party still owns
+    /// some of its storage.
+    AutomaticStorageOwnerMissing {
+        local: String,
+    },
     /// The automatic object cannot expire while initialized mutex storage
     /// is known (or may be constrained) to lie in it.
     MutexStorageScopeEnd {

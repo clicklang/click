@@ -415,7 +415,14 @@ fn a_generic_struct_copy_carries_its_fields_and_forgets_overlapped_cells() {
 
     // The whole statement takes the same step, for a local destination.
     let name = BindingName::from("destination");
-    let mut state = declare_aggregate_local(&state, &name, &layout, None).unwrap();
+    let mut state = declare_aggregate_local(
+        &state,
+        &name,
+        &layout,
+        None,
+        &crate::kernel::PureFactContext::default(),
+    )
+    .unwrap();
     state.complete_staged_memory();
     let target = state.locals.slot(&name).expect("declared local").clone();
     let paths = execute_program_aggregate_copy_paths(
