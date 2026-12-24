@@ -5031,6 +5031,11 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
         let Some(layout) = layout else {
             continue;
         };
+        // A layout that depends on a type parameter has no field at a known
+        // byte.
+        if layout.symbolic_layout().is_some() {
+            continue;
+        }
         let Some(base) = argument.pointer_literal() else {
             continue;
         };
