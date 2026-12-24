@@ -2463,6 +2463,14 @@ multiple resources. Other variants can carry values such as a scalar
 error code. Explicit `owns`, `consumes`, `produces`, `fold` and `unfold`
 use the same resources as the implicit transfers.
 
+For a wrapper that calls `slot.take()`, the two clauses
+`ensures result == old(*slot);` and `ensures *slot == Option<Box<T>>::None;`
+suffice. Click derives the storage and payload permissions from
+`slot: &mut Option<Box<T>>` and the result type. Writing `owns *slot;`
+explicitly takes over the parameter's permissions. This clause alone
+grants only the slot's storage. The contract must also consume the old
+option's resource to transfer the payload to the caller.
+
 [`owned-options/slot.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
 verifies the transfer for arbitrary `T`. In `take` the clause `owns *slot;`
 keeps the storage, `consumes Option<Box<T>>(*slot);` takes ownership of the

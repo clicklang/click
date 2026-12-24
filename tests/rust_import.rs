@@ -6172,6 +6172,26 @@ fn charon_owned_options_transfer_the_payload_once() {
     ProgramVerificationSession::new_program_prepared(source, &prepared)
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
+    // A mutable reference grants the slot and the active payload. Writing
+    // just the storage permission opts out of that second grant.
+    let take = r#"verifying "slot.rs";
+fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
+    ensures result == old(*slot);
+    ensures *slot == Option<Box<T>>::None;
+}
+"#;
+    let head = "fn owned_options::take";
+    verify_rust_proof_after(take, &prepared, head)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let storage_only = take.replace("    ensures result", "    owns *slot;\n    ensures result");
+    let error = verify_rust_proof_after(&storage_only, &prepared, head)
+        .expect_err("owning the slot alone cannot supply the returned payload");
+    let report = click::languages::rust::names::display_rust_names(&error.report()).into_owned();
+    assert!(
+        report.contains("produces Option<Box<T>>(result)"),
+        "{report}"
+    );
+
     for (before, after, function) in [
         // Moving ownership into Some cannot leave another T with the caller.
         (
