@@ -6382,18 +6382,21 @@ fn borrow::f() -> u32 {
             "    unfold(",
             "    instantiate(forall (v: Box<u32>) { v == at(statement(2).call(0).entry, v) }, b);\n    unfold(",
         );
-    // A `Copy` bound the Rust source does not have changes nothing.
+    // A `Copy` bound the Rust source does not have is refused for itself.
     let bounded = invalid.replace("fn borrow::g<T>", "fn borrow::g<T: Copy>");
     assert_ne!(bounded, invalid);
-    for invalid in [invalid, bounded] {
+    for (invalid, expected) in [
+        (invalid, "reads a quantified value at another program point"),
+        (
+            bounded,
+            "`T: Copy` is not a bound of `borrow::g` in the Rust source",
+        ),
+    ] {
         let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
             .err()
             .expect("a generic function cannot keep every value unchanged");
         let report = error.report();
-        assert!(
-            report.contains("reads a quantified value at another program point"),
-            "{report}"
-        );
+        assert!(report.contains(expected), "{report}");
     }
 }
 
