@@ -889,6 +889,10 @@ fn execute_concrete_loop_head_step(
         ProgramPointKind::Entry,
         current_state.clone(),
     );
+    execution
+        .presentation
+        .recorded_states
+        .enter_stepped_pass(loop_index);
     execution.core.frontier.execution_start_state = Some(execution_start_state);
     let sources = execution
         .core

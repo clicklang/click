@@ -3775,6 +3775,67 @@ struct AmbiguousExitPoint {
     recorded: usize,
 }
 
+/// The loops this path entered a pass of by stepping, in the order it first
+/// entered them. Reaching the header of one of them again is a return, not a
+/// new entry. A return ends the entries made after it: those loops are inside
+/// the pass that ended, and the next pass enters them anew.
+#[derive(Clone, Default)]
+struct SteppedLoops {
+    order_of: crate::persistent::PersistentMap<usize, usize>,
+    by_order: crate::persistent::PersistentMap<usize, usize>,
+    /// The loops whose header the path has come back to, for the refusal of
+    /// their entry's name while it has no state.
+    returned: crate::persistent::PersistentMap<usize, ()>,
+}
+
+impl SteppedLoops {
+    fn contains(&self, loop_index: usize) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.order_of.contains_key(&loop_index)
+    }
+
+    fn enter(&mut self, loop_index: usize) {
+        if self.contains(loop_index) {
+            return;
+        }
+        let order = self.by_order.last().map_or(0, |(last, _)| last + 1);
+        self.order_of.insert(loop_index, order);
+        self.by_order.insert(order, loop_index);
+    }
+
+    /// The loops entered, and those returned to, on either of two paths that
+    /// join. The diffs skip what the paths share.
+    fn merged_with(&self, other: &Self) -> Self {
+        let mut merged = self.clone();
+        for (_, loop_index, _) in other.by_order.diff(&self.by_order) {
+            if let Some(loop_index) = loop_index {
+                merged.enter(*loop_index);
+            }
+        }
+        for (loop_index, returned, _) in other.returned.diff(&self.returned) {
+            if returned.is_some() {
+                merged.returned.insert(*loop_index, ());
+            }
+        }
+        merged
+    }
+
+    /// Each entry is removed once, so this costs what the ended pass entered.
+    fn return_to(&mut self, loop_index: usize) {
+        let Some(&order) = self.order_of.get(&loop_index) else {
+            return;
+        };
+        self.returned.insert(loop_index, ());
+        while let Some((&last, &inner)) = self.by_order.last()
+            && last > order
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            self.by_order.remove(&last);
+            self.order_of.remove(&inner);
+        }
+    }
+}
+
 /// Points one path recorded at a range of regions, with their call results.
 #[derive(Clone, Default)]
 struct RecordedRegionPoints {
@@ -3982,6 +4043,7 @@ struct RecordedStates {
     /// or by both arms each at its own state. A read of one after the join
     /// is refused naming the join, not as a point never reached.
     join_dropped_points: crate::persistent::PersistentMap<ProgramPointSelector, JoinDroppedPoint>,
+    stepped_loops: SteppedLoops,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
     /// A typed program expression must lower to the recorded carrier as well as the word.
     machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
@@ -4262,6 +4324,7 @@ impl Default for RecordedStates {
             call_result_snapshots: imbl::OrdMap::new(),
             ambiguous_exit_points: crate::persistent::PersistentMap::default(),
             join_dropped_points: crate::persistent::PersistentMap::default(),
+            stepped_loops: SteppedLoops::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
             machine_call_results: Default::default(),
             read_event_results: Default::default(),
@@ -4718,6 +4781,7 @@ impl RecordedStates {
             })),
             loop_labels: self.loop_labels.clone(),
             source_layout: self.source_layout.clone(),
+            stepped_loops: self.stepped_loops.clone(),
             loop_iterations: self.loop_iterations.clone(),
             loop_iteration_variables: self.loop_iteration_variables.clone(),
             // Shared states retain their own binding scopes.
@@ -5161,10 +5225,43 @@ impl RecordedStates {
         }
     }
 
+    /// Notes that this path starts a pass of loop `loop_index` by stepping.
+    fn enter_stepped_pass(&mut self, loop_index: usize) {
+        self.stepped_loops.enter(loop_index);
+    }
+
+    /// The loop whose entry `selector` is, as `loop(i).entry` or as its
+    /// statement's entry.
+    fn entered_loop(&self, selector: &ProgramPointSelector) -> Option<usize> {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Entry,
+        }) = selector
+        else {
+            return None;
+        };
+        match region {
+            CodeRegionRef::Loop(index) => Some(*index),
+            CodeRegionRef::Region(index) => {
+                self.source_layout.as_ref()?.loop_index_at_header(*index)
+            }
+            _ => None,
+        }
+    }
+
     /// Why `selector` has no recorded state after a loop that left on
     /// several paths, or after a branch join that dropped it, when that is
     /// the reason.
     fn unavailable_point_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+        if let Some(loop_index) = self.entered_loop(&self.recorded_spelling(selector.clone()))
+            && self.stepped_loops.returned.contains_key(&loop_index)
+        {
+            let ProgramPointSelector::ProgramPoint(point) = selector;
+            return Some(format!(
+                "`{}` names no one state: this path stepped a pass of `loop({loop_index})` and came back to its header; name the point before the loop another way, such as the exit of the statement before it",
+                crate::surface::diagnostics::describe_program_point_ref(point)
+            ));
+        }
         if let Some(dropped) = self.join_dropped_points.get(selector) {
             let named = match selector {
                 ProgramPointSelector::ProgramPoint(point) => format!(
@@ -6720,6 +6817,15 @@ impl RecordedStates {
         state: ExecutionState,
     ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
+        // The path is back at the header of a loop it already entered a pass
+        // of, so the entry's name has no one state from here on.
+        if let Some(loop_index) = self.entered_loop(&selector) {
+            if self.stepped_loops.contains(loop_index) {
+                self.stepped_loops.return_to(loop_index);
+                return self.remove(&selector);
+            }
+            self.stepped_loops.returned.remove(&loop_index);
+        }
         self.ambiguous_exit_points.remove(&selector);
         self.join_dropped_points.remove(&selector);
         self.scope_at
@@ -6956,6 +7062,9 @@ impl RecordedStates {
                 common.record_loop_iterations_root(*index, iterations.clone());
             }
         }
+        // An entry both arms recorded is no return of the joined path, so the
+        // merged marks go in once the points are.
+        common.stepped_loops = SteppedLoops::default();
         for selector in changed {
             match (self.get(&selector), other.get(&selector)) {
                 (Some(left), Some(right))
@@ -7023,6 +7132,7 @@ impl RecordedStates {
                 }
             }
         }
+        common.stepped_loops = self.stepped_loops.merged_with(&other.stepped_loops);
         Some(common)
     }
 
@@ -11371,6 +11481,8 @@ struct ReportDetail {
     /// `goal:` line when no unresolved requirement carries it. Diagnostics
     /// only: no planner reads it.
     goal: Option<Proposition>,
+    /// What the source can write instead, for the report's last `help:` line.
+    help: Option<&'static str>,
     /// A written goal whose lowering had not completed when search stopped.
     written_goal: Option<String>,
     /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
@@ -12979,6 +13091,29 @@ impl StructuralClause {
         &self.items
     }
 
+    /// Whether an invariant or the `decreases` measure reads a value at this
+    /// loop's own entry.
+    fn reads_own_entry(&self) -> bool {
+        let own = |selector: &ProgramPointSelector| {
+            let ProgramPointSelector::ProgramPoint(point) = selector;
+            point.kind == ProgramPointKind::Entry
+                && match (&point.region, &self.region) {
+                    (CodeRegionRef::Loop(index), CodeRegion::Loop(own)) => index == own,
+                    (CodeRegionRef::Label(label), _) => self.label.as_ref() == Some(label),
+                    _ => false,
+                }
+        };
+        self.items
+            .iter()
+            .any(|item| validation::proposition_contains_at_expression_where(&own, &item.claim))
+            || self.decreases.as_ref().is_some_and(|measure| {
+                measure
+                    .components()
+                    .iter()
+                    .any(|component| validation::contains_at_expression_where(&own, component))
+            })
+    }
+
     /// The region's declared resource clauses, in source order.
     pub fn resources(&self) -> &[ResourceClause] {
         &self.resources
@@ -13931,6 +14066,9 @@ impl ClickError {
         {
             context.push(format!("goal: {goal}"));
         }
+        if let Some(help) = self.report_detail.as_ref().and_then(|detail| detail.help) {
+            context.push(format!("help: {help}"));
+        }
         (report, context)
     }
 
@@ -14662,6 +14800,16 @@ impl ClickError {
 
     pub(crate) fn with_context(self, prefix: impl AsRef<str>) -> Self {
         self.with_prefix(format!("{}: ", prefix.as_ref()))
+    }
+
+    /// Adds a `help:` line to the report when a requirement the source stated
+    /// was not proved; other errors are returned unchanged.
+    pub(in crate::surface) fn with_unproved_requirement_help(mut self, help: &'static str) -> Self {
+        if self.unresolved_requirement.is_some() {
+            std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).help = Some(help);
+            self.rendered = std::sync::OnceLock::new();
+        }
+        self
     }
 
     pub(crate) fn with_prefix(self, prefix: impl AsRef<str>) -> Self {
