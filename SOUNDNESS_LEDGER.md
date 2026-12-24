@@ -2019,3 +2019,4 @@ generated in resource bodies. Speed not measured.
 - 19:28 (real): lane 15: 985b124f (75-line raise fix) pushed, checks running; the 2 #7869 failures: entry setup never closed, 2-line proposal, trial approved as separate commit; USER LIST together.
 - 19:28 (real): #7886 d37edc67 CI FAIL: #7885 true control resource_clauses_read_cells_a_guarded_nested_resource_owns refused by 244 rule; lane 9 fixes; auto-merge OFF. If 181(a) is ready first it takes 108.
 - 19:29 (real): lane 24: plain master 2411003d accepts 16 of the 20 (were crashes on 9f9771bf), refuses 4 (P); underlying hole = row 303. Merge turning crash into accept being sought; 73e66d42/fff7f85f building.
+- 19:30 (real): row 295 READY pending user: b2354720 v120; two edits (arena_cells.click +5 ensures -9 proof lines; one mdtest +1 ensures); text in lane 23 message 19:30. After yes: lanes 24, 11, 19, 1 run. ASK USER.
