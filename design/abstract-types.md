@@ -311,11 +311,10 @@ A generic proof uses only facts true at every instantiation:
   parameter `p`, or a `result` that another clause equates to one of these:
   safe Rust lets nothing else write what such a value owns. A `result` alone
   may be a value the call made, and `old(p[1])` is a place it does not hold.
-  Such a clause reads `v` itself, at its own point, only where a premise says
-  `v` is part of `result`, and never reads it by `at`: the call may have dropped any other value, and a
-  new box may have its address.
-  The rule does not trust a sidecar's `T: Copy`. The parser refuses the read otherwise, and refuses one inside
-  a generic predicate, where the contract does not show it;
+  Such a clause never reads `v` itself, nor reads it by `at`: the call may have
+  dropped it, and a new box may have its address. The rule does not trust a
+  sidecar's `T: Copy`. The parser refuses any other read, and one inside a
+  generic predicate, where the contract does not show it;
 - a declared type's value is its direct part and its owned cells' values,
   so `==` stays true equality at every instantiation.
 

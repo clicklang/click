@@ -6,15 +6,13 @@
 //! `v`, which it can keep unchanged only while it holds `T(v)`
 //! (`design/abstract-types.md`, "Values that own memory, and `==`"). A
 //! quantified `v` is any value, so a clause that reads one at another point,
-//! `o == Option<T>::Some(v) implies result == old(v)`, says two things:
+//! `o == Option<T>::Some(v) implies result == old(v)`, says where `v` came
+//! from: a by-value parameter, `old(*p)` for a reference parameter `p`, or a
+//! `result` another clause equates to one of these. Another place,
+//! `old(p[1])`, is one the call does not hold.
 //!
-//! - where `v` came from, for `old(v)`: a by-value parameter, `old(*p)` for a
-//!   reference parameter `p`, or a `result` another clause equates to one of
-//!   these. Another place, `old(p[1])`, is one the call does not hold.
-//! - that the call still holds `v`, for `v` itself: it is part of `result`.
-//!   The call may have dropped any other, and a new box may have its address.
-//!
-//! `at(point, v)` is refused: at a later point the call may have dropped `v`.
+//! Such a clause reads no quantified value at its own point, and none by `at`:
+//! the call may have dropped it, and a new box may have its address.
 use crate::kernel::{BindingName, ProgramExpression};
 use crate::surface::lowering::{
     collect_click_proposition_referenced_bindings, collect_contract_expression_referenced_bindings,
@@ -43,13 +41,11 @@ struct Clause<'a> {
     quantified: Names,
     /// The names a term may read at another point.
     known: Names,
-    /// The names a term may read at the clause's own point.
-    held: Names,
     /// A read at another point of a value of unknown origin, or not by `old`.
     unknown: bool,
     /// A read at another point of a quantified value.
     moved: bool,
-    /// A read, here, of a quantified value the call may not hold.
+    /// A read, here, of a quantified value.
     dropped: bool,
 }
 
@@ -93,28 +89,51 @@ pub(super) fn reads_value_not_held(
     })
 }
 
-/// The first parameter of a generic predicate that `body` reads at a program
-/// point although its value may be, or hold, a value of a type parameter. A
-/// contract calls the predicate without showing that read, so its declaration
-/// refuses it. A pointer's cells are read as cells, whose value a proof has to
-/// show unchanged.
-pub(super) fn parameter_read_at_a_point<'a>(
-    parameters: &'a [FunctionParameter],
+/// The first parameter or quantified name of a generic predicate that `body`
+/// reads at a program point although its value may be, or hold, a value of a
+/// type parameter. A contract calls the predicate without showing that read,
+/// so its declaration refuses it. A pointer's cells are read as cells, whose
+/// value a proof has to show unchanged.
+pub(super) fn owner_read_at_a_point(
+    parameters: &[FunctionParameter],
     body: &SyntaxProposition,
-) -> Option<&'a str> {
-    let mut names = Names::new();
-    collect_reads_at_points(AnalysisInput::Proposition(body), &mut names);
-    parameters
+) -> Option<BindingName> {
+    let body = AnalysisInput::Proposition(body);
+    let mut owners = parameters
         .iter()
         .filter(|parameter| holds_type_parameter(parameter.click_type()))
-        .map(FunctionParameter::name)
-        .find(|name| names.contains(&BindingName::from(*name)))
+        .map(|parameter| BindingName::from(parameter.name()))
+        .collect();
+    collect_quantified(body, &holds_type_parameter, &mut owners);
+    let mut read = Names::new();
+    collect_reads_at_points(body, &mut read);
+    owners.intersection(&read).next().cloned()
 }
 
 fn collect_reads_at_points(input: AnalysisInput<'_>, names: &mut Names) {
-    if !names_read_at_a_point(input, names) {
-        input.for_each_child(|child| collect_reads_at_points(child, names));
+    names_read_at_a_point(input, names);
+    input.for_each_child(|child| collect_reads_at_points(child, names));
+}
+
+/// The names `input` quantifies over a type that `owns` accepts.
+fn collect_quantified(
+    input: AnalysisInput<'_>,
+    owns: &dyn Fn(&ClickType) -> bool,
+    names: &mut Names,
+) {
+    if let AnalysisInput::Proposition(
+        SyntaxProposition::ForAll {
+            click_type, name, ..
+        }
+        | SyntaxProposition::Exists {
+            click_type, name, ..
+        },
+    ) = input
+        && owns(click_type)
+    {
+        names.insert(name.kernel_name());
     }
+    input.for_each_child(|child| collect_quantified(child, owns, names));
 }
 
 /// The names `input` reads at the point it states, if it states one.
@@ -216,7 +235,6 @@ impl<'a> Clause<'a> {
         Self {
             origins,
             quantified: Names::new(),
-            held: known.clone(),
             known,
             unknown: false,
             moved: false,
@@ -226,11 +244,7 @@ impl<'a> Clause<'a> {
 
     fn visit(&mut self, input: AnalysisInput<'_>) {
         use SyntaxProposition as P;
-        let scope = (
-            self.quantified.clone(),
-            self.known.clone(),
-            self.held.clone(),
-        );
+        let scope = (self.quantified.clone(), self.known.clone());
         let mut names = Names::new();
         match input {
             AnalysisInput::Proposition(
@@ -250,11 +264,9 @@ impl<'a> Clause<'a> {
                 let name = name.kernel_name();
                 if is_scalar(click_type) {
                     self.quantified.remove(&name);
-                    self.known.insert(name.clone());
-                    self.held.insert(name);
+                    self.known.insert(name);
                 } else {
                     self.known.remove(&name);
-                    self.held.remove(&name);
                     self.quantified.insert(name);
                 }
                 self.visit(AnalysisInput::Proposition(body));
@@ -286,6 +298,10 @@ impl<'a> Clause<'a> {
                     _ => later = names,
                 }
                 self.unknown |= !later.is_disjoint(&self.quantified);
+                // One quantified inside has no premise at the clause's point.
+                let mut inside = Names::new();
+                collect_quantified(input, &|ty| !is_scalar(ty), &mut inside);
+                self.unknown |= !inside.is_empty();
             }
             _ => {
                 let mut leaf = true;
@@ -295,28 +311,28 @@ impl<'a> Clause<'a> {
                 });
                 if let (true, AnalysisInput::Term(term)) = (leaf, input) {
                     collect_contract_expression_referenced_bindings(term, &mut names);
-                    self.dropped |= !self.quantified.is_empty() && !names.is_subset(&self.held);
+                    self.dropped |= !names.is_disjoint(&self.quantified)
+                        || !self.quantified.is_empty() && !names.is_subset(&self.known);
                 }
             }
         }
-        (self.quantified, self.known, self.held) = scope;
+        (self.quantified, self.known) = scope;
     }
 
     /// Whether `premise` is `p == C(v)` for a value `p` of the entry state, so
-    /// that `v` came from it, or for `result`, so that the call holds `v`.
+    /// that `v` came from it.
     fn states_origin(&mut self, premise: &SyntaxProposition) -> bool {
         equated(premise)
             .into_iter()
             .flatten()
             .any(|(value, parts)| {
-                let result = is_result(value) && self.held.contains(&BindingName::from("result"));
-                let entry = self.origins.holds(value, &self.known) || result && self.origins.result;
+                let result = self.origins.result
+                    && is_result(value)
+                    && self.known.contains(&BindingName::from("result"));
                 let mut names = Names::new();
-                let stated = (result || entry) && self.parts(parts, &mut names);
-                if stated && result {
-                    self.held.extend(names.iter().cloned());
-                }
-                if stated && entry {
+                let stated = (result || self.origins.holds(value, &self.known))
+                    && self.parts(parts, &mut names);
+                if stated {
                     self.known.extend(names);
                 }
                 stated

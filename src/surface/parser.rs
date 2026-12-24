@@ -4039,10 +4039,9 @@ impl Parser {
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
-        if let Some(parameter) = rust_generic_states::parameter_read_at_a_point(&parameters, &body)
-        {
+        if let Some(owner) = rust_generic_states::owner_read_at_a_point(&parameters, &body) {
             return Err(self.error(format!(
-                "predicate `{name}` reads `{parameter}` at another program point, where its type \
+                "predicate `{name}` reads `{owner}` at another program point, where its type \
                  parameter can own memory; take the two values as two parameters"
             )));
         }
@@ -6436,7 +6435,7 @@ impl Parser {
                 return Err(self.error(format!(
                     "`{}`: a clause reads a quantified value at another program point, where a \
                      type parameter can own memory; say which parameter it came from, and compare \
-                     `old(v)` with a value the call still holds, not with `v`: \
+                     `old(v)` with `result` or a place, not with `v`: \
                      `o == Option<T>::Some(v) implies result == old(v)`",
                     signature.name(),
                 )));

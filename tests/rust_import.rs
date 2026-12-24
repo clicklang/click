@@ -6300,7 +6300,7 @@ fn borrow::f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> {
 
 // The value a clause reads at another point needs an origin in the entry
 // state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
-// clause reads the value itself only where the call still holds it.
+// clause does not read the value itself, which the call may have dropped.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust optional owner contracts"]
@@ -6326,7 +6326,7 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         "forall (v: U) { slot == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
         "forall (v: U) { old(slot) == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
         // `forward` also states `result == slot`.
-        "forall (v: U) { result == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U) { result == Option<U>::Some(v) implies slot == Option<U>::Some(old(v)) }",
         "forall (i: uint32) { i == old(i) }",
     ] {
         with("", clause).unwrap_or_else(|report| panic!("{clause}: {report}"));
@@ -6341,6 +6341,8 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v) == old(v) }",
         "forall (v: U) { slot == Option<U>::Some(v) implies old(at(function.exit, v)) == old(v) }",
         "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v == old(v)) }",
+        "at(function.exit, forall (v: U) { v == old(v) })",
+        "forall (v: U) { slot == Option<U>::Some(v) and result == Option<U>::Some(v) implies v == old(v) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) and slot == Option<U>::Some(w) implies w == old(v) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) and w == v implies w == old(v) }",
         // These premises say nothing of where the value read came from.
@@ -6361,7 +6363,7 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
     let from_result = source.replacen(
         &format!("{head}\n    ensures result == slot;"),
         &format!(
-            "{head}\n    ensures forall (v: U) {{ result == Option<U>::Some(v) implies v == old(v) }};"
+            "{head}\n    ensures forall (v: U) {{ result == Option<U>::Some(v) implies slot == Option<U>::Some(old(v)) }};"
         ),
         1,
     );
@@ -6409,6 +6411,12 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
             "{definition}: {report}"
         );
     }
+    let report = with(
+        "predicate all<T>(d: T) { forall (v: Option<T>) { v == old(v) } }",
+        "forall (v: U) { all(v) }",
+    )
+    .expect_err("a quantifier in a predicate");
+    assert!(report.contains("predicate `all` reads `v`"), "{report}");
     let report = with(
         "predicate same<T>(v: Option<T>) { v == old(v) }",
         "forall (v: U) { same(Option<U>::Some(v)) }",
