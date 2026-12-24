@@ -17484,10 +17484,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         (next, body_initialization) = call_initialization::open_body_initialization(
             next,
             &evaluation,
-            body_specs,
-            evaluated
-                .iter()
-                .filter_map(CheckedResourceFact::memory_section),
+            call_initialization::child_segments(
+                body_specs,
+                evaluated
+                    .iter()
+                    .filter_map(CheckedResourceFact::memory_section),
+            ),
             assumptions,
         );
     }

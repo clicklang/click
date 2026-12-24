@@ -624,7 +624,7 @@ fn name_folded_composite_resource_cells(
             spec_definitions,
         )
         .map_err(|error| error.raw_summary().to_string())?;
-        let (memory, _) = instantiate_composite_resource_body_from_definition(
+        (naming_state, _) = instantiate_composite_resource_body_from_definition(
             name,
             resource.resource(),
             composite_body,
@@ -632,7 +632,6 @@ fn name_folded_composite_resource_cells(
             &naming_state,
             assumptions,
         )?;
-        naming_state = naming_state.with_materialized_memory_at_current_point(memory);
     }
     Ok(naming_state)
 }
@@ -878,7 +877,7 @@ pub(super) fn project_initial_composite_resource_cores(
         if !body_active {
             continue;
         }
-        let (memory, contained_resources) = instantiate_composite_resource_body_from_definition(
+        let (named, contained_resources) = instantiate_composite_resource_body_from_definition(
             &name,
             head.resource(),
             composite_body,
@@ -923,7 +922,7 @@ pub(super) fn project_initial_composite_resource_cores(
                         occurrence,
                         &head,
                         fresh,
-                        &memory,
+                        named.memory(),
                     )
             }
             None => state
@@ -940,9 +939,7 @@ pub(super) fn project_initial_composite_resource_cores(
                     ))
                 })?,
         };
-        state = state
-            .with_materialized_memory_at_current_point(memory)
-            .with_resource_context(resources);
+        state = named.with_resource_context(resources);
     }
     Ok(state)
 }
@@ -999,7 +996,16 @@ fn project_instance_body_cells(
     } else {
         Vec::new()
     };
+    // Cells are named from the state before its
+    // initialization is recorded.
     let naming_point = state.program_point();
+    let state = crate::kernel::open_instance_body_initialization(
+        instance,
+        compiled,
+        &children,
+        state,
+        assumptions,
+    );
     let mut memory = state.memory().clone();
     let mut contained_resources = ResourceContext::new();
     for (variant, index, child) in children {
@@ -1587,7 +1593,19 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         .unwrap_or_default();
     let mut dynamic_dependency = None;
     let temporary_view_index =
-        DynamicViewDependencyIndex::new(&temporary_views, &[], available_pure_facts.assumptions());
+        DynamicViewDependencyIndex::new(&temporary_views, &[], available_pure_facts.assumptions())
+            // The observed owner stays held, so its own published views carry
+            // its body facts as they do for an unfold.
+            .with_opened_owner(
+                match state
+                    .resources()
+                    .owned_occurrences_for_fact(&abstract_resource)
+                    .as_slice()
+                {
+                    [occurrence] => Some(*occurrence),
+                    _ => None,
+                },
+            );
     if let Some(instantiated) = &instantiated {
         for (_, lowered) in &instantiated.declared {
             if let Some(binding) = dynamic_body_fact_dependency(
@@ -2133,30 +2151,21 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
                     .clone(),
             )
         }
-        CompositeObservation::Implicit => {
-            let (memory, contained_resources) =
-                instantiate_composite_resource_body_from_definition(
-                    definition.name(),
-                    &Resource::Composite {
-                        name: definition.name().to_owned(),
-                        arguments: resource_arguments.clone(),
-                    },
-                    composite_body,
-                    compiled,
-                    state,
-                    &available_pure_facts
-                        .assumptions()
-                        .clone()
-                        .assume_entry_clause_spans()
-                        .assume_held_resource_domains(),
-                )?;
-            (
-                state
-                    .clone()
-                    .with_materialized_memory_at_current_point(memory),
-                contained_resources,
-            )
-        }
+        CompositeObservation::Implicit => instantiate_composite_resource_body_from_definition(
+            definition.name(),
+            &Resource::Composite {
+                name: definition.name().to_owned(),
+                arguments: resource_arguments.clone(),
+            },
+            composite_body,
+            compiled,
+            state,
+            &available_pure_facts
+                .assumptions()
+                .clone()
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains(),
+        )?,
     };
     let memory = fact_state.memory().clone();
     let owned_body_resources = contained_resources
@@ -2399,8 +2408,8 @@ fn describe_resource_context_validity_error(
 
 /// The children of a held composite's body, from its compiled definition
 /// evaluated at the held arguments in `state`, with the cells each memory
-/// child exposes named in the returned memory. Every cell is named from the
-/// state before the expansion began. The resources are provisional until the
+/// child exposes named, and the initialization the body claims, in the returned
+/// state. Every cell is named from the state before the expansion began. The resources are provisional until the
 /// caller composes them with assumptions and checks validity.
 fn instantiate_composite_resource_body_from_definition(
     name: &str,
@@ -2409,11 +2418,20 @@ fn instantiate_composite_resource_body_from_definition(
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<(SymbolicMemory, ResourceContext), String> {
+) -> Result<(ExecutionState, ResourceContext), String> {
     let children =
         crate::kernel::lower_composite_resource_contained(composite, compiled, state, assumptions)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
+    // Cells are named from the state before its
+    // initialization is recorded.
     let naming_point = state.program_point();
+    let (state, _) = crate::kernel::open_composite_body_initialization(
+        composite,
+        compiled,
+        &children,
+        state.clone(),
+        assumptions,
+    )?;
     let mut memory = state.memory().clone();
     let mut resources = ResourceContext::new();
     for (source, child) in composite_body.contains().iter().zip(children) {
@@ -2427,7 +2445,10 @@ fn instantiate_composite_resource_body_from_definition(
         .map_err(|error| error.message)?;
         resources = resources.unchecked_with_fact(child);
     }
-    Ok((memory, resources))
+    Ok((
+        state.with_materialized_memory_at_current_point(memory),
+        resources,
+    ))
 }
 
 /// Instantiates the resource-state side of a composite definition. The result
@@ -6223,7 +6244,7 @@ mod guarded_unmatched_materialization_tests {
         );
         let state = start.with_memory(memory);
         let point = state.observation_point_id().unwrap();
-        let (memory, _) = instantiate_composite_resource_body_from_definition(
+        let (named, _) = instantiate_composite_resource_body_from_definition(
             definition.name(),
             &composite,
             definition.composite_body().unwrap(),
@@ -6233,10 +6254,9 @@ mod guarded_unmatched_materialization_tests {
         )
         .unwrap();
         assert!(matches!(
-            memory.load(&pointer),
+            named.memory().load(&pointer),
             ExpressionOutcome::Value(ProgramValue::Int32(_))
         ));
-        let named = state.with_materialized_memory_at_current_point(memory);
         assert_eq!(named.observation_point_id(), Some(point));
         assert_eq!(
             named

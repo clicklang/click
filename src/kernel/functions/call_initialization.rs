@@ -149,19 +149,15 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
 pub(in crate::kernel) fn open_body_initialization<'a>(
     mut state: ExecutionState,
     names: &ExecutionState,
-    clauses: &'a [ResourceSpec],
-    children: impl Iterator<Item = (usize, &'a MemoryRange)> + Clone,
+    segments: impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)>,
     assumptions: &PureFactContext,
 ) -> (ExecutionState, Vec<Proposition>) {
-    let segments = children
-        .filter_map(|(index, range)| Some((clauses.get(index)?.term().memory_segment()?, range)));
     let (unwritten, written): (Vec<_>, Vec<_>) =
         segments.partition(|(segment, _)| segment.is_uninitialized());
-    for (_, range) in unwritten {
-        let memory = with_unwritten_range(state.memory().clone(), range);
-        state = state.with_materialized_memory_at_current_point(memory);
-    }
+    // Marked first: the marks decide which plain clauses need the record.
+    state = state.with_initialization_view(unwritten.into_iter().map(|(_, range)| range), []);
     let mut symbolic = Vec::new();
+    let mut recorded = Vec::new();
     for (segment, range) in written {
         let runs = segment.value_runs();
         if memory_range_is_initialized(
@@ -178,15 +174,16 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
             continue;
         };
         let start = range.start_pointer();
-        let memory = runs
-            .unwrap_or(&[(0, bytes)])
-            .iter()
-            .filter(|(offset, length)| offset.checked_add(*length).is_some_and(|end| end <= bytes))
-            .fold(state.memory().clone(), |memory, &(offset, length)| {
-                memory.with_initialized_object(&start.offset_by_bytes(offset), length)
-            });
-        state = state.with_materialized_memory_at_current_point(memory);
+        recorded.extend(
+            runs.unwrap_or(&[(0, bytes)])
+                .iter()
+                .filter(|(offset, length)| {
+                    offset.checked_add(*length).is_some_and(|end| end <= bytes)
+                })
+                .map(|&(offset, length)| (start.offset_by_bytes(offset), length)),
+        );
     }
+    state = state.with_initialization_view([], recorded);
     let facts = symbolic
         .into_iter()
         .filter_map(|(segment, range)| {
@@ -382,4 +379,13 @@ fn element_types_of_width(width: u32) -> &'static [ProgramType] {
         8 => &[ProgramType::Int64, ProgramType::UInt64],
         _ => &[],
     }
+}
+
+/// Each evaluated child's written segment with its range.
+pub(in crate::kernel) fn child_segments<'a>(
+    clauses: &'a [ResourceSpec],
+    children: impl Iterator<Item = (usize, &'a MemoryRange)>,
+) -> impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)> {
+    children
+        .filter_map(|(index, range)| Some((clauses.get(index)?.term().memory_segment()?, range)))
 }

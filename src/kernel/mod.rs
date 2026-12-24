@@ -72,6 +72,7 @@ pub use functions::{
     instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
     lower_composite_resource_condition, lower_composite_resource_contained,
     lower_composite_resource_required_facts, open_composite_body_initialization,
+    open_instance_body_initialization,
 };
 pub use functions::{memory_range_is_initialized, with_unwritten_range};
 pub use resource_description::{ResourceDescription, ResourceReference};

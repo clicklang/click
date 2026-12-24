@@ -1070,10 +1070,44 @@ pub fn open_composite_body_initialization(
     Ok(call_initialization::open_body_initialization(
         state,
         &names,
-        definition.contains(),
-        memory_children(children),
+        call_initialization::child_segments(definition.contains(), memory_children(children)),
         assumptions,
     ))
+}
+
+/// [`open_composite_body_initialization`] for the children
+/// [`instance_body_memory_children`] returned.
+pub fn open_instance_body_initialization(
+    instance: &ResourceInstance,
+    definitions: &[CompositeResourceDefinition],
+    children: &[(Option<String>, usize, ResourceFact)],
+    state: ExecutionState,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let Ok(index) =
+        definitions.binary_search_by(|definition| definition.name().cmp(instance.name()))
+    else {
+        return state;
+    };
+    let definition = &definitions[index];
+    let segments = children.iter().filter_map(|(variant, index, child)| {
+        let clauses = match (variant, &definition.matched) {
+            (Some(variant), Some(body)) => {
+                &body
+                    .arms
+                    .iter()
+                    .find(|arm| arm.variant == *variant)?
+                    .contains
+            }
+            _ => &definition.contains,
+        };
+        Some((
+            clauses.get(*index)?.term().memory_segment()?,
+            child.memory_range()?,
+        ))
+    });
+    let names = state.clone();
+    call_initialization::open_body_initialization(state, &names, segments, assumptions).0
 }
 
 /// The memory children of a held instance's body that its premises decide,

@@ -5230,6 +5230,9 @@ impl SymbolicMemory {
     /// containing allocation. Proof-entry ownership supplies its storage
     /// authority and liveness separately; this marker supplies neither.
     pub fn with_uninitialized_object(mut self, pointer: Address, size: u32) -> Self {
+        if self.heap.uninitialized_objects.get(&pointer) == Some(&size) {
+            return self;
+        }
         let diagnostic_base = self.clone();
         std::sync::Arc::make_mut(&mut self.heap)
             .uninitialized_objects
@@ -12558,6 +12561,39 @@ impl ExecutionState {
         let point = std::mem::take(&mut self.state_at_mut().point);
         self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
         memory.pending_steps = None;
+        self.with_materialized_memory(memory)
+    }
+
+    /// Change which bytes this point's memory is known to have initialized:
+    /// `unwritten` ranges lose the claim and `written` ones gain it. No byte
+    /// changes, so the result is a view of the same point, and every cell
+    /// keeps the version it had.
+    pub(in crate::kernel) fn with_initialization_view<'a>(
+        mut self,
+        unwritten: impl IntoIterator<Item = &'a MemoryRange>,
+        written: impl IntoIterator<Item = (Address, u32)>,
+    ) -> Self {
+        let mut unwritten = unwritten.into_iter().peekable();
+        let mut written = written.into_iter().peekable();
+        if unwritten.peek().is_none() && written.peek().is_none() {
+            return self;
+        }
+        assert!(
+            self.state_at().memory.pending_steps.is_none(),
+            "a proof-only view is installed at a settled point"
+        );
+        let source = super::intern_memory_ref(&self.state_at().memory);
+        let mut memory = self.state_at().memory.clone();
+        for range in unwritten {
+            memory = crate::kernel::with_unwritten_range(memory, range);
+        }
+        for (pointer, bytes) in written {
+            memory = memory.with_initialized_object(&pointer, bytes);
+        }
+        memory.pending_steps = None;
+        let view = super::intern_memory_ref(&memory);
+        let point = std::mem::take(&mut self.state_at_mut().point);
+        self.state_at_mut().point = point.with_materialized_view(&source, &view, true);
         self.with_materialized_memory(memory)
     }
 
