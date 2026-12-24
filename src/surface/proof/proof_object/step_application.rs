@@ -1331,6 +1331,24 @@ impl<'a> Proof<'a> {
                     .as_ref()
                     .or(current.surface.as_deref());
                 let naming_goal = renamed_surface.as_ref().or(raised_goal.as_ref());
+                // Intro freshens the kernel variable. Keep the source
+                // binder's distinction between a program T and a logical T.
+                let mut bind_algebraic = |name: SurfaceBinder, variable, ty: &crate::kernel::AlgebraicType| {
+                    if matches!(
+                        naming_goal.or(current_surface),
+                        Some(SyntaxProposition::ForAll {
+                            click_type: ClickType::Program(InterfaceType::Parameter(_)),
+                            ..
+                        })
+                    ) {
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                            crate::surface::program_parameter_variable(ty.clone(), variable),
+                        ))
+                    } else {
+                        algebraic_binding = Some((name.clone(), variable, ty.clone()));
+                        name.reference()
+                    }
+                };
                 let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
                         PropositionIntroduction::Universal { .. },
@@ -1390,10 +1408,8 @@ impl<'a> Proof<'a> {
                 {
                     let variable = *variable;
                     if let Some(algebraic_type) = algebraic {
-                        algebraic_binding =
-                            Some((name.clone(), variable, algebraic_type.clone()));
-                        surface_bindings =
-                            surface_bindings.with_inserted(name.clone(), name.reference());
+                        let value = bind_algebraic(name.clone(), variable, algebraic_type);
+                        surface_bindings = surface_bindings.with_inserted(name.clone(), value);
                     } else if !raised_range
                         && matches!(
                             self.goal(),
@@ -1472,28 +1488,18 @@ impl<'a> Proof<'a> {
                         if *integer {
                             integer_binding = Some((name.clone(), variable));
                         } else if let Some(ref algebraic_type) = algebraic {
-                            algebraic_binding =
-                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
-                        }
-                        // The binding names the exact variable the kernel
-                        // bound the body to, not the one lowering first
-                        // chose: `intro` freshens the binder away from
-                        // ambient facts.
-                        let value = match (pointer, introduced_pointer) {
-                            (true, Some(interface_type)) => {
-                                ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
-                            }
-                            _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                _ => MachineIntegerType::Int32.symbolic_value(variable),
-                            },
-                        };
-                        if algebraic.is_some() {
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SurfaceBinder::from(name).reference(),
-                            );
-                        } else if !*integer {
+                            let value = bind_algebraic(SurfaceBinder::from(name), variable, algebraic_type);
+                            surface_bindings = surface_bindings.with_inserted(name.clone(), value);
+                        } else {
+                            let value = match (pointer, introduced_pointer) {
+                                (true, Some(interface_type)) => {
+                                    ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
+                                }
+                                _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            };
                             surface_bindings = surface_bindings.with_inserted(
                                 name.clone(),
                                 SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),

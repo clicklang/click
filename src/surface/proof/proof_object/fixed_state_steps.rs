@@ -1440,7 +1440,7 @@ impl<'a> Proof<'a> {
         let mut added = Vec::new();
         let mut checked = Vec::new();
         let first_opened = opened.first().cloned();
-        for ((name, _), (fact, variable, sort)) in
+        for ((name, click_type), (fact, variable, sort)) in
             binding.bindings.iter().zip(opened.iter().cloned())
         {
             match sort {
@@ -1474,6 +1474,18 @@ impl<'a> Proof<'a> {
                             )),
                         ),
                     );
+                }
+                Sort::Algebraic(ty)
+                    if matches!(
+                        click_type,
+                        Some(ClickType::Program(InterfaceType::Parameter(_)))
+                    ) =>
+                {
+                    let value = crate::surface::program_parameter_variable(ty, variable);
+                    locals.set_values(locals.values.with_inserted(
+                        name.clone(),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
+                    ));
                 }
                 Sort::Algebraic(algebraic_type) => {
                     locals.set_values(
@@ -1766,7 +1778,8 @@ impl<'a> Proof<'a> {
             body,
         } = &goal
         {
-            let value = self.capture_algebraic_value_at(checked_witness.value(), view)?;
+            let value =
+                self.capture_algebraic_value_at(checked_witness.value(), algebraic_type, view)?;
             if &value.algebraic_type != algebraic_type {
                 return Err(self.step_error("algebraic witness has the wrong datatype"));
             }
@@ -2018,6 +2031,7 @@ impl<'a> Proof<'a> {
     fn capture_algebraic_value_at(
         &self,
         expression: &SyntaxTerm,
+        expected: &crate::kernel::AlgebraicType,
         view: FixedStateOperationView<'_>,
     ) -> Result<crate::kernel::AlgebraicTerm, ClickError> {
         let values = parameter_values(view.parameter_binding)
@@ -2038,6 +2052,25 @@ impl<'a> Proof<'a> {
                     .map(|value| (name, value))
             })
             .collect();
+        // At a program quantifier over T, a witness such as `*p` or a
+        // match payload is a program expression. The kernel opens the
+        // quantifier with the rigid value that expression holds.
+        if expected.is_parameter() {
+            let value = evaluate_fixed_state_program_value(
+                expression,
+                self.facts().assumptions(),
+                ContractEnvironment::new(&values, &array_refs),
+                algebraic_values,
+                view.fixed_state,
+                view.spec_definitions,
+                &BTreeSet::new(),
+            )
+            .map_err(|message| self.step_error(message))?;
+            let Ok(ProgramValue::Parameter(term)) = value.try_into_native() else {
+                return Err(self.step_error(format!("expected a value of `{}`", expected.name())));
+            };
+            return Ok(*term);
+        }
         capture_fixed_state_algebraic_value(
             expression,
             self.facts().assumptions(),
@@ -2211,12 +2244,12 @@ impl<'a> Proof<'a> {
                 .capture_instantiate_integer_argument(argument)
                 .map(InstanceArgument::Integer);
         }
-        if let Sort::Algebraic(_) = binder {
+        if let Sort::Algebraic(ty) = binder {
             let value = if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
                 self.capture_pure_algebraic_value(argument)?
             } else {
                 let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
-                self.capture_algebraic_value_at(&argument, self.instantiate_operation_view()?)?
+                self.capture_algebraic_value_at(&argument, ty, self.instantiate_operation_view()?)?
             };
             return Ok(InstanceArgument::Algebraic(value));
         }
