@@ -410,10 +410,14 @@ The contract names what it refers to as Rust does: `*value` for the
 referent and `parent.left` for a field. The type grants the authority a
 safe caller holds, with no clause written:
 
-- `value: &mut T` owns `*value` and `value: &T` views it, for a scalar, an
-  `Option` of one, a crate enum, or a struct whose fields are scalars or
-  such structs; an inherent method's `&mut self` and `&self` do the same for
-  the `impl` block's type;
+- `value: &mut T` owns `*value` and `value: &T` views it for a scalar,
+  an imported enum, or a struct whose fields are scalars or such structs.
+  An inherent method's `&mut self` and `&self` do the same for the `impl`
+  block's type.
+- An owning enum also transfers its [type resource](#type-resources).
+  A mutable reference consumes the resource at entry and produces it at
+  exit. A shared reference views it. Moving a value into a function
+  consumes the resource and returning it produces the resource.
 - a slice `bytes: &mut [T]` or `bytes: &[T]` owns or views
   `bytes[0..bytes.len()]`, and an array `bytes: &[T; N]` owns or views
   `bytes[0..N]`;
@@ -426,10 +430,10 @@ against it and each caller must hold it. A sidecar that writes an `owns`,
 `views`, `consumes` or `produces` clause naming the parameter (or `result`)
 states its authority itself, and nothing is derived for it: `views
 parent.right` on a `&mut Pair` promises the caller the field is not written.
-`owns` through a shared reference is refused. A trait method, a generic
-function, an `extern` or `contract` declaration, an option of a box, a struct
-holding a box, pointer or array, and any other type keep only their written
-clauses.
+`owns` through a shared reference is refused. A trait method, an explicit
+`extern` or `contract` declaration and a reference to a struct containing a
+box, pointer or array keep their written clauses. Click specializes a generic
+function's transfers at the type arguments of each call.
 Lifetimes may be written or
 left out, `fn pick<'a>(value: &'a u32) -> u32`; the contract does not use
 them. Type parameters are limited to the supported
@@ -1215,7 +1219,7 @@ The importer recognizes `min` and `max` of `Ord` and the inherent
 `saturating_sub`, `checked_add`, `checked_mul`, `checked_sub` and `abs_diff` of every
 integer type, and `unsigned_abs` of a signed one, by the callee's identity and
 signature. A `checked_*` result is the library's `Option`. `o.unwrap_or(d)` of
-an `Option` of a scalar calls `Option::unwrap_or` the same way, whose contract
+an `Option` calls `Option::unwrap_or` the same way, whose contract
 states its result with `click::rust::option::unwrap_or(o, d)`. A
 sidecar can selectively import the helper with
 `import click::rust::option::{unwrap_or};`. The `Result` method uses
@@ -1364,8 +1368,8 @@ because a block shown unreachable has no effect. A branch whose one side
 panics is the assertion of the other side's condition, so after
 `assert!(x > 3)` the fact `x > 3` holds, and a refusal names the condition as
 its goal, ``could not show `x > 3u32` ``. A message with formatted arguments is
-named `formatted message`. `o.unwrap()` and `o.expect("...")` of an `Option` of
-a scalar call `Option::unwrap<T>` and `Option::expect<T>`, whose contract
+named `formatted message`. `o.unwrap()` and `o.expect("...")` on an `Option`
+call `Option::unwrap<T>` and `Option::expect<T>`, whose contract
 requires `o != Option<T>::None` and ensures `o == Option<T>::Some(result)`;
 `expect`'s message is not passed. `Result`'s `unwrap` and `expect` are
 described under [Result values](#result-values). `assert_eq!(a, b)` asserts `a == b` and
@@ -2408,9 +2412,11 @@ holds the empty range too, so copying one moves no byte.
 verifies making, dropping and passing a `Box<Marker>` of `struct Marker;`,
 and refuses a claim that the box is null or owns a one-byte allocation.
 
-An `Option<Box<R>>` is the box's address, or null for `None`. `Some(b)` and
-`None` make one, a `match` tests it for null and moves the box out of `Some`,
-and its drop frees a `Some` box (freeing null has no effect).
+An `Option<Box<R>>` is an instance of the library's `Option<T>` datatype.
+A sidecar compares it with `Option<Box<R>>::None` or binds the box in an
+`Option::Some(b)` arm. A drop of `Some(b)` drops the contents and frees the
+box. A drop of `None` has no payload to drop. Safe Rust exposes the variant
+and its fields, so proofs need no assumption about the null-pointer niche.
 [`design/charon-trial/option-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-boxes/options.rs)
 verifies `maybe`, which boxes a `Cell` only when asked and matches on the
 option, and `dropped`, whose possibly-`Some` option is dropped at scope end.
@@ -2419,76 +2425,114 @@ A call returning an option of a box that the caller tests and moves out of,
 reads its result as the call step's, `call(option_boxes::made, 0).result`; no
 local holds it (`read_made` and `tried` there).
 
-`o.take()` is the library's `mem::replace(&mut o, None)`. On an option of a
-scalar, and on the referent of a `&mut Option<T>`, it calls the library's
-[`Option::take<T>`](library/index.md#optiontaket) contract through its
-reference. On an option of a box, where the borrow the compiler takes for the
-call serves only the call, the exporter checks the callee is the library's own
-`Option::take` and lowers `t = o.take()` to `t = o; o = None`: the box moves
-into `t`, so it is freed once, with `t`. That rewrite is a
-[departure](../concepts/library-interfaces.md#where-the-implementation-departs-from-this).
-In a sidecar an option of a box's `None` is null and `Some(b)` is `b`:
-`self.slot == Option<Box<box_fields::Cell>>::None` reads as `self.slot == 0`.
+`o.take()` calls the library's [`Option::take<T>`](library/index.md#optiontaket)
+contract through a mutable reference. The importer checks the identity and
+signature of the method. For both scalars and boxes the result equals the
+old value of the slot and the slot now holds `None`. Only the slot is in
+the method's write footprint. If the old value held a box, its type
+resource now belongs with the result.
 [`design/charon-trial/option-take`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.click)
 verifies `taken`, which takes a boxed `Cell` and finds the option `None`
 after, `taken_twice`, whose second `take` finds `None`, `scalar_taken`, and
 `take_param(o: &mut Option<u32>) -> Option<u32>` with `ensures result ==
 old(*o);` and `ensures *o == Option<u32>::None;`.
 
-A crate struct may hold a box or an option of one in a field, as the box's
-address, when the struct lives behind a reference. Owning the field owns what
-its value holds, its [type resource](#type-resources): in
-[`design/charon-trial/box-fields`](https://github.com/clicklang/click/blob/master/design/charon-trial/box-fields/holder.click)
-`Holder::read(&mut self) -> u32` takes the box out of `self.slot` and reads
-it, and verifies `owns self.slot; ensures old(self.slot) != 0 implies result
-== old(self.slot.value); ensures old(self.slot) == 0 implies result == 0u32;
-ensures self.slot == 0;` with no proof. `Holder::put(&mut self, x)` takes
-the old box, assigns `Some(Box::new(..))`, frees the old one at scope end, and
-verifies `ensures self.slot != 0; ensures self.slot.value == x;`. Assigning a
-box field first drops its old value in place, which is the drop of that value
-moved out. Removing `owns self.slot;` is refused at the field's first read
-(``missing resource fact `views self.slot` ``).
+A crate struct may hold a box or an option of one in a field.
+In [`design/charon-trial/box-fields`](https://github.com/clicklang/click/blob/master/design/charon-trial/box-fields/holder.click)
+`owns self.slot;` grants the field and the type resource of its contents.
+`Holder::read` returns the old box's `value` or `0u32` for `None` and
+leaves `None` in the slot. `Holder::put` stores a new `Some` and frees
+the old box if present. A proof matches on `self.slot`, unfolds its option
+resource in either arm, and unfolds the box resource in the `Some` arm.
+Removing the field permission is refused at the first read.
 
 ### Type resources
 
-A type resource is the resource a value of a type holds: holding a value of
-the type as a resource holds it. The library declares `Box<T>`'s with the
-`type` keyword, `type Box<T> { owns allocation(self, sizeof(T)); owns *self;
-}`, where `self` is the box, its address
-([`Box<T>`](library/index.md#boxt)). An `Option<Box<R>>`, the box's address
-or null, holds its box's when it is not null, as if declared `if self != 0 {
-owns Box<R>(self); }`. A sidecar declares no type resource of its own; a
-`type` declaration the library does not make is refused.
+The resource of a value describes the ownership transferred with that
+value. The library declares [`Box<T>`](library/index.md#boxt) with
+`type Box<T>`. It owns the allocation of `sizeof(T)` bytes, the cell
+`*self` and the type resource `T(*self)`. For a scalar the last part is
+empty. For an unbounded type parameter it is a separate abstract resource.
+Only library declarations can define `type` resources.
 
-Each one is an ordinary resource, named by its type applied to the value,
-`Box<box_fields::Cell>(p)` or `Option<Box<box_fields::Cell>>(self.slot)`,
-and every resource rule applies: `fold`, `unfold`, `owns`, `consumes` and
-`produces` take it. A contract clause `owns self.f;` on a field of a box or
-an option of one of a struct with no box fields of its own also consumes the
-field's entry value's type resource and produces its exit value's, since the
-value may change. The implicit closer unfolds and folds them where the
-program reads and writes through them, and where a claim reads the field's
-contents at entry, `old(self.slot.value)`, it splits on the resource's own
-condition at entry, `if self.slot != 0 { unfold(...); ... } else { ... }`,
-which `click expand` writes. Recursive structs, a list's node holding
-`Option<Box<Node>>`, have no derived type resource yet and state theirs as a
-named resource, as below.
+An imported enum derives its resource from the fields of the active
+variant. `Option<Box<T>>(slot)` owns `Box<T>(b)` when `slot` is `Some(b)`.
+It owns nothing inside `None`. The slot's storage is separate from both.
+The current derivation supports one owning variant, which can hold
+multiple resources. Other variants can carry values such as a scalar
+error code. Explicit `owns`, `consumes`, `produces`, `fold` and `unfold`
+use the same resources as the implicit transfers.
+
+A wrapper that calls `slot.take()` needs only two value postconditions.
+Click derives the storage and payload permissions from the mutable
+reference and the result type.
+
+<!-- verified-example: tests/fixtures/rust-verification/owned_option_take.click -->
+```click
+verifying "slot.rs";
+
+fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
+    ensures result == old(*slot);
+    ensures *slot == Option<Box<T>>::None;
+}
+```
+
+Writing `owns *slot;` explicitly takes over the parameter's permissions.
+This clause alone grants only the slot's storage. The contract must also
+consume the old option's resource to transfer the payload to the caller.
+
+[`owned-options/slot.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
+verifies the transfer for arbitrary `T`. In `take` the clause `owns *slot;`
+keeps the storage, `consumes Option<Box<T>>(*slot);` takes ownership of the
+old contents and `produces Option<Box<T>>(result);` returns it. In the
+`Some` arm, separation from the call's footprint preserves `*ptr`.
+`round_trip` takes twice, checks that the second take finds `None`, then
+unboxes the first result and returns the original `T` with its resource.
+`nested` instantiates the proof at `Box<u32>`, `marker_trip` at a zero-sized
+type and `owner_trip` at `Wrap<Box<u32>>`. Whole-record equality includes
+the cell owned by the box field, so the caller can read the original
+`u32` before dropping the wrapper. `discard` handles both variants on
+scope exit. The implicit proof of `dispose` splits on the temporary that
+Rust moves into `drop(slot)` and opens both resources in the `Some` arm.
+`drop_result` uses the same derivation at `Result<Box<T>, u32>`, and
+`extract_ok` returns an abstract `T` from `Result<T, u32>`.
+
+`box_some` and `unbox_some` move a payload between `Option<T>` and
+`Option<Box<T>>`. Both preserve `None`. In the `Some` arm of `box_some`,
+the proof uses the result of `Box::new<T>` as the witness for a box
+containing the original value. In the other direction, `unbox_some`
+specifies the returned value with `old(*p)` because the allocation has
+been freed by the time the function returns.
+
+Both `pass` and `scalar` call `forward<U>(Option<U>)`. At `U = Box<T>` its
+argument transfers the box when present. At `U = u32` the argument and
+result transfer no resource. `extract` uses `unwrap` with a proof that
+the option is full. `or_default` uses `unwrap_or`, which takes both
+arguments and drops the fallback if the option is full. Both calls
+consume the option and return the selected box with its resource.
+For `direct<T>`, which returns `*Some(Box::new(value)).unwrap()`, the
+proof names each call result with `let { result: name } = step();`. It
+instantiates the library postcondition at the original pointer to prove
+that the selected box still holds `value`.
+
+A field permission such as `owns self.slot;` consumes the entry value's
+resource and produces the exit value's. A record whose compiler-generated
+drop glue uses an explicit recursive invariant states that resource by name.
 
 A struct may hold a box of its own type, `Node { value: u32, next:
-Option<Box<Node>> }`. Dropping a box of such a struct runs the struct's drop
-glue on it before the free, `if (b) glue(b); free(b);`: the compiler's glue
-drops the struct's box fields, so it frees the nodes after this one in turn,
-recursively. The glue has no source function, so the sidecar states its
+Option<Box<Node>> }`. Dropping a box runs the struct's drop glue before
+freeing the allocation. For a `Some(b)` link the glue drops the next node
+recursively. At `None` it stops. The glue has no source function, so the sidecar states its
 contract in an `impl Destruct for R` block, with a `fn drop_glue(&mut self)`
 whose contract consumes the resources its box fields own and whose proof
 frees them; a recursive glue ranks its recursion by the resource it consumes.
 [`design/charon-trial/recursive-drop`](https://github.com/clicklang/click/blob/master/design/charon-trial/recursive-drop/list.click)
 verifies `impl Destruct for recursive_drop::Node`'s `drop_glue` with `owns
 self.value; owns self.next; consumes rest: nodes(self.next); decreases rest;`,
-proved by splitting on `rest.values`, unfolding `rest`, and running the rest
-of the body,
-over a resource `nodes(p)` whose `List<u32>` field holds the values, owning
-each node's allocation, the node, and `nodes(p.next)`. With it, a stack's
+proved by matching on `rest.chain` and unfolding `rest`. The resource
+`nodes(link)` has a `List<u32>` field for the public sequence and a chain
+that records each `Some(p)` witness. A nonempty link owns the allocation,
+the node and `nodes(p.next)`. With it, a stack's
 `push`, which takes the head and assigns `Some(Box::new(Node { value, next
 }))`, and `clear`, which assigns `None` and so frees every node, verify.
 
@@ -2514,22 +2558,21 @@ stack.push(x); stack.pop()`, verifies `ensures result ==
 Option<u32>::Some(x);` by running its body and one unfold of `first`.
 
 A box, or an option of one, also moves into a function and out of one by
-value, with its allocation and its struct: a sidecar writes the type as Rust
-does, `Box<boxed::Cell>` or `Option<Box<boxed::Cell>>`, and it is the
-struct's address. A function a box moves into owns it and frees it at its
-drop, so its contract consumes what the box owns; a function a box moves out
-of produces it. A function that returns a box it made states `allocates`
+value, with its allocation and its struct. A sidecar writes the type as Rust
+does, `Box<boxed::Cell>` or `Option<Box<boxed::Cell>>`. Taking a box by
+value consumes what it owns. Returning a box produces that ownership
+for the caller. A function that returns a box it made states `allocates`
 only when every box it returns is new; one that may return a box it was
 given states `produces allocation`.
 In the fixture, `make(x) -> Box<Cell>` states `produces allocation(result,
 sizeof(boxed::Cell)); produces *result; ensures aligned(result, 4); ensures
 result.value == x;`, `read(b: Box<Cell>) -> u32` consumes them, and
 `through(x)`, `read(make(x))`, verifies `ensures result == x;` by running
-its body and closing the goal. An option of a box crosses a call under a resource that owns the
-cell only for `Some`, `resource cell_box(p: *mut boxed::Cell) { field value:
-Option<u32>; match value { Option::None => { fact p == 0; }, Option::Some(v)
-=> { owns allocation(p, sizeof(boxed::Cell)); owns *p; ... } } }`: `maybe`
-folds it on each side of its `if`, `value_or` unfolds it on each side of its
+its body and closing the goal. The fixture also shows a custom `cell_box(link)`
+resource that exposes an `Option<u32>` model. Its `Some(v)` arm records a
+pointer `p` with `link == Option<Box<boxed::Cell>>::Some(p)` and owns
+the cell and its allocation. Its `None` arm states that `link` is `None`.
+`maybe` folds it on each side of its `if`, `value_or` unfolds it on each side of its
 `match`, and `maybe_through` verifies `value_or(maybe(x, make), 0)` by cases
 on `make`. A `read` that keeps what it consumed (`owns` for `consumes`) and a
 `make` that does not produce its allocation are refused.
@@ -2543,21 +2586,21 @@ holds, as Rust's auto-dereference does. A caller lends its own box with
 verifies a `read` through `&Box<Cell>`, a `bump` through `&mut Box<Cell>`
 that owns `b.value`, and an `owner` that lends its box to both.
 
-A reference to an option of a box, `&mut Option<Box<R>>`, points at the box's
-address or null. Storing through it, `*o = None` or `*o = Some(b)`, drops the
-box it held, so the callee consumes the option's type resource,
-`consumes Option<Box<R>>(*o);`, and produces it again for what it stores.
-The same fixture's `clear` and `set` verify with no proof; its `cleared`
-folds `Box<Cell>(o)` and then `Option<Box<Cell>>(o)` before lending `&mut o`.
+A reference `&mut Option<Box<R>>` points to an enum slot. Replacing its
+contents drops the old value. The same fixture's `clear` explicitly
+consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
+`set` gets its input and output permissions from the mutable reference.
+`cleared` folds the box and the surrounding option before lending `&mut o`.
 
-Import refuses a box of a record with a `Drop` implementation
-("box of a record with a destructor"), and a struct with both a `Drop`
-implementation and a box field ("destructor of a struct holding a box").
+A box can hold a record with a `Drop` implementation, as in `latched`
+above. Import refuses a struct that has both its own `Drop` implementation
+and compiler-generated drop glue for its fields
+("destructor of a struct holding a box").
 
 ## Option values
 
-A Rust `Option<T>` of `&str`, `i32`, `u8`, `u16`, `u32`, `usize` or `bool`, or in
-generic code of the function's own type parameter, is a value of the library's [`spec enum Option<T>`](library/index.md#clickoption) at `T`,
+A Rust `Option<T>` of `&str`, `i32`, `u8`, `u16`, `u32`, `usize`, `bool`, a
+[box](#type-resources) or a function's own type parameter is a value of the library's [`spec enum Option<T>`](library/index.md#clickoption) at `T`,
 imported like a crate enum (see [Enums and `match`](#enums-and-match)): `Some(x)`
 and `None` construct it, and `match`, `if let` and `matches!` on it step and
 split as on any enum. A sidecar writes the type as Rust does, `Option<u32>`,
@@ -2600,9 +2643,10 @@ equates with it, so `read_passed`, a `match` on `passed(o)` whose contract is
 several `?`s in a function returns `None` through the same tail, which the
 importer lowers in each arm that reaches it, as a C early `return`: the
 fixture's `sum(a, b)`, `let x = a?; let y = b?; Some(x + y)`, proves the
-sum and both early-return cases after splitting on `a` and `b`. Options of other
-payloads and `Option` methods other than [`take`](#boxes) and
-[`unwrap_or`](#core-library-methods) remain later work.
+sum and both early-return cases after splitting on `a` and `b`. The
+[core contracts](library/index.md#optiont-and-resultt-e-unwrapping) also
+cover `unwrap`, `expect` and `unwrap_or`. See [type resources](#type-resources)
+for the ownership transferred by `take` and these methods.
 
 A `&Option<T>` or `&mut Option<T>` parameter, and a reference to a crate enum,
 refers to one value of the enum: the contract writes `views *o` or `owns *o`
@@ -2668,7 +2712,7 @@ Ok(v) == Ok(x)` is `P implies v == x`.
 identity; one that converts the error is refused ("`?` that converts the
 error type with `From`").
 
-`r.unwrap()` and `r.expect("...")` of a `Result` of scalars call
+`r.unwrap()` and `r.expect("...")` of a `Result` with a scalar error type call
 `Result::unwrap<T, E>` and `Result::expect<T, E>`, whose contract requires
 `exists (value: T) { r == Result<T, E>::Ok(value) }` and ensures
 `r == Result<T, E>::Ok(result)`; the panic on `Err` is that requirement, and
