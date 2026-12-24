@@ -2170,3 +2170,4 @@ generated in resource bodies. Speed not measured.
 - 22:42 (real): #7903 HOLD: returned literal cannot be PASSED to a function that views it (master accepts with produces). Lane 24 repairs in the PR, plus two-level follow-up (+62/-4). Slot 113 back to #7752. #7752: 70 gate rust_import ok; big suite after #7902s.
 - 22:44 (real): row 324 NEW (out-of-bounds view of read-only storage). Literal lending repair ~30 lines.
 - 22:46 (real): check-in; #7913 merged; next ~23:40.
+- 22:47 (real): opened #7916 (opaque messages, lane 20, 8bdeb35c6e); auto-merge after lane 20 confirms check.sh. Master now has user #7912 (bound laws).
