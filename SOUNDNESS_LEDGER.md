@@ -1870,3 +1870,4 @@ generated in resource bodies. Speed not measured.
 - 14:19 (real): #7866 repaired head f576fecd pushed (draft), body updated; gate 10,977; lanes 1, 19 rerunning. Possible new hole: back(a+2) `result + 2 == u` then q[3] read (lane 21), being checked against #7827.
 - 14:25 (real): lane 26 branch 8ce47501 DONE (fact-stability 0/923,140, cJSON 30/30, rbtree, json-c ok). Combined #7827 7c7cb26a+304+301/303(old)+26: 0/306 hand false, 0/4,808 random; #7827 alone+304 leaves 4 closed by lane 21. Row 302 350cc333: gate, 150 nightly, rbtree/json-c ok; left: Rust 560, cJSON, expansion.
 - 14:28 (real): #7827 candidate 037be70f (gate, rbtree 13/13 ok); left cJSON (1), attacks (26, 21). Row 305 = lane 5 part B 00ace9cba9 local, v113.
+- 14:26 (real, clock checked; notes 14:12-14:28 ran a few min fast): master still 98b485c2 v98; nightly 51597555142 running on it. Next check-in 17:00 UTC.
