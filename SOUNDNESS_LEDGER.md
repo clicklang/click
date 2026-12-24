@@ -2093,3 +2093,4 @@ generated in resource bodies. Speed not measured.
 - 21:06 (real): 313: 2 mdtests rescued by deleting 20+3 lines, ~150 source lines; examples/integrations/gate still to run before user list.
 - 21:07 (real): #7894 MERGED (312), master v110. Next version numbers: 111 to whichever of #7752/#7888/#295 is clean first.
 - 21:12 (real): #7888 (309) at afaff490 v111, READY, auto-merge OFF until lane 11 Rust suite + lane 1 timing; then add the Rust result to the body.
+- 21:13 (real): asked user LIST OF TEN (281+311, 139, 314+315, 7710+rule, 294, 100, nightly fixes, rbtree 14 retypings, 7890 nested + 7895 messages, #7887 cause). COMBINATION HEAD a92745376e pushed (+1,115/-180, 87 mdtests, v120): lanes 1,3,5,11,19,24,26 running, gate pending; asked user as item 11. NB: "row 115" in recent notes = version-115 branch of lane 5 (variable-length call, follow-up to 305), NOT row 115 (fixed #7644).
