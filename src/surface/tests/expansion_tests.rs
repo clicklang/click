@@ -103,6 +103,29 @@ fn an_exact_increment_after_a_byte_sum_replays_without_search() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.2s to expand, audit and replay both unsigned claims locally"]
+fn unsigned_rewrites_keep_the_operand_width_when_replayed() {
+    let (source, _) = mdtest_sources("mdtests/uintn_rewrite.md");
+    let records = crate::surface::proof::capture_raise_lower_audit(|| {
+        for goal in ["ensures y == (236 : uint8)", "ensures y == (76 : uint8)"] {
+            let claim = crate::surface::claim_labels::claim(&source, &[], goal);
+            let expanded = expand_c_claim_source_by_label(&source, &[], &claim).unwrap();
+            replay_expanded_theorem(&source, &expanded, &claim)
+                .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+        }
+    });
+    let rewrites = records
+        .iter()
+        .filter(|record| record.contains("\trewrite\t"))
+        .collect::<Vec<_>>();
+    assert!(!rewrites.is_empty(), "{records:#?}");
+    for record in rewrites {
+        assert!(record.starts_with("same\t"), "{record}");
+    }
+}
+
+#[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
         "exit.c",

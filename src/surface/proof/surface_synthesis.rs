@@ -4476,15 +4476,14 @@ fn synthesize_surface_atomic_proposition(
                 }
                 Term::ProgramValue(value) => {
                     let expression = if let Some(pointer) = value.pointer() {
-                        raise_predicate_pointer_argument(
-                            pointer,
-                            parameter_binding,
-                            state,
-                            bound_variables,
-                        )
-                        .or_declined(|| {
-                            format!("predicate {name}: argument {index}'s pointer is unspelled")
-                        })?
+                        let raise = if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME {
+                            raise_distance_operand
+                        } else {
+                            raise_predicate_pointer_argument
+                        };
+                        raise(pointer, parameter_binding, state, bound_variables).or_declined(
+                            || format!("predicate {name}: argument {index}'s pointer is unspelled"),
+                        )?
                     } else {
                         MachineIntegerType::from_program_type(value.program_type()).or_declined(
                             || {
@@ -4497,7 +4496,7 @@ fn synthesize_surface_atomic_proposition(
                         )?;
                         if let Some(root) = value.producer_root() {
                             raise_kernel_term(&root, parameter_binding, state, bound_variables)
-                                .map(|argument| typed_call_argument(argument, value.program_type()))
+                                .map(|argument| typed_word_operand(argument, value.program_type()))
                                 .or_declined(|| {
                                     format!(
                                         "predicate {name}: argument {index}'s value is unspelled"
@@ -4524,6 +4523,12 @@ fn synthesize_surface_atomic_proposition(
                     });
                 }
             }
+        }
+        if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME {
+            let [left, right]: [_; 2] = call_arguments.try_into().ok()?;
+            return Some(SyntaxProposition::Defined {
+                expression: SyntaxTerm::Subtract(Box::new(left), Box::new(right)),
+            });
         }
         let source = crate::kernel::predicate_source_name(name)
             .or_declined(|| format!("predicate {name}: no source name"))?;
@@ -4977,13 +4982,7 @@ fn synthesize_surface_atomic_proposition(
                 return Some(SyntaxTerm::signed_literal(value));
             }
             let expression = raise_written_word(term, parameter_binding, state, bound_variables)?;
-            // A bare arithmetic spine is promoted when parsed. Preserve
-            // the native width of a narrow operation after substitution.
-            if crate::surface::parser::has_narrow_arithmetic_spine(&expression) {
-                Some(typed_narrow_operation(expression, format))
-            } else {
-                Some(expression)
-            }
+            Some(typed_word_operand(expression, format.program_type()))
         };
         let comparison = SyntaxProposition::Comparison {
             left: operand(left)?,
@@ -5080,6 +5079,7 @@ fn synthesize_surface_atomic_proposition(
             .flatten()
     });
     let unsigned_equality = wide_equality
+        && !compares_signed_distance([left, right])
         && wide_equality_is_unsigned([0, 1].map(|index| {
             named[index].as_ref().map_or_else(
                 || wide_operand_sign([left, right][index], parameter_binding, state),
@@ -5244,22 +5244,7 @@ fn synthesize_surface_atomic_proposition(
         if signed_conditional_equality && term.conditional_view().is_some() {
             return synthesize_observation_operand(expression, ProgramType::Int32);
         }
-        // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
-        // Give the generated uint32 word expression an explicit machine context.
-        if unsigned_word_equality
-            && matches!(
-                term.binary(),
-                Some((
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
-                    _,
-                ))
-            )
-            && matches!(
-                expression,
-                SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
-            )
-        {
+        if unsigned_word_equality && needs_uint32_context(term, &expression) {
             synthesize_uint32_operand(expression)
         } else if !signed_conditional_equality
             && (matches!(
@@ -5338,9 +5323,19 @@ fn synthesize_surface_atomic_proposition(
             {
                 *expression = integer_literal_term(&value.to_integer());
             } else if !is_integer_observation(expression) {
+                let observed = if format == MachineIntegerType::Int64 {
+                    synthesize_signed_wide_operand(
+                        term.root(),
+                        expression.clone(),
+                        parameter_binding,
+                        state,
+                    )?
+                } else {
+                    expression.clone()
+                };
                 *expression = SyntaxTerm::Call {
                     name: "to_integer".into(),
-                    arguments: vec![expression.clone()].into(),
+                    arguments: vec![observed].into(),
                 };
             }
         }
@@ -5489,6 +5484,24 @@ fn raise_signed_low_word_sum(
         }
     }
     Some(sum)
+}
+
+/// When an equality is printed as a directed rewrite, a bare sum can
+/// become Integer arithmetic and a complement can take the signed type
+/// of the other operand's literal.
+fn needs_uint32_context(term: MachineOperandView<'_>, expression: &SyntaxTerm) -> bool {
+    match expression {
+        SyntaxTerm::BitwiseNot(_) => true,
+        SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..) => matches!(
+            term.binary(),
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
+                _,
+            ))
+        ),
+        _ => false,
+    }
 }
 
 fn is_signed_variable_arithmetic32(term: MachineOperandView<'_>, expression: &SyntaxTerm) -> bool {
@@ -5866,7 +5879,7 @@ fn raise_call_argument(
     let argument = raise_call_argument_value(term, inputs)?;
     let argument = unsuffixed_int32_literal(&argument).unwrap_or(argument);
     Some(match term.ty() {
-        crate::kernel::KernelType::Program(ty) => typed_call_argument(argument, *ty),
+        crate::kernel::KernelType::Program(ty) => typed_word_operand(argument, *ty),
         // A raised call bypasses the parser's parameter contexts. Keep
         // the exact domain of a calculation such as first<Integer>(1 + 2, 0).
         crate::kernel::KernelType::Integer
@@ -5879,12 +5892,31 @@ fn raise_call_argument(
     })
 }
 
-/// A raised call goes straight to lowering. Preserve a byte or short
-/// operation here, just as a written type argument would during parsing.
-fn typed_call_argument(argument: SyntaxTerm, ty: ProgramType) -> SyntaxTerm {
+/// Raised arguments and narrow comparison operands bypass the parser's
+/// type contexts. Restore the reading of the selected slot after rewriting.
+fn typed_word_operand(argument: SyntaxTerm, ty: ProgramType) -> SyntaxTerm {
+    // A 32-bit comparison can store the replacement as a signed word.
+    // Its negative spelling cannot supply a uint32 argument.
+    if ty == ProgramType::UInt32
+        && let Some(bits) = argument
+            .machine_word(MachineIntegerType::Int32)
+            .and_then(|word| word.written_word32())
+        && bits > i32::MAX as u32
+    {
+        return SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint32_literal(
+            bits,
+        ));
+    }
+    // A shift is printed with the same operator as a promoted C shift.
+    // Its count may have a wider type than the selected left operand.
     if let Some(format) = MachineIntegerType::from_program_type(ty)
         && format.bits() < 32
-        && crate::surface::parser::has_narrow_arithmetic_spine(&argument)
+        && (crate::surface::parser::has_narrow_arithmetic_spine(&argument)
+            || (!format.is_signed()
+                && matches!(
+                    argument,
+                    SyntaxTerm::RustShiftLeft(..) | SyntaxTerm::RustShiftRight(..)
+                )))
     {
         typed_narrow_operation(argument, format)
     } else {
@@ -6096,6 +6128,20 @@ fn raised_call(name: &str, values: Vec<SyntaxTerm>) -> Option<SyntaxTerm> {
             U::Add => SyntaxTerm::Add(Box::new(values.next()?), Box::new(values.next()?)),
             U::Subtract => SyntaxTerm::Subtract(Box::new(values.next()?), Box::new(values.next()?)),
             U::Multiply => SyntaxTerm::Multiply(Box::new(values.next()?), Box::new(values.next()?)),
+            U::And => SyntaxTerm::BitwiseAnd(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Or => SyntaxTerm::BitwiseOr(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Xor => SyntaxTerm::BitwiseXor(Box::new(values.next()?), Box::new(values.next()?)),
+            U::ShiftLeft => {
+                SyntaxTerm::ShiftLeft(Box::new(values.next()?), Box::new(values.next()?))
+            }
+            U::ShiftRight => {
+                SyntaxTerm::ShiftRight(Box::new(values.next()?), Box::new(values.next()?))
+            }
+            U::Divide => SyntaxTerm::Divide(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Remainder => {
+                SyntaxTerm::Remainder(Box::new(values.next()?), Box::new(values.next()?))
+            }
+            U::Complement => SyntaxTerm::BitwiseNot(Box::new(values.next()?)),
         };
         return Some(SyntaxTerm::MachineContext(
             InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(parameter)),
@@ -6349,8 +6395,15 @@ fn raise_kernel_term_unaudited(
             {
                 spell_signed_low_word_operand(MachineOperandView::Shared(child), &mut expression);
             }
-            if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
-                synthesize_signed_wide_operand(expression, parameter_binding, state)
+            // A shift count keeps its own type; every other operand of a signed
+            // operation is read signed, whatever format produced its word.
+            if *format == MachineIntegerType::Int64
+                && !matches!(
+                    operator,
+                    MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+                )
+            {
+                synthesize_signed_wide_operand(child, expression, parameter_binding, state)
             } else {
                 Some(expression)
             }
@@ -7119,6 +7172,37 @@ fn binder_addressed_pointer_at_address(
         None if own && variable.algebraic_binder_index().is_some() => BinderAddressed::UnnamedOwn,
         None => return None,
     })
+}
+
+/// An operand of `defined(left - right)`. The subtraction counts elements of
+/// the operand's own type, so an address spelled from a base declared at
+/// another type names the local that holds the converted pointer, or carries
+/// the conversion.
+fn raise_distance_operand(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let expression =
+        raise_predicate_pointer_argument(pointer, parameter_binding, state, bound_variables)?;
+    let mut base = &expression;
+    while let SyntaxTerm::Add(left, _) = base {
+        base = left;
+    }
+    let mut base = base.clone();
+    while let SyntaxTerm::ProgramExpression(ProgramExpression::Add(left, _)) = base {
+        base = SyntaxTerm::ProgramExpression(*left);
+    }
+    if declared_pointee_of_named_pointer(&base, parameter_binding, state)
+        .is_none_or(|pointee| Some(pointee) == pointer.program_type().pointee())
+    {
+        return Some(expression);
+    }
+    match exact_pointer_holder(pointer, state) {
+        Some(holder) => Some(program_operand(holder)),
+        None => synthesize_observation_operand(expression, pointer.program_type()),
+    }
 }
 
 /// A whole pointer: a binder's own value by the binder, another value at a
@@ -9284,13 +9368,28 @@ fn spelled_declared_type(
     }
 }
 
-/// Retain the signed interpretation of a word named by an unsigned binding.
+/// Retain the signed interpretation of a word named by an unsigned binding or
+/// computed by an unsigned operation.
 fn synthesize_signed_wide_operand(
+    term: &crate::kernel::KernelTerm,
     expression: SyntaxTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    if spelled_declared_type(&expression, parameter_binding, state) == Some(ProgramType::UInt64) {
+    use crate::kernel::KernelTermNode as Node;
+    let unsigned_operation = matches!(
+        term.node(),
+        Node::MachineBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } | Node::MachineUnary {
+            format: MachineIntegerType::UInt64,
+            ..
+        }
+    );
+    if unsigned_operation
+        || spelled_declared_type(&expression, parameter_binding, state) == Some(ProgramType::UInt64)
+    {
         synthesize_observation_operand(expression, ProgramType::Int64)
     } else {
         Some(expression)
@@ -9303,6 +9402,28 @@ fn synthesize_signed_wide_operand(
 /// are spelled at one signedness and C converts neither.
 fn wide_equality_is_unsigned(signs: [WideOperandSign; 2]) -> bool {
     signs.contains(&WideOperandSign::Unsigned) && !signs.contains(&WideOperandSign::Signed)
+}
+
+/// Whether an equality compares the distance `e - p` of two pointers with an
+/// `int64` literal. The distance subtracts the pointers' `uint64` addresses,
+/// but the source wrote a signed comparison: an unsigned one keeps a `uint64`
+/// literal.
+fn compares_signed_distance(operands: [MachineOperandView<'_>; 2]) -> bool {
+    let distance = |term: MachineOperandView<'_>| {
+        matches!(
+            term.binary(),
+            Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, sides))
+                if sides.iter().all(|side| side.integer_address().is_some())
+        )
+    };
+    let signed_literal = |term: MachineOperandView<'_>| {
+        matches!(
+            term.written_literal_bits(),
+            Some((MachineIntegerType::Int64, _))
+        )
+    };
+    let [left, right] = operands;
+    (distance(left) && signed_literal(right)) || (signed_literal(left) && distance(right))
 }
 
 /// An operand of an unsigned 64-bit equality, spelled unsigned: a read as
