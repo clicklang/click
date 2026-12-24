@@ -1967,3 +1967,4 @@ generated in resource bodies. Speed not measured.
 - 18:30 (real): rows 306+244 Rust: 558/566, exactly master's 8 failures: OK. Left: 306 cJSON (1); 244 cJSON (1), json-c+rbtree (19).
 - 18:30 (real): row 303 now b99ee80fb1 (329 lines on master, 336 on #7827; both of lane 26's shapes recovered with 17 lines; 27/29 variants, 26/26 false refused); not gated. Rebases on lane 5's bytes-then-whole, then lane 26 counts. 301 answer after.
 - 18:31 (real): row 309 (d) is 300 src lines (user was told ~250; predicate route +50), no contract changes, gate ok on 2dc79c23, charon-trial 98 ok/4 as master. TOLD USER, waiting for OK on 300 before merge. 7882 in queue.
+- 18:33 (real): row 244 rbtree 13/13, json-c 8/8, Bitcoin same: OK; only cJSON left (as 306). Lane 5's bytes-then-whole pushed: 76febbda; pair with 7710 (8fdab2fb) building at 19, result ~19:00.
