@@ -2084,3 +2084,4 @@ generated in resource bodies. Speed not measured.
 - 20:52 (real): 181 fully closed (odd spelling fixed by #7728). Lane 4 now attacks #7895 (bounds), report only.
 - 20:53 (real): 295 c67336401e: gate, audit, rbtree, 706 attacks clean; re-merging #7886 (functions.rs). ORDER: #7894 -> 295 -> 72 -> combination.
 - 20:57 (real): #7752 now 7caca18a8b (master 110ffca7, v111), representation imports tested clean, PR text corrected; lane 10 confirms local tests, then lanes 19/1/11; waits for user answer Q1. 309 e9a1697a: CI green, 307 attacks same. #7898 enqueued.
+- 20:58 (real): lane 4: #7895 attack: nothing false (72 refused, 17 twins). Two wording defects (internal-error prefix on conflicting instances; unmet predicate bound not named): lane 4 prepares fix locally -> user list.
