@@ -179,11 +179,13 @@ a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
 6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
 store of the same function wrote it. A memory clause for a whole struct
 object, a `_Bool` field or a `_Bool` global states this of each `_Bool` it
-names: a caller proves it, and an `owns` clause returns it. Copying a struct
+names: a caller proves it, and an `owns` clause returns it. In a `loop`
+block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
+members and their facts alone. Copying a struct
 owes nothing; reading the copied member does.
 
 Write the fact yourself for an array element, a named resource's body, or a
-loop that writes the object:
+loop that writes the object without declaring it:
 
 - `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
   start of `*r`;

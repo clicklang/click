@@ -5,7 +5,8 @@ may use it as it stands. A clause for a whole object, a `_Bool` field or a
 `_Bool` global carries the fact: a caller proves it, and an owned object is
 returned with it. A `_Bool` this function stored needs no fact. The
 elements of an array are left to the contract, which states the fact for the
-ones its function reads.
+ones its function reads. A loop that owns the object keeps the fact, and one
+that owns only another field leaves it alone.
 
 ```c filename=flags.c
 struct flags { _Bool on; int count; };
@@ -38,6 +39,16 @@ int copy_bytes(struct flags *p) {
 int read_cell(struct row *r, int i) { return r->cells[i]; }
 
 int store_in_loop(struct flags *p, int n) {
+    for (int i = 0; i < n; i++) { p->on = i; }
+    return p->on;
+}
+
+int count_in_loop(struct flags *p, int n) {
+    for (int i = 0; i < n; i++) { p->count = i; }
+    return p->on;
+}
+
+int store_without_clause(struct flags *p, int n) {
     for (int i = 0; i < n; i++) { p->on = i; }
     return p->on;
 }
@@ -95,6 +106,36 @@ int32 read_cell(struct row* r, int32 i) {
 }
 
 int32 store_in_loop(struct flags* p, int32 n) {
+    requires 0 <= n;
+    owns *p;
+    ensures result == 0 or result == 1;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        owns *p;
+        invariant 0 <= i and i <= n;
+        decreases n - i;
+    }
+    step_until(function.exit);
+    close();
+}
+
+int32 count_in_loop(struct flags* p, int32 n) {
+    requires 0 <= n;
+    owns *p;
+    ensures result == 0 or result == 1;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        owns p->count;
+        invariant 0 <= i and i <= n;
+        decreases n - i;
+    }
+    step_until(function.exit);
+    close();
+}
+
+int32 store_without_clause(struct flags* p, int32 n) {
     requires 0 <= n;
     owns *p;
     ensures result == 0 or result == 1;
