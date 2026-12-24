@@ -8382,6 +8382,11 @@ pub enum RuntimeError {
         alignment: u32,
     },
     UnsupportedMutexStorageRetirement,
+    /// A local's lifetime ends while a resource or another party still owns
+    /// some of its storage.
+    AutomaticStorageOwnerMissing {
+        local: String,
+    },
     /// The automatic object cannot expire while initialized mutex storage
     /// is known (or may be constrained) to lie in it.
     MutexStorageScopeEnd {
