@@ -11,8 +11,10 @@
 //! `result` another clause equates to one of these. Another place,
 //! `old(p[1])`, is one the call does not hold.
 //!
-//! Such a clause reads no quantified value at its own point, and none by `at`:
-//! the call may have dropped it, and a new box may have its address.
+//! Such a clause is a list of the places `v` may have: a side of a premise that
+//! says where it came from, and `old(v)` in a comparison. Any other is refused:
+//! the call may have dropped `v`, and a new box may have its address, so the
+//! clause reads no `v` at its own point, and none by `at`.
 use crate::kernel::{BindingName, ProgramExpression};
 use crate::surface::lowering::{
     collect_click_proposition_referenced_bindings, collect_contract_expression_referenced_bindings,
@@ -35,18 +37,14 @@ struct Origins {
     result: bool,
 }
 
-struct Clause<'a> {
+/// The names in scope in a clause.
+#[derive(Clone)]
+struct Scope<'a> {
     origins: &'a Origins,
-    /// The quantified values in scope that can own memory.
+    /// The quantified values that can own memory.
     quantified: Names,
-    /// The names a term may read at another point.
+    /// The names `old` may read.
     known: Names,
-    /// A read at another point of a value of unknown origin, or not by `old`.
-    unknown: bool,
-    /// A read at another point of a quantified value.
-    moved: bool,
-    /// A read, here, of a quantified value.
-    dropped: bool,
 }
 
 /// Whether one of `ensures` compares a quantified value across program points
@@ -83,31 +81,48 @@ pub(super) fn reads_value_not_held(
         })
     });
     propositions().any(|proposition| {
-        let mut clause = Clause::new(&origins, known.clone());
-        clause.visit(AnalysisInput::Proposition(proposition));
-        clause.unknown || clause.moved && clause.dropped
+        let clause = AnalysisInput::Proposition(proposition);
+        let (mut owners, mut scalars) = (Names::new(), known.clone());
+        collect_quantified(clause, &|ty| !is_scalar(ty), &mut owners);
+        collect_quantified(clause, &is_scalar, &mut scalars);
+        let mut read = Names::new();
+        collect_reads_at_points(clause, &mut read);
+        // A name of neither kind may be bound to a part of such a value.
+        let reads_owner = !read.is_disjoint(&owners) || !read.is_subset(&scalars);
+        let scope = Scope {
+            origins: &origins,
+            quantified: Names::new(),
+            known: known.clone(),
+        };
+        !owners.is_empty() && reads_owner && !scope.allows(proposition)
     })
 }
 
-/// The first parameter or quantified name of a generic predicate that `body`
-/// reads at a program point although its value may be, or hold, a value of a
-/// type parameter. A contract calls the predicate without showing that read,
-/// so its declaration refuses it. A pointer's cells are read as cells, whose
-/// value a proof has to show unchanged.
+/// A name that a generic predicate's `body` reads at a program point although
+/// its value may be, or hold, a value of a type parameter. A contract calls the
+/// predicate without showing that read, so its declaration refuses it. A
+/// pointer's cells are read as cells, whose value a proof has to show unchanged.
 pub(super) fn owner_read_at_a_point(
     parameters: &[FunctionParameter],
     body: &SyntaxProposition,
 ) -> Option<BindingName> {
     let body = AnalysisInput::Proposition(body);
-    let mut owners = parameters
-        .iter()
-        .filter(|parameter| holds_type_parameter(parameter.click_type()))
-        .map(|parameter| BindingName::from(parameter.name()))
-        .collect();
-    collect_quantified(body, &holds_type_parameter, &mut owners);
+    let names = |owns: bool| {
+        let mut names = parameters
+            .iter()
+            .filter(|parameter| holds_type_parameter(parameter.click_type()) == owns)
+            .map(|parameter| BindingName::from(parameter.name()))
+            .collect();
+        collect_quantified(body, &|ty| holds_type_parameter(ty) == owns, &mut names);
+        names
+    };
+    let owners = names(true);
+    let others = &names(false) - &owners;
     let mut read = Names::new();
     collect_reads_at_points(body, &mut read);
-    owners.intersection(&read).next().cloned()
+    // Any other name may be bound to a part of an owner.
+    let refused = read.into_iter().find(|name| !others.contains(name));
+    refused.filter(|_| !owners.is_empty())
 }
 
 fn collect_reads_at_points(input: AnalysisInput<'_>, names: &mut Names) {
@@ -230,93 +245,75 @@ impl Origins {
     }
 }
 
-impl<'a> Clause<'a> {
-    fn new(origins: &'a Origins, known: Names) -> Self {
-        Self {
-            origins,
-            quantified: Names::new(),
-            known,
-            unknown: false,
-            moved: false,
-            dropped: false,
-        }
-    }
-
-    fn visit(&mut self, input: AnalysisInput<'_>) {
+impl Scope<'_> {
+    /// Whether `clause` has quantified values only where the module allows.
+    fn allows(&self, clause: &SyntaxProposition) -> bool {
         use SyntaxProposition as P;
-        let scope = (self.quantified.clone(), self.known.clone());
-        let mut names = Names::new();
-        match input {
-            AnalysisInput::Proposition(
-                P::ForAll {
-                    click_type,
-                    name,
-                    body,
-                    ..
-                }
-                | P::Exists {
-                    click_type,
-                    name,
-                    body,
-                    ..
-                },
-            ) => {
+        let mut scope = self.clone();
+        match clause {
+            P::ForAll {
+                click_type,
+                name,
+                body,
+                ..
+            } => {
                 let name = name.kernel_name();
                 if is_scalar(click_type) {
-                    self.quantified.remove(&name);
-                    self.known.insert(name);
+                    scope.quantified.remove(&name);
+                    scope.known.insert(name);
                 } else {
-                    self.known.remove(&name);
-                    self.quantified.insert(name);
+                    scope.known.remove(&name);
+                    scope.quantified.insert(name);
                 }
-                self.visit(AnalysisInput::Proposition(body));
+                scope.allows(body)
             }
-            AnalysisInput::Proposition(P::Implies(premise, conclusion)) => {
-                let mut premises = vec![premise.as_ref()];
-                let mut others = Vec::new();
+            P::And(left, right) => self.allows(left) && self.allows(right),
+            P::Implies(premise, conclusion) => {
+                let (mut premises, mut others) = (vec![premise.as_ref()], Vec::new());
                 while let Some(premise) = premises.pop() {
                     match premise {
                         P::And(left, right) => premises.extend([left.as_ref(), right.as_ref()]),
-                        _ if self.states_origin(premise) => {}
+                        _ if scope.states_origin(premise) => {}
                         _ => others.push(premise),
                     }
                 }
-                for proposition in others.into_iter().chain([conclusion.as_ref()]) {
-                    self.visit(AnalysisInput::Proposition(proposition));
-                }
+                others
+                    .into_iter()
+                    .all(|premise| scope.reads_entry_values(AnalysisInput::Proposition(premise)))
+                    && scope.allows(conclusion)
             }
-            _ if names_read_at_a_point(input, &mut names) => {
-                // A name that is not known may be bound to a part of such a value.
-                self.unknown |= !self.quantified.is_empty() && !names.is_subset(&self.known);
-                self.moved |= !names.is_disjoint(&self.quantified);
-                // `at`, alone or inside `old`, may state a point after a drop.
-                let mut later = Names::new();
-                match input {
-                    AnalysisInput::Term(SyntaxTerm::Old(inner)) => {
-                        collect_reads_at_points(AnalysisInput::Term(inner), &mut later);
-                    }
-                    _ => later = names,
-                }
-                self.unknown |= !later.is_disjoint(&self.quantified);
-                // One quantified inside has no premise at the clause's point.
-                let mut inside = Names::new();
-                collect_quantified(input, &|ty| !is_scalar(ty), &mut inside);
-                self.unknown |= !inside.is_empty();
+            _ => self.reads_entry_values(AnalysisInput::Proposition(clause)),
+        }
+    }
+
+    /// Whether `input` reads quantified values by a plain `old` alone.
+    fn reads_entry_values(&self, input: AnalysisInput<'_>) -> bool {
+        use SyntaxProposition as P;
+        let mut names = Names::new();
+        match input {
+            AnalysisInput::Term(SyntaxTerm::At { .. })
+            | AnalysisInput::Proposition(P::At { .. } | P::ForAll { .. } | P::Exists { .. }) => {
+                false
+            }
+            AnalysisInput::Term(SyntaxTerm::Old(value)) => {
+                let value = AnalysisInput::Term(value);
+                collect_reads_at_points(value, &mut names);
+                let plain = names.is_empty();
+                names_read_at_a_point(input, &mut names);
+                plain && names.is_subset(&self.known)
             }
             _ => {
-                let mut leaf = true;
+                let (mut leaf, mut allowed) = (true, true);
                 input.for_each_child(|child| {
                     leaf = false;
-                    self.visit(child);
+                    allowed &= self.reads_entry_values(child);
                 });
                 if let (true, AnalysisInput::Term(term)) = (leaf, input) {
                     collect_contract_expression_referenced_bindings(term, &mut names);
-                    self.dropped |= !names.is_disjoint(&self.quantified)
-                        || !self.quantified.is_empty() && !names.is_subset(&self.known);
                 }
+                allowed && names.is_subset(&self.known) && names.is_disjoint(&self.quantified)
             }
         }
-        (self.quantified, self.known) = scope;
     }
 
     /// Whether `premise` is `p == C(v)` for a value `p` of the entry state, so

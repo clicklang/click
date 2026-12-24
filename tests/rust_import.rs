@@ -6342,6 +6342,10 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         "forall (v: U) { slot == Option<U>::Some(v) implies old(at(function.exit, v)) == old(v) }",
         "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v == old(v)) }",
         "at(function.exit, forall (v: U) { v == old(v) })",
+        "true implies at(function.exit, forall (v: U) { v == old(v) })",
+        "forall (i: int32) { at(function.exit, forall (v: U) { v == old(v) }) }",
+        "at(function.exit, at(function.exit, forall (v: U) { v == old(v) }))",
+        "exists (v: U) { v != old(v) }",
         "forall (v: U) { slot == Option<U>::Some(v) and result == Option<U>::Some(v) implies v == old(v) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) and slot == Option<U>::Some(w) implies w == old(v) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) and w == v implies w == old(v) }",
@@ -6417,6 +6421,12 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
     )
     .expect_err("a quantifier in a predicate");
     assert!(report.contains("predicate `all` reads `v`"), "{report}");
+    let report = with(
+        "predicate part<T>(d: Option<T>) { match d { Option::None => true, Option::Some(w) => (w == old(w)) } }",
+        "forall (v: U) { part(Option<U>::Some(v)) }",
+    )
+    .expect_err("a part of a predicate's parameter");
+    assert!(report.contains("predicate `part` reads `w`"), "{report}");
     let report = with(
         "predicate same<T>(v: Option<T>) { v == old(v) }",
         "forall (v: U) { same(Option<U>::Some(v)) }",
