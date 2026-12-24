@@ -4553,21 +4553,17 @@ fn collect_invariant_check_obligations_with_mode(
             if let Some(range) =
                 invariant_written_range(state, check, &effective_assumptions, budget)?
                 && (range.is_empty_under(&effective_assumptions)
-                    || state
-                        .resources()
-                        .memory_ranges_with_base(range.base())
-                        .any(|held| {
-                            crate::kernel::primitives::memory_range_covers(
-                                held,
-                                &range,
-                                &effective_assumptions,
-                            )
-                        })
-                        && super::functions::held_range_is_written(
-                            state,
+                    || state.resources().memory_ranges_beside(&range).any(|held| {
+                        crate::kernel::primitives::memory_range_covers(
+                            held,
                             &range,
                             &effective_assumptions,
-                        ))
+                        )
+                    }) && super::functions::held_range_is_written(
+                        state,
+                        &range,
+                        &effective_assumptions,
+                    ))
             {
                 next_contexts.push((facts, obligations, guards, prepared_assumptions));
                 continue;

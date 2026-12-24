@@ -396,16 +396,21 @@ pub(in crate::kernel) fn segment_claims_whole_cells(
     segment: &MemorySegment,
     range: &MemoryRange,
 ) -> bool {
-    !segment.is_uninitialized()
-        && crate::kernel::eval::program_expression_pointee_type(names, &segment.base).is_some_and(
-            |cell| {
-                (cell.is_thin_pointer() || cell.is_bool_or_numeric())
-                    && cell.byte_width() == range.element_width()
-                    && segment
-                        .value_runs()
-                        .is_none_or(|runs| runs == [(0, cell.byte_width())])
-            },
-        )
+    if segment.is_uninitialized() {
+        return false;
+    }
+    let width = range.element_width();
+    let is_whole = |runs: &[(u32, u32)]| runs == [(0, width)];
+    // One object whose every byte holds a value, as a scalar field does under
+    // the name of its struct.
+    if range.constant_byte_count() == Some(width) && segment.value_runs().is_some_and(is_whole) {
+        return true;
+    }
+    crate::kernel::eval::program_expression_pointee_type(names, &segment.base).is_some_and(|cell| {
+        (cell.is_thin_pointer() || cell.is_bool_or_numeric())
+            && cell.byte_width() == width
+            && segment.value_runs().is_none_or(is_whole)
+    })
 }
 
 /// Whether what the state holds shows every byte of `range` written: the
@@ -426,7 +431,7 @@ pub fn held_range_is_written(
     let reached_from = |range: &MemoryRange| {
         state
             .resources()
-            .memory_ranges_with_base(range.base())
+            .memory_ranges_beside(range)
             .filter_map(MemoryRange::written_part)
             .any(|part| written_part_reaches(state, &part, range, assumptions))
     };

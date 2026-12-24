@@ -849,6 +849,11 @@ impl ResourceContextIndex {
                 insert_resource_index_entry(&result.memory_by_block, block.clone(), entry);
             result.memory_by_base =
                 insert_resource_index_entry(&result.memory_by_base, range.base().clone(), entry);
+            result.memory_by_base_start = insert_resource_index_entry(
+                &result.memory_by_base_start,
+                (range.base().clone(), range.start_bound.clone()),
+                entry,
+            );
             result.structural_memory.update(range.base(), entry, true);
             result
                 .memory_addresses
@@ -1259,6 +1264,11 @@ impl ResourceContextIndex {
                 remove_resource_index_entry(&result.memory_by_block, &block, entry);
             result.memory_by_base =
                 remove_resource_index_entry(&result.memory_by_base, range.base(), entry);
+            result.memory_by_base_start = remove_resource_index_entry(
+                &result.memory_by_base_start,
+                &(range.base().clone(), range.start_bound.clone()),
+                entry,
+            );
             result.structural_memory.update(range.base(), entry, false);
             result
                 .memory_addresses
@@ -5833,25 +5843,28 @@ impl ResourceContext {
     /// bytes, by `other`.
     pub(in crate::kernel) fn makes_no_claim_missing_from(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.storage, &other.storage)
-            || self.facts().iter().all(|fact| {
-                crate::instrumentation::record_deterministic_work(1);
-                fact.memory_range()
-                    .is_none_or(|range| match &range.written {
-                        WrittenPart::Unknown => true,
-                        WrittenPart::All => other
-                            .unique_memory_range_with_base(range.base())
-                            .is_some_and(|held| {
-                                held == range && matches!(held.written, WrittenPart::All)
-                            }),
-                        WrittenPart::Window(start, end) => other
-                            .unique_memory_range_with_base(range.base())
-                            .is_some_and(|held| {
-                                held == range
-                                    && matches!(&held.written, WrittenPart::Window(from, to)
-                                    if from == start && to == end)
-                            }),
-                    })
-            })
+            // Entries both sides share are the same allocation, claim
+            // included. Equality of two clauses does not compare claims.
+            || self
+                .storage
+                .facts
+                .changed_entries(&other.storage.facts)
+                .filter_map(|(_, fact, _)| fact?.memory_range())
+                .all(|range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let claims_as_much = |held: &MemoryRange| match (&range.written, &held.written)
+                    {
+                        (WrittenPart::Unknown, _) | (WrittenPart::All, WrittenPart::All) => true,
+                        (WrittenPart::Window(start, end), WrittenPart::Window(from, to)) => {
+                            from == start && to == end
+                        }
+                        _ => false,
+                    };
+                    matches!(range.written, WrittenPart::Unknown)
+                        || other
+                            .memory_ranges_beside(range)
+                            .any(|held| held == range && claims_as_much(held))
+                })
     }
 
     /// This context with the claim that `written`'s bytes are written, on
@@ -5861,18 +5874,9 @@ impl ResourceContext {
         if !matches!(written.written, WrittenPart::All) {
             return self;
         }
-        let Some(entries) = self
-            .storage
-            .index
-            .memory_by_base
-            .get(written.base())
-            .cloned()
-        else {
+        let Some(entries) = self.memory_entries_beside(written).cloned() else {
             return self;
         };
-        if entries.len() > Self::BASE_ENTRY_LIMIT {
-            return self;
-        }
         for entry in entries.iter() {
             crate::instrumentation::record_deterministic_work(1);
             let mut fact = self.fact(*entry).clone();
@@ -5908,7 +5912,7 @@ impl ResourceContext {
     pub(in crate::kernel) fn with_claims_of(mut self, holder: &Self, returned: &Self) -> Self {
         for range in returned.iter().filter_map(ResourceFact::memory_range) {
             let claims = holder
-                .memory_ranges_with_base(range.base())
+                .memory_ranges_beside(range)
                 .filter_map(MemoryRange::written_part)
                 .collect::<Vec<_>>();
             for claim in claims {
@@ -5918,17 +5922,13 @@ impl ResourceContext {
         self
     }
 
-    /// The ranges named from `base`, whether owned or viewed, or none when
-    /// more are held than [`Self::BASE_ENTRY_LIMIT`].
-    pub(in crate::kernel) fn memory_ranges_with_base<'a>(
+    /// The held ranges, owned or viewed, that may claim bytes of `range`:
+    /// see [`Self::memory_entries_beside`].
+    pub(in crate::kernel) fn memory_ranges_beside<'a>(
         &'a self,
-        base: &Address,
+        range: &MemoryRange,
     ) -> impl Iterator<Item = &'a MemoryRange> {
-        self.storage
-            .index
-            .memory_by_base
-            .get(base)
-            .filter(|entries| entries.len() <= Self::BASE_ENTRY_LIMIT)
+        self.memory_entries_beside(range)
             .into_iter()
             .flat_map(|entries| entries.iter())
             .filter_map(|entry| {
@@ -5939,13 +5939,20 @@ impl ResourceContext {
 
     const BASE_ENTRY_LIMIT: usize = 8;
 
-    /// The one entry whose range is named from `base`, whether owned or
-    /// viewed. One indexed lookup.
-    pub(in crate::kernel) fn unique_memory_range_with_base(
-        &self,
-        base: &Address,
-    ) -> Option<&MemoryRange> {
-        self.memory_entry_with_base(base, None)?.1.memory_range()
+    /// The entries over `range`'s base. Where many share it, those with its
+    /// start bound as written. At most two indexed lookups.
+    fn memory_entries_beside(&self, range: &MemoryRange) -> Option<&ResourceEntryIds> {
+        crate::instrumentation::record_deterministic_work(1);
+        let few = |entries: &&ResourceEntryIds| entries.len() <= Self::BASE_ENTRY_LIMIT;
+        let index = &self.storage.index;
+        let same_base = index.memory_by_base.get(range.base())?;
+        if few(&same_base) {
+            return Some(same_base);
+        }
+        index
+            .memory_by_base_start
+            .get(&(range.base().clone(), range.start_bound.clone()))
+            .filter(few)
     }
 
     fn memory_entry_with_base(

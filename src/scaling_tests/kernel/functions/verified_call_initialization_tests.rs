@@ -307,3 +307,86 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
         }
     }
 }
+
+/// `p[4 * index..4 * index + 3]`, claimed written.
+fn claimed_piece(index: i32) -> MemoryRange {
+    MemoryRange::new(
+        parameter_address(990_000),
+        &crate::kernel::test_terms::int32_literal(4 * index as u32),
+        &crate::kernel::test_terms::int32_literal(4 * index as u32 + 3),
+    )
+    .claimed_written(true)
+}
+
+fn holding_claimed_pieces(count: i32) -> ExecutionState {
+    let resources = (0..count).fold(ResourceContext::new(), |resources, index| {
+        resources
+            .try_compose_with_fact(
+                ResourceFact::own_memory(claimed_piece(index)),
+                &PureFactContext::new(),
+            )
+            .unwrap()
+    });
+    ExecutionState::new().with_resource_context(resources)
+}
+
+#[test]
+fn a_written_claim_is_found_beside_any_number_over_the_same_base() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = holding_claimed_pieces(count);
+        let assumptions = PureFactContext::new();
+        let last = claimed_piece(count - 1);
+        let past = claimed_piece(count);
+        let ((held, missed), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                held_range_is_written(&state, &last, &assumptions),
+                held_range_is_written(&state, &past, &assumptions),
+            )
+        });
+        assert!(held && !missed);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn a_join_compares_only_the_clauses_an_arm_changed() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = holding_claimed_pieces(count);
+        let assumptions = PureFactContext::new();
+        let first = claimed_piece(0);
+        let refolded = |claimed: bool| {
+            let piece = ResourceFact::own_memory(first.clone().claimed_written(claimed));
+            let resources = state
+                .resources()
+                .clone()
+                .without_fact_incrementally(&piece, &assumptions)
+                .unwrap()
+                .try_compose_with_fact(piece, &assumptions)
+                .unwrap();
+            state.clone().with_resource_context(resources)
+        };
+        let (kept, dropped) = (refolded(true), refolded(false));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let joined = state.clone().with_claims_every_arm_makes(&[&state, &kept]);
+            assert!(held_range_is_written(&joined, &first, &assumptions));
+            // The clauses are equal; only what they claim differs.
+            let joined = state
+                .clone()
+                .with_claims_every_arm_makes(&[&state, &dropped]);
+            assert!(!held_range_is_written(&joined, &first, &assumptions));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+        "{samples:?}"
+    );
+}

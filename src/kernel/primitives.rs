@@ -13216,6 +13216,10 @@ pub(super) struct ResourceContextIndex {
     /// equalities can then find only the facts whose bases they identify,
     /// without scanning every resource in an aliased block.
     pub(super) memory_by_base: PersistentMap<Address, ResourceEntryIds>,
+    /// The same facts keyed by their base and their start bound as written, so
+    /// a clause that claims written bytes is found beside any number of
+    /// others over the same base.
+    pub(super) memory_by_base_start: PersistentMap<(Address, StoredMachineTerm), ResourceEntryIds>,
     /// Ownership-only exact-base buckets. Validity checks must not filter
     /// read observations out of the general memory bucket.
     pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
