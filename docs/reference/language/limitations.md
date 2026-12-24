@@ -257,7 +257,11 @@ needs no `separate(...)` for them
 (`mdtests/a_views_clause_is_separate_from_an_owns_clause.md`). Two `views`
 clauses, or `viewable(...)` facts, may name overlapping memory: add
 `separate(memory(...), memory(...))` when a proof depends on their
-non-overlap.
+non-overlap. The pieces one resource owns are separate from one another in a
+`views` clause too. A call that names one object for two of them is refused
+(`mdtests/one_cell_does_not_back_a_view_of_a_pair.md`); give each its own
+`views` clause where the arguments may be one object
+(`mdtests/a_view_of_a_pair_is_lent_from_separate_pieces.md`).
 
 ## Requirements cannot freely read memory
 

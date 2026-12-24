@@ -1079,6 +1079,7 @@ fn loop_state_components_match_at_back_edge_inner(
         aggregate_destination: _,
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
+        returns_record: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -1114,11 +1115,16 @@ fn loop_state_components_match_at_back_edge_inner(
         .resources()
         .clone()
         .without_owned_instance_read_views();
+    // The next pass starts in the memory this one ends in, so a named resource
+    // the head holds covers what its body reads there. Read in the head's own
+    // memory, `owns d[0..*n]` would be returned by the old cells after a store
+    // to `*n`.
+    let back_edge = next_state.program_point();
     if !crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
         composite_resource_definitions,
-        &top_state.program_point(),
+        &back_edge,
         &top_resources,
-        &next_state.program_point(),
+        &back_edge,
         &next_resources,
         assumptions,
     ) {
@@ -3614,6 +3620,7 @@ fn loop_exit_state_difference(
         next_local_frame,
         next_local_lifetime,
         enclosing_frame_holds_locals,
+        returns_record,
         step_results,
         aggregate_step_objects,
         literal_values,
@@ -3718,6 +3725,7 @@ fn loop_exit_state_difference(
         "enclosing frame holds automatic objects",
         values
     );
+    component!(returns_record, "function returns a record", values);
     component!(aggregate_step_objects, "aggregate expression storage");
     component!(literal_values, "literal objects");
     component!(step_results, "call results");

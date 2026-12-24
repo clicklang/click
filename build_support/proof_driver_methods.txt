@@ -10,6 +10,8 @@ apply_named_have_step
 apply_prepared_theorem
 apply_range_fold_steps
 prove_application_obligation
+prove_theorem_obligations
+prove_theorem_premises
 apply_selected_theorem_application
 apply_step
 with_checked_body
@@ -18,6 +20,8 @@ apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
 apply_cited_rewrite
+apply_cited_uintn
+apply_unsigned_comparison
 apply_cited_planned_theorem
 apply_planned_theorem_step
 apply_step_with_obligation_proofs

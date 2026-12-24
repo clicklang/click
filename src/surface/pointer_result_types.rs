@@ -37,6 +37,16 @@ impl FunctionParameter {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
         self.click_type().pointer_object_class()
     }
+
+    /// The type parameter `T` of a `T*` parameter.
+    pub(super) fn element_type_parameter(&self) -> Option<String> {
+        match self.click_type() {
+            ClickType::Program(InterfaceType::Pointer(
+                interned!(InterfaceType::Parameter(element)),
+            )) => Some(element.name().to_string()),
+            _ => None,
+        }
+    }
 }
 
 /// The nominal class in a logical declaration constrains what can be

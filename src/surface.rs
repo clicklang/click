@@ -375,6 +375,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "check_termination_local",
     "check_termination_component",
     "check_termination_callbacks",
+    "check_uintn",
 ];
 
 /// Stable identifiers for the documented Surface Click declaration,
@@ -8325,6 +8326,7 @@ pub enum ProofTactic {
     /// The parser reads its written `close()` as `Close`.
     CloseUnreachable,
     CloseByFact,
+    CheckUintn(Vec<SyntaxProposition>),
     ArithmeticUsing(Vec<SyntaxProposition>),
     /// An internal introduction step used while building a checked scope.
     Intro,
@@ -8423,6 +8425,7 @@ pub enum SimpleTactic {
     Witness,
     LetSatisfy,
     Termination,
+    CheckUintn,
     CloseByFact,
     Intro,
     Enumerate,
@@ -8780,6 +8783,12 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("check_uintn"),
+        id: "check-uintn",
+        syntax: "check_uintn(",
+        class: "simple",
+    },
+    PublicTacticForm {
         builtin_name: Some("deduce"),
         id: "deduce",
         syntax: "deduce(",
@@ -8972,6 +8981,7 @@ impl ProofTactic {
             Self::CloseByFact | Self::CloseUnreachable => {
                 TacticClass::Simple(SimpleTactic::CloseByFact)
             }
+            Self::CheckUintn(_) => TacticClass::Simple(SimpleTactic::CheckUintn),
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
             Self::Intro | Self::IntroAs(_) | Self::IntroBinder(_) => {

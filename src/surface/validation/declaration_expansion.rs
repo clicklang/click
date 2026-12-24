@@ -1829,7 +1829,8 @@ fn expand_declared_resource_tactic(
         | ProofTactic::Instantiate { .. }) => {
             expand_declared_resource_tactic_with_expressions(tactic, resource_definitions)
         }
-        tactic @ (ProofTactic::ArithmeticUsing(_)
+        tactic @ (ProofTactic::CheckUintn(_)
+        | ProofTactic::ArithmeticUsing(_)
         | ProofTactic::ApplyFact(_)
         | ProofTactic::ApplyFactUsing { .. }
         | ProofTactic::Rewrite(_)
@@ -2123,6 +2124,12 @@ fn expand_declared_resource_tactic_with_propositions(
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<ProofTactic, ClickError> {
     match tactic {
+        ProofTactic::CheckUintn(premises) => Ok(ProofTactic::CheckUintn(
+            premises
+                .into_iter()
+                .map(|premise| expand_declared_resource_proposition(premise, resource_definitions))
+                .collect::<Result<_, _>>()?,
+        )),
         ProofTactic::ArithmeticUsing(premises) => Ok(ProofTactic::ArithmeticUsing(
             premises
                 .into_iter()
