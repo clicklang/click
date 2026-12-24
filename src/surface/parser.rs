@@ -966,10 +966,39 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether `&x` between `before` and `after` only names `x` itself, as in
+/// `*(&x)`, `memory((&x)[..])` and `memory(((&x) as (T *))[..])`.
+fn names_the_object(before: &[Token], after: &[Token]) -> bool {
+    let mut open = before
+        .iter()
+        .rev()
+        .take_while(|token| matches!(token, Token::LParen))
+        .count();
+    let outer = before.len().checked_sub(open + 1).map(|at| &before[at]);
+    if matches!(outer, Some(Token::Star)) {
+        let mut closing = after.iter().take(open);
+        return closing.all(|token| matches!(token, Token::RParen));
+    }
+    if open < 2 || !matches!(outer, Some(Token::Ident(name)) if name == "memory") {
+        return false;
+    }
+    for token in after {
+        match token {
+            Token::LBracket => return open == 1,
+            Token::LParen => open += 1,
+            Token::RParen if open > 1 => open -= 1,
+            Token::Ident(_) | Token::Star => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Every name in the operand of an `&` in `tokens`: `i` in `&i`,
 /// `&program::i`, `&(i)` and `&at(point, i)`. A binary `&` counts its right
 /// operand too. `&p->next` and `&p[n]` are addresses in what `p` points at,
-/// not of `p`.
+/// not of `p`. `*(&i)` is `i`, and the range in `memory((&i)[0..1])` is
+/// `memory(i)`. None gives a proof the address of the local.
 fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     // Where the operand read last ends: every name in it is already counted.
@@ -989,6 +1018,10 @@ fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
                 Some(Token::Arrow | Token::LBracket)
             )
         {
+            continue;
+        }
+        if path > 0 && names_the_object(&tokens[..at], &tokens[read + path..]) {
+            read += path;
             continue;
         }
         let mut depth = 0u32;
@@ -3248,7 +3281,13 @@ impl Parser {
                 termination_span,
                 declaration_owners: BTreeMap::new(),
                 entry_module: None,
-                addressed_names: addressed_names(&self.tokens),
+                // `&` also writes a Rust reference type. Every local a Rust
+                // body never addresses counts as addressed by the proof.
+                addressed_names: if self.verifies_rust() {
+                    BTreeSet::new()
+                } else {
+                    addressed_names(&self.tokens)
+                },
                 source_spans: std::sync::Arc::new(SourceSpans {
                     proof_blocks: std::mem::take(&mut self.proof_block_spans),
                     proof_clauses: std::mem::take(&mut self.proof_clause_spans),
@@ -20155,6 +20194,17 @@ fn addressed_names_are_those_whose_own_address_is_written() {
     assert_eq!(names("&at(before, i) == j"), ["at", "before", "i"]);
     assert!(names("&i->next == &i[0] and i == *i").is_empty());
     assert_eq!(names("&a[&i] == 0"), ["i"]);
+    assert!(names("memory((&i)[0..1]) == memory(((&i) as (uint8 *))[0..4])").is_empty());
+    assert!(names("memory(*(&i)) == *&i").is_empty());
+    for source in [
+        "*(&i + 1)",
+        "f((&i)[0..1])",
+        "memory(p[&i])",
+        "memory((&i + 1)[0..1])",
+        "&(&i)[0]",
+    ] {
+        assert_eq!(names(source), ["i"], "{source}");
+    }
 }
 
 #[test]
