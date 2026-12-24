@@ -4557,7 +4557,12 @@ fn synthesize_surface_atomic_proposition(
                                 )
                             },
                         )?;
-                        if let Some(root) = value.producer_root() {
+                        // As a call argument: an address or a tag on one is
+                        // spelled by its numeric operand.
+                        if let Some(root) = value
+                            .producer_root()
+                            .or_else(|| value.retained().computed_address_word())
+                        {
                             raise_kernel_term(&root, parameter_binding, state, bound_variables)
                                 .map(|argument| typed_word_operand(argument, value.program_type()))
                                 .or_declined(|| {
