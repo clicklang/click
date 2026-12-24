@@ -88,8 +88,10 @@ index. A known cell can still rule out an incompatible typed load. See
 [Reinterpretation stays refused](#reinterpretation-stays-refused) and
 `design/effective-types.md` for the limits of that check.
 
-The transfer only adds observations the `bytes::equal` guarantee already
-justifies, and it refuses to plant a cell in four cases. The destination then
+The copy effect supplies typed observations beyond numeric `bytes::equal`.
+A comparison alone cannot transfer pointer bounds (see
+[C model differences](../concepts/c-model-differences.md)).
+The transfer skips a cell in four cases. The destination then
 keeps its post-havoc state, which has no cell there:
 
 1. **Split cell.** A cell the copied range does not completely cover.

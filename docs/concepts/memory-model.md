@@ -6,6 +6,8 @@ memory, write footprints, stack memory, and Click array refs.
 
 The memory model is central to Click. Many proof failures are aliasing or frame
 failures, not arithmetic failures.
+See [C model differences](c-model-differences.md) for pointer copies and
+comparisons on GCC and Clang.
 
 ## Version points
 
