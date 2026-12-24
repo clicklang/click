@@ -416,8 +416,8 @@ fn is_unemitted_inline(header: &[Token<'_>]) -> bool {
 
 /// What the assembly, asm label or section name at the start of `tokens` does
 /// that could rebind a symbol the closure uses, `is_used`. Assembly the
-/// compiler emits (`runs`) may hold instructions, and directives that place
-/// data in another section and come back. Every other directive is refused.
+/// compiler emits (`runs`) may hold only the statements `is_harmless` lists,
+/// and must return to the section it found.
 fn rebinds_symbol(
     tokens: &[Token<'_>],
     runs: bool,
@@ -438,42 +438,72 @@ fn rebinds_symbol(
             _ => None,
         })
         .collect::<String>();
-    let is_plain = |name: &str| {
-        name.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.$-".contains(&b))
-    };
     match *word {
-        "section" | "__section__" => return (!is_plain(&text)).then_some(text),
-        _ if is_used(&text) => return Some(text),
-        _ if runs => {}
-        _ => return None,
+        "section" | "__section__" => return (!is_plain_word(&text)).then_some(text),
+        _ if is_used(text.trim()) => return Some(text),
+        _ if !runs => return None,
+        _ => {}
     }
     let mut sections = 0_i32;
     for statement in text.split(['\n', ';']) {
         let mut statement = statement.trim();
         while let Some((label, after)) = statement.split_once(':')
-            && is_plain(label)
+            && is_plain_word(label)
+            && !is_used(label)
         {
-            if is_used(label) {
-                return Some(statement.to_owned());
-            }
             statement = after.trim();
         }
-        match statement.split_whitespace().next().unwrap_or("") {
-            ".section" | ".pushsection" => sections += 1,
-            ".previous" | ".popsection" => sections -= 1,
-            "" | ".align" | ".balign" | ".asciz" | ".string" | ".byte" | ".long" | ".quad"
-            | ".globl" | ".type" | ".size" => {}
-            first
-                if first.starts_with(|c: char| c.is_ascii_alphabetic())
-                    && !statement.contains('=') => {}
-            _ => return Some(statement.to_owned()),
+        match statement.split_whitespace().next() {
+            Some(".section" | ".pushsection") => sections += 1,
+            Some(".previous" | ".popsection") => sections -= 1,
+            _ => {}
         }
-        if !(0..=1).contains(&sections) {
+        if !is_harmless(statement, &is_used) || !(0..=1).contains(&sections) {
             return Some(statement.to_owned());
         }
     }
     (sections != 0).then_some(text)
+}
+
+/// Whether an assembly statement without its labels can define or change no
+/// symbol the closure uses, and leaves the statements after it alone: data, a
+/// section change, or an instruction. The characters are listed too, since a
+/// quote, comment or `=` would change how the assembler reads the text.
+fn is_harmless(statement: &str, is_used: impl Fn(&str) -> bool) -> bool {
+    let only = |text: &str, others: &[u8]| {
+        text.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || b" \t_.,$%()*+-@".contains(&b) || others.contains(&b)
+        })
+    };
+    let first = statement.split_whitespace().next().unwrap_or("");
+    let rest = &statement[first.len()..];
+    match first {
+        ".section" | ".pushsection" | ".asciz" | ".string" => {
+            // Whole strings: quotes in pairs, and no escapes.
+            only(rest, b"\"") && rest.matches('"').count() % 2 == 0
+        }
+        ".type" => {
+            only(rest, b"")
+                && rest
+                    .split_once(',')
+                    .is_some_and(|(name, _)| is_plain_word(name.trim()) && !is_used(name.trim()))
+        }
+        "" | ".previous" | ".popsection" | ".align" | ".balign" | ".byte" | ".long" | ".quad"
+        | ".globl" | ".size" => only(rest, b""),
+        _ => {
+            // An instruction, or the one symbol of an asm label.
+            first.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && is_plain_word(first)
+                && !is_used(first)
+                && !rest.trim_start().starts_with(':')
+                && only(rest, b"[]:")
+        }
+    }
+}
+
+fn is_plain_word(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_.$-".contains(&b))
 }
 
 /// A C string literal's characters, without their escapes.
@@ -992,6 +1022,19 @@ mod tests {
             r".section .data",
             r".previous",
             r".popsection; .pushsection x",
+            // Calls to an indirect function run what it returns.
+            r".type f, @gnu_indirect_function",
+            r".type g, @object",
+            // What an open comment or string swallows is not defined.
+            r"nop /*",
+            r#"nop\n .asciz \"x"#,
+            r#".pushsection x\n.asciz \"\\\"\n.popsection"#,
+            r"nop; g",
+            r"g : nop",
+            r"x%c0: nop",
+            r"x%c0 : nop",
+            r"nop # g",
+            r"nop {|}",
         ] {
             let error = unit(&format!(
                 "int o(void) {{\n  asm(\"{assembly}\");\n  return 0;\n}}"
@@ -1009,6 +1052,8 @@ mod tests {
             r#"static inline int i(void) { asm(".set g, k"); return 0; } int (*p)(void) = i;"#,
             r#"static inline __attribute__((used)) int i(void) { asm(".set g, k"); return 0; }"#,
             r#"int o(void) { static int v asm("g") = 5; return v; }"#,
+            r#"int o(void) { static int v asm("g ") = 5; return v; }"#,
+            r#"int o(void) { static int v asm("_z\n.set g, k\n") = 5; return v; }"#,
             r#"int o __attribute__((section(".text\n.set g, k\n"))) = 1;"#,
         ] {
             assert!(unit(declaration).is_err(), "accepted {declaration}");
@@ -1017,11 +1062,28 @@ mod tests {
             r#"int o(int x) { asm volatile("lock; incl %0" : "+m"(x)); return x; }"#,
             r#"int o(void) { asm("1: nop\n.pushsection x,\"a\"\n.long 1b\n.popsection"); return 0; }"#,
             r#"static inline int i(void) { asm(".set g, k"); return 0; }"#,
+            r#"int n; int o(int x) { asm("movl %%gs:%[n], %[x]" : [x] "=r"(x) : [n] "m"(n)); return x; }"#,
+            r#"int o(void) { asm(".type o_end, @object\no_end: nop"); return 0; }"#,
             r#"int o __attribute__((section(".init.text"))) = 1;"#,
         ] {
             let projection = unit(accepted).unwrap_or_else(|error| panic!("{accepted}: {error}"));
             assert!(!projection.text.contains("asm"), "{accepted}");
         }
+    }
+
+    /// glibc renames `sscanf` this way in C89 mode.
+    #[test]
+    fn an_omitted_function_may_call_through_an_unused_asm_label() {
+        let unit = |label: &str| {
+            let source = format!(
+                "{HEADER}int scan(int x) __asm__(\"\" \"{label}\");\nint g(void);\n{BODY}int f(void) {{ return g(); }}\nint o(void) {{ return scan(1); }}\n"
+            );
+            let (text, map) = CSourceMap::decode(&source).expect("line markers");
+            project_dependency_closure_with_options(&text, &map, &["f".to_owned()], true, false)
+        };
+        let projection = unit("__isoc99_scan").expect("an unused label");
+        assert!(!projection.text.contains("scan"));
+        assert!(unit("g").is_err());
     }
 
     #[test]

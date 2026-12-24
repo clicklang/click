@@ -759,12 +759,14 @@ Three rules keep the omission checked rather than permissive:
   without being named.
 - Omitted assembly must not be able to change a symbol the closure uses, since
   the claim is about the functions the retained names reach. Assembly the
-  compiler emits may hold instructions, labels the closure does not use, data,
-  `.globl`, `.type`, `.size` and `.align`, and may place data in another section
-  if it returns to the one it found. The projection is refused for every other
-  directive or symbol assignment, for a used label or asm label, and for a
-  section name with characters other than letters, digits, `_`, `.`, `$` and
-  `-`. Some harmless assembly is refused too, such as a file-scope `.set` of a
+  compiler emits may hold instructions, labels and `.type` for symbols the
+  closure does not use, data, `.globl`, `.size` and `.align`, and may place data
+  in another section if it returns to the one it found. The projection is refused
+  for any other directive, for a comment, symbol assignment or unpaired quote,
+  for an asm label that names a used symbol, and for a section name with
+  characters other than letters, digits, `_`, `.`, `$` and `-`. An asm label that
+  names an unused symbol, as glibc writes for `sscanf` in C89 mode, is accepted.
+  Some harmless assembly is refused too, such as a file-scope `.set` of a
   private label. The body of an inline function counts only if the compiler
   emits it.
 
