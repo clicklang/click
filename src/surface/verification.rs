@@ -611,7 +611,8 @@ fn verify_click_file_theorems_with_environment(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(file)?,
-    );
+    )
+    .with_bounds(file);
     let function_source_registry = Arc::new(
         FunctionSourceRegistry::from_function_blocks(&combined_external_function_blocks(file)?)?
             .with_reference_bindings(&file.binding_contracts.written),
@@ -732,7 +733,8 @@ fn verify_click_file_theorem_context(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
-    );
+    )
+    .with_bounds(&file);
     let resource_environment =
         ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let spec_definitions = SpecDefinitions::of_file(
@@ -1565,6 +1567,7 @@ pub fn c_incremental_selection(
         c_library_values,
         c_target,
         thread_runtime,
+        bounds,
         algebraic_type_definitions,
         predicate_definitions,
         click_function_definitions,
@@ -1600,6 +1603,7 @@ pub fn c_incremental_selection(
         || *verify_interfaces != baseline_file.verify_interfaces
         || *c_library_values != baseline_file.c_library_values
         || *c_target != baseline_file.c_target
+        || *bounds != baseline_file.bounds
         || *thread_runtime != baseline_file.thread_runtime
         || *algebraic_type_definitions != baseline_file.algebraic_type_definitions
         || *predicate_definitions != baseline_file.predicate_definitions
@@ -2452,7 +2456,8 @@ fn verify_program_in_context(
         let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
-        );
+        )
+        .with_bounds(&file);
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
@@ -5303,6 +5308,7 @@ impl parser::ProgramLayouts {
                 .map(|(name, instance)| (name.clone(), instance.value_type))
                 .collect(),
             rust_enums: execution.rust_enums.clone(),
+            rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),
@@ -6336,7 +6342,7 @@ pub(in crate::surface) fn build_function_environment(
             spec_definitions,
             resource_environment,
         )?;
-        let mut rule =
+        let rule =
             crate::kernel::program_external_function_rule(function.clone()).ok_or_else(|| {
                 crate::surface::lowering::opaque_contract_refusal(
                     name,
@@ -6358,16 +6364,6 @@ pub(in crate::surface) fn build_function_environment(
                 )
             })?;
             environment = environment.with_function_contract(contract);
-        }
-        // Bind the representation-copy effect to the exact standard-library
-        // declaration, never to the spelling. A user function that shadows the
-        // name with a different declaration keeps the plain external contract.
-        if is_recognized_representation_copy_block(function_block)? {
-            rule = rule.with_representation_copy(crate::kernel::RepresentationCopyEffect {
-                destination_argument: 0,
-                source_argument: 1,
-                bytes_argument: 2,
-            });
         }
         environment = environment
             .with_function(function)
@@ -6939,19 +6935,6 @@ fn check_trait_method_implementations(
         }
     }
     Ok(())
-}
-
-/// Whether `function_block` is the standard-library declaration that carries
-/// the checked byte-copy effect. Its argument positions are fixed by that
-/// declaration's parameter order.
-fn is_recognized_representation_copy_block(
-    function_block: &FunctionBlock,
-) -> Result<bool, ClickError> {
-    let name = function_block.signature().name();
-    if name != "memcpy" {
-        return Ok(false);
-    }
-    Ok(standard_library_function_block(name)?.as_ref() == Some(function_block))
 }
 
 /// An exact lowered range names one input clause, or records that multiple
@@ -7978,35 +7961,27 @@ fn resource_clause_to_resource_spec_with_metadata(
             )
             .map_err(|error| ClickError::new(error.to_string()))
         }
-        ResourceClause::ViewMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::View,
-            role,
-            retained_state,
-        )),
-        ResourceClause::OwnMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_uninitialized(segment.is_uninitialized())
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::Own,
-            role,
-            retained_state,
-        )),
+        ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
+            Ok(ResourceSpec::memory(
+                MemorySegment::new(
+                    segment.base.clone(),
+                    segment.start.clone(),
+                    segment.end.clone(),
+                )
+                .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
+                .with_uninitialized(segment.is_uninitialized())
+                .with_value_runs(
+                    crate::surface::lowering::contract_segment_value_runs(parameters, segment),
+                ),
+                if matches!(resource, ResourceClause::ViewMemory(_)) {
+                    KernelResourceAccessMode::View
+                } else {
+                    KernelResourceAccessMode::Own
+                },
+                role,
+                retained_state,
+            ))
+        }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
             "aggregate resource clauses must be expanded before one resource spec is required",
         )),

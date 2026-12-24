@@ -4487,6 +4487,17 @@ fn synthesize_surface_atomic_proposition(
             };
             return Some(SyntaxProposition::IsA { class, pointer });
         }
+        if let Some((owner, claim)) = crate::kernel::opaque_bounds_claim(proposition) {
+            return raise_opaque_bounds_claim(
+                &owner,
+                &claim,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+            .map(|expression| SyntaxProposition::Defined { expression })
+            .or_declined(|| format!("predicate {name}: no named pointer has these bounds"));
+        }
         let mut call_arguments = Vec::new();
         let mut index = usize::from(matches!(
             kernel_arguments.first(),
@@ -6141,11 +6152,8 @@ fn array_reference_names_version(
     selected: &ExecutionState,
 ) -> bool {
     pointer.pointer_payload().is_some_and(|value| {
-        selected
-            .program_point()
-            .indexed_array_version(value.node().address.atom())
-            .as_ref()
-            == Some(point)
+        crate::kernel::array_ref_read_point(&selected.program_point(), value.node().address.atom())
+            == *point
     })
 }
 
@@ -7277,6 +7285,49 @@ fn raise_distance_operand(
 /// binder's address from its retained form, and any other pointer through
 /// the address routes.
 /// A predicate's pointer argument, at the view the kernel passed.
+/// The address whose `defined(...)` states a claim about opaque bounds. The
+/// bounds' own identity selects the pointer that keeps them; an equal address
+/// with other bounds states another claim.
+fn raise_opaque_bounds_claim(
+    bounds: &Address,
+    claim: &crate::kernel::OpaqueBoundsClaim,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let (start, width) = match claim {
+        crate::kernel::OpaqueBoundsClaim::Covers { start, width } => (start, *width),
+        crate::kernel::OpaqueBoundsClaim::Contains(position) => {
+            named_pointer_bases(parameter_binding, Some(state)).find(|(_, pointer, _)| {
+                crate::kernel::pointer_keeps_opaque_bounds(pointer, bounds)
+            })?;
+            return synthesize_surface_pointer_expression(
+                position,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+    };
+    let owner = range_struct_owners(parameter_binding, state)
+        .into_iter()
+        .find(|owner| crate::kernel::pointer_keeps_opaque_bounds(&owner.pointer, bounds))?;
+    let offset = start
+        .shared_element_index_from_base_with_width(&owner.pointer, 1)?
+        .operand_view()
+        .word32_constant()?;
+    let member = owner
+        .layout
+        .fields_from_byte_offset(offset)
+        .take_while(|(_, field)| field.offset().bytes() == Some(offset))
+        .find(|(_, field)| field.byte_width() == width && field.array_shape().is_none())
+        .map(|(_, field)| match field.struct_name() {
+            Some(name) => ProgramType::struct_type(name),
+            None => field.interface_type().to_kernel_type(),
+        })?;
+    synthesize_member_address_in(start, width, member.ptr(), || [owner])
+}
+
 fn raise_predicate_pointer_argument(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
