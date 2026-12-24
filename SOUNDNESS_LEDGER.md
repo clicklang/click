@@ -1880,3 +1880,4 @@ generated in resource bodies. Speed not measured.
 - 14:54 (real): row 72 FULLY READY 6854c863 (v105): expansion/raise-lower same as master, rbtree 15/15, cJSON 30/30; text pr72.md, title "Name the state a `separate` or `contains` fact describes its resource in". Lane 17 next: cause of check-augmentation.py 15/45.
 - 14:56 (real): row 295 05e19ea460 BROKEN by lane 24: callee param with same name as a resource field (name capture; master accepts too). Lane 23 fixes scope and checks other places.
 - 15:02 (real): row 302 READY FOR USER 350cc333 (v106, 176 src), title "Protect a local's address only while the proof does not write it", text pr302.md. Fifteenth. Costs: q != &i after a call; recommend keeping per-function matching.
+- 15:03 (real): #7833 repair 717371db: rbtree 13/13, json-c 8/8, Bitcoin same, memcpy expansion cured. Left: nightly+stress, cJSON.
