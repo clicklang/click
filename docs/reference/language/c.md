@@ -251,9 +251,8 @@ target models
 A global with external linkage may not be named after one of these functions, one
 that compilers call themselves, or `stdin`, `stdout` or `stderr`: the linker
 would bind another file's use of the library's symbol to the object
-(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted, but
-Click does not check that the compiler's own calls to a function such as
-`memcpy` miss it.
+(`mdtests/a_global_named_strlen_is_refused.md`). A `static` one is accepted,
+except `memcpy`, `memmove`, `memset` and `memcmp`.
 The same refusal covers an external definition with the name and type of
 another library function that GCC or Clang knows, such as `abs`, `isdigit`,
 `isnan`, `floor`, `atoi`, `remove`, `access` or `rewind`. The compiler replaces
@@ -277,9 +276,18 @@ functions, as a C library does, verifies only under other names
 `mdtests/a_function_named_remove_at_the_library_type_is_refused.md`,
 `mdtests/a_function_named_remove_at_another_type_verifies.md`,
 `mdtests/an_abs_of_a_struct_is_refused.md`).
-A `static` function of the same name is the program's own, and its calls
-execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
-`mdtests/a_static_function_named_strlen_is_the_programs_own.md`).
+Click verifies a `static` function of the same name as the program's own, whose
+calls execute its body (`mdtests/a_program_definition_of_strlen_is_refused.md`,
+`mdtests/a_static_function_named_strlen_is_the_programs_own.md`). GCC compiles
+it so. Clang at `-O1` and above can still compile calls to a `static` function
+such as `floor`, `sqrt`, `abs` or `strlen` as the library's, so build that file
+with `-fno-builtin` under Clang.
+
+A `static` `memcpy`, `memmove`, `memset` or `memcmp` is refused. GCC and
+Clang call these for ordinary object copies, clears and comparisons, even with
+`-ffreestanding` or `-fno-builtin`, and in that file the calls reach the
+`static` body (`mdtests/a_static_memcpy_is_refused.md`,
+`mdtests/a_static_memset_is_refused.md`).
 
 The modeled `memcpy`, `memcmp` and `memset` take native object pointers through
 their `void *` parameters without source-level byte casts. Lowering supplies
