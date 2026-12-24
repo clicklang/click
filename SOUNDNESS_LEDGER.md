@@ -2133,3 +2133,4 @@ generated in resource bodies. Speed not measured.
 - 22:01 (real): variable-length follow-up to 305: now +182/-24, all 9 losses recoverable with 1-2 have lines (user list). 305 +42/-11, gate running. #7908 in queue. 7902 timing ok (lane 19) on old head. Lane 19 runs 295+7752 together d3f82b90 ~22:40.
 - 22:02 (real): USER: "yes for merging 7710" = full rule, ~1,664 lines, names + viewable refused. After 72, when tests/attacks/projects clean.
 - 22:02 (real): #7710 BLOCKED: gate fails 3 existing raise_lower_audit tests; unfold/observe/calls record contains(chain(p),..) facts the rule makes unwritable. Lane 14 measures dropping them vs recording on opened parts; new user question to come (existing tests change).
+- 22:05 (real): opened #7911 (nightly fixes, lane 2), auto-merge ON.
