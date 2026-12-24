@@ -201,7 +201,7 @@ fn check_range_initialization(
             .iter()
             .skip(1)
             .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
-    if !tracked {
+    if !tracked || (bytes.is_none() && super::unwritten_overlap::is_empty(range, assumptions)) {
         return true;
     }
     let width = range.element_width();
