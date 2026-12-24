@@ -133,6 +133,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6calleri",
       "name": "caller",
       "parameter_type_spellings": [
         "int"
@@ -261,6 +262,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_ZN5bytes5countEi",
       "name": "bytes_count",
       "parameter_type_spellings": [
         "int"
@@ -351,6 +353,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_ZN4list6appendEi",
       "name": "list_append",
       "parameter_type_spellings": [
         "int"
@@ -443,6 +446,7 @@
         "record_declaration_id": "c:@S@V",
         "record_name": "V"
       },
+      "link_symbol": "_ZN1V6lengthEi",
       "name": "V_length",
       "parameter_type_spellings": [
         "int"

@@ -132,6 +132,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4peekRK5Boxed",
       "name": "peek",
       "parameter_type_spellings": [
         "const Boxed &"
@@ -327,6 +328,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4readRK5Store",
       "name": "read",
       "parameter_type_spellings": [
         "const Store &"
@@ -381,6 +383,7 @@
         "record_declaration_id": "c:@S@Store",
         "record_name": "Store"
       },
+      "link_symbol": "_ZNK5Store3getEv",
       "name": "Store_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -523,6 +526,7 @@
         "record_declaration_id": "c:@S@Boxed",
         "record_name": "Boxed"
       },
+      "link_symbol": "_ZNK5Boxed3getEv",
       "name": "Boxed_get",
       "parameter_type_spellings": [],
       "parameters": [

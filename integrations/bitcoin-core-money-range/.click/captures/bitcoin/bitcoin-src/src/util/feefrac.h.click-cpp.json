@@ -281,6 +281,7 @@
         "record_declaration_id": "c:@S@FeeFrac",
         "record_name": "FeeFrac"
       },
+      "link_symbol": "_ZN7FeeFracpLERKS_",
       "name": "FeeFrac_operator_add_assign",
       "parameter_type_spellings": [
         "const FeeFrac &"
@@ -615,6 +616,7 @@
         "record_declaration_id": "c:@S@FeeFrac",
         "record_name": "FeeFrac"
       },
+      "link_symbol": "_ZN7FeeFracmIERKS_",
       "name": "FeeFrac_operator_subtract_assign",
       "parameter_type_spellings": [
         "const FeeFrac &"
@@ -772,6 +774,7 @@
         "record_declaration_id": "c:@S@FeeFrac",
         "record_name": "FeeFrac"
       },
+      "link_symbol": "_ZNK7FeeFrac7IsEmptyEv",
       "name": "FeeFrac_IsEmpty",
       "parameter_type_spellings": [],
       "parameters": [
@@ -942,6 +945,7 @@
         "record_declaration_id": "c:@S@FeeFrac",
         "record_name": "FeeFrac"
       },
+      "link_symbol": "_ZN7FeeFrac3MulEli",
       "name": "FeeFrac_Mul",
       "parameter_type_spellings": [
         "long",
@@ -1715,6 +1719,7 @@
         "record_declaration_id": "c:@S@FeeFrac",
         "record_name": "FeeFrac"
       },
+      "link_symbol": "_ZN7FeeFrac3DivEnib",
       "name": "FeeFrac_Div",
       "parameter_type_spellings": [
         "__int128",

@@ -583,6 +583,13 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
+        // An Integer theorem parameter can shadow a pointer in the caller's
+        // program bindings. Only an explicit program:: name sees past it.
+        if let SyntaxTerm::Binding(name) = expression
+            && typing.is_integer_binding(name)
+        {
+            return None;
+        }
         if let Some(ty) = self.arithmetic_name_type(expression, typing) {
             return ty.to_kernel_type().subscript_type();
         }

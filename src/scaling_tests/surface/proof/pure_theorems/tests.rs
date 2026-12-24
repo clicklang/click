@@ -1,4 +1,4 @@
-// Scaling tests for scalar induction script preparation and checked prefixes.
+// Scaling tests for pure theorem premises and induction scripts.
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -51,5 +51,27 @@ fn structural_induction_prefix_work_scales_with_explicit_helpers() {
             pair[1] <= pair[0] * 3,
             "structural prefix work scales with explicit helpers: {samples:?}"
         );
+    }
+}
+
+/// Each written premise belongs to the theorem. Adding conclusions must
+/// not replay all the premises for lowering or for each new proof root.
+#[test]
+fn pure_theorem_premises_are_indexed_once_across_conclusions() {
+    use crate::kernel::reasoning::path_facts::context_rebuild_entries;
+    for count in [2, 4, 8, 16] {
+        let mut source = String::from("theorem shared(x: int32) {\n");
+        for i in 0..count {
+            source.push_str(&format!("    requires x != {i};\n"));
+        }
+        for i in 0..count {
+            source.push_str(&format!("    ensures x != {i} by close();\n"));
+        }
+        source.push('}');
+        let before = context_rebuild_entries();
+        let verified = super::verify_instantiation_theorem(&source).unwrap();
+        let entries = context_rebuild_entries() - before;
+        assert_eq!(verified.requires.len(), count);
+        assert_eq!(entries, count, "conclusions={count}");
     }
 }
