@@ -1079,6 +1079,7 @@ fn loop_state_components_match_at_back_edge_inner(
         aggregate_destination: _,
         resource_bindings: _,
         enclosing_frame_holds_locals: _,
+        returns_record: _,
         // Which views opened resources held: provenance, and every pass
         // starts from the head's.
         opened_resource_views: _,
@@ -3619,6 +3620,7 @@ fn loop_exit_state_difference(
         next_local_frame,
         next_local_lifetime,
         enclosing_frame_holds_locals,
+        returns_record,
         step_results,
         aggregate_step_objects,
         literal_values,
@@ -3723,6 +3725,7 @@ fn loop_exit_state_difference(
         "enclosing frame holds automatic objects",
         values
     );
+    component!(returns_record, "function returns a record", values);
     component!(aggregate_step_objects, "aggregate expression storage");
     component!(literal_values, "literal objects");
     component!(step_results, "call results");

@@ -11,6 +11,20 @@ The unsigned arithmetic laws `integer::increment_gt`,
 `integer::subtract_with_borrow` and `integer::multiply_to_integer` are
 exercised in [uintn_library.md](uintn_library.md).
 
+The quotient and remainder observations `integer::divide_to_integer` and
+`integer::remainder_to_integer` appear in [uintn_word_laws.md](uintn_word_laws.md).
+
+The unsigned word laws `integer::and_commute`, `integer::and_associate`,
+`integer::or_commute`, `integer::and_or`, `integer::or_disjoint`,
+`integer::mask_keep`, `integer::xor_cancel`,
+`integer::complement_to_integer`, `integer::shift_zero`,
+`integer::shift_left_mul`, `integer::shift_left_exact`,
+`integer::shift_right_div`,
+`integer::shift_right_le`, `integer::quotient_remainder`,
+`integer::and_zero`, `integer::or_zero`, `integer::mask_subset`,
+`integer::mask_add_clear`, `integer::or_masked` are exercised in
+[uintn_word_laws.md](uintn_word_laws.md).
+
 The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
 [utf8_ranges.md](utf8_ranges.md).
 
@@ -2899,6 +2913,34 @@ theorem check_uint64_to_float32_le(a: uint64, b: uint64) {
 theorem check_uint64_to_float64_le(a: uint64, b: uint64) {
     requires to_integer(a) <= to_integer(b);
     ensures (a as double) <= (b as double) by { apply(click::float_order::uint64_to_float64_le(a, b)); }
+}
+
+theorem check_uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { apply(integer::uint64_large_is_negative(d)); }
+}
+
+theorem check_uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by { apply(integer::uint64_nonnegative_signed_bound(d)); }
+}
+
+theorem check_uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by { apply(integer::uint64_signed_step(d, k)); }
+}
+
+theorem check_uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { apply(integer::uint64_subtract_sum(a, b, c, k)); }
+}
+
+theorem check_uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by { apply(integer::uint8_pointer_distance_after_step(p, e, k)); }
 }
 ```
 

@@ -277,7 +277,17 @@ impl MachineBinaryOp {
     /// Unsigned 128-bit arithmetic is native. Division and remainder
     /// continue to use exact Integer terms with a separate domain.
     pub fn is_uint128_operator(self) -> bool {
-        matches!(self, Self::Add | Self::Subtract | Self::Multiply)
+        matches!(
+            self,
+            Self::Add
+                | Self::Subtract
+                | Self::Multiply
+                | Self::BitwiseAnd
+                | Self::BitwiseOr
+                | Self::BitwiseXor
+                | Self::ShiftLeft
+                | Self::ShiftRight
+        )
     }
 
     pub(in crate::kernel) fn is_shift(self) -> bool {
@@ -329,6 +339,9 @@ impl MachineBinaryOp {
             Self::BitwiseOr => left | right,
             Self::BitwiseXor => left ^ right,
             Self::ShiftLeft if right < u128::from(format.bits()) => left << right,
+            Self::ShiftRight if !format.is_signed() && right < u128::from(format.bits()) => {
+                left >> right
+            }
             _ => return None,
         };
         Some(bits & format.mask())
