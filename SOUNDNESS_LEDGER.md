@@ -1741,3 +1741,4 @@ generated in resource bodies. Speed not measured.
 - 09:00 (real): NEW row 303 (lane 21). Row 301 and lane 12's form are two defects: lane 5's rework closes lane 12's, lane 21's patch closes 301.
 - 09:02 (real): #7771 repair (lane 22): expansion audit 31,902 sites identical to base, 137/138 tests (1 = #7815, fixed since). Merging master f0774139 and gate, then only the user yes.
 - 09:04 (real): lane 12 rediscovered rows 46/95 (plain `fold(cell(&n))` of an unwritten local, then read): simple program, raises their priority.
+- 09:07 (real): row 228 trial on master 52ff6477 (v96, #7710 draft): gate 10,966, clippy, scaling pass; raise-lower 74 vs 73 (lane 14 checks the new one); two small costs ("no source spelling" on refold; which of two equal resources opens first); Rust run 1-2 h.
