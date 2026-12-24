@@ -136,15 +136,31 @@ impl AlgebraicValueType {
         let Self::Application(app) = self else {
             return None;
         };
-        match (app.name(), app.arguments()) {
-            ("type", []) => Some(AlgebraicType::type_value()),
-            ("any", []) => Some(AlgebraicType::any()),
-            _ => None,
+        if !app.arguments().is_empty() {
+            return None;
         }
+        AlgebraicType::spec_primitive_named(app.name())
     }
 }
 
 impl AlgebraicType {
+    /// Opaque, inhabited Click values that can also be fields of a model.
+    pub(super) fn spec_primitive_named(name: &str) -> Option<Self> {
+        match name {
+            "type" => Some(Self::type_value()),
+            "any" => Some(Self::any()),
+            "Representation" => Some(Self::representation()),
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn representation() -> Self {
+        static REPRESENTATION: LazyLock<AlgebraicType> = LazyLock::new(|| {
+            AlgebraicType::primitive(TypeApplication::new("Representation".into(), vec![]))
+        });
+        REPRESENTATION.clone()
+    }
+
     pub fn any() -> Self {
         static ANY: LazyLock<AlgebraicType> =
             LazyLock::new(|| AlgebraicType::primitive(TypeApplication::new("any".into(), vec![])));
