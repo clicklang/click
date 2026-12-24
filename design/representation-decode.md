@@ -1,7 +1,7 @@
 # Typed reads from representation equality
 
-Status: proposed. Nothing here is implemented. The
-[prototype](#prototype-evidence) added two function declarations to a scratch
+Status: accepted (2026-12-24). [Step 1](#order-of-work) is implemented for
+local destinations. The rest is not. The [prototype](#prototype-evidence) added two function declarations to a scratch
 build and stated the laws as assumed interface theorems.
 
 ## Design check
@@ -94,27 +94,24 @@ pointers and abstract types wait until each has a regression.
 
 ### 2. Mark a fully initialized copy as initialized
 
-`representation_copy_initialization` returns `None` when the source is fully
-initialized. The call then keeps the destination's old initialization, so an
-unwritten destination stays unwritten. The case below is backwards: it verifies
-without the second assignment and fails with it.
+*Implemented for local destinations.* `representation_copy_initialization`
+returned `None` for a fully initialized source. The call then kept the
+destination's old initialization, so an unwritten destination stayed unwritten.
+Writing *more* of the source could make a proof
+[fail](../mdtests/memcpy_of_written_bytes_initializes_an_unwritten_destination.md).
 
-```c
-#include <string.h>
-void change(unsigned char *p);   /* owns p[0..1] */
-int answer(void) {
-    unsigned char source[2], dest[2];
-    source[0] = 42;
-    source[1] = 7;               /* remove this line and it verifies */
-    change(source);
-    memcpy(dest, source, sizeof(source));
-    return dest[0];              /* read of uninitialized storage */
-}
-```
+The call now records the destination span when every source byte has evidence:
+it was written, zeroed or `defined`. Three cases stay as they were:
 
-When the source is initialized and the destination span is known, record that
-span as initialized. This is a defect in existing behavior and can land first,
-on its own. A symbolic span needs a separate rule and stays out of scope.
+- **A source that is only untracked**, such as `*s` under `views *s`. Its padding
+  may be unwritten, so the copy must not make those bytes
+  [readable](../mdtests/memcpy_of_a_viewed_struct_does_not_initialize_its_padding.md).
+  This includes `const int *s`: its contract states `defined(s[0])` as an
+  `int`, and the copy asks for bytes. Relating the two is part of step 3.
+- **A heap destination.** It has no declared type and takes the source's
+  (C11 6.5p6), so copied bytes alone do not make a typed read
+  [valid](../mdtests/byte_representation_untyped_source_frontier.md).
+- **A symbolic span**, which needs a separate rule.
 
 ### 3. Two small companion laws
 
@@ -165,7 +162,7 @@ its pointer counterpart as theorems without proofs. The proofs used explicit
 | `d[0]` after `memcpy(d, s, 4)` on `int *` | Verifies |
 | `d[0]` after an 8-byte copy on `int **` | Verifies |
 | Copy from `const int *s` into `int y = 0` | Verifies |
-| The same into an unwritten `int y` | `y == old(s[0])` is proved. The return is refused until change 2. |
+| The same into an unwritten `int y` | `y == old(s[0])` is proved. The return is refused until step 3 relates `defined(s[0])` to its bytes. |
 | `d[0]` through a wrapper that copies 4 bytes | Verifies |
 | `bytes::equal` from equal snapshots, by `representation_byte` | Verifies |
 | `d->x == old(s->y)` after a struct copy | Refused, as it should be |
@@ -206,19 +203,21 @@ its shape then costs an `apply`, not the proof.
 
 Each step is one PR with regressions for its accepted and refused cases.
 
-1. The initialization fix, with the program above.
+1. The initialization fix. *Done for local destinations.*
 2. The pointer spelling, with the held fact restated as a goal.
 3. `decode` and its law for `int32` and object pointers, then the other
-   integer types. Include the two refused cases, a dereference through a
+   integer types, and initialization from a typed `defined` source. Include
+   the two refused cases, a dereference through a
    recovered pointer, and expansion.
 4. `representation_byte` and `representation_shift`, with a two-part append.
 
-## Decisions for the maintainer
+## Decisions
 
-1. Is the one-point `decode` law the right form? The alternative is to let
-   `apply` carry a typed read at each array's own state.
-2. Should `close()` ever apply the law itself? This proposal says no. The
-   default proof of a struct copy through `memcpy` would still fail, but the
-   written proof is short. An automatic version would be a separate
-   slow-part change.
-3. May the initialization fix land before the rest is settled?
+The maintainer accepted these on 2026-12-24.
+
+1. The law is the one-point `decode` form, not a typed read that `apply`
+   carries at each array's own state.
+2. `close()` does not apply the law. A struct copy through `memcpy` needs a
+   short written proof. An automatic version would be a separate slow-part
+   change.
+3. The initialization fix lands first.
