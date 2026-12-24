@@ -9429,14 +9429,13 @@ pub(super) fn assumed_mutex_input_reservations(
     super::mutexes::MutexInputReservations::from_ranges_and_guards(ranges, guard_ranges)
 }
 
-/// Retain the checked residual and share the definition table. An access
-/// chooses a folded owner by address before its argument-direct body opens.
 /// The memory of `post_state`, a call's state whose writes are staged, with
 /// nothing known of what the callee hands back, and the ranges forgotten.
 /// The memory still stages the call's own writes, so its effect point
-/// records them and the forgetting together. The callee chose the contents of memory it did not take
-/// from the caller, so no earlier value of it stands. Consumed memory is
-/// forgotten already, and a block the call created has no earlier value.
+/// records them and the forgetting together. The callee chose the contents of
+/// memory it did not take from the caller, so no earlier value of it stands.
+/// Consumed memory is forgotten already, and a block the call created has no
+/// earlier value.
 #[allow(clippy::too_many_arguments)]
 fn forget_produced_memory(
     post_state: &ExecutionState,
@@ -9796,6 +9795,8 @@ pub(in crate::kernel) fn produced_memory_ranges(
     Ok(clauses)
 }
 
+/// Retain the checked residual and share the definition table. An access
+/// chooses a folded owner by address before its argument-direct body opens.
 pub(super) fn call_kept_ownership(
     residual: &ResourceContext,
     definitions: &Arc<[CompositeResourceDefinition]>,
