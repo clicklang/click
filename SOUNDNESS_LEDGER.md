@@ -2189,3 +2189,4 @@ generated in resource bodies. Speed not measured.
 - 23:19 (real): 295 lane 23: two Rust regressions fixed locally (no test edits), #7905 merged; equal-parameters loss still open; then gate, audit, trial merge.
 - 23:19 (real): cJSON 30/30 on joint master+7902(old head)+321+7903(08ec4fad). Row 321 cJSON done. New 7902 head building.
 - 23:22 (real): lane 26: 105 symbolic-offset cases newly accepted on OLD 7902 heads (never land them); new head 01911842 clippy ok, gate running, verdict 26 ~00:15. New named loss: written back through q with q + i == gb + i.
+- 23:28 (real): 281+311 lane 7 3c53a8fe5f (+937/-164 vs ~860 approved): NEW: Vec<T> std allocator = 24 bytes rule (needed for user #7905 owned-vectors, 23 proofs), view read of unknown-size value (~20 kernel lines, accepts more), 8 recaptures not 5. USER asked. Gate/clippy/nightly rust running.
