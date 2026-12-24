@@ -1710,3 +1710,4 @@ generated in resource bodies. Speed not measured.
 - 07:52 (real): third cJSON run PASSES 27/27: #7857 (649bf2b6), #7855 (f9f6e17d), lane 16 (4dfeb2c3). #7855 waits only for json-c (lane 19 building). Rows 151/160 refusal of `*(v[0])` functions hits 0 of 2,374.
 - 07:53 (real): lane 2 nightly run on f0e9bf2e, 1,300 of 3,276: new failure `machine_bridge_library_proofs_have_no_normalization_or_search` (probably #7845, the user's; lane 27 confirms and prepares a repair), `ordinary_pure_numeric_induction_...` (#7771; lane 22 checks).
 - 07:57 (real): #7861 (299) 354f5799 with master, auto-merge ON.
+- 08:00 (real): Rust import tests on master 46ab8ca2: 558/559 (the one left is lane 11 setup); lane 16 4dfeb2c3 same. Lane 16 now needs only the user yes and GitHub. Lane 9 cfe309a3 running.
