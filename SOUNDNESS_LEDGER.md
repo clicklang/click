@@ -2165,3 +2165,4 @@ generated in resource bodies. Speed not measured.
 - 22:40 (real): row 72 trial merge with master+#7902 = 273b5ccaf6 (local, v115), builds, 133 mdtests ok; gate + attacks next.
 - 22:40 (real): #7903 attack clean (lane 3, ~150). New narrow loss: owner of p[0..1] cannot prove p != own literal: ASKED USER. v113 pushed, CI; auto-merge after yes (then #7752 -> 114 etc).
 - 22:42 (real): row 322 consequence B: a moved-in allocation stays live after a helper frees it (q == p proved false; UB hidden). #7899: ~40 false claims all refused, no hole. Lane 16 does 4 untested areas.
+- 22:42 (real): #7710 option A: do not record contains facts for hiding resources (19aec8c924, +39/-3, total ~1,703; 3 test edits in raise_lower_audit.rs; no verdict differs in 1,086 mdtests). User question AFTER gate/audits. Allowing contains = unsound. Row 320 exact size +147/-72 = standing approval.
