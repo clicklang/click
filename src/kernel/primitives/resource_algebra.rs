@@ -16170,6 +16170,96 @@ mod shared_wide_bound_tests {
         assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
     }
 
+    /// `n` four-byte elements and the bytes after them are one range again
+    /// only when the bytes start exactly at `n * 4` and that product is
+    /// decided not to wrap.
+    #[test]
+    fn wide_merge_across_widths_needs_the_exact_unwrapped_split_point() {
+        use crate::kernel::test_terms::root_condition::{uint64_equal, uint64_less_equal};
+        use crate::kernel::test_terms::{binary_root, uint64_range, uint64_var};
+        let _session = VerificationSession::enter();
+        let base = Address::new("merge_across_widths".into(), AddressOffset::constant(0));
+        let literal = uint64_literal_root;
+        let count = uint64_var(Variable(1018601));
+        let other = uint64_var(Variable(1018602));
+        let times = |factor| binary_root!(UInt64, Multiply, count.clone(), literal(factor));
+        let plus = |term: KernelTerm, bytes| binary_root!(UInt64, Add, term, literal(bytes));
+        let range = |start, end, width| uint64_range(base.clone(), start, end, width);
+        let unbounded = PureFactContext::new();
+        let bounded = unbounded
+            .clone()
+            .assume_condition_field(uint64_less_equal(count.clone(), literal(100)), true);
+        let merge = |left: &MemoryRange, right: &MemoryRange, facts: &PureFactContext| {
+            let merged = merge_abutting_memory_ranges(left, right, facts);
+            let swapped = merge_abutting_memory_ranges(right, left, facts);
+            // Either order gives the same bytes, in either width.
+            assert_eq!(merged.is_some(), swapped.is_some());
+            if let (Some(merged), Some(swapped)) = (&merged, &swapped) {
+                assert_eq!(split_memory_range(merged, swapped, facts), Some(vec![]));
+                assert_eq!(split_memory_range(swapped, merged, facts), Some(vec![]));
+            }
+            merged
+        };
+
+        let elements = range(literal(0), count.clone(), 4);
+        // 1001 bytes are no whole number of elements, so the result is bytes.
+        for end in [1000, 1001] {
+            let tail = range(times(4), literal(end), 1);
+            let whole = merge(&elements, &tail, &bounded).expect("the pieces meet");
+            assert_eq!(
+                split_memory_range(&whole, &range(literal(0), literal(end), 1), &bounded),
+                Some(Vec::new()),
+            );
+            // `n * 4` may wrap, so these bytes may start anywhere.
+            assert_eq!(merge(&elements, &tail, &unbounded), None);
+        }
+
+        // A gap or an overlap smaller than an element, another multiple of the
+        // count, and an unrelated point.
+        for start in [
+            plus(times(4), 1),
+            plus(times(4), 3),
+            plus(times(4), 4),
+            plus(times(4), u64::MAX),
+            times(1),
+            times(2),
+            times(3),
+            times(8),
+            count.clone(),
+            other.clone(),
+        ] {
+            let tail = range(start, literal(1000), 1);
+            for facts in [&bounded, &unbounded] {
+                assert_eq!(merge(&elements, &tail, facts), None);
+            }
+        }
+
+        // A point known to equal the product is as good as the product, but
+        // still needs the bound.
+        let tail = range(other.clone(), literal(1000), 1);
+        let same = uint64_equal(other, times(4));
+        let known = bounded.assume_condition_field(same.clone(), true);
+        assert!(merge(&elements, &tail, &known).is_some());
+        let known = unbounded.clone().assume_condition_field(same, true);
+        assert_eq!(merge(&elements, &tail, &known), None);
+
+        // Widths of which neither divides the other, and a constant product
+        // that wraps to the start of the bytes.
+        let six = range(literal(6), literal(10), 6);
+        assert_eq!(
+            merge(&range(literal(0), literal(9), 4), &six, &unbounded),
+            None
+        );
+        assert_eq!(
+            merge(
+                &range(literal(0), literal(1 << 62), 4),
+                &range(literal(0), literal(8), 1),
+                &unbounded
+            ),
+            None
+        );
+    }
+
     #[test]
     fn symbolic_sizeof_access_covered_by_written_word_call_allocation() {
         let _session = VerificationSession::enter();
