@@ -1814,6 +1814,37 @@ impl MemorySplitOrigins {
     }
 }
 
+/// Whether the resources held permit a read, and the entry that does.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) struct ReadAuthority<'a> {
+    pub(in crate::kernel) held: bool,
+    supplier: Option<(&'a ResourceContext, ResourceEntryId)>,
+}
+
+impl From<bool> for ReadAuthority<'_> {
+    fn from(held: bool) -> Self {
+        Self {
+            held,
+            supplier: None,
+        }
+    }
+}
+
+impl ReadAuthority<'_> {
+    /// Whether the permitting entry holds none of the `size` bytes at `object`.
+    pub(in crate::kernel) fn is_apart_from(
+        self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.held
+            && self.supplier.is_some_and(|(resources, entry)| {
+                resources.supplier_is_apart(entry, object, size, assumptions)
+            })
+    }
+}
+
 impl ResourceContext {
     /// Install transferred guard custody using its exact authority key.
     /// The owning rule has consumed its supplier; this checks exclusivity
@@ -8231,30 +8262,83 @@ impl ResourceContext {
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
+        self.designated_memory_read(pointer, provenance, byte_width, assumptions)
+            .held
+    }
+
+    /// Whether the read is permitted, and by which held entry.
+    pub(in crate::kernel) fn designated_memory_read(
+        &self,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
+        byte_width: u32,
+        assumptions: &PureFactContext,
+    ) -> ReadAuthority<'_> {
         if self.symbolic_object_holds_field(pointer, provenance, byte_width, assumptions) {
-            return true;
+            return true.into();
         }
-        if let Some(entries) = self.read_access(pointer, byte_width, assumptions) {
-            let entry = entries.entry();
-            crate::instrumentation::record_deterministic_work(1);
-            let resource = self.fact(entry);
-            let Some(address) = entries.address() else {
-                return false;
-            };
-            if provenance.is_some_and(|provenance| {
-                resource.memory_range().is_none_or(|range| {
-                    !assumptions
-                        .access_provenance_matches_bytes(provenance, pointer, byte_width, range)
-                })
-            }) {
-                return false;
-            }
-            if memory_resource_fact_permits_read(resource, &address, byte_width, assumptions) {
-                return true;
-            }
+        let Some(entries) = self.read_access(pointer, byte_width, assumptions) else {
+            return false.into();
+        };
+        let entry = entries.entry();
+        crate::instrumentation::record_deterministic_work(1);
+        let resource = self.fact(entry);
+        let Some(address) = entries.address() else {
+            return false.into();
+        };
+        if provenance.is_some_and(|provenance| {
+            resource.memory_range().is_none_or(|range| {
+                !assumptions.access_provenance_matches_bytes(provenance, pointer, byte_width, range)
+            })
+        }) {
+            return false.into();
+        }
+        ReadAuthority {
+            held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
+            supplier: Some((self, entry)),
+        }
+    }
+
+    /// Whether what permits a read holds none of the `size` bytes at
+    /// `object`: another entry owns them, and the two are owned together or
+    /// stated separate. No index within either entry takes part.
+    fn supplier_is_apart(
+        &self,
+        supplier: ResourceEntryId,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        // What an owner lets one observe is that owner's own bytes.
+        let independent = |entry: ResourceEntryId| {
+            !self.storage.supported_by.contains_key(&entry)
+                && !self
+                    .storage
+                    .support_occurrence_by_projection
+                    .contains_key(&entry)
+        };
+        let Some((owner, owned)) =
+            self.owned_memory_member_covering_access(object, size, assumptions)
+        else {
+            return false;
+        };
+        if owner == supplier || !independent(owner) || !independent(supplier) {
             return false;
         }
-        false
+        let read = self.fact(supplier);
+        read.is_own()
+            || read.memory_range().is_some_and(|range| {
+                [[owned, range], [range, owned]]
+                    .into_iter()
+                    .any(|[left, right]| {
+                        let separate = Proposition::ResourceSeparate {
+                            left: Box::new(Resource::Memory(left.clone())),
+                            right: Box::new(Resource::Memory(right.clone())),
+                        };
+                        assumptions.states_prepared_memory_separation(&separate)
+                            || assumptions.proves_exact(&separate)
+                    })
+            })
     }
 
     /// Bounds evidence for a position, including the one-past endpoint.

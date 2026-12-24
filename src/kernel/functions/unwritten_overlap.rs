@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::exact_shifted_range;
+use crate::kernel::primitives::{ReadAuthority, exact_shifted_range};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -52,10 +52,15 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     pointer: &Address,
     width: u32,
+    authority: ReadAuthority<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
     memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
+        // What permits the read may hold none of the object, at any index.
+        if i32::try_from(size).is_ok() && authority.is_apart_from(object, size, assumptions) {
+            return false;
+        }
         let (bases, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
@@ -76,6 +81,8 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     })
 }
 
+/// Whether the clauses held together, or a stated separation, keep the whole
+/// object apart from the whole read.
 fn separate_from_object(
     object: &Address,
     size: u32,
@@ -83,13 +90,10 @@ fn separate_from_object(
     width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    let (first, end) = (
-        KernelTerm::int32_literal(0),
-        KernelTerm::int32_literal(size),
-    );
-    let object = MemoryRange::new_with_element_width(object.clone(), &first, &end, 1);
-    crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(
-        &object,
+    // Looked up by address: this scans no separations held.
+    crate::kernel::memory_history::indexed_store_byte_separation_evidence(
+        object,
+        size,
         pointer,
         width,
         assumptions,

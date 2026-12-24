@@ -286,6 +286,7 @@ pub(super) fn aggregate_copy_meets_unwritten_storage(
             memory,
             &source.offset_by_layout(offset),
             bytes,
+            false.into(),
             assumptions,
         )
     };

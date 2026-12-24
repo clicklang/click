@@ -157,7 +157,7 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
         memory.may_read_uninitialized_object(&pointer, 4)
     });
     let (meets, after) = crate::instrumentation::measure_deterministic_work(|| {
-        super::read_may_meet_unwritten_object(&memory, &pointer, 4, &assumptions)
+        super::read_may_meet_unwritten_object(&memory, &pointer, 4, false.into(), &assumptions)
     });
     assert!(!spelled && !meets);
     [before, after]
@@ -238,5 +238,60 @@ fn a_struct_copy_check_is_linear_in_its_members() {
         }
         let beside = [1, 8, 64, 512].map(|objects| struct_copy_work(8, objects, written));
         assert!(beside.iter().all(|work| *work == beside[0]), "{beside:?}");
+    }
+}
+
+/// Work of `reads` reads of an owned `p[0]` beside `objects` unwritten cells
+/// under other pointers, all shown separate by the owners held together or
+/// by one stated separation each.
+fn separated_read_work(objects: u32, reads: u32, stated: bool) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = |variable: u64| {
+        MemoryRange::new_with_element_width(
+            parameter_address(variable),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(4),
+            1,
+        )
+    };
+    let read = cell(990_000);
+    let mut memory = SymbolicMemory::new();
+    let mut held = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(read.clone()));
+    let mut assumptions = PureFactContext::new();
+    for index in 0..objects {
+        let object = cell(1_000_000 + u64::from(index));
+        memory = memory.with_uninitialized_object(object.base().clone(), 4);
+        if stated {
+            assumptions = assumptions.assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(object)),
+                right: Box::new(Resource::Memory(read.clone())),
+            });
+        } else {
+            held = held.unchecked_with_fact(ResourceFact::own_memory(object));
+        }
+    }
+    if !stated {
+        assumptions = assumptions.assume_proposition(Proposition::ResourceComposition(held));
+    }
+    let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+        (0..reads).any(|_| {
+            super::read_may_meet_unwritten_object(&memory, read.base(), 4, false.into(), &assumptions)
+        })
+    });
+    assert!(!meets, "{objects} objects, stated: {stated}");
+    work
+}
+
+#[test]
+fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
+    for stated in [false, true] {
+        let beside = [16, 32, 64, 128].map(|objects| separated_read_work(objects, 4, stated));
+        let reads = [4, 8, 16, 32].map(|reads| separated_read_work(16, reads, stated));
+        eprintln!("stated: {stated}, objects: {beside:?}, reads: {reads:?}");
+        for work in [beside, reads] {
+            for sizes in work.windows(2) {
+                assert!(sizes[1] <= 2 * sizes[0] + 64, "stated: {stated}, {work:?}");
+            }
+        }
     }
 }
