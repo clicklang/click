@@ -6540,14 +6540,26 @@ fn dispatch_through_cpp_objects(
             .or_default()
             .extend(reached.map(objects));
     }
-    for name in externals.filter(|name| !interfaces.contains_key(name.as_str())) {
-        if let Some(function) = functions.get(name.as_str()) {
+    let externals = externals.collect::<BTreeSet<_>>();
+    for name in &externals {
+        let Some(function) = functions.get(name.as_str()) else {
+            continue;
+        };
+        let generic = function
+            .generic_instance()
+            .and_then(|generic| functions.get(generic).copied())
+            .unwrap_or(function);
+        // A call to a pure virtual method runs an override, which `dispatch`
+        // names: the exporter refuses the qualified call that would run a
+        // definition of the method's own. A class template's method at one
+        // type runs the template's, which may be proved here.
+        if !generic.is_pure_virtual() && externals.contains(generic.name()) {
             let reached = function
                 .parameters()
                 .iter()
                 .filter_map(|parameter| parameter.struct_name());
             let reached = reached.map(objects).collect::<Vec<_>>();
-            dispatch.entry(name).or_default().extend(reached);
+            dispatch.entry(name.clone()).or_default().extend(reached);
         }
     }
 }

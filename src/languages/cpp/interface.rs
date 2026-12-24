@@ -414,6 +414,7 @@ fn prepare_functions(
             }
             Ok(imported
                 .with_pure_cpp_override(pure_override)
+                .with_pure_virtual(source.is_pure_virtual())
                 .with_generic_instance(generic)
                 .with_trait_interface(interface)
                 .with_read_only_contract(observers.contains(&source.declaration_id))
