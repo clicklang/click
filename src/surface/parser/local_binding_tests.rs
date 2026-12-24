@@ -42,6 +42,13 @@ fn addressed_names_are_those_whose_own_address_is_written() {
         "&\"bindings.c\"::f.local(0)",
         "&u::f.local(0)",
         "&f.statement(0).local(i)",
+        "&(&i)[0]",
+        "&load<int32>(&i)",
+        "&*(f.local(0).storage(implicit) as (int32 *))",
+        "&*byte_offset(&i, 0)",
+        "byte_offset(&i, 0)",
+        "(&i + 1)[0]",
+        "p[*(&i + 1)]",
         "(f.local(0).storage(implicit) as (int32 *))",
     ] {
         assert_eq!(names(text), ["i"], "{text}");
@@ -52,15 +59,25 @@ fn addressed_names_are_those_whose_own_address_is_written() {
         "f.local(0)",
         "*&i",
         "*(&i)",
+        "(&i)[0]",
+        "((&i) as (int32 *))[0]",
+        "load<int32>(&i)",
+        "load<int32>(byte_offset(&i, 0))",
+        "*(f.local(0).storage(implicit) as (int32 *))",
         "&p[i]",
         "&*p",
         "&f.parameter(0)[0]",
     ] {
         assert!(names(text).is_empty(), "{text}");
     }
-    let mut parser = binding_parser("((&i) as (uint8 *))[0..4]", source);
-    parser.parse_current_contract_segment().unwrap();
-    assert!(parser.addressed_names.is_empty());
+    for text in [
+        "((&i) as (uint8 *))[0..4]",
+        "(byte_offset(&i, 0) as (int32 *))[0..1]",
+    ] {
+        let mut parser = binding_parser(text, source);
+        parser.parse_current_contract_segment().unwrap();
+        assert!(parser.addressed_names.is_empty(), "{text}");
+    }
 }
 
 #[test]

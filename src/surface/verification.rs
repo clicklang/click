@@ -1048,6 +1048,12 @@ fn changed_outside_proof_unit(
     target: &VerificationTarget,
 ) -> bool {
     let mut rewritten = proof_unit_erased_click_file(rewritten, target);
+    // An address the rewritten proof writes belongs to that proof. The replay
+    // takes the protected locals from the rewritten file, and no other proof
+    // can name this function's locals.
+    rewritten
+        .addressed_names
+        .clone_from(&baseline.addressed_names);
     // Import locations are diagnostic metadata. Expansion may prepend a
     // library import, moving an unchanged file import to another line.
     // Preserve the ordered paths as part of the semantic boundary.

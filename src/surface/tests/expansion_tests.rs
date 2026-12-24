@@ -25403,6 +25403,38 @@ fn returned_struct_pointer_lemmas_survive_expansion_and_retained_verification() 
 }
 
 #[test]
+fn a_rewritten_proof_may_write_an_address_and_gives_up_the_local() {
+    // The baseline protects `i`, whose address nothing writes. A rewrite may
+    // write it, and is then checked with `i` unprotected.
+    let proof = |body: &str| {
+        format!(
+            "verifying \"f.c\";\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {body} step(); close(); }}\n"
+        )
+    };
+    let kept = "have forall (p: int32*) { at(before, p[0]) == p[0] } by { intro() { close(); } }";
+    let address = "have &i == &i by { close(); }";
+    let sources = [("f.c", "int f(void) { int i; i = 1; i = 2; return i; }\n")];
+    let baseline = proof(kept);
+    let (session, _) = ProgramVerificationSession::new(&baseline, &sources).unwrap();
+    let check = |body: &str| {
+        let source = proof(body);
+        let at = expansion::position_at_offset(&source, source.find("ensures").unwrap());
+        session.verify_at(&source, at.line, at.column)
+    };
+    check(kept).unwrap();
+    check(address).unwrap();
+    let error = check(&format!("{address} {kept}")).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("could not establish `at(statement(2).entry, p[0]) == p[0]`"),
+        "{error}"
+    );
+    // The baseline's protection returns with the baseline's text.
+    check(kept).unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn claim_expansion_that_cites_a_library_theorem_by_path_rechecks_in_its_session() {
