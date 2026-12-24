@@ -12402,7 +12402,8 @@ fn candidate_composite_view_adapter(
         return Ok(None);
     }
     let head = ResourceFact::own(required.resource().clone());
-    let Some(frontier) = checked_one_level_frontier(&head, definitions, caller_state, assumptions)
+    let Some((frontier, written)) =
+        unheld_composite_frontier(&head, definitions, caller_state, assumptions)
     else {
         return Ok(None);
     };
@@ -12435,10 +12436,14 @@ fn candidate_composite_view_adapter(
         *unestablished = gap.take();
         Ok(None)
     };
+    // Both forms spend the pieces as written: nobody holds this head yet, so
+    // each piece needs authority of its own, also where two of them name the
+    // same bytes.
+    //
     // The materialized form: the caller's own owners already cover the
     // frontier piecewise, so the head is exactly those facts under another
     // name and recovery gives them back unchanged.
-    if let Some((remaining, restored)) = take_frontier(resources.clone(), &frontier, assumptions)
+    if let Some((remaining, restored)) = take_frontier(resources.clone(), &written, assumptions)
         && let Ok(materialized) = remaining.try_compose_with_fact(head.clone(), assumptions)
     {
         if !facts_hold {
@@ -12468,9 +12473,9 @@ fn candidate_composite_view_adapter(
         {
             return None;
         }
-        let owner_frontier =
+        let (owner_frontier, _) =
             checked_one_level_frontier(owner, definitions, caller_state, assumptions)?;
-        checked_frontier_coverage(owner_frontier, &frontier, assumptions)?;
+        checked_frontier_coverage(owner_frontier, &written, assumptions)?;
         Some(owner.clone())
     };
 
@@ -12512,13 +12517,13 @@ fn candidate_composite_view_adapter(
 /// The kernel's own one-level expansion of one owned composite head, read in
 /// the caller's memory. This is the same boundary the composite lend and
 /// `project` use, so nothing enters a borrow that the definition does not
-/// contain.
+/// contain. Returns the pieces merged, and as the body writes them.
 pub(super) fn checked_one_level_frontier(
     head: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     caller_state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Option<Vec<ResourceFact>> {
+) -> Option<(Vec<ResourceFact>, Vec<ResourceFact>)> {
     // Expand only the selected head. Checked construction attaches the trusted
     // equality graph before dependent children are added, without importing the
     // caller's ambient resources or changing the borrow's backing judgment.
@@ -12527,14 +12532,35 @@ pub(super) fn checked_one_level_frontier(
         .ok()?;
     #[cfg(test)]
     singleton.observe_composite_context();
-    let (_, children, _) = expand_composite_resource_fact_with_children(
+    let (_, children, written) = expand_composite_resource_fact_with_children(
         &singleton,
         head,
         definitions,
         Some(&caller_state.program_point()),
         assumptions,
     )?;
-    Some(children)
+    Some((children, written))
+}
+
+/// The frontier of a composite the caller does not hold. A held head's pieces
+/// are separate, so merging two that name the same bytes loses nothing. Here
+/// their separation is still to be shown: a caller that supplies the body must
+/// supply every written piece. Empty pieces need no authority and are left out.
+fn unheld_composite_frontier(
+    head: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    caller_state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<(Vec<ResourceFact>, Vec<ResourceFact>)> {
+    let (children, mut written) =
+        checked_one_level_frontier(head, definitions, caller_state, assumptions)?;
+    written.retain(|piece| {
+        piece.owned_quantity() != Some(0)
+            && !piece.memory_own_range().is_some_and(|range| {
+                super::primitives::memory_range_is_proven_empty(range, assumptions)
+            })
+    });
+    Some((children, written))
 }
 
 /// Consume the requested frontier from the owner's checked expansion alone.
@@ -12905,7 +12931,9 @@ fn string_literal_composite_holds(
         name: name.clone(),
         arguments: arguments.clone(),
     });
-    let Some(frontier) = checked_one_level_frontier(&owned, definitions, state, assumptions) else {
+    let Some((frontier, written)) =
+        unheld_composite_frontier(&owned, definitions, state, assumptions)
+    else {
         return Ok(false);
     };
     let within_literals = !frontier.is_empty()
@@ -12927,7 +12955,14 @@ fn string_literal_composite_holds(
                 _ => false,
             }
         });
-    if !within_literals {
+    if !within_literals
+        || !written_pieces_are_separate(&written, assumptions, |base| match base {
+            AddressBase::StringLiteral { bytes, .. } => {
+                u32::try_from(bytes.len()).ok().map(AllocationSize::int32)
+            }
+            _ => None,
+        })
+    {
         return Ok(false);
     }
     composite_definition_facts_hold(
@@ -12938,6 +12973,60 @@ fn string_literal_composite_holds(
         budget,
         CompositeFactCheck::Assembly(&mut None),
     )
+}
+
+/// Whether two memory pieces lie in different string literals. Those can share
+/// bytes, so holding both does not make them separate.
+fn names_two_string_literals(pieces: &[ResourceFact], assumptions: &PureFactContext) -> bool {
+    let mut literals = pieces
+        .iter()
+        .filter_map(ResourceFact::memory_range)
+        .filter(|range| {
+            range.is_string_literal()
+                && !super::primitives::memory_range_is_proven_empty(range, assumptions)
+        })
+        .map(|range| &range.base().base);
+    literals
+        .next()
+        .is_some_and(|first| literals.any(|other| other != first))
+}
+
+/// Whether the written memory pieces of a composite nobody holds are separate,
+/// where each lies in a block that needs no owner. Every piece is spent from
+/// one owner of its whole block, so bytes named twice are missing the second
+/// time.
+fn written_pieces_are_separate(
+    written: &[ResourceFact],
+    assumptions: &PureFactContext,
+    block_size: impl Fn(&AddressBase) -> Option<AllocationSize>,
+) -> bool {
+    if written.len() < 2 {
+        return true;
+    }
+    if names_two_string_literals(written, assumptions) {
+        return false;
+    }
+    let mut blocks = BTreeMap::new();
+    for piece in written {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(base) = piece.memory_range().map(|range| &range.base().base) else {
+            return false;
+        };
+        if blocks.contains_key(base) {
+            continue;
+        }
+        let Some(size) = block_size(base) else {
+            return false;
+        };
+        let start = Address::new(base.clone(), AddressOffset::constant(0));
+        blocks.insert(
+            base.clone(),
+            ResourceFact::own_memory(size.local_storage_range(start)),
+        );
+    }
+    let whole = ResourceContext::new_with_equalities(assumptions)
+        .unchecked_with_facts(blocks.into_values());
+    remove_frontier(whole, written, assumptions).is_some()
 }
 
 /// The pieces of a viewed composite whose checked one-level expansion is
@@ -12968,7 +13057,9 @@ fn local_storage_composite_pieces(
         return Ok(None);
     }
     let owned = ResourceFact::own(fact.resource().clone());
-    let Some(frontier) = checked_one_level_frontier(&owned, definitions, state, assumptions) else {
+    let Some((frontier, written)) =
+        unheld_composite_frontier(&owned, definitions, state, assumptions)
+    else {
         return Ok(None);
     };
     let mut pieces = Vec::with_capacity(frontier.len());
@@ -12981,7 +13072,11 @@ fn local_storage_composite_pieces(
         }
         pieces.push(ResourceFact::view_memory(range.clone()));
     }
-    if pieces.is_empty() {
+    if pieces.is_empty()
+        || !written_pieces_are_separate(&written, assumptions, |base| {
+            state.memory().block_allocation_size(base).cloned()
+        })
+    {
         return Ok(None);
     }
     let mut unestablished = None;
@@ -14097,17 +14192,25 @@ fn prepare_contract_resource_transfer_unexplained(
                 // needs enumerating.
                 let singleton = ResourceContext::new_with_equalities(assumptions)
                     .unchecked_with_fact(owned.clone());
-                let Some((_, expanded_children, _)) = expand_composite_resource_fact_with_children(
-                    &singleton,
-                    owned,
-                    interface.composite_resource_definitions(),
-                    Some(&caller_state.program_point()),
-                    assumptions,
-                ) else {
+                let Some((_, expanded_children, written)) =
+                    expand_composite_resource_fact_with_children(
+                        &singleton,
+                        owned,
+                        interface.composite_resource_definitions(),
+                        Some(&caller_state.program_point()),
+                        assumptions,
+                    )
+                else {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "could not check the frontier of a composite view".to_string(),
                     )));
                 };
+                // The callee may rely on the pieces being separate.
+                if names_two_string_literals(&written, assumptions) {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "a composite view cannot join pieces of two string literals, which may share storage".to_string(),
+                    )));
+                }
                 // A viewed piece is a description the head packages (a
                 // borrowing composite, step 7): it has no owner here to
                 // escrow, so it enters the borrow as a permitted description
@@ -25483,7 +25586,8 @@ mod unwritten_overlap;
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;
 pub(in crate::kernel) use unwritten_overlap::{
-    read_may_meet_unwritten_object, read_meets_unwritten_storage_through_an_alias,
+    bytes_are_written_through_an_alias, read_may_meet_unwritten_object,
+    read_meets_unwritten_storage_through_an_alias,
 };
 
 #[cfg(test)]
