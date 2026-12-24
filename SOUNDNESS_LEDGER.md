@@ -1577,3 +1577,4 @@ generated in resource bodies. Speed not measured.
 - 03:45: lane 16 CLEARED 228 at 308aadf3b8 (654 programs in all, none false); contracts that count units differently refine again; two small losses left.
 - 03:46: count is now 289 found.
 - 03:47: PR text for 287 saved (scratchpad `pr287.md`; title "Give captured C the standard macros' values, and refuse tests of the omitted ones"); nightly comparison and an update to "Not run" coming from lane 4.
+- 03:48: row 35 (lane 27, version 85): gate, Clippy, audits, cJSON, json-c, rbtree pass; nightly comparison left, then head. Two Bitcoin failures there are #7746 (lane 8).
