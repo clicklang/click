@@ -2013,7 +2013,7 @@ impl ScopedSpecTypes<'_> {
     ) -> Result<SpecValueType, ClickError> {
         use integer_inference::Part;
         let mut types = Vec::new();
-        for part in integer_inference::calculation(expression, false) {
+        for part in integer_inference::calculation(expression, None) {
             match part {
                 Part::Operand(leaf) => types.push(self.infer(leaf, true)?),
                 Part::Binary(term) => {

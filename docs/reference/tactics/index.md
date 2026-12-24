@@ -465,9 +465,10 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
-Pointer subtraction and relational pointer comparison require their operands to
-belong to the same object. A written step can prove
-`same_allocation(left, right)` at the operation even when it is already known.
+Relational pointer comparison requires its operands to belong to the same
+object, and pointer subtraction also requires their distance to fit in
+`ptrdiff_t`. A written step can prove `same_allocation(left, right)` or
+`defined(left - right)` at the operation even when it is already known.
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
@@ -1709,6 +1710,14 @@ Split such proofs with `have`. For an exact conversion the expression
 itself still needs a proof of both bounds. See
 `mdtests/uintn_observations.md` and `mdtests/uintn_reject_uncited.md`.
 
+Bitwise equality can use up to six independent word inputs. For
+example, `check_uintn((a & b : T) == 0)` proves that `(a | b : T)`
+equals `(a + b : T)`. A word disequality alone cannot tell which bit
+differs. A shift requires a count below the bit width. A quotient or
+remainder law requires a positive divisor and refers to the same dividend
+and divisor in that order. [Unsigned word laws](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md)
+show the library forms.
+
 ### Simplification with selected premises
 
 **Form:** `deduce(P, ...)`
@@ -2284,7 +2293,10 @@ base, `&q[j] != &q[0]`, whose indices have one width and format (`int32`, or
 `have j != 0` (written from the index words, as the store search writes its
 fact: `((m - 1) as int32) != 0`, `j != 0u64`) and proves it by `close()`.
 Then `apply(click::separation::distinct_elements(q, j, 0))` adds the address
-disequality as a fact, and `close()` discharges the goal from it.
+disequality as a fact, and `close()` discharges the goal from it. The law also
+needs both elements within one 2^64-byte span: `int32` indices and one-byte
+elements always are, and for other 64-bit indices `close()` proves it from their
+bounds, or misses.
 Expansion writes the `have`, the `apply`, and the final `close()`. Where the
 indices may be equal, the nested `close()` misses and the goal's ordinary
 refusal stands

@@ -6798,6 +6798,59 @@ fn chain_ordered_index_stores_in(
     (c_source, click_source)
 }
 
+/// Applying an element law reads its own premises, not the state: its span
+/// premises are proved by the index type (`int32`) or cited (`uint64`).
+#[test]
+fn applying_an_element_law_does_not_scan_unrelated_facts() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    for (index, span) in [
+        ("int32", ""),
+        (
+            "uint64",
+            "requires (to_integer(i) - to_integer(j) + 1) * to_integer(8u64) <= 18446744073709551616;
+             requires (to_integer(j) - to_integer(i) + 1) * to_integer(8u64) <= 18446744073709551616;",
+        ),
+    ] {
+        let work = [8, 32, 128].map(|unrelated| {
+            let parameters = (0..unrelated)
+                .map(|k| format!(", x{k}: {index}"))
+                .collect::<String>();
+            let facts = (1..unrelated)
+                .map(|k| format!("requires x{} != x{k};\n", k - 1))
+                .collect::<String>();
+            let source = format!(
+                "theorem apart(p: int64*, i: {index}, j: {index}{parameters}) {{
+                     requires i != j;
+                     {span}
+                     {facts}
+                     ensures &p[i] != &p[j] by {{
+                         apply(click::separation::distinct_elements(p, i, j));
+                         close();
+                     }}
+                 }}"
+            );
+            let (verified, events) = collect(|| verify_c_sources(&source, &[]));
+            verified.unwrap_or_else(|error| panic!("{unrelated} facts: {}", error.report()));
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    VerificationEvent::TacticFinished { tactic, work, .. }
+                        if tactic.tactic_name == "apply" =>
+                    {
+                        Some(work)
+                    }
+                    _ => None,
+                })
+                .expect("one application")
+        });
+        assert!(work[0] > 0);
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "{index}: {work:?} at 8, 32 and 128 unrelated facts"
+        );
+    }
+}
+
 /// Carry the checked value of the first cell across a store to a later index.
 fn step_preserving_first_ordered_cell(
     array: &str,

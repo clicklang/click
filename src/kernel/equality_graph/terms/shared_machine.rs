@@ -387,6 +387,24 @@ impl TermClasses {
                                 let zero = KernelTerm::machine_word(*format, 0);
                                 Some(self.intern_opaque_shared_machine(&zero, width))
                             }
+                            // A C count can widen to int64 where a uintn law
+                            // uses uint64. For the same valid literal, relate
+                            // just the two shifts. The counts keep their own
+                            // types, classes and definedness obligations.
+                            MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+                                if *format == MachineIntegerType::UInt64
+                                    && right_width == W::Bits64 =>
+                            {
+                                if let N::MachineLiteral(L::Int64(n @ 0..=63)) = right.node() {
+                                    let count =
+                                        self.intern_node(Node::literal(*format, *n as u128));
+                                    Some(self.intern_binary_operation(
+                                        *format, *operator, width, a, count,
+                                    ))
+                                } else {
+                                    None
+                                }
+                            }
                             _ => None,
                         }
                     } else {
@@ -708,6 +726,42 @@ impl TermClasses {
 mod tests {
     use super::*;
     use crate::kernel::{IntegerTerm, KernelTermImport, SharedMachineIntegerTerm};
+
+    #[test]
+    fn only_equal_in_range_literal_counts_link_the_two_unsigned_shifts() {
+        use crate::kernel::{MachineOperandView as V, test_terms::machine_variable};
+        use MachineBinaryOp::{ShiftLeft, ShiftRight};
+        use MachineIntegerType::{Int64, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = machine_variable(UInt64, Variable(982053));
+        let other = machine_variable(UInt64, Variable(982054));
+        let shift = |op, x: &KernelTerm, ty, count| {
+            KernelTerm::machine_binary_shared(
+                UInt64,
+                op,
+                [x.clone(), KernelTerm::machine_word(ty, count)],
+            )
+        };
+        for (op, different) in [(ShiftLeft, ShiftRight), (ShiftRight, ShiftLeft)] {
+            for n in [0, 1, 31, 59, 63, 64, u128::from(u64::MAX)] {
+                let signed = shift(op, &value, Int64, n);
+                let unsigned = shift(op, &value, UInt64, n);
+                for pair in [[&signed, &unsigned], [&unsigned, &signed]] {
+                    let mut classes = TermClasses::default();
+                    let [a, b] = classes.machine_classes(W::Bits64, pair.map(V::Shared));
+                    assert_eq!(classes.root(a) == classes.root(b), n < 64, "{op:?} {n}");
+                    for unrelated in [
+                        shift(op, &value, UInt64, n ^ 1),
+                        shift(op, &other, UInt64, n),
+                        shift(different, &value, UInt64, n.max(1)),
+                    ] {
+                        let node = classes.intern_shared_machine(&unrelated, W::Bits64);
+                        assert_ne!(classes.root(a), classes.root(node));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn registering_scalar_reads_keeps_points_addresses_and_widths_without_opening_words() {

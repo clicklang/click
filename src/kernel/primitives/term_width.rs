@@ -748,10 +748,12 @@ fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
         };
         // C promotes a shift count separately. A narrow count is a 32-bit word.
         if matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight) {
-            if width == Bits64 {
-                term_width(right)?;
-            } else {
-                expect_operand("narrow shift count", Bits32, right)?;
+            match width {
+                Bits64 => {
+                    term_width(right)?;
+                }
+                CarrierWidth::Bits128 => expect_operand("128-bit shift count", width, right)?,
+                _ => expect_operand("narrow shift count", Bits32, right)?,
             }
             expect_operand(shift_site, width, left)?;
         } else {
@@ -768,14 +770,14 @@ fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
             "format-carrying unary operator",
             format,
             op == crate::kernel::MachineUnaryOp::BitwiseNot,
-            false,
+            op == crate::kernel::MachineUnaryOp::BitwiseNot,
         )?;
         (
             width,
-            if width == Bits64 {
-                "64-bit operator"
-            } else {
-                "narrow operator"
+            match width {
+                Bits64 => "64-bit operator",
+                CarrierWidth::Bits128 => "128-bit operator",
+                _ => "narrow operator",
             },
         )
     };

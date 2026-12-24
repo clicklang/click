@@ -51,7 +51,15 @@ pub(super) enum Part<'a> {
     Binary(&'a T),
 }
 
-pub(super) fn calculation(expression: &T, narrow: bool) -> impl Iterator<Item = Part<'_>> {
+pub(super) fn calculation(
+    expression: &T,
+    context: Option<InterfaceType>,
+) -> impl Iterator<Item = Part<'_>> {
+    let word = matches!(
+        context,
+        Some(InterfaceType::Parameter(_) | InterfaceType::UInt128)
+    );
+    let bitwise = word || context.is_some_and(machine_context::is_narrow);
     let mut pending = vec![Part::Operand(expression)];
     std::iter::from_fn(move || {
         loop {
@@ -62,8 +70,13 @@ pub(super) fn calculation(expression: &T, narrow: bool) -> impl Iterator<Item = 
             instrumentation::record_deterministic_work(1);
             let (a, b) = match term {
                 T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => (a, b),
-                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if narrow => (a, b),
-                T::BitwiseNot(a) if narrow => {
+                T::Divide(a, b) | T::Remainder(a, b) | T::ShiftLeft(a, b) | T::ShiftRight(a, b)
+                    if word =>
+                {
+                    (a, b)
+                }
+                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if bitwise => (a, b),
+                T::BitwiseNot(a) if bitwise => {
                     pending.push(Part::Operand(a));
                     continue;
                 }

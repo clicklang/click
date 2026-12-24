@@ -15,8 +15,8 @@
 //! to `FORMATS` fails `every_format_is_tested_and_family_names_are_unique`
 //! until it has a test here. The byte-packing laws (`uint32_pack_uint16_*`,
 //! `uint32_from_le_bytes`) state a field layout of particular widths, and
-//! unsigned division and remainder at a symbolic divisor use kernel
-//! standard theorems. The wrapping difference order under `v < b`
+//! unsigned division and remainder at a symbolic divisor use a generic
+//! proof with a positive divisor. The wrapping difference order under `v < b`
 //! follows from `integer::difference_decreases_after_increment`. See
 //! `docs/internals/testing.md`, "Width-uniformity fixture".
 
@@ -563,6 +563,39 @@ fn width_family_representatives_close_at_every_format() {
         "representatives",
         &proved_theorems(families, &machine_integer::FORMATS),
     );
+}
+
+/// The concrete operator chosen for an unsigned calculation must agree
+/// with its specification at the top two words of the high-bit split.
+#[test]
+fn unsigned_operators_at_the_high_bit_of_every_format() {
+    let rows = machine_integer::FORMATS
+        .into_iter()
+        .filter(|ty| !ty.is_signed())
+        .map(|ty| {
+            let Format { name, max, .. } = Format::new(ty);
+            let high = BigInt::from(1) << (ty.bits() - 1);
+            let low = &high - BigInt::from(1);
+            let k = ty.bits() - 1;
+            format!(
+                r#"theorem operations_{name}() {{
+    let hi: {name} = {high};
+    let lo: {name} = {low};
+    let full: {name} = {max};
+    ensures (full & hi : {name}) == hi;
+    ensures (hi | lo : {name}) == full;
+    ensures (full ^ hi : {name}) == lo;
+    ensures (~hi : {name}) == lo;
+    ensures (1 << {k} : {name}) == hi;
+    ensures (hi << 1 : {name}) == 0;
+    ensures (hi >> {k} : {name}) == 1;
+    ensures (full / hi : {name}) == 1;
+    ensures (full % hi : {name}) == lo;
+}}"#
+            )
+        })
+        .collect::<Vec<_>>();
+    prove_by_omitted_proof("unsigned operators", &rows);
 }
 
 macro_rules! format_tests {
