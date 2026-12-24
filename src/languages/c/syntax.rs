@@ -2099,6 +2099,18 @@ fn integer_type_bits(interface_type: InterfaceType) -> Option<u32> {
     }
 }
 
+/// The value of GCC's `long __builtin_expect(long value, long hint)`.
+fn expected_value(value: CExpression) -> CExpression {
+    CExpression::Cast {
+        expression: Box::new(value),
+        interface_type: InterfaceType::Int64(LongRank::Long),
+        struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
 /// C's null pointer constant: the integer constant `0`, or that constant
 /// cast to `void *`.
 fn is_null_pointer_constant(expression: &CExpression) -> bool {
@@ -3497,9 +3509,10 @@ impl ImportedFunction {
 
     fn with_kernel_static_storage(
         &self,
-        mut function: crate::kernel::ProgramFunction,
+        function: crate::kernel::ProgramFunction,
         include_globals: bool,
     ) -> crate::kernel::ProgramFunction {
+        let mut function = function.with_shared_static_storage(self.shared_static_storage);
         if include_globals {
             function = function
                 .with_global_variables(
@@ -9260,6 +9273,7 @@ impl Parser {
             cpp_virtual: false,
             receiver_calls: Vec::new(),
             program_entry_state: None,
+            shared_static_storage: false,
             callee_static_storage: Vec::new(),
             prelowered_kernel_function: None,
             opaque_exception_constructor: None,
@@ -9273,6 +9287,7 @@ impl Parser {
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
             cpp_declaration: None,
+            cpp_link_symbol: None,
             cpp_source_signature: None,
             enums: self.enums.clone(),
             unions: self.unions.clone(),
@@ -9774,6 +9789,12 @@ impl Parser {
         header: &CFunctionHeader,
         definition: bool,
     ) -> Result<(), CSyntaxError> {
+        let name = header.source_name.as_str();
+        if definition && header.internal_linkage && compiler_builtins::called_implicitly(name) {
+            return Err(self.error_at_position(header.name_position.clone(), format!(
+                "`static` definition of `{name}` is not supported: GCC and Clang call `{name}` for ordinary object copies, clears and comparisons, even with `-ffreestanding` or `-fno-builtin`, and in this file those calls would run this body; rename the function"
+            )));
+        }
         if let Some((library, function)) = standard_library::declared(header) {
             let name = function.name;
             let prototype = function.declaration;
@@ -17357,13 +17378,24 @@ impl Parser {
                     return Err(wrong_arity(1));
                 };
                 self.validate_kernel_condition(condition, source_name, position.clone())?;
-                Ok(Some(condition.clone()))
+                // `__builtin_expect(!!(x), 1)`.
+                let truth = CExpression::Not(Box::new(CExpression::Not(Box::new(condition.clone()))));
+                Ok(Some(expected_value(truth)))
             }
             "__builtin_expect" => {
                 let [condition, expected] = arguments else {
                     return Err(wrong_arity(2));
                 };
                 self.validate_kernel_condition(condition, source_name, position.clone())?;
+                if self
+                    .source_expression_type(condition)
+                    .is_none_or(|ty| !ty.is_c_arithmetic())
+                {
+                    return Err(self.error_at_position(
+                        position,
+                        "`__builtin_expect` takes a `long` value, and a pointer does not convert to one",
+                    ));
+                }
                 let Some(expected_type) = self.source_expression_type(expected) else {
                     return Err(self.error_at_position(
                         position.clone(),
@@ -17388,7 +17420,7 @@ impl Parser {
                         "`__builtin_expect` requires an integer constant prediction",
                     ));
                 }
-                Ok(Some(condition.clone()))
+                Ok(Some(expected_value(condition.clone())))
             }
             "rcu_assign_pointer" => Err(self.error_at_position(
                 position,

@@ -35,6 +35,10 @@ re-declared. Folding or transferring the permission does not leave a second
 implicit capability for a direct store, to an automatic object or to one with
 static storage.
 
+A local's lifetime can end only where its complete storage is owned. Unfold a
+resource that holds part of it before the scope ends; otherwise whoever
+receives the resource would own dead storage.
+
 ## Resource context and families
 
 Internally, Click represents resource facts as `ResourceFact` values. A

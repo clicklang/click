@@ -361,8 +361,25 @@ impl PendingThreadCreate {
         let success = assumptions.decide_boolean_operand(condition.producer_view())?;
         let mut selected = visible.clone();
         selected.pending_thread_create = None;
+        // Both recorded authorities stand at the create. A local declared
+        // since then owns its storage under either outcome.
+        let declared = self.storage.deltas.iter().filter_map(|(_, delta)| {
+            crate::instrumentation::record_deterministic_work(1);
+            match delta {
+                PendingThreadMemoryDelta::Declare { block, bytes }
+                    if visible.memory().has_block(block) =>
+                {
+                    Some(ResourceFact::own_memory(MemoryRange::object(
+                        Address::new(block.clone(), super::AddressOffset::constant(0)),
+                        crate::kernel::LayoutSize::Bytes(*bytes),
+                    )))
+                }
+                _ => None,
+            }
+        });
         if success {
             self.storage.success.install(&mut selected);
+            selected.resources = selected.resources.unchecked_with_facts(declared);
             let mut memory = self.storage.success_memory.clone();
             for (_, delta) in &self.storage.deltas {
                 crate::instrumentation::record_deterministic_work(1);
@@ -445,6 +462,7 @@ impl PendingThreadCreate {
             }
         } else {
             self.storage.failure.install(&mut selected);
+            selected.resources = selected.resources.unchecked_with_facts(declared);
         }
         Some(selected)
     }

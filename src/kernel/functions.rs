@@ -14044,6 +14044,11 @@ fn prepare_contract_resource_transfer_unexplained(
                 else {
                     continue;
                 };
+                // Two views of one composite share its backing. The first one
+                // records how to take a head assembled for this call apart.
+                if backings.contains_key(&support) {
+                    continue;
+                }
                 let owned = &owned;
                 // One checked level: primitive children enter the write
                 // index, nested composite children become permitted
@@ -15659,9 +15664,9 @@ fn evaluate_contract_return_resources(
         // Only the one-level frontier names the borrows this composite
         // packages. A borrow deeper than that has no source the caller could
         // check, and the caller would end its hold on the lent memory while
-        // the output still views it. The viewed pieces of an observed
-        // population family, or of more than one unit, keep the observation
-        // reading rather than an escaping borrow.
+        // the output still views it. A counted output, of an observed
+        // population family or of more than one unit, cannot say which unit
+        // a source belongs to, so it may not borrow at all.
         let is_population = match support.resource() {
             Resource::Composite { name, .. } => {
                 !support.owned_quantity_is_unit()
@@ -15671,7 +15676,8 @@ fn evaluate_contract_return_resources(
             _ => false,
         };
         if matches!(borrow_source, Some(ReturnedBorrowSource::Input(_)))
-            && (is_population || !has_viewed_body)
+            && !is_population
+            && !has_viewed_body
         {
             return Ok(Err(RuntimeError::FunctionContract(
                 "`from` requires a produced composite with a checked viewed body".into(),
@@ -15689,24 +15695,23 @@ fn evaluate_contract_return_resources(
                 ReturnedBorrowReason::NestedView,
             )));
         }
-        if !is_population
-            && undecided_body
-            && definition.is_some_and(|definition| definition.has_a_view)
+        if definition.is_some_and(|definition| definition.has_a_view)
+            && (is_population || undecided_body)
         {
-            return Ok(Err(returned_borrow_error(
-                &support,
-                ReturnedBorrowReason::UndecidedView,
-            )));
+            let reason = if is_population {
+                ReturnedBorrowReason::CountedView
+            } else {
+                ReturnedBorrowReason::UndecidedView
+            };
+            return Ok(Err(returned_borrow_error(&support, reason)));
         }
-        if !is_population && has_viewed_body && borrow_source.is_none() {
+        if has_viewed_body && borrow_source.is_none() {
             return Ok(Err(returned_borrow_error(
                 &support,
                 ReturnedBorrowReason::ExplicitSourceRequired,
             )));
         }
-        if !is_population {
-            produced_borrowing_pieces.extend(constructed_borrowing_pieces);
-        }
+        produced_borrowing_pieces.extend(constructed_borrowing_pieces);
         return_resources = return_resources
             .unchecked_with_supported_facts_from_occurrence_with_memory(
                 support_occurrence,
@@ -23573,6 +23578,13 @@ fn retire_automatic_lifetime_blocks(
     after
 }
 
+/// The name a retired local is reported by.
+fn retired_local_name(locals: &LocalEnvironment, slot: &Address) -> String {
+    locals
+        .name_for_slot(slot)
+        .map_or_else(|| "an automatic object".into(), ToString::to_string)
+}
+
 /// An inline body's own automatic objects end with its frame. A block the
 /// caller's memory lacks is one of them even under the plain `local:<name>`
 /// identity, which a frame called from one without locals hands out.
@@ -24212,6 +24224,21 @@ fn function_outcome_from_body_with_resource_transfer(
         Ok(retirement) => retirement,
         Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
     };
+    for block in &retired_local_blocks {
+        let slot = Address::new(block.clone(), AddressOffset::constant(0));
+        let Some(range) = state.memory().automatic_owner_range(&slot) else {
+            continue;
+        };
+        let local = retired_local_name(&state.locals, &slot);
+        if let Err(error) = crate::kernel::eval::retire_automatic_storage_owner(
+            &mut state,
+            &local,
+            &range,
+            assumptions,
+        ) {
+            return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
+        }
+    }
     state.set_memory(memory);
     for block in retired_local_blocks {
         if let Err(error) = state.retire_population_storage(&block) {
@@ -25485,19 +25512,22 @@ pub(super) fn function_outcome_from_body(
             caller_state.instance_field_scope = state.instance_field_scope;
         }
         for block in &retired_local_blocks {
-            let Some(bytes) = state
+            let slot = Address::new(block.clone(), AddressOffset::constant(0));
+            let Some(range) = state
                 .at
                 .as_ref()
                 .expect("a returning state has memory")
                 .memory
-                .block_allocation_size(block)
+                .automatic_owner_range(&slot)
             else {
                 continue;
             };
             crate::kernel::eval::retire_automatic_storage_owner(
                 &mut caller_state,
-                &bytes.local_storage_range(Address::new(block.clone(), AddressOffset::constant(0))),
-            );
+                &retired_local_name(&state.locals, &slot),
+                &range,
+                assumptions,
+            )?;
         }
         caller_state.population_access = state.population_access.clone();
         caller_state.observed_population_families = state.observed_population_families;
@@ -25689,6 +25719,9 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;
+pub(in crate::kernel) use unwritten_overlap::{
+    read_may_meet_unwritten_object, read_meets_unwritten_storage_through_an_alias,
+};
 
 #[cfg(test)]
 mod integer_parameter_read_tests;
