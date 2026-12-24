@@ -658,12 +658,18 @@ impl Parser {
         }
         self.position += 1;
         loop {
-            parameters.push(self.expect_ident("type parameter")?);
+            let name = self.expect_ident("type parameter")?;
+            parameters.push(name.clone());
             if self.peek() == Some(&Token::Colon) {
                 self.position += 1;
                 loop {
                     match self.peek_ident() {
-                        Some("Copy" | "Clone") => self.position += 1,
+                        Some(bound @ ("Copy" | "Clone")) => {
+                            if bound == "Copy" {
+                                self.rust_copy_type_parameters.insert(name.clone());
+                            }
+                            self.position += 1;
+                        }
                         _ => {
                             return Err(self.error(
                                 "an abstract type parameter's bounds are `Copy` and `Clone`",
@@ -1126,7 +1132,12 @@ impl Parser {
                     self.position += 1;
                     loop {
                         match self.peek_ident() {
-                            Some("Copy" | "Clone") => self.position += 1,
+                            Some(bound @ ("Copy" | "Clone")) => {
+                                if bound == "Copy" {
+                                    self.rust_copy_type_parameters.insert(name.clone());
+                                }
+                                self.position += 1;
+                            }
                             _ => {
                                 return Err(self.error(
                                     "an abstract type parameter's bounds are `Copy` and `Clone`",

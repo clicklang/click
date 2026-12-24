@@ -303,6 +303,14 @@ A generic proof uses only facts true at every instantiation:
 - `T(v)` is opaque: generic code cannot unfold it, so it cannot rely on what
   a particular `T` owns, and cannot change it: a value of `T` whose `T(v)`
   it holds unopened stays equal to itself (see "Values that own memory");
+- a quantified `v: T` is any value, held or not, and another instance of the
+  function may write what it owns. A generic contract therefore reads such a
+  value at a program point, `old(v)`, only after a premise says which value of
+  the entry state it came from: `o == Option<T>::Some(v) implies result ==
+  old(v)`. The origin is a by-value parameter, an `old` place, or a `result`
+  that another clause equates to one of these. A `result` alone may be a value
+  the call made. The parser refuses the read otherwise, and refuses one inside
+  a generic predicate, where the contract does not show it;
 - a declared type's value is its direct part and its owned cells' values,
   so `==` stays true equality at every instantiation.
 

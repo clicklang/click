@@ -6167,6 +6167,162 @@ fn change(b: Box<u32>) -> Box<u32> {
 
 const OWNED_OPTIONS_SIDECAR: &str = include_str!("../design/charon-trial/owned-options/slot.click");
 
+// A generic body sees an opaque `v: T` and cannot change what it owns. The
+// same clause at `T = Box<u32>` speaks of the box's contents too, which a
+// function not holding `v` may have written.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_generic_contract_cannot_keep_a_quantified_owner_unchanged() {
+    let p = Project::new(
+        "pub fn g<T>(x: T, y: &mut u32) -> T { *y = 0; x }\n\
+         pub fn f() -> u32 { let mut b = Box::new(5u32); let k = Box::new(1u32); let _r = g(k, &mut b); *b }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(x: T, y: &mut u32) -> T {
+    ensures result == x;
+    ensures *y == 0u32;
+}
+fn borrow::f() -> u32 {
+    ensures result == 0u32;
+} by {
+    step_until(statement(2).call(0).entry);
+    fold(Box<u32>(k));
+    step();
+    unfold(Box<u32>(statement(2).call(0).result));
+    step_until(function.exit);
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // The caller would conclude that `b` still holds 5.
+    let invalid = source
+        .replace(
+            "ensures *y == 0u32;",
+            "ensures forall (v: T) { v == old(v) };",
+        )
+        .replace("ensures result == 0u32;", "ensures result == 5u32;")
+        .replace(
+            "    unfold(",
+            "    instantiate(forall (v: Box<u32>) { v == at(statement(2).call(0).entry, v) }, b);\n    unfold(",
+        );
+    let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("a generic function cannot keep every value unchanged");
+    let report = error.report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
+}
+
+// The value a clause reads at another point needs an origin in the entry
+// state: a by-value parameter, an `old` place, or a `result` equal to one.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner contracts"]
+fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    let source = OWNED_OPTIONS_SIDECAR;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let head = "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {";
+    let with = |definitions: &str, clause: &str| {
+        let written = source
+            .replacen(head, &format!("{head}\n    ensures {clause};"), 1)
+            .replacen(
+                "verifying \"slot.rs\";",
+                &format!("verifying \"slot.rs\";\n{definitions}"),
+                1,
+            );
+        assert_ne!(written, source);
+        verify_rust_proof_after(&written, &prepared, "fn owned_options::forward<")
+            .map_err(|error| error.report())
+    };
+    for clause in [
+        "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U) { old(slot) == Option<U>::Some(v) implies v == old(v) }",
+        // `forward` also states `result == slot`.
+        "forall (v: U) { result == Option<U>::Some(v) implies v == old(v) }",
+        "forall (i: uint32) { i == old(i) }",
+    ] {
+        with("", clause).unwrap_or_else(|report| panic!("{clause}: {report}"));
+    }
+    for clause in [
+        "forall (v: U) { v == old(v) }",
+        "forall (v: U) { v == at(function.entry, v) }",
+        "forall (v: U) { v != old(v) implies false }",
+        "forall (v: Option<U>) { v == old(v) }",
+        // These premises say nothing of where the value read came from.
+        "forall (v: U) { slot != Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) implies w == old(w) }",
+        "forall (v: U) { slot == Option<U>::Some(v) or true implies v == old(v) }",
+        // A quantifier hides the parameter of its name.
+        "forall (slot: Option<U>) { slot == old(slot) }",
+    ] {
+        let report = with("", clause).expect_err(clause);
+        assert!(
+            report.contains("reads a quantified value at another program point"),
+            "{clause}: {report}"
+        );
+    }
+
+    // Without that clause, `result` may be a value the call made.
+    let from_result = source.replacen(
+        &format!("{head}\n    ensures result == slot;"),
+        &format!(
+            "{head}\n    ensures forall (v: U) {{ result == Option<U>::Some(v) implies v == old(v) }};"
+        ),
+        1,
+    );
+    assert_ne!(from_result, source);
+    let report = verify_rust_proof_after(&from_result, &prepared, "fn owned_options::forward<")
+        .expect_err("a result of unknown origin")
+        .report();
+    assert!(report.contains("reads a quantified value"), "{report}");
+
+    // A predicate cannot hide the read from the contract that calls it.
+    with(
+        "predicate same<T>(v: T, w: T) { v == w }",
+        "forall (v: U) { same(v, v) implies same(v, v) }",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    for definition in [
+        "predicate same<T>(v: T) { v == old(v) }",
+        "predicate same<T>(v: T) { at(function.entry, v) == v }",
+    ] {
+        let report = with(definition, "forall (v: U) { same(v) }").expect_err(definition);
+        assert!(
+            report.contains("predicate `same` reads `v` at another program point"),
+            "{definition}: {report}"
+        );
+    }
+    let report = with(
+        "predicate same<T>(v: Option<T>) { v == old(v) }",
+        "forall (v: U) { same(Option<U>::Some(v)) }",
+    )
+    .expect_err("a payload's owner");
+    assert!(report.contains("predicate `same` reads `v`"), "{report}");
+    let report = with(
+        "predicate same<T>(v: T, w: T) { v == w }",
+        "forall (v: U) { same(v, old(v)) }",
+    )
+    .expect_err("an argument read at entry");
+    assert!(report.contains("reads a quantified value"), "{report}");
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust optional owner contracts"]

@@ -13,6 +13,7 @@ mod packages;
 mod result_binders;
 mod rust_generic_functions;
 mod rust_generic_resources;
+mod rust_generic_states;
 mod rust_generic_traits;
 mod rust_literals;
 mod rust_reference_authority;
@@ -1424,6 +1425,8 @@ struct Parser {
     /// The type parameters of the generic `trait` block being read, `T` of
     /// `trait p::Scale<T>`: a value of one is an abstract value.
     rust_abstract_type_parameters: BTreeSet<String>,
+    /// The type parameters written `T: Copy`, whose values own nothing.
+    rust_copy_type_parameters: BTreeSet<String>,
     /// The generic Rust function instances the import declares, as the
     /// layouts give them.
     rust_generic_instances: Vec<GenericInstance>,
@@ -2476,6 +2479,7 @@ impl Parser {
             rust_trait_interface: None,
             rust_trait_type_parameters: BTreeSet::new(),
             rust_abstract_type_parameters: BTreeSet::new(),
+            rust_copy_type_parameters: BTreeSet::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
             cpp_signatures: Default::default(),
@@ -4038,6 +4042,13 @@ impl Parser {
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
+        if let Some(parameter) = rust_generic_states::parameter_read_at_a_point(&parameters, &body)
+        {
+            return Err(self.error(format!(
+                "predicate `{name}` reads `{parameter}` at another program point, where its type \
+                 parameter can own memory; take the two values as two parameters"
+            )));
+        }
         Ok(PredicateDefinition {
             name,
             type_parameters,
@@ -6422,6 +6433,33 @@ impl Parser {
                 expanded
             })
             .collect();
+
+        if self.verifies_rust()
+            && !self
+                .rust_abstract_type_parameters
+                .is_subset(&self.rust_copy_type_parameters)
+        {
+            let mut names: BTreeSet<_> = signature
+                .parameters()
+                .iter()
+                .map(|parameter| crate::kernel::BindingName::from(parameter.name()))
+                .collect();
+            let by_value = signature
+                .parameters()
+                .iter()
+                .filter(|parameter| parameter.interface_type().pointee().is_none())
+                .map(|parameter| crate::kernel::BindingName::from(parameter.name()))
+                .collect();
+            names.insert(crate::kernel::BindingName::from("result"));
+            if rust_generic_states::reads_value_of_unknown_origin(&ensures, &by_value, &names) {
+                return Err(self.error(format!(
+                    "`{}`: a clause reads a quantified value at another program point, where a \
+                     type parameter can own memory; first say which parameter or `old` place it came \
+                     from, as in `o == Option<T>::Some(v) implies result == old(v)`",
+                    signature.name(),
+                )));
+            }
+        }
 
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
