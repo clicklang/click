@@ -423,6 +423,7 @@ local libc++ copy, which is not included.
 | 317 | 3 | `memcpy` may put a byte other than 0 or 1 into a `_Bool` field that is not at the start of the destination; `r == 0 or r == 1` is proved and gcc -O0 returns 0; `soundness-repro/317` | the bool check looks only at the destination's first address | DUPLICATE of row 139 |
 | 318 | 14 | SEVERE: a `contains` or `separate` fact about a resource outlives unfolding it and refolding it around another pointer; a function returning 1 proved to return 7 on master; `soundness-repro/318` | facts name a resource by its arguments, not by the held instance | open; lanes 14+17 design; 72 does NOT refuse it; lane 17 instance step (in #7710) does |
 | 319 | 11 | memory handed over in one call and returned unwritten by a later assumed (`extern`) call is still read as written, as with an external allocator that reuses an address; with every function verified it is refused | needs an `extern`; on master and on #7902 | open; lane 21 has the program; follow-up to #7902 |
+| 320 | 21 | A call that writes a byte inside an int (byte 1-3) through a byte pointer into `*p` (p a pointer parameter) leaves the old `*p` value believed; compiled program returns 1. C, no extern. On master 1c5aa7f8 and f4a1995c. | OPEN, lane 28 fixing |
 
 ## Large findings
 
@@ -2139,3 +2140,4 @@ generated in resource bodies. Speed not measured.
 - 22:14 (real): #7888 (309) timing clean (+262 of 206M units), v112 = master+1, auto-merge ON. #7752 passes cJSON 30/30 (lane 1); left 19, 11. NEXT VERSION after it: 113.
 - 22:15 (real): #7902 fix written by lane 21 (+~60 source lines, 5 mdtests; fixes global, first-byte rewrite, AND byte 1-3 hole), v113, building; head ~23:30. #7908 merged.
 - 22:18 (real): lane 26 full count a92745376e vs master 178676e3: correct 8,607: 43 newly refused, 254 newly accepted; false 9,255: 121 accepted vs 976 on master, all 121 also on master; 305 refuses 116 of them. One real loss: reads an owned struct while owning unwritten memory via stored pointer. #7888 in queue. Rerun on repaired head.
+- 22:19 (real): row 320 NEW, serious, on master: byte store inside an int by a call keeps old value; lane 28 cause by 23:00. #7902 repair drops the byte 1-3 part (~50 lines, not 60).
