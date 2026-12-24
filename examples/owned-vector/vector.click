@@ -49,34 +49,34 @@ resource empty_vector(owner: struct vector*) {
 
 resource nonempty_vector(owner: struct vector*) {
     owns *owner;
-    owns uninitialized(owner->data[0..owner->cap]);
+    owns owner->data[0..owner->len];
+    owns uninitialized(owner->data[owner->len..owner->cap]);
     fact 1 <= owner->len;
     fact owner->len <= owner->cap;
     fact owner->cap <= 1073741823;
     fact separate(memory(*owner), memory(owner->data[0..owner->cap]));
-    fact forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) };
 }
 
 resource vector_storage(owner: struct vector*) {
     owns *owner;
-    owns uninitialized(owner->data[0..owner->cap]);
+    owns owner->data[0..owner->len];
+    owns uninitialized(owner->data[owner->len..owner->cap]);
     fact 0 <= owner->len;
     fact owner->len <= owner->cap;
     fact owner->cap <= 1073741823;
     fact separate(memory(*owner), memory(owner->data[0..owner->cap]));
-    fact forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) };
 }
 
 resource allocated_vector(owner: struct vector*) {
     owns *owner;
     owns allocation(owner->data, owner->cap * 4);
-    owns uninitialized(owner->data[0..owner->cap]);
+    owns owner->data[0..owner->len];
+    owns uninitialized(owner->data[owner->len..owner->cap]);
     fact 0 <= owner->len;
     fact owner->len <= owner->cap;
     fact 1 <= owner->cap;
     fact owner->cap <= 536870911;
     fact separate(memory(*owner), memory(owner->data[0..owner->cap]));
-    fact forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) };
 }
 
 verifying "vector_init.c";
@@ -107,7 +107,9 @@ int32 vector_copy(
     requires (length as uint32) <= 1073741823u32;
     requires (dst_capacity as uint32) <= 1073741823u32;
     requires (src_capacity as uint32) <= 1073741823u32;
-    owns uninitialized(dst[0..dst_capacity]);
+    consumes uninitialized(dst[0..dst_capacity]);
+    produces dst[0..length];
+    produces uninitialized(dst[length..dst_capacity]);
     views src[0..length];
     requires separate(memory(dst[0..dst_capacity]), memory(src[0..length]));
     ensures result == length;
@@ -116,9 +118,6 @@ int32 vector_copy(
     };
     ensures forall (k: int32) {
         0 <= k and k < length implies dst[k] == old(src[k])
-    };
-    ensures forall (k: int32) {
-        0 <= k and k < length implies defined(dst[k])
     };
 } by {
     step();
@@ -149,15 +148,6 @@ int32 vector_copy(
             have 0 <= i;
             have i <= length;
             have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
-                intro() {
-                    intro() {
-                        have 0 <= k;
-                        have k < i;
-                        close();
-                    }
-                }
-            }
-            have forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) } by {
                 intro() {
                     intro() {
                         have 0 <= k;
@@ -268,45 +258,6 @@ int32 vector_copy(
                     }
                 }
             }
-            have forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) } by {
-                intro() {
-                    intro() {
-                        have 0 <= k;
-                        have k < i;
-                        if at(region(4).entry, k) < at(region(4).entry, (i as int32)) {
-                            have at(region(4).entry, k) != at(region(4).entry, (i as int32)) by { deduce(at(region(4).entry, k) < at(region(4).entry, (i as int32))); }
-                            instantiate(at(region(3).entry, forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) }), k);
-                            have at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))) by {
-                                apply(separation::separate_elements(dst, k, at(region(3).entry, i)));
-                            }
-                            have separate(loop(0).statement(0).footprint, memory(dst[k])) by {
-                                deduce(at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))));
-                            }
-                            have at(loop(0).statement(0).exit, dst[k]) == at(loop(0).statement(0).entry, dst[k]) by {
-                                close();
-                            }
-                            have at(loop(0).statement(0).exit, defined(dst[k])) by { close(); }
-                            have separate(loop(0).statement(1).footprint, memory(dst[k])) by { deduce(); }
-                            have dst[k] == at(loop(0).statement(1).entry, dst[k]) by { close(); }
-                            close();
-                        } else {
-                            have at(region(4).entry, k) == at(region(4).entry, (i as int32)) by {
-                                have at(region(4).entry, k) <= at(region(4).entry, (i as int32)) by {
-                                    deduce( (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as
-                                            int32), (k as int32) < (i as int32), (at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as
-                                            int32), (at(function.entry, length) as int32) <= (at(function.entry,
-                                            dst_capacity) as int32), (at(function.entry, dst_capacity) as int32) <= (at(function.entry,
-                                            1073741823) as int32), (at(function.entry, i) as int32) <= (at(function.entry, length) as
-                                            int32) );
-                                }
-                                deduce(at(region(4).entry, k) <= at(region(4).entry, (i as int32)), not k < at(region(3).entry, i));
-                            }
-                            rewrite(at(region(4).entry, k), at(region(4).entry, (i as int32)));
-                            close();
-                        }
-                    }
-                }
-            }
             have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } implies 0 <= i by {
                 intro() {
                     close();
@@ -347,10 +298,6 @@ int32 vector_copy(
         }
     }
     have i == length;
-    have forall (k: int32) { 0 <= k and k < length implies defined(dst[k]) } by {
-        rewrite(length, i);
-        close();
-    }
     have forall (k: int32) { 0 <= k and k < length implies dst[k] == old(src[k]) } by {
         intro() {
             intro() {
@@ -372,16 +319,6 @@ int32 vector_copy(
     have forall (k: int32) { 0 <= k and k < length implies dst[k] == old(src[k]) } by {
         close();
     }
-    have forall (k: int32) { 0 <= k and k < length implies defined(dst[k]) } by {
-        intro() {
-            intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < length implies at(loop(0).exit, defined(dst[k])) }, k);
-                have separate(statement(3).footprint, memory(dst[k])) by { deduce(); }
-                close();
-            }
-        }
-    }
-    close();
     close();
     close();
     close();
@@ -425,14 +362,6 @@ int32 vector_grow(struct vector* owner) {
         have to_integer(owner->cap) <= to_integer(1073741823u32);
         apply(vector_nonnegative_as_uint32_bound(owner->cap, 1073741823u32));
     }
-    have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(function.entry, defined(owner->data[k])) }, k);
-                close();
-            }
-        }
-    }
     if new_data == 0 {
         step();
         step();
@@ -442,14 +371,6 @@ int32 vector_grow(struct vector* owner) {
                     have 0 <= k;
                     have k < old(owner->len);
                     have owner->data[k] == old(owner->data[k]) by { close(); }
-                    close();
-                }
-            }
-        }
-        have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-            intro() {
-                intro() {
-                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(statement(9).entry, defined(owner->data[k])) }, k);
                     close();
                 }
             }
@@ -479,14 +400,6 @@ int32 vector_grow(struct vector* owner) {
         }
         step();
         step();
-        have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-            intro() {
-                intro() {
-                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(statement(9).entry, defined(owner->data[k])) }, k);
-                    close();
-                }
-            }
-        }
         step() { requires (new_capacity as uint32) <= 1073741823u32 by close(); }
         step();
         step();
@@ -549,25 +462,7 @@ int32 vector_grow(struct vector* owner) {
                 }
             }
         }
-        have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-            intro() {
-                intro() {
-                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(statement(10).call(vector_copy, 0).exit, defined(new_data[k])) }, k);
-                    have owner->data == new_data by { close(); }
-                    rewrite(owner->data, new_data);
-                    close();
-                }
-            }
-        }
         step();
-        have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-            intro() {
-                intro() {
-                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(statement(14).entry, defined(owner->data[k])) }, k);
-                    close();
-                }
-            }
-        }
         fold(allocated_vector(owner));
         have result == 0 implies owner->cap == old(owner->cap);
         have result == 0 implies owner->data == old(owner->data);
@@ -656,77 +551,12 @@ int32 vector_push(struct vector* owner, int32 value) {
             }
         }
     }
-    have forall (k: int32) { 0 <= k and k < old(owner->len) + 1 implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                have 0 <= k;
-                if k == old(owner->len) {
-                    rewrite(k, old(owner->len));
-                    close();
-                } else {
-                    have k < old(owner->len);
-                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(function.entry, defined(owner->data[k])) }, k);
-                    have at(statement(4).entry, defined(owner->data[k])) by { close(); }
-                    // The append writes at the old length, beyond this prefix element.
-                    have old(owner->len) != k by {
-                        if old(owner->len) == k {
-                            have not (k < old(owner->len)) by {
-                                rewrite(old(owner->len), k);
-                                close();
-                            }
-                            close();
-                        } else {
-                            close();
-                        }
-                    }
-                    have separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])) by {
-                        apply(click::separation::separate_elements(old(owner->data), old(owner->len), k));
-                    }
-                    have separate(statement(4).footprint, memory(old(owner->data)[k])) by {
-                        deduce(separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])));
-                    }
-                    have at(statement(4).exit, owner->data[k]) == at(statement(4).entry, owner->data[k]) by {
-                        close();
-                    }
-                    // Restrict the struct/array separation to the length field and element.
-                    have k < old(owner->cap) by {
-                        apply(click::integer::int32_lt_of_lt_of_le(k, old(owner->len), old(owner->cap)));
-                    }
-                    have contains(memory(*owner), memory(owner->len)) by { close(); }
-                    have contains(memory(old(owner->data)[0..old(owner->cap)]), memory(old(owner->data)[k])) by {
-                        apply(click::separation::contains_element(old(owner->data), 0, old(owner->cap), k));
-                    }
-                    have separate(memory(owner->len), memory(old(owner->data)[k])) by {
-                        apply(click::separation::separate_restrict(memory(*owner), memory(old(owner->data)[0..old(owner->cap)]), memory(owner->len), memory(old(owner->data)[k])));
-                    }
-                    have separate(statement(5).footprint, memory(old(owner->data)[k])) by {
-                        deduce(separate(memory(owner->len), memory(old(owner->data)[k])));
-                    }
-                    have at(statement(4).exit, defined(owner->data[k])) by { close(); }
-                    have at(statement(5).exit, owner->data[k]) == at(statement(5).entry, owner->data[k]) by {
-                        close();
-                    }
-                    close();
-                }
-            }
-        }
-    }
     step();
     have owner->data == old(owner->data) by {
         close();
     }
     have owner->data[old(owner->len)] == value by {
         close();
-    }
-    have owner->len == old(owner->len) + 1 by { close(); }
-    have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                have k < old(owner->len) + 1 by { rewrite(old(owner->len) + 1, owner->len); close(); }
-                instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) + 1 implies at(statement(6).entry, defined(owner->data[k])) }, k);
-                close();
-            }
-        }
     }
     fold(vector_storage(owner));
     close();
@@ -764,14 +594,6 @@ int32 allocated_vector_push(struct vector* owner, int32 value) {
                 close();
             }
             step();
-            have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-                intro() {
-                    intro() {
-                        instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(function.entry, defined(owner->data[k])) }, k);
-                        close();
-                    }
-                }
-            }
         }
         step();
         step();
@@ -1171,11 +993,6 @@ int32 vector_get(struct vector* owner, int32 index) {
     ensures result == owner->data[index];
     ensures result == old(owner->data[index]);
 } by {
-    observe(nonempty_vector(owner));
-    have defined(owner->data[index]) by {
-        instantiate(forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) }, index);
-        close();
-    }
     step();
     step();
     step();
@@ -1197,36 +1014,7 @@ int32 vector_set(struct vector* owner, int32 index, int32 value) {
     step();
     step();
     step();
-    have forall (k: int32) { 0 <= k and k < old(owner->len) implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                if index == k {
-                    rewrite(k, index);
-                    close();
-                } else {
-                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(function.entry, defined(owner->data[k])) }, k);
-                    have at(statement(2).entry, defined(owner->data[k])) by { close(); }
-                    have separate(memory(old(owner->data)[index]), memory(old(owner->data)[k])) by {
-                        apply(click::separation::separate_elements(old(owner->data), index, k));
-                    }
-                    have separate(statement(2).footprint, memory(old(owner->data)[k])) by {
-                        deduce(separate(memory(old(owner->data)[index]), memory(old(owner->data)[k])));
-                    }
-                    have at(statement(2).exit, owner->data[k]) == at(statement(2).entry, owner->data[k]) by { close(); }
-                    close();
-                }
-            }
-        }
-    }
     step();
-    have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(statement(3).entry, defined(owner->data[k])) }, k);
-                close();
-            }
-        }
-    }
     fold(nonempty_vector(owner));
     close();
     close();
@@ -1245,20 +1033,11 @@ int32 vector_fill(struct vector* owner, int32 value) {
     step();
     have i >= 0;
     have i <= owner->len;
-    have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < owner->len implies at(function.entry, defined(owner->data[k])) }, k);
-                close();
-            }
-        }
-    }
     loop fill_cells {
         decreases owner->len - i;
         invariant i >= 0 and i <= owner->len;
         invariant owner->len == old(owner->len);
         invariant owner->data == old(owner->data);
-        invariant forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) };
         owns owner->data[0..owner->len];
         initialize by close();
         maintain by {
@@ -1295,52 +1074,12 @@ int32 vector_fill(struct vector* owner, int32 value) {
                 close();
             }
             have owner->len == old(owner->len) by { close(); }
-            have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-                intro() {
-                    intro() {
-                        if i == k {
-                            rewrite(k, i);
-                            close();
-                        } else {
-                            instantiate(forall (k: int32) { 0 <= k and k < at(before_fill, owner->len) implies at(before_fill, defined(owner->data[k])) }, k);
-                            have k < at(before_fill, owner->len) by {
-                                rewrite(at(before_fill, owner->len), owner->len);
-                                close();
-                            }
-                            have at(before_fill, defined(owner->data[k])) by { close(); }
-                            have separate(memory(at(before_fill, owner->data)[i]), memory(at(before_fill, owner->data)[k])) by {
-                                apply(click::separation::separate_elements(at(before_fill, owner->data), i, k));
-                            }
-                            have separate(loop(0).statement(0).footprint, memory(at(before_fill, owner->data)[k])) by {
-                                deduce(separate(memory(at(before_fill, owner->data)[i]), memory(at(before_fill, owner->data)[k])));
-                            }
-                            close();
-                        }
-                    }
-                }
-            }
             step();
-            have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-                intro() {
-                    intro() {
-                        instantiate(forall (k: int32) { 0 <= k and k < owner->len implies at(loop(0).statement(1).entry, defined(owner->data[k])) }, k);
-                        close();
-                    }
-                }
-            }
             have 0 - at(region(3).entry, i) + owner->len - 1
                 < 0 - at(region(3).entry, i) + owner->len;
         }
     }
     step();
-    have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
-        intro() {
-            intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < owner->len implies at(statement(3).entry, defined(owner->data[k])) }, k);
-                close();
-            }
-        }
-    }
     fold(nonempty_vector(owner));
     close();
     close();
@@ -1396,7 +1135,6 @@ int32 vector_clear(struct vector* owner) {
     have 1 <= at(region(0).entry, owner->cap);
     have 1 <= owner->cap by { close(); }
     close();
-    fold(empty_vector(owner));
     close();
     close();
 }
