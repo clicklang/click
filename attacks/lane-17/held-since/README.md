@@ -15,3 +15,8 @@ Checked with `claude/soundness-17-resource-moments` at dc2de94b.
 `interface-join/`: branches joined with `ensuring`. `p*T` are true and verify;
 `q*F` claim a separation after a change and are refused; `q*C` are the same
 programs without the claim and verify.
+
+Since master 190abfb532 (row 296), `h4C` and `h4F` are refused on master too:
+their loop lengthens `vec(n, d)` and so does not return to its head. Use
+`../loop-swaps-lengths/` for a changed length in a loop. `h5b` runs its loop
+once and shows little.
