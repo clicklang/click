@@ -4474,15 +4474,14 @@ fn synthesize_surface_atomic_proposition(
                 }
                 Term::ProgramValue(value) => {
                     let expression = if let Some(pointer) = value.pointer() {
-                        raise_predicate_pointer_argument(
-                            pointer,
-                            parameter_binding,
-                            state,
-                            bound_variables,
-                        )
-                        .or_declined(|| {
-                            format!("predicate {name}: argument {index}'s pointer is unspelled")
-                        })?
+                        let raise = if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME {
+                            raise_distance_operand
+                        } else {
+                            raise_predicate_pointer_argument
+                        };
+                        raise(pointer, parameter_binding, state, bound_variables).or_declined(
+                            || format!("predicate {name}: argument {index}'s pointer is unspelled"),
+                        )?
                     } else {
                         MachineIntegerType::from_program_type(value.program_type()).or_declined(
                             || {
@@ -7093,6 +7092,37 @@ fn binder_addressed_pointer_at_address(
         None if own && variable.algebraic_binder_index().is_some() => BinderAddressed::UnnamedOwn,
         None => return None,
     })
+}
+
+/// An operand of `defined(left - right)`. The subtraction counts elements of
+/// the operand's own type, so an address spelled from a base declared at
+/// another type names the local that holds the converted pointer, or carries
+/// the conversion.
+fn raise_distance_operand(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let expression =
+        raise_predicate_pointer_argument(pointer, parameter_binding, state, bound_variables)?;
+    let mut base = &expression;
+    while let SyntaxTerm::Add(left, _) = base {
+        base = left;
+    }
+    let mut base = base.clone();
+    while let SyntaxTerm::ProgramExpression(ProgramExpression::Add(left, _)) = base {
+        base = SyntaxTerm::ProgramExpression(*left);
+    }
+    if declared_pointee_of_named_pointer(&base, parameter_binding, state)
+        .is_none_or(|pointee| Some(pointee) == pointer.program_type().pointee())
+    {
+        return Some(expression);
+    }
+    match exact_pointer_holder(pointer, state) {
+        Some(holder) => Some(program_operand(holder)),
+        None => synthesize_observation_operand(expression, pointer.program_type()),
+    }
 }
 
 /// A whole pointer: a binder's own value by the binder, another value at a
