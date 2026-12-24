@@ -1681,3 +1681,4 @@ generated in resource bodies. Speed not measured.
 - 07:03: second cJSON run PASSES 27/27: #7773, #7840, #7844 (auto-merge ON), row 299 c3b9be6c, #7752 5ad1deff, #7816 ef5dc380 (local).
 - 07:05: row 244 trial: Rust same as base (550/557); full Rust run again on the merged head. #7830: lane 24 confirms its ended-block programs refused.
 - 07:06: 8163400f NOT READY (lane 21): sound on 206 programs, but refuses `z[i]` from `owns z[0..n]`, `z[n-1]`, `z[i-1]` beside an unwritten range. Question to the user withdrawn; lane 5 to let a read inherit the separation of the range that permits it. The #7771 repair question still stands.
+- 07:08: row 298 merged head 649bf2b6: exploits refused, corpus same; gate, json-c, cJSON running; PR text in scratchpad pr298.md; open when the gate passes.
