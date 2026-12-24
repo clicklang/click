@@ -1596,3 +1596,4 @@ generated in resource bodies. Speed not measured.
 - 04:33: all eight failing nightly unit tests traced: #7771 four (lane 22 repairs), #7654 three (lane 19, item 6), #7694 one (lane 12, test edit).
 - 04:34: lane 12 test-only repairs READY: claude/soundness-12-nightly-test-repairs cb369d00 (+30/-7, two test files). Asked the user as item 7.
 - 04:37: row 296 OPENED as #7828 (lane 24, 190abfb5; 9 kernel lines, 5 mdtests), auto-merge OFF until json-c (19) and cJSON (1).
+- 04:39: lane 11 CONFIRMED six nightly Rust generics tests fail on master (#7815 message, locals of type-parameter type). Returned address: gate, C/C++ nightlies, json-c, audits pass; slow Rust reruns and cJSON left.
