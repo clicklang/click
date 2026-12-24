@@ -1620,3 +1620,4 @@ generated in resource bodies. Speed not measured.
 - 05:22: item 2 READY: lane 20 ae0d9170 on claude/soundness-20-axioms-and-interfaces, all ten pass (153 of 153), gate, Clippy; title "Repair the ten nightly Adler and zlib proofs", text scratchpad pr-adler.md.
 - 05:26: #7831 MERGED (bb8db7bf). Row 127: #7773 fast-forwarded to lane 8 75a983e1, marked ready (user-approved after more testing); auto-merge OFF until nightly mdtests (lane 8).
 - 05:28: row 298 (severe). Found 293, closed 248, severe open 16 (adds 298).
+- 05:30: item 5 (row 287) READY: 37968e29, nightly capture tests same as master, pr287.md updated; its refreshed file is ~600 changed lines (GCC 13 for 14). Row 294: bad92c11 on claude/soundness-04-has-include, 128 source lines on top of 287; quoted form still open.
