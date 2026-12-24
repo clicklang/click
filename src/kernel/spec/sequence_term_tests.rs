@@ -422,7 +422,7 @@ fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
 }
 
 #[test]
-fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls() {
+fn wide_sequence_membership_compares_admitted_calls_at_their_declared_width() {
     use crate::kernel::{KernelMemoryRead, KernelTermExport, MachineIntegerType as T};
     let _session = VerificationSession::enter();
     let state = ExecutionState::new();
@@ -460,11 +460,22 @@ fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls()
         let calls = sequence(SequenceValues::from_values([ExecutionValue::Shared(
             call.clone(),
         )]));
-        assert!(
-            sequence_member_comparisons(&member, &calls)
-                .next()
-                .is_none()
-        );
+        let comparison = sequence_member_comparisons(&member, &calls).next();
+        if format == T::UInt128 {
+            let (op, [left, right], truth) =
+                comparison.unwrap().written_integer_comparison().unwrap();
+            assert!(truth);
+            assert_eq!(op, crate::kernel::IntegerComparisonOperator::Equal);
+            for (operand, root) in [(left, &read), (right, &call)] {
+                let crate::kernel::IntegerNode::Machine(word) = operand.node() else {
+                    panic!("expected a full-width observation");
+                };
+                assert_eq!(word.ty(), format);
+                assert_eq!(word.producer().id(), root.id());
+            }
+        } else {
+            assert!(comparison.is_none());
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!read.has_cached_native_argument());
         assert!(!call.has_cached_native_argument());

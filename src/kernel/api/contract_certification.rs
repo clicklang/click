@@ -1418,6 +1418,7 @@ impl ContractEntryRefusal {
             | BoolArithmetic
             | PureFunctionArity { .. }
             | PureFunctionArgumentType(_)
+            | IntegerConversionOutOfRange(_)
             | MixedBoolArms
             | AuthorityCountNeedsOwnership => Self::InvalidResource(message),
             _ => Self::Internal(message),

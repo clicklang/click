@@ -9465,9 +9465,28 @@ fn forget_produced_memory(
     {
         return Ok((memory, Vec::new()));
     }
+    // Built only for a loaded pointer or memory to forget: most calls have
+    // neither, and it depends on what the caller holds.
+    let kept = std::cell::LazyCell::new(|| {
+        let caller_frame = transfer
+            .caller_resources_after_requirements
+            .clone()
+            .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+        call_kept_ownership(
+            &caller_frame,
+            &interface.composite_resource_definitions,
+            assumptions,
+        )
+        .with_caller_before_transfer(caller_state.resources())
+        .keeping_cells()
+    });
+    let held = |cell: &Address| {
+        kept.member_holding(cell, crate::kernel::C_POINTER_BYTE_WIDTH, assumptions)
+            .is_some()
+    };
     let mut at_effect = post_state.clone();
     at_effect.complete_staged_memory();
-    let clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
+    let mut clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
     // A loaded pointer is a fixed value only when the caller had it before
     // the call: any other was read from memory the call may have changed.
     let loaded = |range: &MemoryRange| {
@@ -9481,17 +9500,21 @@ fn forget_produced_memory(
     } else {
         Vec::new()
     };
+    settle_loaded_ranges(&mut clauses, &known, &held);
     let known = known
         .iter()
         .flat_map(|(_, ranges)| ranges)
+        .map(MemoryRange::base)
         .collect::<BTreeSet<_>>();
+    let placed = |ranges: &[MemoryRange]| {
+        ranges.iter().all(|range| {
+            !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range.base()))
+        })
+    };
     let anywhere = || vec![MemoryRange::unnamed_footprint()];
     let mut produced = BTreeSet::new();
     for (plain, ranges) in &clauses {
-        if ranges
-            .iter()
-            .all(|range| !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range)))
-        {
+        if placed(ranges) {
             produced.extend(ranges.iter().cloned());
         } else if *plain {
             produced = anywhere().into_iter().collect();
@@ -9515,17 +9538,6 @@ fn forget_produced_memory(
     // A reader of the history has no facts, so a local handed back through a
     // pointer is forgotten under its own address too.
     produced.extend(local_alias_ranges(&produced, assumptions));
-    let caller_frame = transfer
-        .caller_resources_after_requirements
-        .clone()
-        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
-    let kept = call_kept_ownership(
-        &caller_frame,
-        &interface.composite_resource_definitions,
-        assumptions,
-    )
-    .with_caller_before_transfer(caller_state.resources())
-    .keeping_cells();
     let identity = variables.next_in(budget)?;
     let forget = |ranges: &[MemoryRange]| {
         memory.clone().with_bounded_call_memory_havoc(
@@ -9546,16 +9558,48 @@ fn forget_produced_memory(
         let mut after = post_state.clone();
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
-        let reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
+        let mut reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
+        settle_loaded_ranges(&mut reread, &clauses, &held);
         if clauses
             .iter()
             .zip(&reread)
-            .any(|((plain, before), (_, after))| *plain && before != after)
+            .any(|((plain, before), (_, after))| {
+                *plain
+                    && !(before.len() == after.len()
+                        && before.iter().zip(after).all(|(l, r)| l.names_same_bytes(r)))
+            })
         {
             return Ok((forget(&anywhere()), anywhere()));
         }
     }
     Ok((forgotten, produced))
+}
+
+/// Gives each range of `after` whose base was loaded from a cell the caller
+/// `held` through the call the base `before` has: the call could not write
+/// the cell, so both reads give one pointer. Both lists hold the same
+/// clauses. A field of a class passed by value is such a cell, since the
+/// parameter is an object of the caller's. That a cell lies outside the
+/// places the outputs had before is no evidence, because an output moves
+/// with the pointer it is named by.
+fn settle_loaded_ranges(
+    after: &mut [(bool, Vec<MemoryRange>)],
+    before: &[(bool, Vec<MemoryRange>)],
+    held: &dyn Fn(&Address) -> bool,
+) {
+    for ((_, after), (_, before)) in after.iter_mut().zip(before) {
+        for (after, before) in after.iter_mut().zip(before) {
+            let (now, then) = (after.base(), before.base());
+            if let (AddressBase::Load(load), AddressBase::Load(earlier)) = (&now.base, &then.base)
+                && load != earlier
+                && load.cell() == earlier.cell()
+                && now.offset == then.offset
+                && held(load.cell())
+            {
+                *after = after.with_base(then.clone());
+            }
+        }
+    }
 }
 
 /// The memory `interface` hands its caller through `produces` clauses, with
@@ -12421,7 +12465,7 @@ fn candidate_composite_view_adapter(
     // The materialized form: the caller's own owners already cover the
     // frontier piecewise, so the head is exactly those facts under another
     // name and recovery gives them back unchanged.
-    if let Some(remaining) = remove_frontier(resources.clone(), &frontier, assumptions)
+    if let Some((remaining, restored)) = take_frontier(resources.clone(), &frontier, assumptions)
         && let Ok(materialized) = remaining.try_compose_with_fact(head.clone(), assumptions)
     {
         if !facts_hold {
@@ -12431,7 +12475,7 @@ fn candidate_composite_view_adapter(
             resources: materialized,
             head,
             adapted: Vec::new(),
-            restored: frontier,
+            restored,
         }));
     }
     let checked_cover = |owner: &ResourceFact, direct_only| {
@@ -12542,15 +12586,28 @@ pub(super) fn checked_frontier_coverage(
 /// context does not cover it. Each piece is consumed incrementally, so a
 /// wider owned range is split rather than swallowed whole.
 fn remove_frontier(
-    mut resources: ResourceContext,
+    resources: ResourceContext,
     frontier: &[ResourceFact],
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
+    take_frontier(resources, frontier, assumptions).map(|(remaining, _)| remaining)
+}
+
+/// [`remove_frontier`], with the pieces it removed as their owners name them.
+/// A piece may name its memory by another pointer equal to the owner's, and
+/// what is left of that owner keeps the owner's name.
+fn take_frontier(
+    mut resources: ResourceContext,
+    frontier: &[ResourceFact],
+    assumptions: &PureFactContext,
+) -> Option<(ResourceContext, Vec<ResourceFact>)> {
+    let mut taken = Vec::with_capacity(frontier.len());
     for piece in frontier {
         crate::instrumentation::record_deterministic_work(1);
+        taken.push(resources.memory_fact_as_owned(piece, assumptions));
         resources = resources.without_fact_incrementally(piece, assumptions)?;
     }
-    Some(resources)
+    Some((resources, taken))
 }
 
 struct UnestablishedCompositeFact {

@@ -43,8 +43,13 @@ pub(super) fn annotate_in_scope(
     expression: T,
     is_pointer: &dyn Fn(&T) -> bool,
 ) -> Result<T, Error> {
-    let format = MachineIntegerType::from_program_type(ty.to_kernel_type())
-        .expect("machine context requires a machine integer type");
+    let format = match ty {
+        InterfaceType::Parameter(_) => None,
+        _ => Some(
+            MachineIntegerType::from_program_type(ty.to_kernel_type())
+                .expect("machine context requires a machine integer type"),
+        ),
+    };
     Calculation {
         ty,
         format,
@@ -54,12 +59,44 @@ pub(super) fn annotate_in_scope(
     .annotate(expression)
 }
 
+/// A bound supplies a domain, never a concrete format. Keep that domain
+/// through declaration expansion. Substitution selects the ordinary
+/// concrete producer, or leaves a rigid parameter for the proof.
+pub(super) fn annotate_parameter(name: &str, expression: T) -> Result<T, ClickError> {
+    annotate(
+        InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name)),
+        expression,
+    )
+    .map_err(|error| {
+        let (message, kind) = error.diagnostic(name);
+        ClickError::new(message).with_kind(kind)
+    })
+}
+
+pub(super) fn lexical_type(ty: InterfaceType) -> ClickType {
+    match ty {
+        InterfaceType::Parameter(p) => ClickType::Parameter(p.name().to_owned()),
+        other => ClickType::Program(other),
+    }
+}
+
+pub(super) fn rigid_type(ty: InterfaceType) -> ClickType {
+    match ty {
+        InterfaceType::Parameter(p) => ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: true,
+            name: p.name().to_owned(),
+            arguments: Vec::new(),
+        }),
+        other => ClickType::Program(other),
+    }
+}
+
 #[derive(Clone)]
 struct Calculation<'a> {
     locals: PersistentBinderMap<bool>,
     is_pointer: &'a dyn Fn(&T) -> bool,
     ty: InterfaceType,
-    format: MachineIntegerType,
+    format: Option<MachineIntegerType>,
 }
 
 impl Calculation<'_> {
@@ -71,7 +108,15 @@ impl Calculation<'_> {
     }
 
     fn literal(&self, text: &str) -> Result<T, Error> {
-        let constant = MachineIntegerConstant::parse_decimal(self.format, text)
+        let Some(format) = self.format else {
+            // Every member contains 0..=255. Keep a lexical literal until
+            // the substitution can give it a representation.
+            if MachineIntegerConstant::parse_decimal(MachineIntegerType::UInt8, text).is_none() {
+                return Err(Error::Literal(text.to_owned()));
+            }
+            return Ok(T::IntegerLiteral(text.to_owned()));
+        };
+        let constant = MachineIntegerConstant::parse_decimal(format, text)
             .ok_or_else(|| Error::Literal(text.to_owned()))?;
         Ok(T::ProgramExpression(
             crate::kernel::program_expression::checked_integer_literal(constant),
@@ -82,7 +127,7 @@ impl Calculation<'_> {
         // A pointer difference is int64. Its offsets keep their own
         // promotions, including the widths of literals in e + (i + 1).
         let mut pointer_steps = Vec::new();
-        if self.format == MachineIntegerType::Int64
+        if self.format == Some(MachineIntegerType::Int64)
             && matches!(expression, T::Add(..) | T::Subtract(..))
         {
             self.pointer_steps(&expression, &mut pointer_steps);
@@ -138,7 +183,7 @@ impl Calculation<'_> {
         } = expression
         {
             instrumentation::record_deterministic_work(1);
-            if self.format == MachineIntegerType::Int64 {
+            if self.format == Some(MachineIntegerType::Int64) {
                 let pointer = match &click_type {
                     Some(ClickType::Program(ty)) => ty.is_thin_pointer(),
                     Some(_) => false,
@@ -175,7 +220,7 @@ impl Calculation<'_> {
         {
             return self.literal(&format!("-{text}"));
         }
-        if self.format.bits() == 128
+        if self.format == Some(MachineIntegerType::Int128)
             && matches!(
                 expression,
                 T::Add(..) | T::Subtract(..) | T::Multiply(..) | T::Negate(_)
@@ -185,7 +230,7 @@ impl Calculation<'_> {
         }
         let child = |term: Box<T>| self.prepare(*term).map(Box::new);
         let result = |term: Box<T>| self.annotate(*term).map(Box::new);
-        let narrow = self.format.bits() < 32;
+        let narrow = is_narrow(self.ty);
         Ok(match expression {
             T::Add(a, b) => T::Add(
                 Box::new(self.prepare_sum(*a, steps)?),
@@ -224,7 +269,7 @@ impl Calculation<'_> {
                     .into_iter()
                     .map(|arm| {
                         let mut nested = self.clone();
-                        if self.format == MachineIntegerType::Int64 {
+                        if self.format == Some(MachineIntegerType::Int64) {
                             // A field with an unresolved type still hides an outer pointer.
                             for name in &arm.bindings {
                                 nested.locals.insert(name, false);
@@ -262,6 +307,27 @@ pub(super) fn check(
     expression: &T,
     mut infer: impl FnMut(&T) -> Result<Option<ClickType>, String>,
 ) -> Result<(), String> {
+    if let InterfaceType::Parameter(p) = expected {
+        for leaf in operands(expected, expression) {
+            if matches!(leaf, T::IntegerLiteral(_)) {
+                // The literal was checked at preparation.
+                continue;
+            }
+            if let Some(actual) = infer(leaf)?
+                && actual != lexical_type(expected)
+                && actual != rigid_type(expected)
+                && actual != ClickType::Program(expected)
+            {
+                let name = p.name();
+                return Err(format!(
+                    "`{name}` arithmetic needs `{name}` operands, but `{}` has type `{}`",
+                    diagnostics::describe_contract_expression(leaf),
+                    validation::describe_click_type(&actual)
+                ));
+            }
+        }
+        return Ok(());
+    }
     // A mismatch inside an offset belongs to ordinary pointer arithmetic.
     // Keep its location until the enclosing operator is known, without
     // looking up an operand a second time or formatting unused diagnostics.

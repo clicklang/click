@@ -4665,7 +4665,7 @@ impl CallKeptOwnership {
     /// The readable member that holds every byte of the access, from the opened
     /// bodies or the residual's own flat members: one base-index lookup in
     /// each, never a scan.
-    fn member_holding(
+    pub(in crate::kernel) fn member_holding(
         &self,
         pointer: &Address,
         bytes: u32,
@@ -5099,8 +5099,9 @@ impl SymbolicMemory {
     }
 
     /// The bytes the owner of the automatic object at `slot` covers, spelled as
-    /// its declaration spells them: a value of a type whose size is not known
-    /// is owned as one value, and every other object as its bytes.
+    /// its declaration spells them: a value of a type whose size is not known,
+    /// and a record holding one, are owned as one value, and every other object
+    /// as its bytes.
     pub(in crate::kernel) fn automatic_owner_range(&self, slot: &Address) -> Option<MemoryRange> {
         crate::instrumentation::record_deterministic_work(1);
         let block = self.blocks.get(&slot.base)?;
@@ -5108,9 +5109,15 @@ impl SymbolicMemory {
             Some(ty @ ProgramType::Parameter(parameter)) if parameter.has_abstract_size() => {
                 Some(MemoryRange::access(slot.clone(), ty))
             }
-            _ => self
-                .block_allocation_size(&slot.base)
-                .map(|size| size.local_storage_range(slot.clone())),
+            _ => {
+                let size = block.allocation_size();
+                let object = size.byte_range(slot.clone());
+                Some(if object.symbolic_object().is_some() {
+                    object
+                } else {
+                    size.local_storage_range(slot.clone())
+                })
+            }
         }
     }
 
@@ -15234,6 +15241,23 @@ mod cell_label_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+    }
+
+    #[test]
+    fn a_retired_record_of_unknown_size_is_the_object_its_declaration_owns() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let layout = LayoutSize::Of(crate::kernel::SymbolicLayoutName::intern(
+            "RetiredGenericRecord",
+            vec![("byte".into(), ProgramType::UInt8)],
+        ));
+        for size in [layout, LayoutSize::Bytes(12)] {
+            let slot = SymbolicMemory::local_pointer("retired_record");
+            let memory = SymbolicMemory::new().with_block(slot.base.clone(), size);
+            assert_eq!(
+                memory.automatic_owner_range(&slot),
+                Some(MemoryRange::object(slot.clone(), size))
+            );
+        }
     }
 
     #[test]

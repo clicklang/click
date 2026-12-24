@@ -3833,6 +3833,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
              than {} earlier conjuncts; split it into separate clauses or `have` steps",
             crate::kernel::GUARDED_CONJUNCTION_LIMIT
         ),
+        ExecutionLimit::IntegerConversionOutOfRange(_) => limit.describe(),
         ExecutionLimit::BoolComparedWithInteger => BOOL_HAS_NO_INTEGER_VALUE.to_string(),
         ExecutionLimit::BoolArithmetic => BOOL_HAS_NO_INTEGER_VALUE.to_string(),
         ExecutionLimit::BoolOrdered => {

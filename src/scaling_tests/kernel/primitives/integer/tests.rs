@@ -24,11 +24,11 @@ fn machine_interner_hits_advance_one_entry_and_drain_dead_operands() {
         let mut live = (0..count)
             .map(|i| intern(&mut table, i))
             .collect::<Vec<_>>();
-        let first = table.cleanup_queue[0];
-        let second = table.cleanup_queue[1];
+        let first = table.cleanup_queue[0].1.clone();
+        let second = table.cleanup_queue[1].1.clone();
         assert_eq!(intern(&mut table, 0).id(), live[0].id());
-        assert_eq!(table.cleanup_queue[0], second);
-        assert_eq!(table.cleanup_queue.back(), Some(&first));
+        assert!(table.cleanup_queue[0].1.ptr_eq(&second));
+        assert!(table.cleanup_queue.back().unwrap().1.ptr_eq(&first));
         // The one live entry can end a sweep early once while the
         // dropped operands drain in batches of up to eight.
         live.truncate(1);

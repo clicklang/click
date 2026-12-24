@@ -8489,6 +8489,8 @@ pub enum ExecutionLimit {
     BoolOrdered,
     /// Arithmetic on a `Bool`, an implicit promotion included.
     BoolArithmetic,
+    /// An exact conversion of a closed Integer outside the target range.
+    IntegerConversionOutOfRange(MachineIntegerType),
     /// A conditional with an `int32` arm and a `Bool` arm.
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
@@ -8606,6 +8608,11 @@ impl ExecutionLimit {
             Self::BoolComparedWithInteger => "a `Bool` compared with an integer".to_string(),
             Self::BoolOrdered => "an order on `Bool`".to_string(),
             Self::BoolArithmetic => "arithmetic on a `Bool`".to_string(),
+            Self::IntegerConversionOutOfRange(ty) => {
+                let (lower, upper) = ty.bounds();
+                let prefix = if ty.is_signed() { "int" } else { "uint" };
+                format!("exact conversion to `{prefix}{}` requires an Integer from {lower} through {upper}", ty.bits())
+            }
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
