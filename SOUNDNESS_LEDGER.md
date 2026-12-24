@@ -1837,3 +1837,4 @@ generated in resource bodies. Speed not measured.
 - 12:57 (real): row 244 READY FOR THE LIST: ae054596 (v101), src +783/-79, 65 false->0, gate 10,982, nightly mdtests no new failures, 2 proofs edited (one mdtest, rbtree_size_recompute_model), six kinds of true claims need an added `requires defined(...)`; integrations to rerun on merging head.
 - 12:59 (real): row 302 49b9d09f BROKEN by lane 24 (`&((&i) as (struct s *))[0].a`); never merge. Advised: record by default, whitelist reads, or only exempt arrays.
 - 13:04 (real): #7868 (304) 0322bc5b json-c 8/8, rbtree 13/13, Bitcoin same; only cJSON left. Six waiting heads merge clean, shared build running (lane 19). Row 302 now af1ec2a0 (154 src), lane 24 checks.
+- 13:11 (real): cJSON split: group {7865 ca96700d, 7866, 62, lane 12} reproduces all 6 failures; next ca96700d alone. cJSON repair b7eb421f audits clean (fact-stability 0). Row 302 af1ec2a0 still broken (lane 24).
