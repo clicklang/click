@@ -301,31 +301,30 @@ pub fn memory_range_is_initialized(
     check_range_initialization(memory, point, range, value_runs, assumptions, Asked::Lent)
 }
 
-/// The same for a range a function hands back. The function owns it, so
-/// unwritten memory of another block is no part of it unless a stated
-/// equality says so.
+/// The same for a range a function hands back at `state`. What it owns there
+/// tells unwritten memory of another block apart from the range.
 pub fn returned_range_is_initialized(
-    memory: &SymbolicMemory,
-    point: &crate::kernel::program_point::PathLink,
+    state: &ExecutionState,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
     check_range_initialization(
-        memory,
-        point,
+        state.memory(),
+        &state.memory_point(),
         range,
         value_runs,
         assumptions,
-        Asked::Returned,
+        Asked::Returned(state.resources()),
     )
 }
 
 /// What a range is asked about for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Asked {
+#[derive(Clone, Copy)]
+enum Asked<'a> {
     Lent,
-    Returned,
+    /// Handed back by a function that holds these resources.
+    Returned(&'a ResourceContext),
     /// The source of a copy, unwritten bytes included.
     Copied,
 }
@@ -348,11 +347,11 @@ fn check_range_initialization(
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
-    asked: Asked,
+    asked: Asked<'_>,
 ) -> bool {
     let start = range.start_pointer();
     let bytes = range.constant_byte_count();
-    let tracked_width = if asked == Asked::Copied {
+    let tracked_width = if matches!(asked, Asked::Copied) {
         bytes.unwrap_or(u32::MAX)
     } else {
         1
@@ -367,15 +366,16 @@ fn check_range_initialization(
         u32::MAX - offset.unwrap_or(0)
     });
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || if asked == Asked::Returned {
-            super::unwritten_overlap::stated_range_meets_unwritten_object(
+        || if let Asked::Returned(resources) = asked {
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 memory,
+                resources,
                 range,
                 assumptions,
             )
         } else if bytes.is_none() && start.base == AddressBase::ExternalArgument {
             // The range question below places the objects of this block.
-            memory.another_block_may_be_unwritten(&start.base)
+            memory.any_unwritten_object_elsewhere(&start.base, |_, _| true)
         } else {
             memory.may_read_uninitialized_object(&start, tracked_width)
         }
