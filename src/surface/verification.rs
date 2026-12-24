@@ -6549,8 +6549,9 @@ fn dispatch_through_cpp_objects(
             .generic_instance()
             .and_then(|generic| functions.get(generic).copied())
             .unwrap_or(function);
-        // A pure virtual method has no body of its own: a call runs an
-        // override, which `dispatch` names. A class template's method at one
+        // A call to a pure virtual method runs an override, which `dispatch`
+        // names: the exporter refuses the qualified call that would run a
+        // definition of the method's own. A class template's method at one
         // type runs the template's, which may be proved here.
         if !generic.is_pure_virtual() && externals.contains(generic.name()) {
             let reached = function
