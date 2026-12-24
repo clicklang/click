@@ -3179,7 +3179,7 @@ impl ProgramPoint {
         let indexed_algebraic = matches!(value_type, ProgramType::Parameter(ty)
             if indexed_local(&pointer.base)
                 && matches!(pointer.offset.view(), OffsetView::Constant(_))
-                && !ty.has_abstract_size());
+                && !ty.is_type_parameter());
         if let Some(category) = super::PointerLoadCategory::of_type(value_type) {
             return self.indexed_pointer_version(pointer, Some(category));
         }

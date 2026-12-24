@@ -103,6 +103,10 @@ impl Names {
 
     fn lookup(&self, ty: &AlgebraicType) -> Option<TypeParameterName> {
         crate::instrumentation::record_deterministic_work(1);
+        self.find(ty)
+    }
+
+    fn find(&self, ty: &AlgebraicType) -> Option<TypeParameterName> {
         if ty.is_parameter() {
             self.rigid.get(ty.name()).copied()
         } else {
@@ -156,7 +160,8 @@ impl TypeParameterName {
         // Spelled before the lock: an argument's name resolves through it.
         let spelling = ty.application().map(|app| app.instance_spelling());
         let mut names = NAMES.lock().expect("type parameter names");
-        if let Some(known) = names.lookup(ty) {
+        // Another thread may have admitted it since the counted lookup.
+        if let Some(known) = names.find(ty) {
             return known;
         }
         let id = names.insert(ty.clone(), None);
@@ -313,7 +318,7 @@ mod tests {
         assert_ne!(value, parameter);
         assert_eq!(parameter.name(), value.name());
         assert!(parameter.has_abstract_size());
-        assert!(!value.has_abstract_size());
+        assert!(!value.is_type_parameter());
         assert!(library.is_rigid() && !value.is_enum());
         assert_eq!(value.primitive_instance(), Some(&app));
         assert_eq!(library.value_type(), AlgebraicValueType::Application(app));
@@ -348,6 +353,6 @@ mod tests {
         assert_ne!(name, TypeParameterName::of(&other));
         assert_eq!(name.algebraic_type(), left);
         assert!(name.is_enum());
-        assert!(!name.has_abstract_size());
+        assert!(!name.is_type_parameter());
     }
 }

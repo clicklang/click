@@ -5002,7 +5002,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let LoadKind::Algebraic(read_type) = kind else {
                 return None;
             };
-            if read_type.has_abstract_size() {
+            if read_type.is_type_parameter() {
                 return None;
             }
             let (point, address) = read.parts();
