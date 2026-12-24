@@ -25426,6 +25426,45 @@ fn returned_struct_pointer_lemmas_survive_expansion_and_retained_verification() 
 }
 
 #[test]
+fn a_rewritten_proof_may_not_change_which_locals_are_protected() {
+    // `f` relies on `i`, whose address nothing writes. No rewrite may write
+    // it, in `f` or in a theorem, or drop it again. `a` is an array, which is
+    // never protected, so its address changes nothing.
+    let file = |theorem: &str, f: &str| {
+        format!(
+            "verifying \"f.c\";\n\ntheorem t() {{\n    ensures 1 == 1 by {{ {theorem} close(); }}\n}}\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {f} step_until(function.exit); close(); }}\n"
+        )
+    };
+    let kept = "have forall (p: int32*) { at(before, p[0]) == p[0] } by { intro() { close(); } }";
+    let sources = [(
+        "f.c",
+        "int f(void) { int i; i = 1; i = 2; int a[2]; a[0] = 0; return i; }\n",
+    )];
+    let own = "have &i == &i by { close(); }";
+    let stored =
+        "have f.local(0).storage(implicit) == f.local(0).storage(implicit) by { close(); }";
+    let check = |baseline: &str, rewritten: &str, claim: &str| {
+        let (session, _) = ProgramVerificationSession::new(baseline, &sources).unwrap();
+        let at = expansion::position_at_offset(rewritten, rewritten.find(claim).unwrap());
+        session.verify_at(rewritten, at.line, at.column)
+    };
+    let (theorem, function) = ("ensures 1 == 1", "ensures result == 2");
+    let baseline = file("", kept);
+    check(&baseline, &baseline, function).unwrap();
+    for (before, after, claim) in [
+        (&baseline, file("", &format!("{own} {kept}")), function),
+        (&baseline, file(stored, kept), theorem),
+        (&file("", own), file("", ""), function),
+        (&file(stored, ""), file("", ""), theorem),
+    ] {
+        let error = check(before, &after, claim).unwrap_err().to_string();
+        assert!(error.contains("outside the selected proof unit"), "{error}");
+    }
+    let array = "step(); have &a == &a by { close(); }";
+    check(&baseline, &file("", &format!("{kept} {array}")), function).unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn claim_expansion_that_cites_a_library_theorem_by_path_rechecks_in_its_session() {
