@@ -421,7 +421,7 @@ local libc++ copy, which is not included.
 | 315 | 24 | SEVERE a function may hand back a string literal as owned memory (`produces result[0..1]`): the caller writes it and `run()` is proved to return 7 with no proof written; compiled it crashes. Also two calls give the same pointer though `p == q` is proved false; `soundness-repro/315` | a function holds its literals' bytes as owned (same root as 314) | open; lane 24 tries holding them as a view |
 | 316 | 21 | SEVERE a call that hands back unwritten memory reached only through a loaded pointer inside a consumed resource (`box(p)` with `p->d == d`, or a list's `next`) keeps the record that `*d` was written, so a read of it verifies | the forgetting in 301 follows stated names, not loads inside a consumed resource | open; lane 21 after 303+301; on master and 65335b23 |
 | 317 | 3 | `memcpy` may put a byte other than 0 or 1 into a `_Bool` field that is not at the start of the destination; `r == 0 or r == 1` is proved and gcc -O0 returns 0; `soundness-repro/317` | the bool check looks only at the destination's first address | DUPLICATE of row 139 |
-| 318 | 14 | SEVERE: a `contains` or `separate` fact about a resource outlives unfolding it and refolding it around another pointer; a function returning 1 proved to return 7 on master; `soundness-repro/318` | facts name a resource by its arguments, not by the held instance | open; lanes 14+17 design; may be covered by 72 (being checked) |
+| 318 | 14 | SEVERE: a `contains` or `separate` fact about a resource outlives unfolding it and refolding it around another pointer; a function returning 1 proved to return 7 on master; `soundness-repro/318` | facts name a resource by its arguments, not by the held instance | open; lanes 14+17 design; 72 does NOT refuse it; lane 17 instance step (in #7710) does |
 
 ## Large findings
 
@@ -2068,3 +2068,4 @@ generated in resource bodies. Speed not measured.
 - 20:25 (real): lane 17 prototype of the instance step: +55/-10, one indexed lookup, refuses the refold program; goes INTO #7710 after 72. Open: (A) two equal instances, (B)=318 on 72 alone.
 - 20:26 (real): #7886 MERGED (244), master v108, 275 closed. #7893 bumped to 109.
 - 20:26 (real): TRAP hit: remerge of #7893 kept 108 = master; it was enqueued at once; dequeued, now 67930238b3 at 109, auto-merge ON, CI rerun. #7894 out of the queue (conflict), redo at 110 after #7893. RULE: after remerge check the version is master+1 BEFORE turning auto-merge on.
+- 20:27 (real): 318 stays open after 72 (lane 17 ran it); the +55 step refuses it and both (A) forms. Lane 17 checks step on 72 alone. 309 final candidate 367 lines, clippy fixed. #7890: condition not yet pushed, lane 22 prepares locally.
