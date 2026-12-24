@@ -22897,17 +22897,13 @@ fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
             Some("declare `S` differently"),
         ),
         // Each file has its own copy of the functions.
-        ("#define W 1 // copy\n", "\n\n#define W 1 // copy\n", None),
-        (
-            "#define W 1 // copy\n",
-            "#define W 2 // copy\n",
-            Some("define `h` differently"),
-        ),
+        ("// copy 1\n", "\n\n// copy 1\n", None),
+        ("// copy 1\n", "// copy 2\n", Some("define `h` differently")),
     ] {
         let header = "inline int h() noexcept { int v = W; return v; }\ninline int k() noexcept { return h(); }\n";
         let included = |source: &str| {
-            if source.contains("copy") {
-                header.replace("inline", "static")
+            if let Some((_, value)) = source.split_once("copy ") {
+                (header.replace("inline", "static")).replace("W", value.trim())
             } else {
                 "#include \"k.h\"\n".to_string()
             }
