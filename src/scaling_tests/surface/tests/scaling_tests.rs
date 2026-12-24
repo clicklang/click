@@ -13666,3 +13666,45 @@ void run(int32* a) {{
         );
     }
 }
+
+/// Vary the logical prefix length without adding source statements. Every
+/// head and back edge should still require just one symbolic induction.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: twelve loop proofs including refusal paths"]
+fn representation_prefix_step() {
+    let fixture = crate::inputs::parse_mdtest(
+        std::path::Path::new("representation_loop_temp.md"),
+        include_str!("../../../../mdtests/representation_loop_temp.md"),
+    )
+    .unwrap();
+    let (name, c) = &fixture.c_sources[0];
+    for store in ["d[i] = byte;", "d[i] = 0;", "d[i] = byte ^ 0;"] {
+        let body = c.replace("d[i] = byte;", store);
+        let samples = [8, 32, 128, 512].map(|size| {
+            let source = fixture.click_source.as_deref().unwrap().replace(
+                "views s[0..n];",
+                &format!("requires n == {size}u64;\n    views s[0..n];"),
+            );
+            let (result, sample) = scaling_sample(size, || {
+                verify_c_sources(&source, &[(name.as_str(), body.as_str())])
+            });
+            if store == "d[i] = byte;" {
+                result.unwrap_or_else(|error| panic!("{}", error.message()));
+            } else {
+                let error = result.expect_err("no preserved singleton");
+                assert!(
+                    error
+                        .message()
+                        .contains("could not establish `representation(d, i, (i + 1))"),
+                    "{error:?}"
+                );
+            }
+            sample.work
+        });
+        assert!(
+            samples[0] > 0 && samples.iter().all(|w| *w <= samples[0] + samples[0] / 10),
+            "{store}: {samples:?}"
+        );
+    }
+}

@@ -883,7 +883,6 @@ fn produced_composite_over_a_viewed_owner_is_refused() {
         ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
             function: function.clone(),
             scoped_unselected: false,
-            representation_copy: None,
         });
     let paths = execute_program_function_call_paths(
         &caller(&pointer),
