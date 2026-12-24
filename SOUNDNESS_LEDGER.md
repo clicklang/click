@@ -2180,3 +2180,4 @@ generated in resource bodies. Speed not measured.
 - 23:01 (real): path fix DONE lane 10: claude/soundness-10-rust-local-paths 90893a3abe, +37/-3 src, 73 of 77 copies accepted (13-14 before), 193 mutated copies none wrong; PR after #7752, USER asked. Lane 11 Rust suite then.
 - 23:02 (real): row 321 fix works; 1 mdtest contract edit (cpp_a_refused_call_on_another_generic_object_names_its_field: drop `owns o;`, refusal there was wrong) -> USER asked. Gate/clippy/expansion running.
 - 23:04 (real): #7902 known loss: two ints written through r (r == q + 1) returned as q[0..3] refused -> name in PR text, lane 21 follow-up. 305 now +55/-17, +323 fix +48/-3 same PR; loses `q + 1` with r == q + i, i == 1 (one `have`).
+- 23:04 (real): #7902 a1393d08ca cJSON 30/30. Conflict with 295 in functions.rs ~9680, lane 23 told; order 7902, 72, 295.
