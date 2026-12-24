@@ -1610,11 +1610,8 @@ pub fn c_incremental_selection(
         binding_contracts,
         termination_proof,
         tactic_definitions,
-<<<<<<< HEAD
         imported_sidecars,
-=======
         addressed_names,
->>>>>>> origin/master
         // Compared by function below, with the parsed C bodies.
         function_blocks: _,
         verifying_sources: _,
@@ -1650,21 +1647,14 @@ pub fn c_incremental_selection(
         || *binding_contracts != baseline_file.binding_contracts
         || *termination_proof != baseline_file.termination_proof
         || *tactic_definitions != baseline_file.tactic_definitions
-<<<<<<< HEAD
-        || *imported_sidecars != baseline_file.imported_sidecars;
-=======
+        || *imported_sidecars != baseline_file.imported_sidecars
         || *addressed_names != baseline_file.addressed_names;
->>>>>>> origin/master
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-<<<<<<< HEAD
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, imported files' sources, or struct sizes changed"
-=======
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the locals whose address a proof writes changed"
->>>>>>> origin/master
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, imported files' sources, struct sizes, or the locals whose address a proof writes changed"
                     .to_string(),
             ],
             full_rebuild: true,
