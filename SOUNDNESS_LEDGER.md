@@ -428,6 +428,7 @@ local libc++ copy, which is not included.
 | 322 | 16 | memory moved into an abstract token with `moves_in` keeps its old value across another call that owns the token, takes the value out, changes it and puts it back; Click proves both 5 and 7 | from #7905 (merged 21:51 today); needs `moves_in`/`moves_out`; real Rust Vec being tested | OPEN, lane 16 drafting |
 | 323 | 11 | a function returns `q[0..2]` as written though the cell at `r == q + i` with `i == 1` was never written; the caller reads it | fully verified, no `extern`; on master and on #7902 (listed there as still open) | OPEN, lane 5 fix +48/-3 goes in 305's PR |
 | 324 | 24 | a string literal or file-scope `const` object can be passed to a function that views past its end; the callee reads out of bounds, all verified | on master (2411003d, 1c5aa7f8); locals are refused correctly | OPEN, lane 24 fixes on #7903's branch |
+| 325 | 3 | REGRESSION, proves `0 == 1`, no extern: `requires y + i == &gs.b + i` makes `y` equal both `&gs.a` and `&gs.b` (cancelling `i` loses the member offset) | SEVERE; on master since 178676e38b (one of #7886, #7895, #7896; #7886 likeliest); refused on 33c94d1a72 | OPEN, lane 9 confirms and fixes |
 
 ## Large findings
 
@@ -2190,3 +2191,4 @@ generated in resource bodies. Speed not measured.
 - 23:19 (real): cJSON 30/30 on joint master+7902(old head)+321+7903(08ec4fad). Row 321 cJSON done. New 7902 head building.
 - 23:22 (real): lane 26: 105 symbolic-offset cases newly accepted on OLD 7902 heads (never land them); new head 01911842 clippy ok, gate running, verdict 26 ~00:15. New named loss: written back through q with q + i == gb + i.
 - 23:28 (real): 281+311 lane 7 3c53a8fe5f (+937/-164 vs ~860 approved): NEW: Vec<T> std allocator = 24 bytes rule (needed for user #7905 owned-vectors, 23 proofs), view read of unknown-size value (~20 kernel lines, accepts more), 8 recaptures not 5. USER asked. Gate/clippy/nightly rust running.
+- 23:30 (real): row 325 NEW, severe regression on master.
