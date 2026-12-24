@@ -27265,6 +27265,64 @@ int long_word(long n, long i) { return wide(n - i); }
     }
 }
 
+/// An array inside a struct embedded in a returned struct prints as that
+/// member, not as the array beside it.
+#[test]
+fn a_nested_returned_struct_array_expands_and_replays() {
+    let program = r#"struct pair { int left[2]; int right[2]; };
+struct middle { int before; struct pair pair; };
+struct outer { int tag; struct pair first; struct middle middle; };
+struct outer make(int x) {
+    struct outer made;
+    made.tag = 0;
+    made.first.left[0] = x;
+    made.first.left[1] = x;
+    made.first.right[0] = x;
+    made.first.right[1] = x;
+    made.middle.before = 0;
+    made.middle.pair.left[0] = x;
+    made.middle.pair.left[1] = x;
+    made.middle.pair.right[0] = x;
+    made.middle.pair.right[1] = x;
+    return made;
+}
+int *same(int *q) { return q; }
+int f(void) { return *same(make(3).MEMBER) * 10; }
+"#;
+    let sidecar = r#"verifying "a.c";
+
+struct outer make(int32 x) {
+    ensures result.MEMBER[0] == x;
+}
+
+int32* same(int32* q) {
+    ensures result == q;
+}
+
+int32 f() {
+    ensures result == 30;
+}
+"#;
+    for member in [
+        "first.left",
+        "first.right",
+        "middle.pair.left",
+        "middle.pair.right",
+    ] {
+        let program = program.replace("MEMBER", member);
+        let source = sidecar.replace("MEMBER", member);
+        let sources = [("a.c", program.as_str())];
+        let claim = crate::surface::claim_labels::claim(&source, &sources, "ensures result == 30");
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+        assert!(
+            expanded.contains(&format!("returned_record->{member})")),
+            "{expanded}"
+        );
+        crate::surface::claim_labels::replay_expanded_claim(&source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
 #[test]
 fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
     let source = r#"verifying "a.c";
