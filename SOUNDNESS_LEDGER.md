@@ -1687,3 +1687,4 @@ generated in resource bodies. Speed not measured.
 - 07:15: #7797 repair OPENED as #7855 (lane 5, f9f6e17d), auto-merge OFF until cJSON and json-c. Row 299: json-c 8/8, cJSON pass; waits for lane 26's gate and text. #7827 rework: 32 of 32 correct reads verify; false programs rerunning.
 - 07:12 (real): MERGED #7844 (row 280).
 - 07:13 (real): MERGED #7773 (row 127) and #7840 (#7654 repair). Lane 20 done, nothing open.
+- 07:14 (real): row 72 (lane 17) new head f442c8ea: +1,374/-60 (1,150 code), 10 proofs edited, nightly tests/mdtests/examples same as a7b67a40, 0 of 1,766+7 attacks accepted; join scan fixed. Split possible (545 + 1,030) but cha3/cha6 refused in between: recommend ONE PR. Merging current master, then audit, cJSON, json-c. Tomorrow. Lane 8 `let z = result` fix a1523025 ready, small, tomorrow.
