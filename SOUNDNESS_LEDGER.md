@@ -2008,3 +2008,4 @@ generated in resource bodies. Speed not measured.
 - 19:18 (real): row 312: lane 28 reproduced, four more forms; fix building, not pushed; gave them the exact source of the standing approval (event 37ceb6c2).
 - 19:18 (real): CORRECTION lane 24: of the '20' only 4 are refused by 9f9771bf, 16 crash it (counted as refusals). 14 false refused by 037be70f and accepted by 76febbda; cause being isolated. ea46b27f recounted: 259+98 truly refused, no crash.
 - 19:20 (real): row 309 head 58ac2076 HOLDS against lane 11's attacks. Left: lane 20's written argument + gate, Rust suite; then ask user for 343 lines.
+- 19:20 (real): 309 FOURTH bypass (at(function.exit, v)); fixed in 8e934985 (354 lines). Argument rests on 'generic body cannot make a new T' (front-end refusals today). Lane 20 and I now lean to option (b) refuse all; lane 20 builds (b) locally with restated take/unbox_some; then ask user.
