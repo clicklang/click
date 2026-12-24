@@ -404,6 +404,7 @@ fn prepare_functions(
                 });
             let mut imported = function_interface(source, kernel, layouts)?;
             imported.cpp_declaration = Some(source.declaration_id.as_str().into());
+            imported.cpp_link_symbol = source.link_symbol.as_deref().map(Into::into);
             imported.interface_only = source.external && import.assumes(&source.path);
             if imported.prelowered_kernel_function().is_some() {
                 imported.opaque_exception_constructor = opaque_exception_constructor;

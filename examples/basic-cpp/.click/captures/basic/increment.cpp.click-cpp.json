@@ -135,6 +135,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9incrementRi",
       "name": "increment",
       "parameter_type_spellings": [
         "int &"

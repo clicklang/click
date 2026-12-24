@@ -24,6 +24,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/Mangle.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/Stmt.h"
@@ -445,6 +446,7 @@ public:
   // or section name into its assembly as it stands, so one may not hold more
   // than a name.
   bool VisitDeclaratorDecl(clang::DeclaratorDecl *declaration) {
+    record_plain_symbol(declaration);
     auto is_name = [](llvm::StringRef text) {
       return llvm::all_of(text, [](char c) {
         return llvm::isAlnum(c) || llvm::StringRef("_.$-@").contains(c);
@@ -470,6 +472,36 @@ public:
       fail(declaration->getLocation(), "a C++ `asm` label or section name may hold only a name: "
                                        "GCC writes the rest into its assembly");
     return true;
+  }
+
+  // GCC gives a `static` function of C language linkage its plain name in any
+  // namespace. A use of another function or variable with that symbol in this
+  // file then reaches the `static` one, whether or not anything calls it.
+  void record_plain_symbol(const clang::DeclaratorDecl *declaration) {
+    if (declaration->getIdentifier() == nullptr)
+      return;
+    const llvm::StringRef name = declaration->getName();
+    const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+    const auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+    if (function != nullptr && !function->isExternallyVisible() &&
+        function->isInExternCContext())
+      static_symbols_.try_emplace(name, function->getLocation());
+    else if ((function != nullptr && function->isExternC()) ||
+             (variable != nullptr && variable->isExternallyVisible() &&
+              (variable->isExternC() || variable->getDeclContext()
+                                            ->getEnclosingNamespaceContext()
+                                            ->isTranslationUnit())))
+      external_symbols_.insert(name);
+  }
+
+  void check_plain_symbols() {
+    for (const auto &entry : static_symbols_)
+      // A C++ function's own symbol starts with `_Z`.
+      if (entry.getKey().starts_with("_Z") || external_symbols_.contains(entry.getKey()))
+        fail(entry.getValue(),
+             "a `static` function in an `extern \"C\"` block is not modeled when another "
+             "declaration has the symbol `" + entry.getKey().str() +
+                 "`: GCC gives both that symbol, and a use of the other reaches this one");
   }
 
   // `#pragma weak name = target` defines the symbol `name`. Without a target,
@@ -525,6 +557,7 @@ public:
   }
 
   void finish() {
+    check_plain_symbols();
     if (exception_behavior_ != "normal_only" &&
         !context_.getLangOpts().CXXExceptions) {
       fail({}, exception_behavior_ == "ios_failure"
@@ -1093,6 +1126,7 @@ private:
 
     llvm::json::Object result;
     result["declaration_id"] = declaration_id(declaration);
+    record_link_symbol(result, declaration);
     result["name"] = lambda_function_name ? *lambda_function_name
                      : ordinary_method       ? method_name(method)
                      : constructor == nullptr
@@ -7263,14 +7297,15 @@ private:
       return std::nullopt;
     }
     if (!validate_member_object(member, record)) return std::nullopt;
-    auto object = lower_place_reference(member->getBase(), function);
+    auto object = lower_place_reference(member->getBase(), function, true);
     if (!object || !state_.error.empty()) return std::nullopt;
     return LoweredMember{std::move(*object), field_reference(member, field)};
   }
 
   std::optional<Json>
   lower_place_reference(const clang::Expr *expression,
-                        const clang::FunctionDecl *expected_function) {
+                        const clang::FunctionDecl *expected_function,
+                        bool names_field = false) {
     // Walk once from leaf to root, then reverse the mixed field/base edges.
     // Never erase an implicit derived-to-base conversion with IgnoreImpCasts.
     std::vector<Json> reverse_path;
@@ -7335,7 +7370,9 @@ private:
             edges.push_back(Json(std::move(projection)));
             owner = target;
           }
-          if (converted != nullptr && owner->isPolymorphic() && converted_known_.insert(converted).second)
+          // A conversion that only reaches a field of the base lends no object.
+          if (!names_field && converted != nullptr && owner->isPolymorphic() &&
+              converted_known_.insert(converted).second)
             converted_records_.push_back(converted);
           for (auto iterator = edges.rbegin(); iterator != edges.rend(); ++iterator)
             if (!push(std::move(*iterator))) return std::nullopt;
@@ -7353,6 +7390,7 @@ private:
           return std::nullopt;
         }
         if (!push(field_reference(member, field))) return std::nullopt;
+        names_field = true;
         expression = member->getBase();
         continue;
       }
@@ -7428,6 +7466,14 @@ private:
       return {};
     }
     return result.str().str();
+  }
+
+  // The symbol the linker joins the function by. Clang's declaration identity
+  // leaves out ABI tags and, for a template's instance, the signature its
+  // template declares, so two functions the linker keeps apart can share one.
+  void record_link_symbol(llvm::json::Object &result, const clang::FunctionDecl *declaration) {
+    if (!is_axiom(declaration) && declaration->isExternallyVisible())
+      result["link_symbol"] = clang::ASTNameGenerator(context_).getName(declaration);
   }
 
   std::string object_self_id(const clang::CXXMethodDecl *method) {
@@ -8169,6 +8215,7 @@ private:
         declaration->getType().getCanonicalType().getAsString();
     llvm::json::Object result;
     result["declaration_id"] = declaration_id(declaration);
+    record_link_symbol(result, declaration);
     result["name"] = ordinary_method ? method_name(method)
                      : constructor == nullptr
                          ? (destructor == nullptr ? function_name(declaration)
@@ -8371,6 +8418,8 @@ private:
   const clang::VarDecl *active_catch_binding_ = nullptr;
   ExportState &state_;
   std::map<std::string, std::vector<clang::FunctionDecl *>> matches_;
+  llvm::StringMap<clang::SourceLocation> static_symbols_;
+  llvm::StringSet<> external_symbols_;
   std::unordered_set<const clang::FunctionDecl *> known_functions_;
   std::vector<const clang::FunctionDecl *> reachable_definitions_;
   std::unordered_set<const clang::CXXRecordDecl *> known_records_;

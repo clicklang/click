@@ -189,3 +189,54 @@ fn reading_beside_unwritten_objects_asks_the_facts_once() {
     let [before, after] = unwritten_read_work(0, UnwrittenPlace::OtherParameter, 8);
     assert_eq!(before, after);
 }
+
+/// Work of asking whether a struct copy reads unwritten storage. The copy
+/// reads `fields` members through a pointer equal to the one that names their
+/// storage, beside `objects` unwritten cells of other pointers.
+fn struct_copy_work(fields: u32, objects: u32, written: bool) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let (source, storage) = (parameter_address(990_000), parameter_address(990_001));
+    let assumptions = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::address_equal(&source, &storage), true);
+    let mut memory = SymbolicMemory::new().with_uninitialized_object(storage.clone(), fields * 4);
+    for index in 0..objects {
+        let other = parameter_address(1_000_000 + u64::from(index));
+        memory = memory.with_uninitialized_object(other, 4);
+    }
+    // The last member decides, so a refusal visits every member too.
+    for index in 0..fields - u32::from(!written) {
+        let value = ProgramValue::int32_literal(1);
+        memory = memory.store(storage.offset_by_bytes(index * 4), value);
+    }
+    let layout = AggregateLayout::new(
+        fields * 4,
+        4,
+        (0..fields)
+            .map(|index| AggregateField::new(format!("f{index}"), index * 4, ProgramType::Int32))
+            .collect(),
+    );
+    let point = crate::kernel::program_point::PathLink::lookup_key();
+    let (reads_unwritten, work) = crate::instrumentation::measure_deterministic_work(|| {
+        super::super::call_initialization::aggregate_copy_meets_unwritten_storage(
+            &memory,
+            &point,
+            &source,
+            &layout,
+            &assumptions,
+        )
+    });
+    assert_eq!(reads_unwritten, !written);
+    work
+}
+
+#[test]
+fn a_struct_copy_check_is_linear_in_its_members() {
+    for written in [true, false] {
+        let members = [8, 16, 32, 64, 128].map(|fields| struct_copy_work(fields, 0, written));
+        for sizes in members.windows(2) {
+            assert!(sizes[1] <= 2 * sizes[0], "{members:?}");
+        }
+        let beside = [1, 8, 64, 512].map(|objects| struct_copy_work(8, objects, written));
+        assert!(beside.iter().all(|work| *work == beside[0]), "{beside:?}");
+    }
+}
