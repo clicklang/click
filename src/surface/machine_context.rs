@@ -175,7 +175,7 @@ impl Calculation<'_> {
         {
             return self.literal(&format!("-{text}"));
         }
-        if self.format.bits() == 128
+        if self.format == MachineIntegerType::Int128
             && matches!(
                 expression,
                 T::Add(..) | T::Subtract(..) | T::Multiply(..) | T::Negate(_)

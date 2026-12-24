@@ -137,6 +137,19 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     };
     let loop_template = &typed_clause(loop_template, loop_index);
     let scoped_template = loop_template.with_scope(proof_locals.clone());
+    if scoped_template.reads_own_entry()
+        && let Some(refusal) = execution
+            .presentation
+            .recorded_states
+            .unavailable_point_refusal(&ProgramPointSelector::from(ProgramPointRef {
+                region: CodeRegionRef::Loop(loop_index),
+                kind: ProgramPointKind::Entry,
+            }))
+    {
+        return Err(ClickError::new(format!(
+            "`{claim_label}` tactic {tactic_index}: `loop` could not read its clauses: {refusal}"
+        )));
+    }
     let mut current_loop_clauses = vec![scoped_template.bound_to_loop(loop_index)];
     let mut nested_loop_clauses = Vec::new();
     for proof in [
@@ -404,6 +417,11 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         resolved_exit_interface.zip(loop_template.ensuring.as_deref())
         && !resolved.is_empty()
     {
+        // A test after the body, or one that changes state, fails at a state
+        // the invariants do not describe.
+        let loses_last_pass = loop_template.otherwise_proof().is_none()
+            && matches!(&current_loop, ProgramStatement::Loop { test, .. }
+                if test.entry_condition().is_none());
         // Normal exits have already joined. Early returns never enter this
         // continuation, and forward jumps leave through their own labels.
         for exit in exit_contexts
@@ -422,7 +440,16 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
                 exit.pure_facts.store(),
                 None,
             )
-            .map_err(|error| error.with_failed_tactic("loop"))?;
+            .map_err(|error| {
+                let error = error.with_failed_tactic("loop");
+                if loses_last_pass {
+                    error.with_unproved_requirement_help(
+                        "what this loop's last pass or failed test establishes reaches the exit only through the loop's `otherwise` block; state the fact there with `otherwise { have ...; }`",
+                    )
+                } else {
+                    error
+                }
+            })?;
         }
     }
     let loop_rule = verified_loop_rules

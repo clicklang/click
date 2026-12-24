@@ -1,11 +1,11 @@
-# A machine context refuses unsupported 128-bit arithmetic
+# A machine context refuses unsupported signed 128-bit arithmetic
 
 ```click
 theorem invalid() {
-    ensures type_of((1 + 2 : uint128)) == type(uint128);
+    ensures type_of((1 + 2 : int128)) == type(int128);
 }
 ```
 
 ```expect
-fail: arithmetic at `uint128` is not supported
+fail: arithmetic at `int128` is not supported
 ```

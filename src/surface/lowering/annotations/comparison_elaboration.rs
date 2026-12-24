@@ -6455,7 +6455,7 @@ impl Elaborator<'_> {
         }
         if let SyntaxTerm::Call { name, arguments } = &term
             && let Some(definition) = self.definitions.functions.get(name)
-            && !definition.packable_parameters.is_empty()
+            && !definition.type_bounds.is_empty()
             && let Err(message) =
                 self.instantiate_click_function_for_call(definition, arguments, typing)
         {
