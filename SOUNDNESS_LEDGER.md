@@ -2141,3 +2141,4 @@ generated in resource bodies. Speed not measured.
 - 22:15 (real): #7902 fix written by lane 21 (+~60 source lines, 5 mdtests; fixes global, first-byte rewrite, AND byte 1-3 hole), v113, building; head ~23:30. #7908 merged.
 - 22:18 (real): lane 26 full count a92745376e vs master 178676e3: correct 8,607: 43 newly refused, 254 newly accepted; false 9,255: 121 accepted vs 976 on master, all 121 also on master; 305 refuses 116 of them. One real loss: reads an owned struct while owning unwritten memory via stored pointer. #7888 in queue. Rerun on repaired head.
 - 22:19 (real): row 320 NEW, serious, on master: byte store inside an int by a call keeps old value; lane 28 cause by 23:00. #7902 repair drops the byte 1-3 part (~50 lines, not 60).
+- 22:20 (real): lane 8: four older expansion failures fixed, efeb8961fc local (+34/-26 source, 127/-32 total); NOT approved, user list. Still red on master: 3 rust_slice, adler2 public-demo deduce; bisect asked.
