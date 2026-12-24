@@ -4,6 +4,7 @@
 use super::machine_source_match::MachineSourceMatcher;
 use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
+use crate::kernel::machine_integer::modular::WrittenWords;
 use crate::kernel::primitives::{AlgebraicOperand, ApplicationSlot, WrittenWordSlot};
 
 use crate::kernel::IntegerReadForm;
@@ -2986,7 +2987,7 @@ pub struct TermRewrite<'a> {
     // depend only on the input syntax, even across offsets sharing a prefix.
     bitvector_matcher: Option<Box<MachineSourceMatcher<'a>>>,
     substitute_float_bits: bool,
-    written_bit_replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
+    written_words: Option<&'a WrittenWords>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
     float_exact: Option<(FloatOperandView<'a>, FloatOperandView<'a>)>,
     /// The exact source's variables by carrier, collected once when the
@@ -3415,7 +3416,7 @@ impl<'a> TermRewrite<'a> {
     fn empty() -> Self {
         Self {
             comparison_arithmetic: false,
-            written_bit_replacement: None,
+            written_words: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             operand_cache: None,
@@ -3519,11 +3520,8 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
-    pub(super) fn preserve_written_bit_replacement(
-        &mut self,
-        replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
-    ) {
-        self.written_bit_replacement = replacement;
+    pub(super) fn preserve_written_words(&mut self, written: &'a WrittenWords) {
+        self.written_words = Some(written);
     }
 
     fn bit_replacement_operand(
@@ -3531,12 +3529,20 @@ impl<'a> TermRewrite<'a> {
         format: MachineIntegerType,
         operand: &KernelTerm,
     ) -> KernelTerm {
-        if let Some((source, written)) = self.written_bit_replacement {
+        if let Some((source, written)) = self
+            .written_words
+            .and_then(|words| words.replacement.as_ref())
+        {
             if *source == format {
                 return written.clone();
             }
             if crate::kernel::is_sign_cast32(*source, format) {
                 return written.checking_machine_cast_preserving_sign_pairs(*source, format);
+            }
+            if *source == MachineIntegerType::UInt64 && format == MachineIntegerType::Int64 {
+                // Reinterpret the unsigned residue using the signed spelling
+                // of literals and extensions, just as a written cast does.
+                return KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(written));
             }
         }
         operand.with_machine_observation_type(format)
@@ -4538,18 +4544,20 @@ impl<'a> TermRewrite<'a> {
                             let addresses = arguments.each_ref().map(|address| {
                                 let written = address.export().expect("written address operand");
                                 let updated = self.pointer(&written);
-                                // Lowering folds a literal zero index even when the
-                                // base has a symbolic offset, as a C parameter does.
+                                // Lowering folds literal indices to byte offsets even
+                                // on a symbolic base. Keep a scaled index if its
+                                // exact displacement is not representable in i64.
                                 if !renaming() && updated.offset != written.offset {
                                     let folded = updated
                                         .offset
                                         .as_const()
                                         .map(AddressOffset::constant)
                                         .or_else(|| match updated.offset.view() {
-                                            OffsetView::Add(base, index)
-                                                if index.as_const() == Some(0) =>
-                                            {
-                                                Some(base.clone())
+                                            OffsetView::Add(base, index) => {
+                                                Some(AddressOffset::add(
+                                                    base.clone(),
+                                                    AddressOffset::constant(index.as_const()?),
+                                                ))
                                             }
                                             _ => None,
                                         });

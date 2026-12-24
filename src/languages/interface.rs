@@ -1240,6 +1240,8 @@ impl ImportedFunction {
         other.cpp_declaration = self.cpp_declaration.clone();
         other.cpp_link_symbol = self.cpp_link_symbol.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
+        // Every record of its source; the linker compares each by name.
+        other.prepared_record_layouts = self.prepared_record_layouts.clone();
         *self == other
     }
 

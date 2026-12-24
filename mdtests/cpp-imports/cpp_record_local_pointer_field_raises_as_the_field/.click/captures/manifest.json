@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "33bd88382cd9a1814dc6c6acc21412bd3a71e317895302347360b61dbe41d2c0",
+          "identity": "b692fa5bcce6c0ada4ed2a45a88153a168f73115d7320fd2bfe3763be67abe00",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/restore_twice.cpp.click-cpp.json",
               "sha256": "7858b49427a5cceed3ac4909bdae79cdb6b8f23252d1ba4f1c2075a21d1305df"
             },
-            "identity": "014d949a73629243c4a844bbdee25f0c7d24b7c566caa14f5f73a4c4f7e433c1",
+            "identity": "9de8a873bec475db95eff5c0b5152f6020fa2f30cb8f6d699b39443c09a270f9",
             "inputs": {
               "$unit/restore_twice.cpp": "6ae478b7bffd00654a8ca748140227af04897198be267301694d1d24ff603554"
             }

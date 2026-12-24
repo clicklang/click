@@ -132,7 +132,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "33bd88382cd9a1814dc6c6acc21412bd3a71e317895302347360b61dbe41d2c0",
+          "identity": "b692fa5bcce6c0ada4ed2a45a88153a168f73115d7320fd2bfe3763be67abe00",
           "name": "clang"
         },
         "sources": {
@@ -142,7 +142,7 @@
               "path": ".click/captures/basic/increment.cpp.click-cpp.json",
               "sha256": "4b30cd148ed97e58591129cb4088875d9796e5c2be1a3ed504f8a62cc9bea4e0"
             },
-            "identity": "c565a28fd7b9e1eb7af286e77bbe667b2ae77c8cd644741d2216d4e88d755552",
+            "identity": "aaa1fc39eedf83484833cb80e4a682bfb2acd90df1a9e218f6274f7ab57c3f86",
             "inputs": {
               "$unit/increment.cpp": "98f954b0fe5b5f723d353f51314736438160db69728a6ad6fa9b1019530e7332"
             }
@@ -153,7 +153,7 @@
               "path": ".click/captures/basic/with_restore.cpp.click-cpp.json",
               "sha256": "6640a3759a8fa5dd953fe2139574970264cbe7fa4a796cdb49710d9321beacf4"
             },
-            "identity": "86001532d037281efb4568af95849ad4f1fb17ed9faebdd33d130ac69fc59068",
+            "identity": "dc86da25f4778b35cd16cc2c06b926efa920093a4e23bd2be81ad61df0120def",
             "inputs": {
               "$unit/with_restore.cpp": "bf81009da5251597c4b7983a4383fc65aa4ea30fd27f873149578290dcc2cfc2"
             }
@@ -164,7 +164,7 @@
               "path": ".click/captures/basic/with_restore_caller.cpp.click-cpp.json",
               "sha256": "542ef2ff81f89af614a700dca85088b4743fcd8d9dd9b83330dd7646a5c727bf"
             },
-            "identity": "bd8d75641759425f54a839e7d9671ff4a680ff2f0fc681db4f7a4f93ae984b9d",
+            "identity": "9bcbce8460fc3bb3b5fc38f40c609f43380f71b7c7acc0178b53f16d80e69075",
             "inputs": {
               "$unit/with_restore_caller.cpp": "0c332fb5f11166337ff19553521f2726060274a63acdfd217f4818d3f1d48c3f"
             }

@@ -1797,6 +1797,14 @@ impl LocalEnvironment {
         }
     }
 
+    /// Whether a local declared in the body has taken the name `source` over,
+    /// so the parameter of that spelling is not what it names here. The local
+    /// need not hold a value yet. One lookup.
+    pub fn hides_parameter(&self, source: &str) -> bool {
+        self.visible_local_declaration(source)
+            .is_some_and(|local| !local.is_parameter())
+    }
+
     pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
         if matches!(name, BindingName::ReferenceCarrier(_)) {
             crate::instrumentation::record_deterministic_work(1);
