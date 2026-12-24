@@ -1849,3 +1849,4 @@ generated in resource bodies. Speed not measured.
 - 13:09 (real): lane 22: #7771 repair 31d2cd8e gate 10,978 ok, clippy ok, expansion audit running. NEW repair (12th for user): claude/soundness-22-historical-pointer-casts, ~20 src lines in surface_synthesis.rs, fixes expansion of rbtree_size_propagate (26) and a_struct_copy_in_a_loop (8), from #7724/#7766; checks follow. HOLD both until lane 22 reports.
 - 13:11 (real): memcpy_record_pointer_parameter expansion (2 sites) broken by #7833 (proved by lane 19; cause in printing likely). Assigned to lane 22 as 2nd commit on historical-pointer-casts.
 - 13:13 (real): cJSON 30/30 with b7eb421f: lane 26 8ce47501; #7868 0322bc5b; lane 16 c9a30ed5 + lane 8 96e6882c. ca96700d alone running, then {7866,62,12}. #7868 now only waits for master cJSON repair to merge (then final-head run).
+- 13:29 (real): #7827 7c7cb26a: Rust 560/560, json-c 8/8, rbtree 13/13, Bitcoin same. Left: cJSON (lane 1), attacks (21, 26).
