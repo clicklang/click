@@ -2078,3 +2078,4 @@ generated in resource bodies. Speed not measured.
 - 20:42 (real): lane 17: only 72 + #7710 + step (+55/-10) refuses A, B(318), C, D (D = row 228 on master: 1 proved 7). Order: 72 first (9829bc0942 on 159e74f7, checks running), then #7710 + step -> user. Lost: restating contains after an unchanged close/open. 313 prototype ~150 lines, 2 of 960 mdtests refused.
 - 20:43 (real): #7710 class also via PREDICATE and THEOREM statements (lane 14); lane 17 tests on merge + step first; viewable: no attack found. 309 frozen at e9a1697a67.
 - 20:44 (real): repair 5 = PR #7898 (1d1d10461d), auto-merge ON.
+- 20:46 (real): instance step NOT enough: predicate hiding a separation still proves 7; also breaks true `ensures contains(r(0), *b)`. Lane 17 now builds the BLUNT rule first (no separate/contains about pointer-hiding resources) and tests whether it closes 318 + 228 even WITHOUT #7710 (1,516 lines).
