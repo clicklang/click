@@ -664,8 +664,10 @@ contain assembly that only runs instructions, with no directive but `.globl`, no
 `=` and no named label; a line marker or `#pragma GCC system_header` does not
 make another file one. No function or variable the unit defines may have an
 `asm` label, except a `register` variable, and a label or section name may hold
-only a name. Any other kind of namespace-scope declaration the exporter does not
-know, such as `#pragma comment`, is refused by name
+only a name. Nor is a `static` function in an `extern "C"` block accepted when
+its name is another declaration's symbol, called or not: GCC gives both that
+symbol. Any other kind of namespace-scope declaration the exporter does not know, such as
+`#pragma comment`, is refused by name
 (`source_meaning_the_artifact_cannot_record_is_refused`). A function declared in
 a system header is an axiom whose contract Click supplies, so the attributes
 that header gives it are not refused; those a project declaration adds are
@@ -745,7 +747,7 @@ An unsupported construct in a kept item is rejected at its original
 location. An unreferenced sibling can use features outside Click's C
 subset. Only functions with proof blocks in the sidecar are verified.
 
-Two rules keep the omission checked rather than permissive:
+Three rules keep the omission checked rather than permissive:
 
 - An exact `extern typeof(f) f;` redeclaration is never needed to type a use
   of `f`, because it repeats `f`'s own type with nothing added. The Linux
@@ -755,6 +757,16 @@ Two rules keep the omission checked rather than permissive:
 - If an omitted declaration carries the `constructor` or `destructor`
   attribute, the projection is refused, because such a function runs
   without being named.
+- Omitted assembly must not be able to change a symbol the closure uses, since
+  the claim is about the functions the retained names reach. Assembly the
+  compiler emits may hold instructions, labels the closure does not use, data,
+  `.globl`, `.type`, `.size` and `.align`, and may place data in another section
+  if it returns to the one it found. The projection is refused for every other
+  directive or symbol assignment, for a used label or asm label, and for a
+  section name with characters other than letters, digits, `_`, `.`, `$` and
+  `-`. Some harmless assembly is refused too, such as a file-scope `.set` of a
+  private label. The body of an inline function counts only if the compiler
+  emits it.
 
 With an explicit list of primary functions, Click refuses file-scope assembly and GNU
 asm labels. Both can bind symbols through strings that the name-based

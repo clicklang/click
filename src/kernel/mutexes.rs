@@ -3382,14 +3382,22 @@ mod tests {
             context.state.resources = super::super::ResourceContext::new();
             let before = context.state().clone();
             assert_eq!(
-                super::super::eval::end_scope_automatic_lifetimes(context.state(), &names),
+                super::super::eval::end_scope_automatic_lifetimes(
+                    context.state(),
+                    &names,
+                    &crate::kernel::PureFactContext::default()
+                ),
                 Err(expected.clone())
             );
             assert_eq!(context.state(), &before);
         }
         let destroyed = initialized.destroy(&address, &assumptions).unwrap();
-        let expired =
-            super::super::eval::end_scope_automatic_lifetimes(destroyed.state(), &names).unwrap();
+        let expired = super::super::eval::end_scope_automatic_lifetimes(
+            destroyed.state(),
+            &names,
+            &crate::kernel::PureFactContext::default(),
+        )
+        .unwrap();
         assert!(!expired.memory().has_block(&address.base));
         assert!(expired.locals().get("holder").is_none());
     }
@@ -3424,6 +3432,7 @@ mod tests {
             let paths = eval::paths_after_scope_exit(
                 vec![StatementExecutionPath::new(outcome, vec![].into(), vec![])],
                 &["holder".into()],
+                &crate::kernel::PureFactContext::default(),
             );
             assert!(matches!(
                 paths[0].outcome,

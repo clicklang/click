@@ -382,6 +382,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probeR4Viewm",
       "name": "probe",
       "parameter_type_spellings": [
         "View &",

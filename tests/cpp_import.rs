@@ -912,6 +912,11 @@ int32* probe(struct Node& target, const struct Node& source) {
  requires source.self == &source.value;
  ensures target.self == source.self;
  ensures result == &source.value;
+} by {
+ step();
+ have source.self == old(source.self);
+ step_until(function.exit);
+ close();
 }
 "#;
     check_first_claim_certificate(&project, &import, proof);
@@ -8128,6 +8133,19 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "an `asm` label or `#pragma redefine_extname` is not modeled",
             "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // GCC gives `N::g` the symbol `g`, so the call runs it.
+            "namespace N { extern \"C\" { [[maybe_unused]] static int g() noexcept { return 2; } } }\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "a `static` function in an `extern \"C\"` block is not modeled when another declaration has the symbol `g`",
+            "namespace N { static int g() noexcept { return 2; } }\nextern \"C\" int g() noexcept;\nint f() noexcept { int a = N::g(); return g(); }",
+            "int32 N::g() { ensures result == 2; }\nextern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            "extern \"C\" { [[maybe_unused]] static int g() noexcept { return 2; } }\nnamespace N { extern \"C\" int g() noexcept; }\nint f() noexcept { return N::g(); }",
+            "a `static` function in an `extern \"C\"` block is not modeled when another declaration has the symbol `g`",
+            "namespace N { extern \"C\" { static int h() noexcept { return 2; } } extern \"C\" int g() noexcept; }\nint f() noexcept { int a = N::h(); return N::g(); }",
+            "int32 N::h() { ensures result == 2; }\nextern int32 N::g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
         ),
         (
             // and this one.
@@ -20244,12 +20262,17 @@ int32& probe(struct View& view, int32 n) {
   ));
   close();
  }
- have separate(region(7).footprint, memory((&back)[0..1])) by {
-  deduce(
-   separate(memory(view.data), memory((&back)[0..1])),
-   separate(memory((&view.size)[0..1]), memory((&back)[0..1]))
-  );
+ // The copy writes the padding after `size` too.
+ have separate(memory((&view as (uint8 *))[0..16]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((&view as (uint8 *))[0..16]),
+   memory((&back)[0..1])
+  ));
+  close();
  }
+ have separate(region(7).footprint, memory((&back)[0..1])) by { close(); }
  have back == at(region(7).entry, back) by {
   close();
  }
@@ -22685,9 +22708,9 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
 /// The definition stands for the declaration only when both name one function.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports ten C++ sources"]
+#[ignore = "nightly: exports twenty-four C++ sources"]
 fn linked_cpp_sources_join_only_one_function_of_a_name() {
-    const DIFFERENT: &str = "declare different functions named `g`";
+    const DIFFERENT: &str = "declare different functions named `g";
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
             .expect("scripts/check.sh supplies the pinned C++ exporter"),
@@ -22728,12 +22751,71 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "const S&",
             Some(DIFFERENT),
         ),
+        // Clang gives the instances of overloaded templates one identity.
+        (
+            "same-template",
+            "template<class T> T g(T x) noexcept;",
+            "template<class T> T g(T x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "result-template",
+            "template<class T> T g(T x) noexcept;",
+            "template<class T> int g(T x) noexcept { return 1; }",
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "constrained-template",
+            "template<class T> requires (sizeof(T) == 4) int g(T x) noexcept;",
+            "template<class T> int g(T x) noexcept { return 1; }",
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "same-tag",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept;",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "tag",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept;",
+            defined,
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "tagged-record",
+            "struct [[gnu::abi_tag(\"z\")]] S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept;",
+            "struct S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept { return 1; }",
+            "const S&",
+            Some(DIFFERENT),
+        ),
+        // Both are the function whose symbol is `g`.
+        (
+            "namespace-c",
+            "extern \"C\" int g(int x) noexcept;",
+            "namespace N { extern \"C\" int g(int x) noexcept { return 1; } }\nusing N::g;",
+            "int32",
+            Some("the linker symbol `g` names both `g`"),
+        ),
     ] {
-        let call = if name == "record" {
+        let template = name.ends_with("template");
+        let call = if name.ends_with("record") {
             "Mine x{1}; return g(x);"
+        } else if template {
+            "return g<int>(1);"
         } else {
             "return g(1);"
         };
+        let function = if template { "g<int>" } else { "g" };
         let project = scratch_copy(&format!("linked-name-{name}"));
         for (file, source) in [
             (
@@ -22748,7 +22830,7 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
                 "names.click",
                 format!(
                     "verifying \"a.cpp\";\nverifying \"b.cpp\";\n\
-                     int32 g({parameter} x) {{ ensures result == 1; }}\n\
+                     int32 {function}({parameter} x) {{ ensures result == 1; }}\n\
                      int32 h() {{ ensures result == 1; }}\n\
                      int32 f() {{ ensures result == 1; }}\n"
                 ),

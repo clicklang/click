@@ -5098,6 +5098,22 @@ impl SymbolicMemory {
             .is_some_and(|block| block.declared_scalar_type.is_some())
     }
 
+    /// The bytes the owner of the automatic object at `slot` covers, spelled as
+    /// its declaration spells them: a value of a type whose size is not known
+    /// is owned as one value, and every other object as its bytes.
+    pub(in crate::kernel) fn automatic_owner_range(&self, slot: &Address) -> Option<MemoryRange> {
+        crate::instrumentation::record_deterministic_work(1);
+        let block = self.blocks.get(&slot.base)?;
+        match block.declared_scalar_type {
+            Some(ty @ ProgramType::Parameter(parameter)) if parameter.has_abstract_size() => {
+                Some(MemoryRange::access(slot.clone(), ty))
+            }
+            _ => self
+                .block_allocation_size(&slot.base)
+                .map(|size| size.local_storage_range(slot.clone())),
+        }
+    }
+
     /// Whether a store at `pointer` must find the owner of the bytes it
     /// writes. Every declared object, automatic or static, has one explicit
     /// owner. Folding or transferring that owner leaves no second right to

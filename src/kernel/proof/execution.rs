@@ -2659,10 +2659,16 @@ impl CheckedAutomaticLifetimeEnd {
     pub(crate) fn before_state(&self) -> &ExecutionState {
         &self.before_state
     }
-    fn advance_checked(&self, state: &ExecutionState) -> Option<ExecutionState> {
+    /// `facts` are the ones the trace has established where the scope ends.
+    fn advance_checked(
+        &self,
+        state: &ExecutionState,
+        facts: &PureFactContext,
+    ) -> Option<ExecutionState> {
         if state != &self.before_state
             || self.after_state
-                != crate::kernel::eval::end_scope_automatic_lifetimes(state, &self.names).ok()?
+                != crate::kernel::eval::end_scope_automatic_lifetimes(state, &self.names, facts)
+                    .ok()?
         {
             return None;
         }
@@ -7452,14 +7458,15 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                 }
             }
             CheckedExecutionEvent::AutomaticLifetimeEnd(end) => {
-                if let Some((outcome, _)) = completed.as_mut().or(fallthrough.as_mut()) {
+                if let Some((outcome, executed_under)) = completed.as_mut().or(fallthrough.as_mut())
+                {
                     let state = match outcome {
                         StatementOutcome::Return { state, .. }
                         | StatementOutcome::Throw { state, .. } => state,
                         _ => return Err("lifetime end follows a stateless outcome"),
                     };
                     **state = end
-                        .advance_checked(state)
+                        .advance_checked(state, executed_under)
                         .ok_or("lifetime end has mismatched state")?;
                 }
             }
@@ -10553,12 +10560,13 @@ impl ExecutionProofCore {
         &mut self,
         state: &ExecutionState,
         names: &[BindingName],
+        facts: &PureFactContext,
     ) -> Result<ExecutionState, RuntimeError> {
         self.last_footprint = None;
         if names.is_empty() {
             return Ok(state.clone());
         }
-        let after_state = crate::kernel::eval::end_scope_automatic_lifetimes(state, names)?;
+        let after_state = crate::kernel::eval::end_scope_automatic_lifetimes(state, names, facts)?;
         if after_state == *state {
             return Ok(after_state);
         }
