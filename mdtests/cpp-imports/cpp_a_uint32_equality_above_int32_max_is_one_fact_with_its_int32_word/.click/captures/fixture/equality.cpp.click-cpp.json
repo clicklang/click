@@ -101,6 +101,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6is_maxj",
       "name": "is_max",
       "parameter_type_spellings": [
         "unsigned int"
@@ -294,6 +295,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11signed_viewj",
       "name": "signed_view",
       "parameter_type_spellings": [
         "unsigned int"
@@ -383,6 +385,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6statedj",
       "name": "stated",
       "parameter_type_spellings": [
         "unsigned int"

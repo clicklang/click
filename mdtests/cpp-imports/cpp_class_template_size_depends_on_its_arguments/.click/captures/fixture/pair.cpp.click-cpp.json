@@ -48,6 +48,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9swap_intsR4PairIiE",
       "name": "swap_ints",
       "parameter_type_spellings": [
         "Pair<int> &"
@@ -148,6 +149,7 @@
           "start_line": 6
         }
       },
+      "link_symbol": "_ZN4PairIiE4swapEv",
       "name": "Pair__int_swap",
       "parameter_type_spellings": [],
       "parameters": [
@@ -395,6 +397,7 @@
         "record_declaration_id": "c:@S@Pair>#$@S@__click_T",
         "record_name": "Pair__param_T"
       },
+      "link_symbol": "_ZN4PairI9__click_TE4swapEv",
       "name": "Pair__param_T_swap",
       "parameter_type_spellings": [],
       "parameters": [
