@@ -2108,6 +2108,7 @@ fn annotate_function(
             contract_claims,
             opaque_contract_supported,
         )
+        .with_allocated_object_class(function_block.signature().allocated_object_class())
         .with_contract_requirement_sources(contract_requirement_sources);
     // The peers travel with the measure: they are what the anchor
     // ranks calls to, and a function without an expression measure ranks
@@ -3455,7 +3456,7 @@ fn function_contract_summary_with_source(
             local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: &entry_state,
-            result_type: parsed_function.return_type().to_kernel_type(),
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: parsed_function
@@ -5638,6 +5639,9 @@ impl AnnotationLowerer<'_> {
             .ok_or("only C quantifier binders are currently supported")?
             .to_kernel_type();
         let value = match program_type {
+            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+                crate::surface::program_parameter_variable(parameter.algebraic_type(), variable)
+            }
             program_type
                 if crate::kernel::MachineIntegerType::from_program_type(program_type).is_some() =>
             {
@@ -5675,6 +5679,24 @@ impl AnnotationLowerer<'_> {
             }
         }
         let body = Box::new(body?);
+        if let ProgramType::Parameter(parameter) = program_type {
+            let algebraic_type = parameter.algebraic_type();
+            return Ok(if all {
+                SpecProposition::ForAllAlgebraic {
+                    name: name_,
+                    variable,
+                    algebraic_type,
+                    body,
+                }
+            } else {
+                SpecProposition::ExistsAlgebraic {
+                    name: name_,
+                    variable,
+                    algebraic_type,
+                    body,
+                }
+            });
+        }
         let integer_type = crate::kernel::MachineIntegerType::from_program_type(program_type);
         Ok(
             match (all, program_type == ProgramType::Int32, integer_type) {
@@ -6483,7 +6505,7 @@ impl AnnotationLowerer<'_> {
         let typing = TypingEnvironment::in_scope(&scope);
         let surface = self.with_elaborator(|elaborator| {
             elaborator
-                .native_operand(expression, &typing)
+                .program_operand(expression, &typing)
                 .ok_or_else(|| elaborator.no_c_value_refusal(expression, &typing))
         })?;
         self.lower_surface_native(&surface, environment)
@@ -8504,10 +8526,7 @@ fn click_type_to_algebraic_value_type(
             Err("specification function datatype fields are not supported".into())
         }
         ClickType::Parameter(name) => Err(format!("unresolved type parameter `{name}`")),
-        ClickType::Program(ty) => Ok(match click_type.pointer_object_class() {
-            Some(class) => AlgebraicValueType::ObjectPointer(ty.to_kernel_type(), class),
-            None => AlgebraicValueType::Program(ty.to_kernel_type()),
-        }),
+        ClickType::Program(ty) => Ok(ty.algebraic_value_type()),
         ClickType::Integer => Ok(AlgebraicValueType::Integer),
         ClickType::Algebraic(application) if application.rigid => {
             Ok(AlgebraicValueType::Parameter(application.name.clone()))
@@ -9584,7 +9603,7 @@ pub(super) fn region_result_field(
     region: &CodeRegionRef,
     accesses: &[RegionParameterAccess<'_>],
     through_pointer: bool,
-) -> Result<(u32, ProgramType), String> {
+) -> Result<(crate::kernel::LayoutOffset, ProgramType), String> {
     let mut path = String::new();
     for access in accesses {
         match access {
@@ -9638,11 +9657,16 @@ pub(super) fn region_result_field(
                 return Err(format!("result array field has {count} elements"));
             }
             (
-                field.offset_bytes() + position * element.byte_width(),
+                field
+                    .offset()
+                    .bytes()
+                    .and_then(|base| base.checked_add(position.checked_mul(element.byte_width())?))
+                    .ok_or("aggregate result array element needs a concrete byte offset")?
+                    .into(),
                 element,
             )
         }
-        None => (field.offset_bytes(), field.program_type()),
+        None => (field.offset(), field.program_type()),
     };
     Ok((offset, value_type))
 }
@@ -9654,7 +9678,7 @@ pub(super) fn region_result_field(
 pub(super) fn region_result_field_load(
     retained_states: &RecordedStates,
     region: &CodeRegionRef,
-    offset_bytes: u32,
+    offset_bytes: crate::kernel::LayoutOffset,
     value_type: ProgramType,
     through_pointer: bool,
 ) -> Result<(ProgramExpression, Option<ProgramPointSelector>), String> {

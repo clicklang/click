@@ -784,11 +784,7 @@ pub(super) fn print_proposition(
             format!(
                 "{name}{}({})",
                 arguments.type_suffix(),
-                arguments
-                    .iter()
-                    .map(describe_contract_expression)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                arguments.spellings().collect::<Vec<_>>().join(", ")
             )
         }
     }
@@ -1817,8 +1813,7 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
         application.arguments.type_suffix(),
         application
             .arguments
-            .iter()
-            .map(describe_contract_expression)
+            .spellings()
             .collect::<Vec<_>>()
             .join(", ")
     )
