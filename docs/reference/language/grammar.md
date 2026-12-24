@@ -142,6 +142,7 @@ documentation inventory keep the following accepted words synchronized.
 | `diverges` | Signature and `loop`-head marker declaring that the function or loop may not return. It follows the parameter list, after `throws` when a signature carries both, and excludes a `decreases` clause on the same function or loop. |
 | `owns`, `views`, `consumes`, `produces` | Resource transfer clauses, in a contract and in a loop header. In a resource body, `owns` and `views` state what the resource holds, memory and child resources alike. `consumes X; produces X;` for one fixed `X` is refused: it is written `owns X;`. |
 | `forall (i: int32) where lo <= i and i < hi { views R(i); }` | An external contract can [borrow a family of composite views](index.md#iterated-views-in-external-contracts). |
+| `moves_in`, `moves_out` | An assumed function interface takes or gives a declared owner with its memory and allocations intact. See [read and write resources](index.md#read-and-write-resources). |
 | `uninitialized` | A function contract can use `uninitialized(p[a..b])` in `owns`, `views`, `consumes` and `produces` clauses. The range carries no promise that its bytes are initialized. See [Uninitialized memory](index.md#uninitialized-memory). |
 | `constructs` | Authorizes one function to create an abstract resource token. |
 | `invariant`, `initialize`, `maintain` | Loop structural items and phase proofs; a loop header also takes `owns` and `views` clauses of its own. |
@@ -232,9 +233,11 @@ algebraic-declaration := "spec" "enum" identifier type-parameters?
 type-parameters       := "<" identifier ("," identifier)* ">"
 variant               := identifier ("(" field-type ("," field-type)* ")")?
 bound-declaration    := "bound" identifier "<" identifier ">"
-                        ("extends" parent ("," parent)*)? "{" "}"
+                        ("extends" parent ("," parent)*)? "{" bound-operation* "}"
+bound-operation      := "function" identifier parameters "->" type ";"
 parent               := identifier "<" identifier ">"
-bound-instance       := "instance" identifier "<" type ">" "{" "}"
+bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* "}"
+operation-binding    := "function" identifier "=" identifier ";"
 generic-parameters   := "<" parameter ("," parameter)* ">"
 parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
@@ -475,6 +478,21 @@ Click checks the requirements after resolving the generic arguments.
 A proof of a type equality cannot supply a bound. See
 [`bound_forwarding.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_forwarding.md) for a
 complete example and [generic calls](#generic-calls) for argument inference.
+
+A bound can declare pure operations, for example
+`bound Label<T> { function value(x: T) -> Integer; }`.
+Write `instance Label<Direction> { function value = displacement; }`.
+Give each operation exactly one ordinary function definition with the
+signature obtained by substituting the concrete type. The implementation
+must be independent of memory. A call through an operation cannot introduce
+a recursive dependency, including through a generic helper.
+
+Write `Label::value(x)` or `Label::value<T>(x)`. A nullary operation
+also has a type argument, as in `Label::start<T>()`. Qualify inherited
+operations by the declaring bound. The operation stays opaque at a type
+parameter. At a concrete type it is the chosen definition, so `reveal`
+opens that definition. See
+[`bound_operations.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_operations.md).
 
 ## Generic calls
 

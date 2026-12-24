@@ -50,13 +50,32 @@ pub(super) struct TopLevelDeclaration {
 pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaration> {
     let mut declarations = Vec::new();
     let mut depth = 0usize;
+    let mut bound = None;
     for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
             Token::RBrace | Token::RParen | Token::RBracket => {
                 depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    bound = None;
+                }
+            }
+            Token::Ident(word) if depth == 1 && word == "function" && bound.is_some() => {
+                if let (Some(owner), Some(Token::Ident(slot))) = (bound, tokens.get(index + 1)) {
+                    declarations.push(TopLevelDeclaration {
+                        kind: DeclarationKind::Function,
+                        name: format!("{owner}::{slot}"),
+                        at: index + 1,
+                    });
+                }
             }
             Token::Ident(word) if depth == 0 => {
+                if word == "bound"
+                    && let Some(Token::Ident(name)) = tokens.get(index + 1)
+                {
+                    bound = Some(name);
+                    continue;
+                }
                 let kind = match word.as_str() {
                     // A library `axiom` is cited as a theorem is.
                     "theorem" | "axiom" => DeclarationKind::Theorem,
