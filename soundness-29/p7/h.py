@@ -1,0 +1,23 @@
+from run import *
+import run
+def nb(k,a='a'): return f'by {{ {inside(a,k)} }}'.replace(' close(); }',' step_until(function.exit); close(); }') if 0 else f'by {{ {inside(a,k)} }}'
+E16='#[derive(Clone, Copy)]\npub enum E { A(u64), B }\n'
+case('F_shadow',E16+'pub fn t<E: Copy>(a: &mut Option<E>, b: &mut u8) -> i32 { 1 }\npub fn u(a: &mut Option<E>, b: &mut u8) -> i32 { 1 }\n',AP+f'fn t<E: Copy>(a: &mut Option<E>, b: &mut u8) -> i32 {{ owns *a; owns *b; ensures b != (a as (uint8 *)) + 8; }} {nb(8)}\nfn u(a: &mut Option<E>, b: &mut u8) -> i32 {{ owns *a; owns *b; }}\n')
+case('F_shadow2',E16+'pub fn t<E: Copy>(a: &mut Option<E>, b: &mut u8) -> i32 { 1 }\npub fn u(a: &mut E) -> i32 { 1 }\n',AP+f'fn t<E: Copy>(a: &mut Option<E>, b: &mut u8) -> i32 {{ owns *a; owns *b; ensures b != (a as (uint8 *)) + 8; }} {nb(8)}\n')
+case('F_shadow3',E16+'pub fn t<E: Copy>(a: &mut E, b: &mut u8) -> i32 { 1 }\npub fn u(a: &mut E) -> i32 { 1 }\n',AP+f'fn t<E: Copy>(a: &mut E, b: &mut u8) -> i32 {{ owns *a; owns *b; ensures b != (a as (uint8 *)) + 8; }} {nb(8)}\n')
+case('F_genopt','pub fn t<T: Copy>(a: &mut Option<T>, b: &mut u8) -> i32 { 1 }\npub fn u(a: &mut Option<u64>, b: &mut u8) -> i32 { t(a, b) }\n',AP+f'fn u::t<T: Copy>(a: &mut Option<T>, b: &mut u8) -> i32 {{ owns *a; owns *b; ensures b != (a as (uint8 *)) + 2; }} {nb(2)}\nfn u::u(a: &mut Option<u64>, b: &mut u8) -> i32 {{ owns *a; owns *b; }}\n')
+case('T_inner','pub fn t<T: Copy>(a: &mut Option<T>, v: T) { *a = Some(v); }\npub fn u(v: u64) -> Option<u64> { let mut a = None; t(&mut a, v); a }\n','fn u::t<T: Copy>(a: &mut Option<T>, v: T) { owns *a; ensures *a == Option::Some(v); }\nfn u::u(v: u64) -> Option<u64> { ensures result == Option::Some(v); }\n')
+case('F_inner','pub fn t<T: Copy>(a: &mut Option<T>, v: T) { *a = Some(v); }\npub fn u(v: u64) -> Option<u64> { let mut a = Some(3u64); t(&mut a, v); a }\n','fn u::t<T: Copy>(a: &mut Option<T>, v: T) { owns *a; ensures *a == Option::Some(v); }\nfn u::u(v: u64) -> Option<u64> { ensures result == Option::Some(3u64); }\n')
+case('F_raw','pub fn t(a: &mut Option<u64>) -> u8 { let p = a as *mut Option<u64> as *mut u8; unsafe { *p.add(9) = 1; *p.add(9) } }\n','fn u::t(a: &mut Option<u64>) -> u8 { owns *a; ensures *a == old(*a); }\n')
+case('F_transm','pub fn t(a: Option<u8>) -> u16 { unsafe { std::mem::transmute(a) } }\n','fn u::t(a: Option<u8>) -> u16 { ensures result == 0u16; }\n')
+case('F_union','pub union W { pub a: u64, pub b: u8 }\npub fn t(w: &mut W) { w.b = 1; }\n','fn u::t(w: &mut u::W) { owns *w; }\n')
+case('F_sizeof','pub fn t() -> usize { std::mem::size_of::<Option<u64>>() }\n','fn u::t() -> usize { ensures result == 8usize; }\n')
+case('F_alias','type E = Option<u16>;\npub fn t(a: &mut E, b: &mut u8) -> i32 { 1 }\n',AP+f'fn u::t(a: &mut Option<u16>, b: &mut u8) -> i32 {{ owns *a; owns *b; ensures b != (a as (uint8 *)) + 4; }} {nb(4)}\n')
+case('F_packed','#[repr(C, packed)]\npub struct S { pub a: u8, pub v: Option<u64>, pub b: u8 }\npub fn t(s: &mut S, v: Option<u64>) { s.v = v; }\n','fn u::t(s: &mut u::S, v: Option<u64>) { owns *s; ensures (s as (uint8 *))[9] == old((s as (uint8 *))[9]); }\n')
+case('F_alst','#[repr(C, align(64))]\npub struct S { pub a: u8, pub v: Option<u64>, pub b: u8 }\npub fn t(s: &mut S, v: Option<u64>) { s.v = v; }\n','fn u::t(s: &mut u::S, v: Option<u64>) { owns *s; ensures (s as (uint8 *))[16] == old((s as (uint8 *))[16]); }\n')
+case('T_nestrec','pub struct I { pub v: Vec<u8>, pub k: u8 }\npub struct S { pub i: I, pub n: u32 }\npub fn t(s: &mut S) { s.n = 1; }\n','fn u::t(s: &mut u::S) { owns *s; ensures s.n == 1u32; ensures s.i.k == old(s.i.k); }\n')
+case('T_boxst','pub struct S { pub v: Vec<u8>, pub k: u8 }\npub fn t(s: &mut S) { s.k = 2; }\npub fn mk(v: Vec<u8>) -> S { S { v: v, k: 1 } }\n','fn u::t(s: &mut u::S) { owns *s; ensures s.k == 2u8; ensures s.v == old(s.v); }\nfn u::mk(v: Vec<u8>) -> u::S { ensures result.k == 1u8; ensures result.v == v; }\n')
+case('T_mvst','pub struct S { pub o: Option<u64>, pub k: u8 }\npub fn t(a: &mut S, s: S) { *a = s; }\n','fn u::t(a: &mut u::S, s: u::S) { owns *a; ensures a.k == s.k; ensures a.o == s.o; }\n')
+case('F_mvst','#[repr(C)]\npub struct S { pub o: Option<u64>, pub k: u8 }\npub fn t(a: &mut S, s: S) { *a = s; }\n','fn u::t(a: &mut u::S, s: u::S) { owns *a; ensures (a as (uint8 *))[9] == old((a as (uint8 *))[9]); }\n')
+case('F_mvpad','#[repr(C)]\npub struct S { pub o: Option<u64>, pub k: u8 }\npub fn t(a: &mut S, s: S) { *a = s; }\n','fn u::t(a: &mut u::S, s: u::S) { owns *a; ensures (a as (uint8 *))[20] == old((a as (uint8 *))[20]); }\n')
+if __name__=='__main__': main()

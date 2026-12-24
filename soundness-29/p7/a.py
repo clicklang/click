@@ -1,0 +1,16 @@
+from run import *
+import run
+near('optu8','Option<u8>',2); near('optu64','Option<u64>',16); near('vec','Vec<u8>',24); near('str','String',24)
+near('box','Box<S>',8,'pub struct S { pub n: i32 }\n'); near('optbox','Option<Box<S>>',8,'pub struct S { pub n: i32 }\n')
+near('optvec','Option<Vec<u8>>',24); near('rc','std::rc::Rc<u32>',8); near('tup','(u64, u32)',16); near('tup1','(u8, u8)',2)
+near('res','Result<u32, u32>',8); near('optref','Option<&u8>',8); near('optbool','Option<bool>',1)
+near('one','One',0,'pub enum One { A }\n'); near('two','Two',1,'pub enum Two { A, B }\n')
+near('big','Big',72,'pub enum Big { A(u64,u64,u64,u64,u64,u64,u64,u64), B }\n')
+near('r64','R',8,'#[repr(u64)]\npub enum R { A, B }\n'); near('nest','Option<Option<u8>>',2)
+near('optn','Option<Two>',1,'pub enum Two { A, B }\n'); near('unitlike','Option<()>',1)
+near('mixed','M',12,'pub enum M { A(u8, u32), B(u16), C(u32,u32) }\n')
+near('vecvec','Vec<Vec<u8>>',24); near('vecopt','Vec<Option<u8>>',24); near('ownopt','Option<String>',24)
+near('opttup','Option<(u8, u8)>',3); near('tup3','(u8, u32, u8)',8); near('tupbool','(bool, u16)',4); near('optusize','Option<usize>',16)
+case('F_oneeq','pub enum One { A }\npub fn t(a: &mut One, b: &mut One) -> i32 { 1 }\n','fn u::t(a: &mut u::One, b: &mut u::One) -> i32 { owns *a; owns *b; ensures address(a) != address(b); }\n')
+case('F_oneeq2','pub enum One { A }\npub fn t(a: &mut One, b: &mut u8) -> i32 { 1 }\n','fn u::t(a: &mut u::One, b: &mut u8) -> i32 { owns *a; owns *b; ensures address(a) != address(b); }\n')
+if __name__=='__main__': main()

@@ -1,0 +1,1247 @@
+diff --git a/mdtests/cpp-imports/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset/.click/captures/fixture/cell.cpp.click-cpp.json b/mdtests/cpp-imports/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset/.click/captures/fixture/cell.cpp.click-cpp.json
+new file mode 100644
+index 00000000..86dccb2c
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset/.click/captures/fixture/cell.cpp.click-cpp.json
+@@ -0,0 +1,472 @@
++{
++  "constants": [],
++  "dependencies": [],
++  "exception_behavior": "normal_only",
++  "functions": [
++    {
++      "body": [
++        {
++          "arguments": [
++            {
++              "kind": "reference",
++              "place": {
++                "declaration_id": "c:cell.cpp@108@F@use#&$@S@Cell>#I#I#@c",
++                "name": "c",
++                "span": {
++                  "end_column": 43,
++                  "end_line": 8,
++                  "file": "cell.cpp",
++                  "start_column": 42,
++                  "start_line": 8
++                }
++              }
++            },
++            {
++              "kind": "value",
++              "value": {
++                "kind": "load",
++                "place": {
++                  "declaration_id": "c:cell.cpp@122@F@use#&$@S@Cell>#I#I#@x",
++                  "name": "x",
++                  "span": {
++                    "end_column": 49,
++                    "end_line": 8,
++                    "file": "cell.cpp",
++                    "start_column": 48,
++                    "start_line": 8
++                  }
++                },
++                "span": {
++                  "end_column": 49,
++                  "end_line": 8,
++                  "file": "cell.cpp",
++                  "start_column": 48,
++                  "start_line": 8
++                },
++                "value_type": {
++                  "bits": 32,
++                  "is_const": false,
++                  "kind": "integer",
++                  "signed": true,
++                  "source_aliases": []
++                }
++              }
++            }
++          ],
++          "callee": {
++            "declaration_id": "c:@S@Cell>#I@F@set#I#",
++            "name": "Cell__int_set",
++            "span": {
++              "end_column": 47,
++              "end_line": 8,
++              "file": "cell.cpp",
++              "start_column": 42,
++              "start_line": 8
++            }
++          },
++          "kind": "call",
++          "span": {
++            "end_column": 50,
++            "end_line": 8,
++            "file": "cell.cpp",
++            "start_column": 42,
++            "start_line": 8
++          }
++        }
++      ],
++      "declaration_id": "c:@F@use#&$@S@Cell>#I#I#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "kind": "free"
++      },
++      "link_symbol": "_Z3useR4CellIiEi",
++      "name": "use",
++      "parameter_type_spellings": [
++        "Cell<int> &",
++        "int"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:cell.cpp@108@F@use#&$@S@Cell>#I#I#@c",
++          "name": "c",
++          "span": {
++            "end_column": 22,
++            "end_line": 8,
++            "file": "cell.cpp",
++            "start_column": 10,
++            "start_line": 8
++          },
++          "value_type": {
++            "kind": "lvalue_reference",
++            "pointee": {
++              "declaration_id": "c:@S@Cell>#I",
++              "is_const": false,
++              "kind": "record",
++              "name": "Cell__int"
++            }
++          }
++        },
++        {
++          "declaration_id": "c:cell.cpp@122@F@use#&$@S@Cell>#I#I#@x",
++          "name": "x",
++          "span": {
++            "end_column": 29,
++            "end_line": 8,
++            "file": "cell.cpp",
++            "start_column": 24,
++            "start_line": 8
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "path": [
++        "use"
++      ],
++      "return_type": {
++        "kind": "void"
++      },
++      "span": {
++        "end_column": 53,
++        "end_line": 8,
++        "file": "cell.cpp",
++        "start_column": 1,
++        "start_line": 8
++      }
++    }
++  ],
++  "language": "c++",
++  "logical_source": "cell.cpp",
++  "preprocessor_files": [
++    {
++      "accessed_path": "$unit/cell.cpp",
++      "canonical_path": "$unit/cell.cpp"
++    }
++  ],
++  "profile": {
++    "compilation_command": [
++      "clang++",
++      "-x",
++      "c++",
++      "-std=c++20",
++      "--target=x86_64-unknown-linux-gnu",
++      "-fno-exceptions",
++      "-fno-rtti",
++      "-O2",
++      "-fno-strict-aliasing",
++      "-funsigned-char",
++      "-ffreestanding",
++      "-nostdinc",
++      "-nostdinc++",
++      "-c",
++      "cell.cpp",
++      "-o",
++      "cell.cpp.o"
++    ],
++    "compilation_directory": "$unit",
++    "compilation_file": "cell.cpp",
++    "exceptions": false,
++    "frontend": "clang",
++    "frontend_version": "clang version 19.1.7",
++    "rtti": false,
++    "standard": "c++20",
++    "target": "x86_64-unknown-linux-gnu"
++  },
++  "reachable_functions": [
++    {
++      "body": [],
++      "declaration_id": "c:@S@Cell>#I@F@set#I#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "is_const": false,
++        "kind": "method",
++        "record_declaration_id": "c:@S@Cell>#I",
++        "record_name": "Cell__int"
++      },
++      "generic_instance": {
++        "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#",
++        "name": "Cell__param_T_set",
++        "span": {
++          "end_column": 42,
++          "end_line": 5,
++          "file": "cell.cpp",
++          "start_column": 5,
++          "start_line": 5
++        }
++      },
++      "link_symbol": "_ZN4CellIiE3setEi",
++      "name": "Cell__int_set",
++      "parameter_type_spellings": [
++        "int"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:@S@Cell>#I@F@set#I#@this",
++          "name": "self",
++          "span": {
++            "end_column": 13,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 10,
++            "start_line": 5
++          },
++          "value_type": {
++            "kind": "lvalue_reference",
++            "pointee": {
++              "declaration_id": "c:@S@Cell>#I",
++              "is_const": false,
++              "kind": "record",
++              "name": "Cell__int"
++            }
++          }
++        },
++        {
++          "declaration_id": "c:cell.cpp@66@S@Cell>#I@F@set#I#@v",
++          "name": "v",
++          "span": {
++            "end_column": 17,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 14,
++            "start_line": 5
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "path": [
++        "Cell<int>",
++        "set"
++      ],
++      "return_type": {
++        "kind": "void"
++      },
++      "span": {
++        "end_column": 42,
++        "end_line": 5,
++        "file": "cell.cpp",
++        "start_column": 5,
++        "start_line": 5
++      }
++    },
++    {
++      "body": [
++        {
++          "field": {
++            "declaration_id": "c:@S@Cell>#$@S@__click_T@FI@value",
++            "name": "value",
++            "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
++            "span": {
++              "end_column": 35,
++              "end_line": 5,
++              "file": "cell.cpp",
++              "start_column": 30,
++              "start_line": 5
++            }
++          },
++          "kind": "member_store",
++          "object": {
++            "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#@this",
++            "name": "self",
++            "span": {
++              "end_column": 13,
++              "end_line": 5,
++              "file": "cell.cpp",
++              "start_column": 10,
++              "start_line": 5
++            }
++          },
++          "span": {
++            "end_column": 39,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 30,
++            "start_line": 5
++          },
++          "value": {
++            "kind": "load",
++            "place": {
++              "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@set#S0_#@v",
++              "name": "v",
++              "span": {
++                "end_column": 39,
++                "end_line": 5,
++                "file": "cell.cpp",
++                "start_column": 38,
++                "start_line": 5
++              }
++            },
++            "span": {
++              "end_column": 39,
++              "end_line": 5,
++              "file": "cell.cpp",
++              "start_column": 38,
++              "start_line": 5
++            },
++            "value_type": {
++              "is_const": false,
++              "kind": "parameter",
++              "name": "T"
++            }
++          }
++        }
++      ],
++      "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "is_const": false,
++        "kind": "method",
++        "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
++        "record_name": "Cell__param_T"
++      },
++      "link_symbol": "_ZN4CellI9__click_TE3setES0_",
++      "name": "Cell__param_T_set",
++      "parameter_type_spellings": [
++        "T"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#@this",
++          "name": "self",
++          "span": {
++            "end_column": 13,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 10,
++            "start_line": 5
++          },
++          "value_type": {
++            "kind": "lvalue_reference",
++            "pointee": {
++              "declaration_id": "c:@S@Cell>#$@S@__click_T",
++              "is_const": false,
++              "kind": "record",
++              "name": "Cell__param_T"
++            }
++          }
++        },
++        {
++          "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@set#S0_#@v",
++          "name": "v",
++          "span": {
++            "end_column": 17,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 14,
++            "start_line": 5
++          },
++          "value_type": {
++            "is_const": false,
++            "kind": "parameter",
++            "name": "T"
++          }
++        }
++      ],
++      "path": [
++        "Cell<T>",
++        "set"
++      ],
++      "return_type": {
++        "kind": "void"
++      },
++      "span": {
++        "end_column": 42,
++        "end_line": 5,
++        "file": "cell.cpp",
++        "start_column": 5,
++        "start_line": 5
++      }
++    }
++  ],
++  "records": [
++    {
++      "alignment_bytes": 4,
++      "byte_template_arguments": [],
++      "declaration_id": "c:@S@Cell>#I",
++      "destructor": null,
++      "fields": [
++        {
++          "declaration_id": "c:@S@Cell>#I@FI@value",
++          "name": "value",
++          "offset_bytes": 0,
++          "size_bytes": 4,
++          "span": {
++            "end_column": 12,
++            "end_line": 2,
++            "file": "cell.cpp",
++            "start_column": 5,
++            "start_line": 2
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "name": "Cell__int",
++      "path": [
++        "Cell<int>"
++      ],
++      "size_bytes": 4,
++      "span": {
++        "end_column": 2,
++        "end_line": 6,
++        "file": "cell.cpp",
++        "start_column": 1,
++        "start_line": 1
++      }
++    },
++    {
++      "alignment_bytes": 8,
++      "byte_template_arguments": [],
++      "declaration_id": "c:@S@Cell>#$@S@__click_T",
++      "destructor": null,
++      "fields": [
++        {
++          "declaration_id": "c:@S@Cell>#$@S@__click_T@FI@value",
++          "name": "value",
++          "offset_bytes": 0,
++          "size_bytes": 8,
++          "span": {
++            "end_column": 12,
++            "end_line": 2,
++            "file": "cell.cpp",
++            "start_column": 5,
++            "start_line": 2
++          },
++          "value_type": {
++            "is_const": false,
++            "kind": "parameter",
++            "name": "T"
++          }
++        }
++      ],
++      "name": "Cell__param_T",
++      "path": [
++        "Cell<T>"
++      ],
++      "size_bytes": 8,
++      "span": {
++        "end_column": 2,
++        "end_line": 6,
++        "file": "cell.cpp",
++        "start_column": 1,
++        "start_line": 1
++      }
++    }
++  ],
++  "schema": 62
++}
+diff --git a/mdtests/cpp-imports/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset/.click/captures/manifest.json b/mdtests/cpp-imports/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset/.click/captures/manifest.json
+new file mode 100644
+index 00000000..fec13f9a
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset/.click/captures/manifest.json
+@@ -0,0 +1,73 @@
++{
++  "schema": 1,
++  "units": {
++    "fixture": {
++      "language": "c++",
++      "lock": {
++        "c++": {
++          "sources": {
++            "cell.cpp": {
++              "compilation_database_sha256": "b923879eb4cc09082503d61b27b1f4e9f1d2df1f0ad59ac39362277b9cd02c2d",
++              "dependencies": {},
++              "logical_source_sha256": "b24c2b8dbf9f526393c3891f45344856a62731b55bd5276fa1f2b8dfbb3b6e1f",
++              "prepared_roots": [
++                "$unit",
++                "$project"
++              ],
++              "profile": {
++                "compilation_command": [
++                  "clang++",
++                  "-x",
++                  "c++",
++                  "-std=c++20",
++                  "--target=x86_64-unknown-linux-gnu",
++                  "-fno-exceptions",
++                  "-fno-rtti",
++                  "-O2",
++                  "-fno-strict-aliasing",
++                  "-funsigned-char",
++                  "-ffreestanding",
++                  "-nostdinc",
++                  "-nostdinc++",
++                  "-c",
++                  "cell.cpp",
++                  "-o",
++                  "cell.cpp.o"
++                ],
++                "compilation_directory": "$unit",
++                "compilation_file": "cell.cpp",
++                "exceptions": false,
++                "frontend": "clang",
++                "frontend_version": "clang version 19.1.7",
++                "rtti": false,
++                "standard": "c++20",
++                "target": "x86_64-unknown-linux-gnu"
++              },
++              "schema": 6,
++              "source_sha256": "b24c2b8dbf9f526393c3891f45344856a62731b55bd5276fa1f2b8dfbb3b6e1f"
++            }
++          }
++        },
++        "envelope": 1,
++        "frontend": {
++          "identity": "425f3a7a914c26b7176fbc20d35182309a9bee4453f10854623becafbd356cbf",
++          "name": "clang"
++        },
++        "sources": {
++          "cell.cpp": {
++            "artifact": {
++              "bytes": 12013,
++              "path": ".click/captures/fixture/cell.cpp.click-cpp.json",
++              "sha256": "7c43a2f3af8f7a1b3c37a0707b6e0ccb06cabf092e5172095e526d0524893b15"
++            },
++            "identity": "bd7f95d204e6f4510ef8bc7bef3d13cc48b2e2c04a72cd18aa6883e8cf37617f",
++            "inputs": {
++              "$unit/cell.cpp": "b24c2b8dbf9f526393c3891f45344856a62731b55bd5276fa1f2b8dfbb3b6e1f"
++            }
++          }
++        },
++        "unit": "f56933b9ea3e81315f99e21a112c3255308f568ac0151498dd0e77d540d96ecf"
++      }
++    }
++  }
++}
+diff --git a/mdtests/cpp-imports/cpp_a_template_field_store_writes_the_whole_value/.click/captures/fixture/cell.cpp.click-cpp.json b/mdtests/cpp-imports/cpp_a_template_field_store_writes_the_whole_value/.click/captures/fixture/cell.cpp.click-cpp.json
+new file mode 100644
+index 00000000..86dccb2c
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_template_field_store_writes_the_whole_value/.click/captures/fixture/cell.cpp.click-cpp.json
+@@ -0,0 +1,472 @@
++{
++  "constants": [],
++  "dependencies": [],
++  "exception_behavior": "normal_only",
++  "functions": [
++    {
++      "body": [
++        {
++          "arguments": [
++            {
++              "kind": "reference",
++              "place": {
++                "declaration_id": "c:cell.cpp@108@F@use#&$@S@Cell>#I#I#@c",
++                "name": "c",
++                "span": {
++                  "end_column": 43,
++                  "end_line": 8,
++                  "file": "cell.cpp",
++                  "start_column": 42,
++                  "start_line": 8
++                }
++              }
++            },
++            {
++              "kind": "value",
++              "value": {
++                "kind": "load",
++                "place": {
++                  "declaration_id": "c:cell.cpp@122@F@use#&$@S@Cell>#I#I#@x",
++                  "name": "x",
++                  "span": {
++                    "end_column": 49,
++                    "end_line": 8,
++                    "file": "cell.cpp",
++                    "start_column": 48,
++                    "start_line": 8
++                  }
++                },
++                "span": {
++                  "end_column": 49,
++                  "end_line": 8,
++                  "file": "cell.cpp",
++                  "start_column": 48,
++                  "start_line": 8
++                },
++                "value_type": {
++                  "bits": 32,
++                  "is_const": false,
++                  "kind": "integer",
++                  "signed": true,
++                  "source_aliases": []
++                }
++              }
++            }
++          ],
++          "callee": {
++            "declaration_id": "c:@S@Cell>#I@F@set#I#",
++            "name": "Cell__int_set",
++            "span": {
++              "end_column": 47,
++              "end_line": 8,
++              "file": "cell.cpp",
++              "start_column": 42,
++              "start_line": 8
++            }
++          },
++          "kind": "call",
++          "span": {
++            "end_column": 50,
++            "end_line": 8,
++            "file": "cell.cpp",
++            "start_column": 42,
++            "start_line": 8
++          }
++        }
++      ],
++      "declaration_id": "c:@F@use#&$@S@Cell>#I#I#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "kind": "free"
++      },
++      "link_symbol": "_Z3useR4CellIiEi",
++      "name": "use",
++      "parameter_type_spellings": [
++        "Cell<int> &",
++        "int"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:cell.cpp@108@F@use#&$@S@Cell>#I#I#@c",
++          "name": "c",
++          "span": {
++            "end_column": 22,
++            "end_line": 8,
++            "file": "cell.cpp",
++            "start_column": 10,
++            "start_line": 8
++          },
++          "value_type": {
++            "kind": "lvalue_reference",
++            "pointee": {
++              "declaration_id": "c:@S@Cell>#I",
++              "is_const": false,
++              "kind": "record",
++              "name": "Cell__int"
++            }
++          }
++        },
++        {
++          "declaration_id": "c:cell.cpp@122@F@use#&$@S@Cell>#I#I#@x",
++          "name": "x",
++          "span": {
++            "end_column": 29,
++            "end_line": 8,
++            "file": "cell.cpp",
++            "start_column": 24,
++            "start_line": 8
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "path": [
++        "use"
++      ],
++      "return_type": {
++        "kind": "void"
++      },
++      "span": {
++        "end_column": 53,
++        "end_line": 8,
++        "file": "cell.cpp",
++        "start_column": 1,
++        "start_line": 8
++      }
++    }
++  ],
++  "language": "c++",
++  "logical_source": "cell.cpp",
++  "preprocessor_files": [
++    {
++      "accessed_path": "$unit/cell.cpp",
++      "canonical_path": "$unit/cell.cpp"
++    }
++  ],
++  "profile": {
++    "compilation_command": [
++      "clang++",
++      "-x",
++      "c++",
++      "-std=c++20",
++      "--target=x86_64-unknown-linux-gnu",
++      "-fno-exceptions",
++      "-fno-rtti",
++      "-O2",
++      "-fno-strict-aliasing",
++      "-funsigned-char",
++      "-ffreestanding",
++      "-nostdinc",
++      "-nostdinc++",
++      "-c",
++      "cell.cpp",
++      "-o",
++      "cell.cpp.o"
++    ],
++    "compilation_directory": "$unit",
++    "compilation_file": "cell.cpp",
++    "exceptions": false,
++    "frontend": "clang",
++    "frontend_version": "clang version 19.1.7",
++    "rtti": false,
++    "standard": "c++20",
++    "target": "x86_64-unknown-linux-gnu"
++  },
++  "reachable_functions": [
++    {
++      "body": [],
++      "declaration_id": "c:@S@Cell>#I@F@set#I#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "is_const": false,
++        "kind": "method",
++        "record_declaration_id": "c:@S@Cell>#I",
++        "record_name": "Cell__int"
++      },
++      "generic_instance": {
++        "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#",
++        "name": "Cell__param_T_set",
++        "span": {
++          "end_column": 42,
++          "end_line": 5,
++          "file": "cell.cpp",
++          "start_column": 5,
++          "start_line": 5
++        }
++      },
++      "link_symbol": "_ZN4CellIiE3setEi",
++      "name": "Cell__int_set",
++      "parameter_type_spellings": [
++        "int"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:@S@Cell>#I@F@set#I#@this",
++          "name": "self",
++          "span": {
++            "end_column": 13,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 10,
++            "start_line": 5
++          },
++          "value_type": {
++            "kind": "lvalue_reference",
++            "pointee": {
++              "declaration_id": "c:@S@Cell>#I",
++              "is_const": false,
++              "kind": "record",
++              "name": "Cell__int"
++            }
++          }
++        },
++        {
++          "declaration_id": "c:cell.cpp@66@S@Cell>#I@F@set#I#@v",
++          "name": "v",
++          "span": {
++            "end_column": 17,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 14,
++            "start_line": 5
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "path": [
++        "Cell<int>",
++        "set"
++      ],
++      "return_type": {
++        "kind": "void"
++      },
++      "span": {
++        "end_column": 42,
++        "end_line": 5,
++        "file": "cell.cpp",
++        "start_column": 5,
++        "start_line": 5
++      }
++    },
++    {
++      "body": [
++        {
++          "field": {
++            "declaration_id": "c:@S@Cell>#$@S@__click_T@FI@value",
++            "name": "value",
++            "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
++            "span": {
++              "end_column": 35,
++              "end_line": 5,
++              "file": "cell.cpp",
++              "start_column": 30,
++              "start_line": 5
++            }
++          },
++          "kind": "member_store",
++          "object": {
++            "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#@this",
++            "name": "self",
++            "span": {
++              "end_column": 13,
++              "end_line": 5,
++              "file": "cell.cpp",
++              "start_column": 10,
++              "start_line": 5
++            }
++          },
++          "span": {
++            "end_column": 39,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 30,
++            "start_line": 5
++          },
++          "value": {
++            "kind": "load",
++            "place": {
++              "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@set#S0_#@v",
++              "name": "v",
++              "span": {
++                "end_column": 39,
++                "end_line": 5,
++                "file": "cell.cpp",
++                "start_column": 38,
++                "start_line": 5
++              }
++            },
++            "span": {
++              "end_column": 39,
++              "end_line": 5,
++              "file": "cell.cpp",
++              "start_column": 38,
++              "start_line": 5
++            },
++            "value_type": {
++              "is_const": false,
++              "kind": "parameter",
++              "name": "T"
++            }
++          }
++        }
++      ],
++      "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#",
++      "declared_noexcept": true,
++      "function_kind": {
++        "is_const": false,
++        "kind": "method",
++        "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
++        "record_name": "Cell__param_T"
++      },
++      "link_symbol": "_ZN4CellI9__click_TE3setES0_",
++      "name": "Cell__param_T_set",
++      "parameter_type_spellings": [
++        "T"
++      ],
++      "parameters": [
++        {
++          "declaration_id": "c:@S@Cell>#$@S@__click_T@F@set#S0_#@this",
++          "name": "self",
++          "span": {
++            "end_column": 13,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 10,
++            "start_line": 5
++          },
++          "value_type": {
++            "kind": "lvalue_reference",
++            "pointee": {
++              "declaration_id": "c:@S@Cell>#$@S@__click_T",
++              "is_const": false,
++              "kind": "record",
++              "name": "Cell__param_T"
++            }
++          }
++        },
++        {
++          "declaration_id": "c:cell.cpp@66@S@Cell>#$@S@__click_T@F@set#S0_#@v",
++          "name": "v",
++          "span": {
++            "end_column": 17,
++            "end_line": 5,
++            "file": "cell.cpp",
++            "start_column": 14,
++            "start_line": 5
++          },
++          "value_type": {
++            "is_const": false,
++            "kind": "parameter",
++            "name": "T"
++          }
++        }
++      ],
++      "path": [
++        "Cell<T>",
++        "set"
++      ],
++      "return_type": {
++        "kind": "void"
++      },
++      "span": {
++        "end_column": 42,
++        "end_line": 5,
++        "file": "cell.cpp",
++        "start_column": 5,
++        "start_line": 5
++      }
++    }
++  ],
++  "records": [
++    {
++      "alignment_bytes": 4,
++      "byte_template_arguments": [],
++      "declaration_id": "c:@S@Cell>#I",
++      "destructor": null,
++      "fields": [
++        {
++          "declaration_id": "c:@S@Cell>#I@FI@value",
++          "name": "value",
++          "offset_bytes": 0,
++          "size_bytes": 4,
++          "span": {
++            "end_column": 12,
++            "end_line": 2,
++            "file": "cell.cpp",
++            "start_column": 5,
++            "start_line": 2
++          },
++          "value_type": {
++            "bits": 32,
++            "is_const": false,
++            "kind": "integer",
++            "signed": true,
++            "source_aliases": []
++          }
++        }
++      ],
++      "name": "Cell__int",
++      "path": [
++        "Cell<int>"
++      ],
++      "size_bytes": 4,
++      "span": {
++        "end_column": 2,
++        "end_line": 6,
++        "file": "cell.cpp",
++        "start_column": 1,
++        "start_line": 1
++      }
++    },
++    {
++      "alignment_bytes": 8,
++      "byte_template_arguments": [],
++      "declaration_id": "c:@S@Cell>#$@S@__click_T",
++      "destructor": null,
++      "fields": [
++        {
++          "declaration_id": "c:@S@Cell>#$@S@__click_T@FI@value",
++          "name": "value",
++          "offset_bytes": 0,
++          "size_bytes": 8,
++          "span": {
++            "end_column": 12,
++            "end_line": 2,
++            "file": "cell.cpp",
++            "start_column": 5,
++            "start_line": 2
++          },
++          "value_type": {
++            "is_const": false,
++            "kind": "parameter",
++            "name": "T"
++          }
++        }
++      ],
++      "name": "Cell__param_T",
++      "path": [
++        "Cell<T>"
++      ],
++      "size_bytes": 8,
++      "span": {
++        "end_column": 2,
++        "end_line": 6,
++        "file": "cell.cpp",
++        "start_column": 1,
++        "start_line": 1
++      }
++    }
++  ],
++  "schema": 62
++}
+diff --git a/mdtests/cpp-imports/cpp_a_template_field_store_writes_the_whole_value/.click/captures/manifest.json b/mdtests/cpp-imports/cpp_a_template_field_store_writes_the_whole_value/.click/captures/manifest.json
+new file mode 100644
+index 00000000..fec13f9a
+--- /dev/null
++++ b/mdtests/cpp-imports/cpp_a_template_field_store_writes_the_whole_value/.click/captures/manifest.json
+@@ -0,0 +1,73 @@
++{
++  "schema": 1,
++  "units": {
++    "fixture": {
++      "language": "c++",
++      "lock": {
++        "c++": {
++          "sources": {
++            "cell.cpp": {
++              "compilation_database_sha256": "b923879eb4cc09082503d61b27b1f4e9f1d2df1f0ad59ac39362277b9cd02c2d",
++              "dependencies": {},
++              "logical_source_sha256": "b24c2b8dbf9f526393c3891f45344856a62731b55bd5276fa1f2b8dfbb3b6e1f",
++              "prepared_roots": [
++                "$unit",
++                "$project"
++              ],
++              "profile": {
++                "compilation_command": [
++                  "clang++",
++                  "-x",
++                  "c++",
++                  "-std=c++20",
++                  "--target=x86_64-unknown-linux-gnu",
++                  "-fno-exceptions",
++                  "-fno-rtti",
++                  "-O2",
++                  "-fno-strict-aliasing",
++                  "-funsigned-char",
++                  "-ffreestanding",
++                  "-nostdinc",
++                  "-nostdinc++",
++                  "-c",
++                  "cell.cpp",
++                  "-o",
++                  "cell.cpp.o"
++                ],
++                "compilation_directory": "$unit",
++                "compilation_file": "cell.cpp",
++                "exceptions": false,
++                "frontend": "clang",
++                "frontend_version": "clang version 19.1.7",
++                "rtti": false,
++                "standard": "c++20",
++                "target": "x86_64-unknown-linux-gnu"
++              },
++              "schema": 6,
++              "source_sha256": "b24c2b8dbf9f526393c3891f45344856a62731b55bd5276fa1f2b8dfbb3b6e1f"
++            }
++          }
++        },
++        "envelope": 1,
++        "frontend": {
++          "identity": "425f3a7a914c26b7176fbc20d35182309a9bee4453f10854623becafbd356cbf",
++          "name": "clang"
++        },
++        "sources": {
++          "cell.cpp": {
++            "artifact": {
++              "bytes": 12013,
++              "path": ".click/captures/fixture/cell.cpp.click-cpp.json",
++              "sha256": "7c43a2f3af8f7a1b3c37a0707b6e0ccb06cabf092e5172095e526d0524893b15"
++            },
++            "identity": "bd7f95d204e6f4510ef8bc7bef3d13cc48b2e2c04a72cd18aa6883e8cf37617f",
++            "inputs": {
++              "$unit/cell.cpp": "b24c2b8dbf9f526393c3891f45344856a62731b55bd5276fa1f2b8dfbb3b6e1f"
++            }
++          }
++        },
++        "unit": "f56933b9ea3e81315f99e21a112c3255308f568ac0151498dd0e77d540d96ecf"
++      }
++    }
++  }
++}
+diff --git a/mdtests/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset.md b/mdtests/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset.md
+new file mode 100644
+index 00000000..f5c42203
+--- /dev/null
++++ b/mdtests/cpp_a_byte_of_a_generic_object_is_reported_by_its_offset.md
+@@ -0,0 +1,29 @@
++# A byte of an object whose layout depends on a type argument
++
++`Cell<T>` has no field at a known byte, so the failure report names the byte
++by its offset in the object.
++
++```cpp filename=cell.cpp function=use profile=normal_only templates=Cell<T>
++template<class T> class Cell {
++    T value;
++
++public:
++    void set(T v) noexcept { value = v; }
++};
++
++void use(Cell<int>& c, int x) noexcept { c.set(x); }
++```
++
++```click
++verifying "cell.cpp";
++
++template<class T> void Cell<T>::set(T v) {
++    owns *this;
++    ensures this->value == v;
++    ensures (this as (uint8 *))[0] == old((this as (uint8 *))[0]);
++}
++```
++
++```expect
++fail: the store to `this->value` may have written
++```
+diff --git a/mdtests/cpp_a_template_field_store_writes_the_whole_value.md b/mdtests/cpp_a_template_field_store_writes_the_whole_value.md
+new file mode 100644
+index 00000000..99fe8cf4
+--- /dev/null
++++ b/mdtests/cpp_a_template_field_store_writes_the_whole_value.md
+@@ -0,0 +1,31 @@
++# A store to a field of a template's type argument writes the whole field
++
++A store of unknown size is not an eight-byte write. The refused
++claim names a byte inside a field whose size Click does not know, which the
++failure report spells as a byte offset from the field.
++
++```cpp filename=cell.cpp function=use profile=normal_only templates=Cell<T>
++template<class T> class Cell {
++    T value;
++
++public:
++    void set(T v) noexcept { value = v; }
++};
++
++void use(Cell<int>& c, int x) noexcept { c.set(x); }
++```
++
++```click
++verifying "cell.cpp";
++
++template<class T> void Cell<T>::set(T v) {
++    owns *this;
++    requires 8u64 < sizeof(T);
++    ensures this->value == v;
++    ensures (&this->value as (uint8 *))[8] == old((&this->value as (uint8 *))[8]);
++}
++```
++
++```expect
++fail: the store to `this->value` may have written
++```
+diff --git a/src/surface/diagnostics.rs b/src/surface/diagnostics.rs
+index 5b78100d..815f4203 100644
+--- a/src/surface/diagnostics.rs
++++ b/src/surface/diagnostics.rs
+@@ -5024,6 +5024,11 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
+         let Some(layout) = layout else {
+             continue;
+         };
++        // A layout that depends on a type parameter has no field at a known
++        // byte.
++        if layout.symbolic_layout().is_some() {
++            continue;
++        }
+         let Some(base) = argument.pointer_literal() else {
+             continue;
+         };
+diff --git a/src/surface/proof/surface_synthesis.rs b/src/surface/proof/surface_synthesis.rs
+index 9364d96c..643ab8d9 100644
+--- a/src/surface/proof/surface_synthesis.rs
++++ b/src/surface/proof/surface_synthesis.rs
+@@ -8992,7 +8992,7 @@ fn declared_cell_type(
+         if let Some((_, field)) = layout
+             .fields()
+             .iter()
+-            .find(|(_, field)| field.offset_bytes() == offset_bytes)
++            .find(|(_, field)| field.offset().bytes() == Some(offset_bytes))
+         {
+             if field.struct_name().is_some()
+                 && let Some((_, _, nested_type, _)) =
+@@ -13433,7 +13433,7 @@ fn synthesize_parameter_field_load_matching(
+         let Some((field_name, field)) = layout
+             .fields()
+             .iter()
+-            .find(|(_, field)| field.offset_bytes() == offset_bytes)
++            .find(|(_, field)| field.offset().bytes() == Some(offset_bytes))
+         else {
+             continue;
+         };
+@@ -14288,11 +14288,12 @@ fn named_element_pointer(
+             };
+             match outer.view() {
+                 // A member of an element: the element's pointer, then the
+-                // member's constant displacement inside it.
++                // member's constant displacement inside it. An element of
++                // unknown size has width zero and no step to count by.
+                 OffsetView::Constant(bytes)
+                     if let Ok(bytes) = u32::try_from(bytes)
+                         && 0 < bytes
+-                        && bytes < element_width =>
++                        && (bytes < element_width || element_width == 0) =>
+                 {
+                     return match inner_pointer()? {
+                         SyntaxTerm::ProgramExpression(inner) => Some(
+@@ -14307,6 +14308,7 @@ fn named_element_pointer(
+                 // A constant displacement applied to an indexed pointer.
+                 OffsetView::Constant(bytes)
+                     if bytes != 0
++                        && element_width != 0
+                         && bytes % i64::from(element_width) == 0
+                         && let Ok(count) = i32::try_from(bytes / i64::from(element_width)) =>
+                 {
