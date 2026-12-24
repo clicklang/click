@@ -8653,15 +8653,35 @@ pub(super) fn statement_may_write_memory(
 #[cfg(test)]
 mod v10_tests;
 
-/// Whether `statement` assigns a local by name that a pointer, and so a held
-/// resource, can also name.
-fn writes_reachable_local(state: &ExecutionState, statement: &ProgramStatement) -> bool {
+/// Whether `statement` assigns a local by name that a resource `entry` holds
+/// can own. A proof may name the address of a local whose address the C never
+/// takes, so only a local without storage, or one whose cell `entry` owns
+/// itself, is outside every resource. One indexed lookup per assigned local.
+fn writes_reachable_local(entry: &ExecutionState, statement: &ProgramStatement) -> bool {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(statement, &mut names);
     names.iter().any(|name| {
-        state.locals.slot(name).is_none_or(|slot| {
-            !crate::kernel::primitives::block_is_never_address_taken_local(&slot.base)
-        })
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(
+            LocalBinding::Object {
+                slot, program_type, ..
+            }
+            | LocalBinding::UninitializedObject {
+                slot, program_type, ..
+            },
+        ) = entry.locals.binding(name)
+        else {
+            return true;
+        };
+        if !crate::kernel::primitives::block_is_never_address_taken_local(&slot.base) {
+            return true;
+        }
+        let owner = ResourceFact::own_automatic_scalar(slot.clone(), *program_type);
+        entry.memory().has_block(&slot.base)
+            && entry
+                .resources()
+                .unique_owned_occurrence_for_fact(&owner)
+                .is_none()
     })
 }
 
