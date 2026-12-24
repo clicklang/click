@@ -121,7 +121,9 @@ fn recording_a_written_copy_is_independent_of_span_and_unrelated_memory() {
     let assumptions = PureFactContext::new();
     let mut measurements = Vec::new();
     for bytes in [4u32, 64, 1024] {
-        for unrelated in [0u32, 64, 256] {
+        // Start from one entry: the first call from an empty memory costs more
+        // whether or not it initializes anything.
+        for unrelated in [1u32, 64, 256] {
             let mut entry = SymbolicMemory::new();
             for index in 0..unrelated {
                 entry =
