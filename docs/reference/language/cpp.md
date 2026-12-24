@@ -1505,6 +1505,10 @@ An external function may call the virtual methods of any object its parameters
 reach, so an override that hands such an object to one that could
 call it back is refused too
 (`mdtests/cpp_external_calls_back_through_a_virtual_method_rejected.md`).
+So may a virtual method declared `extern` that is not pure, since its body is
+not seen (`mdtests/cpp_virtual_method_with_an_unseen_body_calls_back_rejected.md`).
+A call to a pure one reaches only its overrides: the qualified call
+`Base::put(...)`, which would run a definition of its own, is not supported.
 
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
@@ -1550,7 +1554,8 @@ polymorphic base class brings every override the object carries into the
 artifact too, though no call there reaches them: another source may make the
 call. So each such override needs a contract that keeps the interface
 (`a_converted_object_brings_its_overrides_to_the_linked_sources` in
-`tests/cpp_import.rs`). An override that no selected source converts or
+`tests/cpp_import.rs`). Reading or writing an inherited field converts no object
+(`mdtests/cpp_reading_an_inherited_field_brings_no_override.md`). An override that no selected source converts or
 reaches is not seen, and is trusted to keep the interface, as any unverified
 code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
@@ -1916,9 +1921,11 @@ source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
 against the contract the sidecar proves of that body. Clang's identity of the
-declaration must match too: a source's `static` function does not define one
-another source declares, nor `f(long)` a declared `f(long long)`, and the two
-are refused together. Click checks the
+declaration and its linker symbol must match too: a source's `static` function
+does not define one another source declares, nor `f(long)` a declared
+`f(long long)`, nor an instance of `template<class T> int f(T)` a declared
+instance of `template<class T> T f(T)`, and the two are refused together. So
+are two functions of different names with one symbol. Click checks the
 one-definition rule only on what the linked captures contain: two sources whose
 definitions of a function differ, whose declarations of it differ, or whose
 layouts of a record differ are refused, naming both sources. It does not notice

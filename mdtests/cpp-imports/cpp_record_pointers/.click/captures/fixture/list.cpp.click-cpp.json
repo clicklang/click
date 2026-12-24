@@ -558,6 +558,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6relinkP4NodeS0_",
       "name": "relink",
       "parameter_type_spellings": [
         "Node *",
@@ -723,6 +724,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4restP4Node",
       "name": "rest",
       "parameter_type_spellings": [
         "Node *"
@@ -853,6 +855,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8is_emptyP4Node",
       "name": "is_empty",
       "parameter_type_spellings": [
         "Node *"
@@ -1007,6 +1010,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4linkP4NodeS0_",
       "name": "link",
       "parameter_type_spellings": [
         "Node *",
@@ -1133,6 +1137,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4headP4Node",
       "name": "head",
       "parameter_type_spellings": [
         "Node *"
@@ -1353,6 +1358,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8first_orP4Nodei",
       "name": "first_or",
       "parameter_type_spellings": [
         "Node *",

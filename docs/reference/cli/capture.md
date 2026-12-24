@@ -636,7 +636,7 @@ does not act on them and they are accepted and ignored.
 | `__builtin_unreachable`, `__builtin_assume`, `assume` statement attribute | Refused in every mode | Unchecked promises the frontend never accepted. |
 | `cold`, `hot`, `noinline`, `warn_unused_result`, `nonstring` | Refused in every mode | Harmless to the optimizer's semantics (layout, inlining, and diagnostics only), but not supported by the frontend. |
 | `always_inline`, `gnu_inline`, `nothrow`, `weak`, `deprecated`, `unused`, `no_instrument_function` | Accepted | Inlining choice, linkage, or diagnostics; C has no exceptions for `nothrow` to promise about. |
-| `__builtin_expect` | Accepted | A branch-probability hint; its value is its first operand. |
+| `__builtin_expect` | Accepted | A branch-probability hint; its value is its first operand, converted to `long`. |
 
 A C++ unit refuses, at an optimizing level, `nonnull` (on the function or a
 parameter), `returns_nonnull`, `const`, `pure`, `leaf`, `noreturn` (also as
@@ -664,8 +664,10 @@ contain assembly that only runs instructions, with no directive but `.globl`, no
 `=` and no named label; a line marker or `#pragma GCC system_header` does not
 make another file one. No function or variable the unit defines may have an
 `asm` label, except a `register` variable, and a label or section name may hold
-only a name. Any other kind of namespace-scope declaration the exporter does not
-know, such as `#pragma comment`, is refused by name
+only a name. Nor is a `static` function in an `extern "C"` block accepted when
+its name is another declaration's symbol, called or not: GCC gives both that
+symbol. Any other kind of namespace-scope declaration the exporter does not know, such as
+`#pragma comment`, is refused by name
 (`source_meaning_the_artifact_cannot_record_is_refused`). A function declared in
 a system header is an axiom whose contract Click supplies, so the attributes
 that header gives it are not refused; those a project declaration adds are
