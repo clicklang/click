@@ -303,6 +303,21 @@ A generic proof uses only facts true at every instantiation:
 - `T(v)` is opaque: generic code cannot unfold it, so it cannot rely on what
   a particular `T` owns, and cannot change it: a value of `T` whose `T(v)`
   it holds unopened stays equal to itself (see "Values that own memory");
+- a quantified `v: T` is any value, held or not, and another instance of the
+  function may write what it owns. A generic contract therefore reads such a
+  value at a program point, `old(v)`, only after a premise says which value of
+  the entry state it came from: `o == Option<T>::Some(v) implies result ==
+  old(v)`. The origin is a by-value parameter, `old(*p)` for a reference
+  parameter `p`, or a `result` that another clause equates to one of these:
+  safe Rust lets nothing else write what such a value owns. A `result` alone
+  may be a value the call made, and `old(p[1])` is a place it does not hold.
+  Such a clause never reads `v` itself, nor reads it by `at`: the call may have
+  dropped it, and a new box may have its address. The rule does not trust a
+  sidecar's `T: Copy`. The parser refuses any other read, and one inside a
+  generic predicate, where the contract does not show it. A `match` arm in a
+  clause that quantifies no such value, `Option::Some(v) => (v == old(v))`, is
+  allowed because its `==` compares a box by address alone; if it ever compares
+  contents, it needs the same rule;
 - a declared type's value is its direct part and its owned cells' values,
   so `==` stays true equality at every instantiation.
 

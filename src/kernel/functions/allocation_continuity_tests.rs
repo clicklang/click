@@ -2,6 +2,34 @@ use super::*;
 use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, VerificationSession};
 
+#[test]
+fn a_move_is_an_interface_promise_not_a_body_proof() {
+    let owner = ResourceSpec::composite(ResourceAccessMode::Own, "owner".into(), vec![], vec![]);
+    let moved = owner.clone().with_intact_transfer().unwrap();
+    assert_ne!(owner, moved);
+    assert!(
+        owner
+            .with_role(ResourceTransferRole::Borrow)
+            .with_intact_transfer()
+            .is_none()
+    );
+    let function = program_function(
+        ProgramType::Void,
+        "f",
+        vec![],
+        program_return(program_void_value()),
+    );
+    for (input, output) in [
+        (vec![moved.clone()], vec![]),
+        (vec![], vec![moved.with_role(ResourceTransferRole::Produce)]),
+    ] {
+        let function = function.clone().with_resource_summary(input, output);
+        let refused =
+            crate::kernel::program_function_contract_entry(&ExecutionState::new(), &function, &[]);
+        assert!(matches!(refused, Err(message) if message.contains("assumed function interface")));
+    }
+}
+
 /// [`allocation_continuity`] of two 32-bit sizes.
 fn int32_continuity(
     input_base: &Address,
@@ -170,6 +198,7 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
     let result = apply_verified_heap_allocation_delta(
         &state,
         &input,
+        &[],
         &kept,
         &ResourceContext::new(),
         function.contract_interface(),
@@ -230,6 +259,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
         } = apply_verified_heap_allocation_delta(
             &state,
             &input,
+            &[],
             &ResourceContext::new(),
             &output,
             &FunctionContractInterface::new(ProgramType::Void, vec![]),
@@ -302,6 +332,7 @@ fn contract_allocation_retirement_respects_initialized_mutex_storage() {
             let result = apply_verified_heap_allocation_delta(
                 &state,
                 &input,
+                &[],
                 &empty,
                 &output,
                 &interface,

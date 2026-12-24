@@ -133,6 +133,7 @@ documentation inventory keep the following accepted words synchronized.
 | `type_of` | Quotes the static type of an unevaluated expression. |
 | `bound` | Declares a [bound on a logical type](#declared-bounds). |
 | `extends` | Lists the direct [parents of a bound](#declared-bounds). |
+| `law` | States a [proof required by a bound](#bound-laws) or names the theorem that proves it. |
 | `instance` | Provides a [declared bound](#declared-bounds) for one concrete logical type. |
 | `uintn` | [Bound on a type parameter](#generic-calls) restricting instances to unsigned machine integers. |
 | `pack`, `tag`, `unpack`, `Packable` | [Packages](index.md#packages) hold first-order specification values. A typed `match` on a package requires a final `_` arm. |
@@ -142,6 +143,7 @@ documentation inventory keep the following accepted words synchronized.
 | `diverges` | Signature and `loop`-head marker declaring that the function or loop may not return. It follows the parameter list, after `throws` when a signature carries both, and excludes a `decreases` clause on the same function or loop. |
 | `owns`, `views`, `consumes`, `produces` | Resource transfer clauses, in a contract and in a loop header. In a resource body, `owns` and `views` state what the resource holds, memory and child resources alike. `consumes X; produces X;` for one fixed `X` is refused: it is written `owns X;`. |
 | `forall (i: int32) where lo <= i and i < hi { views R(i); }` | An external contract can [borrow a family of composite views](index.md#iterated-views-in-external-contracts). |
+| `moves_in`, `moves_out` | An assumed function interface takes or gives a declared owner with its memory and allocations intact. See [read and write resources](index.md#read-and-write-resources). |
 | `uninitialized` | A function contract can use `uninitialized(p[a..b])` in `owns`, `views`, `consumes` and `produces` clauses. The range carries no promise that its bytes are initialized. See [Uninitialized memory](index.md#uninitialized-memory). |
 | `constructs` | Authorizes one function to create an abstract resource token. |
 | `invariant`, `initialize`, `maintain` | Loop structural items and phase proofs; a loop header also takes `owns` and `views` clauses of its own. |
@@ -232,9 +234,13 @@ algebraic-declaration := "spec" "enum" identifier type-parameters?
 type-parameters       := "<" identifier ("," identifier)* ">"
 variant               := identifier ("(" field-type ("," field-type)* ")")?
 bound-declaration    := "bound" identifier "<" identifier ">"
-                        ("extends" parent ("," parent)*)? "{" "}"
+                        ("extends" parent ("," parent)*)? "{" bound-operation* bound-law* "}"
+bound-operation      := "function" identifier parameters "->" type ";"
+bound-law            := "law" identifier parameters "{" ("requires" proposition ";")* ("ensures" proposition ";")+ "}"
 parent               := identifier "<" identifier ">"
-bound-instance       := "instance" identifier "<" type ">" "{" "}"
+bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* law-binding* "}"
+operation-binding    := "function" identifier "=" identifier ";"
+law-binding          := "law" identifier "=" identifier ";"
 generic-parameters   := "<" parameter ("," parameter)* ">"
 parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
@@ -475,6 +481,60 @@ Click checks the requirements after resolving the generic arguments.
 A proof of a type equality cannot supply a bound. See
 [`bound_forwarding.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_forwarding.md) for a
 complete example and [generic calls](#generic-calls) for argument inference.
+
+A bound can declare pure operations, for example
+`bound Label<T> { function value(x: T) -> Integer; }`.
+Write `instance Label<Direction> { function value = displacement; }`.
+Give each operation exactly one ordinary function definition with the
+signature obtained by substituting the concrete type. The implementation
+must be independent of memory. A call through an operation cannot introduce
+a recursive dependency, including through a generic helper.
+
+Write `Label::value(x)` or `Label::value<T>(x)`. A nullary operation
+also has a type argument, as in `Label::start<T>()`. Qualify inherited
+operations by the declaring bound. The operation stays opaque at a type
+parameter. At a concrete type it is the chosen definition, so `reveal`
+opens that definition. See
+[`bound_operations.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_operations.md).
+
+### Bound laws
+
+A law is a conditional theorem schema. After the operations, declare the
+required propositions with ordinary pure theorem parameters, `requires`
+and `ensures`. Use short names for the bound's own operations, including
+nullary operations. The bound supplies their type argument. Give each law
+an existing proof in each instance.
+
+```text
+bound Shared<T> {
+    function copy(x: T) -> T;
+    law preserves(x: T, y: T) {
+        requires x == y;
+        ensures copy(x) == y;
+    }
+}
+instance Shared<int32> {
+    function copy = copy32;
+    law preserves = preserve32;
+}
+```
+
+Here `preserve32` must prove `copy32(a) == b` from `a == b` for arbitrary
+`a: int32` and `b: int32`. Click compares the ordered parameter types,
+premises and conclusions after substitution and lowering. A stronger lemma
+can supply the proof through a wrapper theorem. The wrapper itself needs the
+exact statement. Click checks unused instances too. A declaration with no
+instance grants no unconditional fact. Imported interface theorems retain
+their usual [assumption status](../../concepts/library-interfaces.md).
+
+In a proof under `T: Shared`, write `apply(Shared::preserves(x, y))` or
+`apply(Shared::preserves<T>(x, y))`. Prove each premise at the call.
+Concrete applications of any theorem with this bound require the instance's
+proofs to precede the caller. An instance cannot justify a law through a
+generic theorem requiring that same instance.
+
+See [forwarding and shared concrete arguments](https://github.com/clicklang/click/blob/master/mdtests/bound_law_forwarding.md)
+and [a range proof over an arbitrary type](https://github.com/clicklang/click/blob/master/mdtests/bound_direction.md).
 
 ## Generic calls
 

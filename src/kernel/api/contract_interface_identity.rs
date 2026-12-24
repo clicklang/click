@@ -501,6 +501,7 @@ impl<'a> Names<'a> {
             self.c(lo);
             self.c(hi);
         }
+        let intact = resource.intact_transfer;
         *resource = ResourceSpec::new(
             term,
             resource.access(),
@@ -509,6 +510,7 @@ impl<'a> Names<'a> {
             resource.state_source(),
         )
         .expect("interface identity normalization preserves resource validity");
+        resource.intact_transfer = intact;
         resource.view_iteration = iteration;
     }
 
