@@ -2455,6 +2455,10 @@ value. The library declares [`Box<T>`](library/index.md#boxt) with
 empty. For an unbounded type parameter it is a separate abstract resource.
 Only library declarations can define `type` resources.
 
+The library can seal an entire owner with `abstract;`, as in
+[`Vec<T>`](#vec-values). A function can transfer this owner or borrow
+a view. A caller cannot create it by folding facts about the value.
+
 An imported enum derives its resource from the fields of the active
 variant. `Option<Box<T>>(slot)` owns `Box<T>(b)` when `slot` is `Some(b)`.
 It owns nothing inside `None`. The slot's storage is separate from both.

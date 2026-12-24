@@ -4499,6 +4499,13 @@ fn charon_vectors_transfer_each_element_once() {
             "",
             "Option::unwrap",
         ),
+        // Knowing the sequence cannot manufacture another vector owner.
+        (
+            "round_trip",
+            "have vec::len(v) == 0u64;",
+            "fold(Vec<T>(v));",
+            "abstract token",
+        ),
         // A saved address does not let the caller open a pushed box.
         (
             "boxed",
