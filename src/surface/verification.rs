@@ -1072,6 +1072,28 @@ pub(in crate::surface) fn proof_unit_erased_click_file(
     file
 }
 
+/// Whether the addresses two versions of a sidecar write leave different
+/// locals unaddressed. Every proof in the file relies on that set, whichever
+/// proof writes the address. An array or a record is never in it.
+fn protected_locals_changed(
+    baseline: &ClickFile,
+    rewritten: &ClickFile,
+    sources: &ProgramSourceContext<'_>,
+) -> Result<bool, ClickError> {
+    if baseline.addressed_names == rewritten.addressed_names {
+        return Ok(false);
+    }
+    let parsed = parse_verified_sources_context(rewritten, sources)?;
+    let protected = |names| {
+        let mut summary = crate::languages::c::address_taken::summarize_address_taken(
+            parsed.values().map(|(_, function)| function),
+        );
+        summary.take_written(names);
+        summary.never_taken()
+    };
+    Ok(protected(&baseline.addressed_names) != protected(&rewritten.addressed_names))
+}
+
 /// Whether `rewritten` differs from `baseline` outside the proof of
 /// `target`. Expansion also adds the `import click::...;` lines its written
 /// citations need; a library import only lets a proof cite that module's
@@ -1082,6 +1104,10 @@ fn changed_outside_proof_unit(
     target: &VerificationTarget,
 ) -> bool {
     let mut rewritten = proof_unit_erased_click_file(rewritten, target);
+    // Compared by the locals they leave protected, `protected_locals_changed`.
+    rewritten
+        .addressed_names
+        .clone_from(&baseline.addressed_names);
     // Import locations are diagnostic metadata. Expansion may prepend a
     // library import, moving an unchanged file import to another line.
     // Preserve the ordered paths as part of the semantic boundary.
@@ -1584,7 +1610,11 @@ pub fn c_incremental_selection(
         binding_contracts,
         termination_proof,
         tactic_definitions,
+<<<<<<< HEAD
         imported_sidecars,
+=======
+        addressed_names,
+>>>>>>> origin/master
         // Compared by function below, with the parsed C bodies.
         function_blocks: _,
         verifying_sources: _,
@@ -1620,13 +1650,21 @@ pub fn c_incremental_selection(
         || *binding_contracts != baseline_file.binding_contracts
         || *termination_proof != baseline_file.termination_proof
         || *tactic_definitions != baseline_file.tactic_definitions
+<<<<<<< HEAD
         || *imported_sidecars != baseline_file.imported_sidecars;
+=======
+        || *addressed_names != baseline_file.addressed_names;
+>>>>>>> origin/master
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
+<<<<<<< HEAD
                 "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, imported files' sources, or struct sizes changed"
+=======
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the locals whose address a proof writes changed"
+>>>>>>> origin/master
                     .to_string(),
             ],
             full_rebuild: true,
@@ -2105,7 +2143,9 @@ impl ProgramVerificationSession {
                 "rewritten source location resolves to a proof unit absent from the baseline",
             ));
         }
-        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
+        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target)
+            || protected_locals_changed(&self.baseline_file, &rewritten_file, sources)?
+        {
             return Err(ClickError::new(
                 "rewritten sidecar changed source outside the selected proof unit",
             ));
@@ -2295,7 +2335,7 @@ fn verify_program_in_context(
         super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
         let (file, parsed_sources) =
             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
-        record_never_address_taken_locals(&parsed_sources, session_is_fresh);
+        record_never_address_taken_locals(&parsed_sources, &file.addressed_names, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
         }
@@ -5507,6 +5547,11 @@ pub(in crate::surface) fn parse_verified_sources(
 /// So a name that survives the pass cannot be addressed by anything that runs
 /// here.
 ///
+/// A proof is not limited to the pointers the program computes: it can
+/// instantiate a quantified pointer at `&i`, so what is proved of every
+/// pointer must allow for `i`. A name whose address the proofs write counts
+/// as one the program addresses.
+///
 /// A verification that joins an enclosing session (it continues from an
 /// earlier one's environment) must not raise the answer, because the memo
 /// tables may already hold one. It can only lower it, by withdrawing a name
@@ -5515,11 +5560,13 @@ pub(in crate::surface) fn parse_verified_sources(
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    addressed_names: &BTreeSet<crate::kernel::BindingName>,
     session_is_fresh: bool,
 ) {
-    let summary = crate::languages::c::address_taken::summarize_address_taken(
+    let mut summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
+    summary.take_written(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
         return;

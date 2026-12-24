@@ -16,6 +16,7 @@ void probe(struct node *node) { }
 
 ```click
 resource pair(node: struct node*) {
+    owns node->left;
     owns node->left->left;
 }
 
