@@ -107,6 +107,15 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     if result != 0 {
         produces allocation(item->valuestring, input_buffer->offset - start);
     }
+    ensures result == 1 implies exists (end: uint64) {
+        input_buffer->offset == end + 1u64 and
+        old(input_buffer->offset) < end and end < old(input_buffer->length) and
+        old(input_buffer->content[end]) == 34 and
+        forall (k: uint64) {
+            old(input_buffer->offset) < k and k < end implies
+            old(input_buffer->content[k]) != 34 and old(input_buffer->content[k]) != 92
+        }
+    };
     ensures result == 1 implies forall (j: uint64) {
         j < ((input_buffer->offset - start) - 2u64) implies
         (item->valuestring as (uint8 *))[j] == old(input_buffer->content[(input_buffer->offset + 1u64) + j])
@@ -595,5 +604,18 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
                 close();
             }
         }
+    }
+    have input_buffer->offset == stop + 1u64 by { close(); }
+    have exists (end: uint64) {
+        input_buffer->offset == end + 1u64 and
+        old(input_buffer->offset) < end and end < old(input_buffer->length) and
+        old(input_buffer->content[end]) == 34 and
+        forall (k: uint64) {
+            old(input_buffer->offset) < k and k < end implies
+            old(input_buffer->content[k]) != 34 and old(input_buffer->content[k]) != 92
+        }
+    } by {
+        witness(stop);
+        close();
     }
 }
