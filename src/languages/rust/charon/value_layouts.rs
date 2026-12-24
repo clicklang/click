@@ -150,6 +150,7 @@ fn declaration_spelling(
 /// translation. `parameters` spells a type parameter by its index. `None`
 /// for a type an instance's layout is not looked up at.
 fn spelling(krate: &a::TranslatedCrate, ty: &a::Ty, parameters: Parameters<'_>) -> Option<String> {
+    crate::instrumentation::record_deterministic_work(1);
     Some(match ty.kind() {
         a::TyKind::Scalar(scalar) => format!("{scalar:?}"),
         a::TyKind::Ref(_, pointee, kind) => {
