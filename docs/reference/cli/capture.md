@@ -747,7 +747,7 @@ An unsupported construct in a kept item is rejected at its original
 location. An unreferenced sibling can use features outside Click's C
 subset. Only functions with proof blocks in the sidecar are verified.
 
-Three rules keep the omission checked rather than permissive:
+Four rules keep the omission checked rather than permissive:
 
 - An exact `extern typeof(f) f;` redeclaration is never needed to type a use
   of `f`, because it repeats `f`'s own type with nothing added. The Linux
@@ -769,6 +769,14 @@ Three rules keep the omission checked rather than permissive:
   Some harmless assembly is refused too, such as a file-scope `.set` of a
   private label. The body of an inline function counts only if the compiler
   emits it.
+
+- An omitted item, or assembly in one, must not use a section that can run code
+  without being named, such as `.init_array` or `.ctors`. A section name that
+  starts with a dot is accepted only for `.text`, `.data`, `.rodata`, `.bss`,
+  `.init.text`, `.init.data`, `.discard`, `.export_symbol`, `.smp_locks`,
+  `.altinstructions`, `.altinstr_replacement` and `.altinstr_aux`, and names
+  below them such as `.data.x`. What a custom linker script does with other names
+  is outside the claim.
 
 With an explicit list of primary functions, Click refuses file-scope assembly and GNU
 asm labels. Both can bind symbols through strings that the name-based

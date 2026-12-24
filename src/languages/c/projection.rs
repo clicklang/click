@@ -340,7 +340,7 @@ pub(crate) fn project_dependency_closure_with_options(
                 _ => item.line,
             };
             return Err(format!(
-                "{}: `{}` is outside the dependency closure and may change a symbol the closure uses, so the projection cannot omit it",
+                "{}: `{}` is outside the dependency closure and may change a symbol the closure uses or run without being named, so the projection cannot omit it",
                 map.lookup(SourcePosition::new(line, 1)),
                 cause.trim()
             ));
@@ -439,7 +439,7 @@ fn rebinds_symbol(
         })
         .collect::<String>();
     match *word {
-        "section" | "__section__" => return (!is_plain_word(&text)).then_some(text),
+        "section" | "__section__" => return (!is_inert_section(&text)).then_some(text),
         _ if is_used(text.trim()) => return Some(text),
         _ if !runs => return None,
         _ => {}
@@ -478,7 +478,16 @@ fn is_harmless(statement: &str, is_used: impl Fn(&str) -> bool) -> bool {
     let first = statement.split_whitespace().next().unwrap_or("");
     let rest = &statement[first.len()..];
     match first {
-        ".section" | ".pushsection" | ".asciz" | ".string" => {
+        ".section" | ".pushsection" => {
+            let name = rest.split(',').next().unwrap_or("").trim();
+            let quoted = name
+                .strip_prefix('"')
+                .and_then(|name| name.strip_suffix('"'));
+            only(rest, b"\"")
+                && rest.matches('"').count() % 2 == 0
+                && is_inert_section(quoted.unwrap_or(name))
+        }
+        ".asciz" | ".string" => {
             // Whole strings: quotes in pairs, and no escapes.
             only(rest, b"\"") && rest.matches('"').count() % 2 == 0
         }
@@ -499,6 +508,35 @@ fn is_harmless(statement: &str, is_used: impl Fn(&str) -> bool) -> bool {
                 && only(rest, b"[]:")
         }
     }
+}
+
+/// Whether what a section holds is only code or data. The linker and loader
+/// give other names with a leading dot a meaning: `.init_array` and `.ctors`
+/// list functions to run before `main`, which nothing names. The last names are
+/// the Linux kernel's.
+fn is_inert_section(name: &str) -> bool {
+    let is_listed = |listed: &str| {
+        name.strip_prefix(listed)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    is_plain_word(name)
+        && (!name.starts_with('.')
+            || [
+                ".text",
+                ".data",
+                ".rodata",
+                ".bss",
+                ".init.text",
+                ".init.data",
+                ".discard",
+                ".export_symbol",
+                ".smp_locks",
+                ".altinstructions",
+                ".altinstr_replacement",
+                ".altinstr_aux",
+            ]
+            .into_iter()
+            .any(is_listed))
 }
 
 fn is_plain_word(text: &str) -> bool {
@@ -1068,6 +1106,59 @@ mod tests {
         ] {
             let projection = unit(accepted).unwrap_or_else(|error| panic!("{accepted}: {error}"));
             assert!(!projection.text.contains("asm"), "{accepted}");
+        }
+    }
+
+    #[test]
+    fn an_omitted_section_that_may_run_before_main_is_refused() {
+        let unit = |omitted: &str| {
+            project_roots(
+                &format!(
+                    "{HEADER}int x;\n{BODY}int main(void) {{ return x; }}\nvoid k(void) {{ x = 2; }}\n{omitted}\n"
+                ),
+                &["main"],
+            )
+        };
+        for section in [
+            ".init_array",
+            ".init_array.00001",
+            ".preinit_array",
+            ".ctors",
+            ".init",
+            ".fini_array",
+            ".dynamic",
+            ".textual",
+        ] {
+            for omitted in [
+                format!("void (*p)(void) __attribute__((section(\"{section}\"))) = k;"),
+                format!(
+                    "void o(void) {{ asm(\".pushsection {section},\\\"aw\\\"\\n.quad k\\n.popsection\"); }}"
+                ),
+                format!(
+                    "void o(void) {{ asm(\".section \\\"{section}\\\"\\n.quad k\\n.previous\"); }}"
+                ),
+            ] {
+                let error = unit(&omitted)
+                    .err()
+                    .unwrap_or_else(|| panic!("accepted {omitted}"));
+                assert!(error.contains("run without being named"), "{error}");
+            }
+        }
+        for section in [
+            ".data",
+            ".data..percpu",
+            ".init.text",
+            ".discard.reachable",
+            "__ex_table",
+        ] {
+            for omitted in [
+                format!("int o __attribute__((section(\"{section}\"))) = 1;"),
+                format!(
+                    "void o(void) {{ asm(\".pushsection {section},\\\"a\\\"\\n.long 1\\n.popsection\"); }}"
+                ),
+            ] {
+                unit(&omitted).unwrap_or_else(|error| panic!("{omitted}: {error}"));
+            }
         }
     }
 
