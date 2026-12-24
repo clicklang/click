@@ -1266,7 +1266,7 @@ impl Elaborator<'_> {
             return Ok(definition.clone());
         }
         let substitution = self.function_substitution(definition, arguments, typing)?;
-        generics::instantiate_function(definition, &substitution)
+        bounds::select_function(self.definitions.functions, definition, &substitution)
     }
 
     /// A result T can be Integer. Compute the header only, without

@@ -1095,6 +1095,10 @@ id = "language.bound-declaration"
 path = "reference/language/grammar.md#declared-bounds"
 
 [[item]]
+id = "language.bound-operation"
+path = "reference/language/grammar.md#declared-bounds"
+
+[[item]]
 id = "language.bound-instance"
 path = "reference/language/grammar.md#declared-bounds"
 

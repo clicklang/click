@@ -450,6 +450,10 @@ pub struct Function {
     /// function of this path, `click::rust::u32::min`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_method: Option<String>,
+    /// Its type parameters the source bounds by `Copy`: a sidecar may
+    /// write that bound on no other.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub copy_parameters: BTreeSet<String>,
     pub span: Span,
     /// The function's statements as written, by their `statement(i)...`
     /// paths, in preorder; a MIR `Site` names one by its index here.
