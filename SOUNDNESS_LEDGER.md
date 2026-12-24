@@ -1811,3 +1811,4 @@ generated in resource bodies. Speed not measured.
 - 11:35 (real): NINTH for the user: lane 26 8ce475016f "Read back a byte written through an equal pointer" (+107, 32 code; crash + clearer clause error; text soundness-pr-texts/pr26.md); fact-stability audit running.
 - 11:38 (real): row 304 0322bc5b (v99) gate passes; HELD: asked lane 5 whether uint32 bounds >= 2^31 now get skipped (written_word32 also matches UInt32). #7827 rework done at aa3cd84e (v107); full text requested; test change 566ba09d local. PR #7866 CI green.
 - 11:41 (real): row 281 final head 6ed382fa (+684/-97 src, 44 files, v103), gate 10,983, Rust 562; full text requested; json-c/cJSON/rbtree on merging head.
+- 11:43 (real): row 281 READY FOR THE LIST: 6ed382fa, text soundness-pr-texts/pr281.md. CORRECTIONS to tell user: 5 existing tests change, not 3; an older Click re-captures over the new file (no silent accept), or stops without the front end.
