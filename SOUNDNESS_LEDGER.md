@@ -2010,4 +2010,5 @@ generated in resource bodies. Speed not measured.
 - 19:20 (real): row 309 head 58ac2076 HOLDS against lane 11's attacks. Left: lane 20's written argument + gate, Rust suite; then ask user for 343 lines.
 - 19:20 (real): 309 FOURTH bypass (at(function.exit, v)); fixed in 8e934985 (354 lines). Argument rests on 'generic body cannot make a new T' (front-end refusals today). Lane 20 and I now lean to option (b) refuse all; lane 20 builds (b) locally with restated take/unbox_some; then ask user.
 - 19:21 (real): 309 strict (b) breaks six library contracts (Option::unwrap etc.) -> off. Middle (b'): quantified v only via old with entry origin, never bare; only slot.click take restated; lane 20 builds, lane 11 attacks, then ask user.
-- 19:21 (real): #7752 at 1854c6de survives lane 3 (38/38 provable-elsewhere forms refused). 313: also  + plain store without refold.
+- 19:21 (real): #7752 at 1854c6de survives lane 3 (38/38 provable-elsewhere forms refused). 313: also a resource that `views *n`, plain `*n = 2;`, no refold.
+- 19:24 (real): 181(a) 7ca2d2b0 (+74/-12) gate ok; lane 4 runs rbtree/json-c/cJSON; goes as v109 after #7886. 294 now e815c0a9 (+306), user list; limit: old locks with a wrong 'no' load until recaptured.
