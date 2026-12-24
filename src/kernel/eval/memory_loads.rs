@@ -5488,12 +5488,25 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
+    // The step this path took to the memory, when its point records one. The
+    // arena keeps one derivation for each memory, the first: when a claim is
+    // checked again in one session, that one starts from the earlier check's
+    // memory, not from the predecessor's below.
+    let seen = point.seen_memory();
+    let steps = point.path_link().steps();
+    let own = steps.as_deref().and_then(|steps| {
+        let (step, produced) = steps.newest_first().next()?;
+        (produced.arena_id() == seen.arena_id()).then_some(step)
+    });
+    let shared = match own {
+        Some(_) => None,
+        None => Some(seen.derivation()?),
+    };
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),
         ..
-    } = derivation.as_ref()
+    } = own.or(shared.as_deref())?
     else {
         return None;
     };

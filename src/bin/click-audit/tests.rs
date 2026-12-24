@@ -1418,6 +1418,21 @@ fn cpp_retained_replay_accepts_a_proof_rewrite_and_rejects_a_contract_edit() {
     }
 }
 
+/// The caller keeps `x` across the call, which may write any cell of a
+/// recursive resource. A second check of the claim in one session starts the
+/// call from another memory than the first, and must still find `x` kept.
+#[test]
+fn retained_replay_reads_a_local_kept_across_a_call_on_a_recursive_resource() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md");
+    let limits = AuditLimits::default();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut worker = AuditSessionWorker::start(&path, limits.session).unwrap();
+    let claim = &claim_in(&path, &worker.source, "ensures result == 3");
+    let expanded = expand_claim_with_source(&path, &worker.source, claim).unwrap();
+    verify_rewrite_in_session(&mut worker, claim, &expanded, &limits, deadline).unwrap();
+}
+
 #[test]
 fn cpp_theorem_expansion_uses_imported_record_layouts() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

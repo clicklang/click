@@ -242,7 +242,6 @@ impl StepLog {
     }
 
     /// The steps, newest first, each with the memory it produced.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn newest_first(&self) -> impl Iterator<Item = (&MemoryDerivation, &SharedMemory)> {
         std::iter::successors(Some(self), |log| log.previous.as_deref())
             .map(|log| (log.step.as_ref(), &log.produced))
