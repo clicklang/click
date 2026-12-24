@@ -10075,6 +10075,7 @@ impl SymbolicMemory {
                 // so a store through one asks only the cells a pointer can
                 // reach, unless a stated equality places it in such a local.
                 (matches!(normalized_pointer.base, AddressBase::Symbolic(_))
+                    && !normalized_pointer.base.is_proof_chosen()
                     && !assumptions
                         .exact_pointer_aliases(&normalized_pointer)
                         .any(|alias| {
@@ -13828,8 +13829,8 @@ fn local_block_object_name(block: &AddressBase) -> Option<BindingName> {
 /// with the bounds obligation on every displaced access
 /// (`MemoryCanStore` / `access_in_bounds`), and an integer cast to a pointer
 /// is outside the supported C subset. A `&x` written in a *proof* creates no
-/// runtime pointer, so an annotation cannot make an object addressable that
-/// the program never addresses.
+/// runtime pointer, but a variable the proof binds may stand for it: a rule
+/// about one pointer asks [`local_block_unreachable_from`].
 ///
 /// This is therefore a claim about addressability, not about one pair of
 /// pointers: a never-address-taken object is not memory any pointer value can
@@ -13841,6 +13842,14 @@ pub(crate) fn block_is_never_address_taken_local(block: &AddressBase) -> bool {
         return false;
     };
     NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| registry.borrow().contains(&name))
+}
+
+/// Whether `pointer` cannot lie in `block` because the program never takes
+/// that local's address. This holds for a pointer the program computes. A
+/// proof can write `&x` itself and supply it for a variable it binds, so a
+/// pointer it may have chosen is not separated.
+pub(crate) fn local_block_unreachable_from(block: &AddressBase, pointer: &AddressBase) -> bool {
+    !pointer.is_proof_chosen() && block_is_never_address_taken_local(block)
 }
 
 pub(crate) fn clear_never_address_taken_locals() {

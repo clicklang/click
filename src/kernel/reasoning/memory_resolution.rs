@@ -609,7 +609,7 @@ pub(in crate::kernel) fn pointers_directly_distinct_for_store(
     }
     let private_local = |local: &Address, value: &Address| {
         matches!(value.base, AddressBase::Symbolic(_))
-            && crate::kernel::primitives::block_is_never_address_taken_local(&local.base)
+            && crate::kernel::primitives::local_block_unreachable_from(&local.base, &value.base)
             && assumptions.pointer_in_block(value, &local.base).is_none()
     };
     private_local(left, right) || private_local(right, left)
@@ -777,7 +777,7 @@ fn never_address_taken_local_versus_pointer_value(
 ) -> bool {
     let separated = |local: &Address, value: &Address| {
         if !matches!(value.base, AddressBase::Symbolic(_))
-            || !crate::kernel::primitives::block_is_never_address_taken_local(&local.base)
+            || !crate::kernel::primitives::local_block_unreachable_from(&local.base, &value.base)
         {
             return false;
         }
@@ -3075,7 +3075,9 @@ fn cell_is_observable_by_load(cell_pointer: &Address, load: &Address) -> bool {
 /// be spent with neither a pointer nor a fact context. Every other local stays
 /// in the comparison.
 fn state_objects_agree(left: &SymbolicMemory, right: &SymbolicMemory, pointer: &Address) -> bool {
-    let reachable = |block: &AddressBase| !local_block_no_pointer_can_reach(block);
+    let reachable = |block: &AddressBase| {
+        !crate::kernel::primitives::local_block_unreachable_from(block, &pointer.base)
+    };
     // Every caller goes on to compare the two cell maps and treats an entry
     // neither side holds as agreement. That reading is only valid between
     // maps layered over one underlying state: a cell map is knowledge about
@@ -3117,7 +3119,8 @@ fn retirements_agree_for_load(
         .symmetric_difference(&right.forgotten.ended_local_blocks)
         .into_iter()
         .all(|block| {
-            !block.observable_by_load(&pointer.base) || local_block_no_pointer_can_reach(block)
+            !block.observable_by_load(&pointer.base)
+                || crate::kernel::primitives::local_block_unreachable_from(block, &pointer.base)
         })
 }
 
@@ -3602,7 +3605,8 @@ fn observable_blocks_match_for_load(
     // on both sides alike.
     havoc_marker_blocks(&left.blocks).eq(havoc_marker_blocks(&right.blocks))
         && observable_entries_match(candidates, &left.blocks, &right.blocks, |block| {
-            !local_block_no_pointer_can_reach(block) && block.observable_by_load(&pointer.base)
+            !crate::kernel::primitives::local_block_unreachable_from(block, &pointer.base)
+                && block.observable_by_load(&pointer.base)
         })
 }
 
@@ -4039,7 +4043,8 @@ fn source_holds_cells_observable_by(
         crate::kernel::primitives::AddressBase::Symbolic(_)
             | crate::kernel::primitives::AddressBase::Load(_)
             | crate::kernel::primitives::AddressBase::SliceData(_)
-    ) {
+    ) && !block.is_proof_chosen()
+    {
         let mut visited = 0usize;
         let found = memory
             .cells
@@ -4154,7 +4159,7 @@ fn canonical_memory_for_pointer_load_uncached(
             | AddressBase::SliceData(_)
             | AddressBase::ExternalArgument
             | AddressBase::ExternalObject(_)
-    );
+    ) && !pointer.base.is_proof_chosen();
     // A load through an unresolved pointer observes only pointer-reachable
     // cells; reading them from the store's maintained reachable map skips
     // the slots no pointer value can reach without visiting each one.
@@ -4297,7 +4302,11 @@ fn canonical_memory_for_pointer_load_uncached(
     // bytes, and must not give one version two names. The candidates are the
     // maintained addressable subset, so this visits no unreachable local.
     let forgotten = std::sync::Arc::make_mut(&mut canonical.forgotten);
-    let mut ended = forgotten.ended_addressable_local_blocks.clone();
+    let mut ended = if pointer.base.is_proof_chosen() {
+        forgotten.ended_local_blocks.clone()
+    } else {
+        forgotten.ended_addressable_local_blocks.clone()
+    };
     ended.retain(|block| block.observable_by_load(&pointer.base));
     forgotten.ended_local_blocks = ended.clone();
     forgotten.ended_addressable_local_blocks = ended;

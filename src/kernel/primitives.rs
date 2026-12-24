@@ -406,7 +406,7 @@ pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
     BlockRegistriesState, block_is_never_address_taken_local, capture_block_registries,
-    clear_block_alignment_registry, clear_never_address_taken_locals,
+    clear_block_alignment_registry, clear_never_address_taken_locals, local_block_unreachable_from,
     never_address_taken_locals_key, register_aggregate_argument_source, registered_block_alignment,
     registered_block_alignment_charged, restore_block_registries,
 };
@@ -717,6 +717,24 @@ impl Variable {
             number: (number,),
             origin: VariableOrigin::Produced(producer),
         }
+    }
+
+    /// Whether the program computes this variable's value: a parameter, a
+    /// load, a call's result. A proof chooses any other variable, which may
+    /// then stand for an address the program never forms. A resource's
+    /// witness counts as the program's: folding never picks such an address
+    /// for one (`bind_composite_witness_values`).
+    fn is_program_value(&self) -> bool {
+        matches!(
+            self.origin,
+            VariableOrigin::Ordinary
+                | VariableOrigin::KernelFresh
+                | VariableOrigin::Produced(
+                    Producer::CLibraryValue
+                        | Producer::ResourceWitness
+                        | Producer::EndedLocalAddress
+                )
+        )
     }
 
     /// The producer that minted this variable, if a named one did.
@@ -2895,6 +2913,16 @@ impl AddressBase {
                 || !self.is_possibly_empty_heap() && !other.is_possibly_empty_heap())
     }
 
+    /// Whether a proof, not the program, may have chosen this pointer, so it
+    /// may lie in a local whose address the program never takes.
+    pub(in crate::kernel) fn is_proof_chosen(&self) -> bool {
+        match self {
+            Self::Symbolic(variable) => !variable.is_program_value(),
+            Self::PureFunctionApplication(_) => true,
+            _ => false,
+        }
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
@@ -2909,7 +2937,7 @@ impl AddressBase {
                     | Self::FunctionSymbolic(_)
                     | Self::ExternalArgument
                     | Self::ExternalObject(_)
-            ) && super::primitives::block_is_never_address_taken_local(local)
+            ) && super::primitives::local_block_unreachable_from(local, value)
         };
         if pointer_value_versus_hidden_local(self, other)
             || pointer_value_versus_hidden_local(other, self)
