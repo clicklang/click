@@ -2152,3 +2152,4 @@ generated in resource bodies. Speed not measured.
 - 22:26 (real): #7907 (295) HOLD: 2 Rust tests newly fail (Option<Box<T>>::take loses touched-memory bound); equal-parameters loss is also 295s own. Lane 23 repairs with the #7905 merge.
 - 22:27 (real): #7887 report (lane 16): crash only, no wrong acceptance (16 false x2 refused), fixed by #7899. Side finding (user list): requires ((b->e - b->s) as uint64) with both pointers from fields = internal error.
 - 22:30 (real): opened #7914 (bound messages, lane 4), auto-merge ON.
+- 22:30 (real): row 320 fix works (lane 28): all shapes refused, true twins keep; ~180 added src lines (over 150: ASKED USER), 4 mdtests, no proof edits; gate running.
