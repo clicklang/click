@@ -1978,3 +1978,4 @@ generated in resource bodies. Speed not measured.
 - 18:52 (real): #7866 auto-merge ON (7341792d v106; lane 3: 90/90 rbtree tests ok).
 - 18:52 (real): #7888 made a DRAFT until lane 20 closes the two bypasses.
 - 18:55 (real): #7827 HOLD again: lane 24 says 76febbda accepts 20 false programs master 9f9771bf refuses (fold/unfold through an equal pointer); lane 5's 189 fold programs show no difference from the repair; may be a MASTER regression. Lane 24 isolates on 2411003d / 73e66d42 / 76febbda. 7866 in merge queue.
+- 18:59 (real): pair 76febbda + 7710 8fdab2fb: rbtree 13/13, json-c 8/8, Bitcoin same, no slowdown (lane 19).
