@@ -2188,3 +2188,4 @@ generated in resource bodies. Speed not measured.
 - 23:17 (real): #7902 Rust suite on e000a97a CLEAN (559/570, 11 same as master). New head: lane 11 499 programs ~23:30, Rust subset ~23:50; then #7752 full suite ~00:15. Lane 24 found 2 more of the same family on old head, refused by the new one.
 - 23:19 (real): 295 lane 23: two Rust regressions fixed locally (no test edits), #7905 merged; equal-parameters loss still open; then gate, audit, trial merge.
 - 23:19 (real): cJSON 30/30 on joint master+7902(old head)+321+7903(08ec4fad). Row 321 cJSON done. New 7902 head building.
+- 23:22 (real): lane 26: 105 symbolic-offset cases newly accepted on OLD 7902 heads (never land them); new head 01911842 clippy ok, gate running, verdict 26 ~00:15. New named loss: written back through q with q + i == gb + i.

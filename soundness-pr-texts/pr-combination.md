@@ -44,6 +44,7 @@ These land together: the first alone makes programs reachable that the second mu
 - `memcpy`, or a copy with a `representation(...)` postcondition, of a range that a call returned unwritten and that was only partly written since, when the source or destination is a pointer parameter; for local or `malloc` memory, only when the copy names it through an equal pointer, and then the read afterwards is refused. Copying only the written bytes verifies. `master` already refuses this copy when the range started unwritten.
 - Two or more `int`s written through `r` with `r == q + 1`, then returned as part of `q`. One `int` or bytes verify.
 - Returning a global while another parameter's unwritten range has a variable length (`owns uninitialized(r[0..n])`), or while memory obtained unwritten from a call was given away again unwritten. With a fixed length, or written first, these verify.
+- Memory written back through a pointer tied to it only by a variable offset, such as `requires q + i == gb + i`.
 
 Over generated programs, on a92745376e against master 178676e3: of 8,607 correct ones, 43 that `master` accepts are refused and 254 go the other way. Of 9,255 false ones, 121 are accepted against 976 on `master`, none of them new. PENDING: a smaller rerun on the final head.
 
