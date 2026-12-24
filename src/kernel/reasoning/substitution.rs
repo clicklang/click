@@ -1106,6 +1106,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
                 .collect(),
         ),
         contract_interface: std::sync::Arc::new(interface),
+        shared_static_storage: function.shared_static_storage,
         global_variables: function.global_variables.clone(),
         global_arrays: function.global_arrays.clone(),
         static_variables: function.static_variables.clone(),
@@ -1429,7 +1430,6 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
             .with_borrow_dependency_state(state.resources.borrow_dependency_state()),
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
-        loops_withholding: state.loops_withholding,
         opened_resource_views: state.opened_resource_views.clone(),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
@@ -1609,8 +1609,13 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             access_types: *access_types,
             label: label.clone(),
         },
-        ProgramStatement::Assert { condition, label } => ProgramStatement::Assert {
+        ProgramStatement::Assert {
+            condition,
+            exact,
+            label,
+        } => ProgramStatement::Assert {
             condition: s.program_expression(condition),
+            exact: *exact,
             label: label.clone(),
         },
         ProgramStatement::StepValue {

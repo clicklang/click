@@ -618,7 +618,12 @@ function's, that parameter at another point, `old(bytes)` or
 `slice::from_raw_parts(p, n)` (with `import click::rust::slice;`), as a
 theorem over `p: *const u8` and `n: usize` writes it. Passing the pointer and
 the length as two arguments is refused. Printed proofs write a call the same
-way, `size(old(bytes))`. The library's `Slice<T>`
+way, `size(old(bytes))`. A call whose body reads the bytes is a value of the
+state it is written at, as for a pointer argument: after a store to the slice,
+`head(s)` and `old(head(s))` are different values, and goals spell the state.
+A store elsewhere leaves the call unchanged
+(`mdtests/a_function_of_a_slice_keeps_its_value_across_other_stores.md`).
+The library's `Slice<T>`
 (`library/rust/slice.click`) is the slice as one value, with `slice::len` and
 `slice::as_ptr`; a `fn`'s slice parameter is that one value.
 
@@ -1293,7 +1298,10 @@ Rust's default field order is not assumed.
 Single-file units use Rust 2024; crate units select
 2021 or 2024. The rest of the fixed profile is compiler commit
 `923c95cdf5ba65cea505aa2ea829f578e1506ed8`, target
-`x86_64-unknown-linux-gnu`, overflow checks enabled, panic abort, and MIR optimization level zero. Click must
+`x86_64-unknown-linux-gnu`, overflow checks enabled, debug assertions enabled, panic abort, and MIR optimization level zero.
+A release build normally disables debug assertions, so code that reads
+`cfg!(debug_assertions)`, or a `debug_assert!` whose condition has an effect,
+can behave differently there than in the proof. Click must
 prove that arithmetic overflow does not occur. Compiler acceptance alone does
 not prove a functional claim or panic freedom.
 

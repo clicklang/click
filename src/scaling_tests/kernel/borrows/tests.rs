@@ -51,6 +51,46 @@ fn the_owner_supplying_a_view_is_found_without_a_scan() {
     }
 }
 
+/// Asking whether an opened resource already held a view reads only that view's
+/// occurrences, whatever other views and owners the path has.
+#[test]
+fn an_opened_resource_view_is_recognized_without_a_scan() {
+    let assumptions = PureFactContext::new();
+    let view = memory(0, 4, false);
+    let mut curves = [Vec::new(), Vec::new()];
+    for count in [4u32, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let resources = ResourceContext::new_with_equalities(&assumptions)
+            .unchecked_with_facts((0..count).flat_map(|index| {
+                [
+                    memory(16 + 8 * index, 20 + 8 * index, true),
+                    memory(20 + 8 * index, 24 + 8 * index, false),
+                ]
+            }))
+            .unchecked_with_fact(view.clone());
+        resources.synchronize_memory_equalities(&assumptions);
+        let unrelated = (0..count).flat_map(|index| {
+            resources.occurrences_for_fact(&memory(20 + 8 * index, 24 + 8 * index, false))
+        });
+        let mut state = ExecutionState::new().with_resource_context(resources.clone());
+        state.record_opened_resource_views(unrelated);
+        let mut opened = state.clone();
+        opened.record_opened_resource_views(resources.occurrences_for_fact(&view));
+        for (curve, (state, held)) in curves.iter_mut().zip([(state, false), (opened, true)]) {
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(state.opened_resource_held_view(&view, &assumptions), held);
+            });
+            curve.push(work);
+        }
+    }
+    for curve in curves {
+        assert!(
+            curve[3] <= curve[0] * 2 + 16,
+            "recognizing an opened view grew with unrelated views: {curve:?}"
+        );
+    }
+}
+
 /// One fixed view requirement, with independently varied irrelevant observations.
 /// Measure both the planner's current selection expression and the real call.
 /// Index preparation, resource insertion and borrow construction are outside both.

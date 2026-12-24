@@ -1884,7 +1884,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
     let referenced = captures
         .into_iter()
         .filter_map(|capture| match capture {
-            QuantifierCapture::Name(name) => Some(name),
+            QuantifierCapture::Name(name) | QuantifierCapture::Program(name) => Some(name),
             QuantifierCapture::Variable(_) => None,
         })
         .collect();

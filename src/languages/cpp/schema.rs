@@ -5537,6 +5537,9 @@ impl CppExpression {
             } => {
                 span.validate(logical_source)?;
                 require_native_pointer_element(pointee, true, "pointer arithmetic pointee")?;
+                if matches!(pointee.as_ref(), CppType::Parameter { .. }) {
+                    return Err("C++ pointer arithmetic over a template's type argument has no known step: its size differs between the instances".into());
+                }
                 left.validate(places, records, logical_source)?;
                 right.validate(places, records, logical_source)?;
                 let result_type = self.value_type();

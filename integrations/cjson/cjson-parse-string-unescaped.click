@@ -3,6 +3,57 @@ import "cjson-utf16-literal-to-utf8.click";
 import click::integer;
 import click::separation;
 
+// If the span wrapped, a readable byte in it would have address zero.
+theorem byte_span_bound(p: uint8*, n: uint64) {
+    requires viewable(memory(p[0u64..n]));
+    requires 0u64 < n;
+    ensures to_integer(address(p)) + to_integer(n) <= 18446744073709551615 by {
+        if 0u64 < address(p) {
+            have 0u64 < address(p) by { close(); }
+            apply(integer::uint64_subtract_to_integer(18446744073709551615u64, address(p)));
+            have to_integer((18446744073709551615u64 - address(p))) + 1 <= 18446744073709551615 by { close(); }
+            apply(integer::uint64_add_to_integer((18446744073709551615u64 - address(p)), 1u64));
+            if ((18446744073709551615u64 - address(p)) + 1u64) <= n {
+                apply(separation::viewable_offset_nonnull(p, 0u64, n, ((18446744073709551615u64 - address(p)) + 1u64)));
+                apply(integer::uint8_pointer_add_address_uint64(p, ((18446744073709551615u64 - address(p)) + 1u64)));
+                have ((address(p) + ((18446744073709551615u64 - address(p)) + 1u64) * 1u64) as uint64) == 0u64 by { close(); }
+                have address(p + ((18446744073709551615u64 - address(p)) + 1u64)) == 0u64 by { close(); }
+                close();
+            } else { close(); }
+        } else { close(); }
+    }
+}
+
+theorem byte_offset_address(p: uint8*, k: uint64) {
+    requires to_integer(address(p)) + to_integer(k) <= 18446744073709551615;
+    ensures to_integer(address(p + k)) == to_integer(address(p)) + to_integer(k) by {
+        apply(integer::uint8_pointer_add_address_uint64(p, k));
+        have ((address(p) + k * 1u64) as uint64) == address(p) + k by { close(); }
+        apply(integer::uint64_add_to_integer(address(p), k));
+        have address(p + k) == address(p) + k by { close(); }
+        close();
+    }
+}
+
+theorem byte_cursor_exit(p: uint8*, i: uint64, stop: uint64, n: uint64) {
+    requires viewable(memory(p[0u64..n]));
+    requires i <= stop;
+    requires stop < n;
+    requires address(p + stop) <= address(p + i);
+    ensures i == stop by {
+        have 0u64 < n by { close(); }
+        apply(byte_span_bound(p, n));
+        have to_integer(address(p)) + to_integer(i) <= 18446744073709551615 by { close(); }
+        have to_integer(address(p)) + to_integer(stop) <= 18446744073709551615 by { close(); }
+        apply(byte_offset_address(p, i));
+        apply(byte_offset_address(p, stop));
+        have to_integer(address(p + stop)) <= to_integer(address(p + i)) by { close(); }
+        have to_integer(stop) <= to_integer(i) by { close(); }
+        have to_integer(i) == to_integer(stop) by { close(); }
+        close();
+    }
+}
+
 contract void* Allocate(uint64 size) {
     requires 0u64 < size and size <= 2147483647u64;
     if result != 0 {
@@ -40,8 +91,12 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
         produces allocation(item->valuestring, input_buffer->offset - start);
     }
     ensures result == 0 or result == 1;
+    ensures result == 0 implies input_buffer->offset == old(input_buffer->offset) + 1u64;
+    ensures result == 0 implies item->type == old(item->type);
+    ensures result == 0 implies item->valuestring == old(item->valuestring);
     ensures result == 1 implies item->type == 16;
     ensures result == 1 implies input_buffer->offset > old(input_buffer->offset) + 1;
+    ensures result == 1 implies (item->valuestring as (uint8 *))[(input_buffer->offset - start) - 2u64] == 0u8;
 } by {
     let stop = obtain(exists (stop: uint64) {
         input_buffer->offset < stop and stop < input_buffer->length and
@@ -345,15 +400,33 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have input_buffer->offset < ((program::input_pointer - input_buffer->content) as uint64) by { close(); }
     have program::allocation_length == stop - input_buffer->offset by { close(); }
     have ((((program::input_pointer - input_buffer->content) as uint64) - (input_buffer->offset + 1u64)) as uint64) < ((program::allocation_length + 1u64) as uint64) by { close(); }
+    have program::input_end == input_buffer->content + stop by { close(); }
+    have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
+    have stop < input_buffer->length by { close(); }
+    have address(program::input_end) <= address(program::input_pointer) by { close(); }
+    have address(input_buffer->content + stop) <= address(input_buffer->content + ((program::input_pointer - input_buffer->content) as uint64)) by {
+        rewrite(input_buffer->content + stop, program::input_end);
+        rewrite(input_buffer->content + ((program::input_pointer - input_buffer->content) as uint64), program::input_pointer);
+        close();
+    }
+    apply(byte_cursor_exit(input_buffer->content, ((program::input_pointer - input_buffer->content) as uint64), stop, input_buffer->length));
+    have program::input_pointer == program::input_end by { close(); }
+    have program::output_pointer == program::output + (stop - (input_buffer->offset + 1u64)) by { close(); }
     step();
+    have program::output_pointer[0] == 0u8 by { close(); }
+    have program::output[stop - (input_buffer->offset + 1u64)] == 0u8 by { close(); }
     step();
+    have program::output_pointer[0] == 0u8 by { close(); }
     step();
+    have program::output_pointer[0] == 0u8 by { close(); }
     have program::input_end == input_buffer->content + stop by { close(); }
     have same_allocation(program::input_end, input_buffer->content) by { close(); }
     have ((program::input_end - input_buffer->content) as uint64) == stop by { close(); }
     step();
+    have program::output_pointer[0] == 0u8 by { close(); }
     have input_buffer->offset == stop by { close(); }
     step();
+    have program::output_pointer[0] == 0u8 by { close(); }
     have input_buffer->offset == stop + 1u64 by { close(); }
     have item->valuestring == (program::output as (int8 *)) by { close(); }
     have program::allocation_length == stop - old(input_buffer->offset) by { close(); }
@@ -365,5 +438,22 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have start == old(input_buffer->offset) by { close(); }
     have ((input_buffer->offset - start) as uint64) == ((program::allocation_length + 1u64) as uint64) by { close(); }
     have 1u64 <= input_buffer->offset - start and input_buffer->offset - start <= 2147483647u64 by { close(); }
+    have (input_buffer->offset - start) - 2u64 == stop - (old(input_buffer->offset) + 1u64) by { close(); }
+    have (item->valuestring as (uint8 *)) == program::output by { close(); }
+    have program::output_pointer == program::output + (stop - (old(input_buffer->offset) + 1u64)) by { close(); }
+    have (item->valuestring as (uint8 *)) + ((input_buffer->offset - start) - 2u64) == program::output_pointer by {
+        rewrite((item->valuestring as (uint8 *)), program::output);
+        rewrite((input_buffer->offset - start) - 2u64, stop - (old(input_buffer->offset) + 1u64));
+        close();
+    }
+    have (item->valuestring as (uint8 *))[(input_buffer->offset - start) - 2u64] == 0u8 by { close(); }
     step_until(function.exit);
+    // Carry the byte across return at the saved cursor before rewriting its address.
+    have at(statement(12).exit, program::output_pointer[0]) == 0u8 by { close(); }
+    have at(statement(12).exit, program::output_pointer)[0] == at(statement(12).exit, program::output_pointer[0]) by { close(); }
+    have (item->valuestring as (uint8 *)) + ((input_buffer->offset - start) - 2u64) == at(statement(12).exit, program::output_pointer) by { close(); }
+    have (item->valuestring as (uint8 *))[(input_buffer->offset - start) - 2u64] == 0u8 by {
+        rewrite((item->valuestring as (uint8 *)) + ((input_buffer->offset - start) - 2u64), at(statement(12).exit, program::output_pointer));
+        close();
+    }
 }
