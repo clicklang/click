@@ -35,11 +35,14 @@ fn object_may_meet(
     size: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    bases.iter().any(|base| {
-        object.base == base.base
-            && object.object_base() == base.object_base()
-            && !proven_apart(base, range, object, size, assumptions)
-    })
+    same_root(bases, object).any(|base| !proven_apart(base, range, object, size, assumptions))
+}
+
+/// The spellings that name `object`'s own pointer.
+fn same_root<'a>(bases: &'a [Address], object: &Address) -> impl Iterator<Item = &'a Address> {
+    bases
+        .iter()
+        .filter(|base| object.base == base.base && object.object_base() == base.object_base())
 }
 
 /// Whether a read of `width` bytes at `pointer` may meet an unwritten object,
@@ -58,8 +61,10 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
             (base_spellings(pointer, assumptions), range)
         });
-        if object_may_meet(bases, range, object, size, assumptions) {
-            return true;
+        // Spellings are equal, so one of them past the object settles it.
+        let mut placed = same_root(bases, object).peekable();
+        if placed.peek().is_some() {
+            return !placed.any(|base| proven_apart(base, range, object, size, assumptions));
         }
         // Missing an equality is no proof that two pointers differ, so only
         // separate storage keeps the read out. An object of unknown length
