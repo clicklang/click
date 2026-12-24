@@ -3361,6 +3361,20 @@ impl Elaborator<'_> {
             T::Add(a, b) => (UnsignedOp::Add, a, b),
             T::Subtract(a, b) => (UnsignedOp::Subtract, a, b),
             T::Multiply(a, b) => (UnsignedOp::Multiply, a, b),
+            T::BitwiseAnd(a, b) => (UnsignedOp::And, a, b),
+            T::BitwiseOr(a, b) => (UnsignedOp::Or, a, b),
+            T::BitwiseXor(a, b) => (UnsignedOp::Xor, a, b),
+            T::ShiftLeft(a, b) => (UnsignedOp::ShiftLeft, a, b),
+            T::ShiftRight(a, b) => (UnsignedOp::ShiftRight, a, b),
+            T::Divide(a, b) => (UnsignedOp::Divide, a, b),
+            T::Remainder(a, b) => (UnsignedOp::Remainder, a, b),
+            T::BitwiseNot(a) => {
+                return SurfaceTerm::Unsigned {
+                    parameter,
+                    op: UnsignedOp::Complement,
+                    operands: vec![self.unsigned_calculation(parameter, *a, typing)],
+                };
+            }
             leaf => return self.algebraic_surface_term(leaf, typing),
         };
         SurfaceTerm::Unsigned {

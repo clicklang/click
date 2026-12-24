@@ -3967,7 +3967,9 @@ impl PureFactContext {
     /// `same_allocation(p, q)`: the two pointers were derived from one
     /// allocation, so their provenances are one class, and neither is null.
     fn adjust_same_allocation_fact(&mut self, proposition: &Proposition) {
-        let Some((left, right)) = same_allocation_pointers(proposition) else {
+        let Some((left, right)) = same_allocation_pointers(proposition)
+            .or_else(|| pointer_distance_pointers(proposition))
+        else {
             return;
         };
         self.equality_graph.admitted.provenance_graph.insert(
@@ -7440,6 +7442,9 @@ impl PureFactContext {
                 self.equality_graph.knows_pointer_predicate(proposition)
                     || same_allocation_pointers(proposition)
                         .is_some_and(|(left, right)| self.knows_same_allocation(left, right))
+                    || pointer_distance_pointers(proposition).is_some_and(|(left, right)| {
+                        crate::kernel::eval::pointer_distance_follows(self, left, right)
+                    })
             }
             Proposition::ConditionIs(condition, value)
                 if condition.producer_view().constant().is_some() =>
@@ -7549,6 +7554,17 @@ impl PureFactContext {
             .knows_overflow(format, operation, operands, value)
     }
 
+    /// Whether `condition` says that a distance stated for its two pointers,
+    /// at its width, is a whole number of elements. Its shape names the pair,
+    /// so this is one indexed lookup.
+    fn states_whole_distance(&self, condition: crate::kernel::BooleanOperandView<'_>) -> bool {
+        crate::kernel::eval::whole_distance_parts(condition).is_some_and(|(left, right, width)| {
+            self.equality_graph
+                .stated_pointer_distance(&left, &right, Some(width))
+                .is_some()
+        })
+    }
+
     fn knows_condition_or_stated_separation(
         &self,
         field: &StoredConditionTerm,
@@ -7560,6 +7576,9 @@ impl PureFactContext {
         let view = field.producer_view();
         if let Some((format, operation, operands)) = view.overflow() {
             return self.knows_overflow_in_equality_graph(format, operation, operands, value);
+        }
+        if value && self.states_whole_distance(view) {
+            return true;
         }
         let sign_bit_known = |equivalents: Vec<StoredConditionTerm>| {
             equivalents.into_iter().any(|equivalent| {
@@ -16238,10 +16257,24 @@ fn affine_bitvector_difference_atom_views(
 pub(in crate::kernel) fn same_allocation_pointers(
     proposition: &Proposition,
 ) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::SAME_ALLOCATION_PREDICATE_NAME, proposition)
+}
+
+/// The two pointers of a retained pointer-distance fact.
+pub(in crate::kernel) fn pointer_distance_pointers(
+    proposition: &Proposition,
+) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::POINTER_DISTANCE_PREDICATE_NAME, proposition)
+}
+
+fn pointer_pair_of<'a>(
+    predicate: &str,
+    proposition: &'a Proposition,
+) -> Option<(&'a Pointer, &'a Pointer)> {
     let Proposition::Predicate { name, arguments } = proposition else {
         return None;
     };
-    if name != crate::kernel::SAME_ALLOCATION_PREDICATE_NAME {
+    if name != predicate {
         return None;
     }
     let [_, left, right] = arguments.as_slice() else {
@@ -16258,6 +16291,11 @@ pub(in crate::kernel) fn same_allocation_pointers(
 #[cfg(test)]
 mod same_allocation_scaling_tests {
     include!("../scaling_tests/kernel/assumptions/same_allocation_tests.rs");
+}
+
+#[cfg(test)]
+mod pointer_distance_scaling_tests {
+    include!("../scaling_tests/kernel/assumptions/pointer_distance_tests.rs");
 }
 
 /// The truth-index condition and value of an algebraic equation

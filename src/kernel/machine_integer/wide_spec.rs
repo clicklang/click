@@ -32,9 +32,23 @@ pub(in crate::kernel) fn apply(
     (b, right): (MachineIntegerType, MachineOperandView<'_>),
 ) -> Option<(KernelTerm, Option<ProofObligation>)> {
     if a == MachineIntegerType::UInt128 && b == a && op.is_uint128_operator() {
+        // Shifts count in the original width. Keep the bound even if a
+        // constant result could otherwise be simplified.
+        let domain = if op.is_shift() {
+            let valid = crate::kernel::IntegerComparisonOperator::LessThan.condition(
+                right.observe(b)?,
+                IntegerTerm::constant_i64(i64::from(a.bits())),
+            );
+            (valid.producer_view().constant() != Some(true)).then(|| {
+                ProofObligation::evaluation_domain(Proposition::condition_is(valid, true))
+                    .with_context("shift count is less than the word width")
+            })
+        } else {
+            None
+        };
         return Some((
             KernelTerm::machine_binary_folded(a, op, [left, right]),
-            None,
+            domain,
         ));
     }
     let destination = result_type(op, a, b)?;
