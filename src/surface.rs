@@ -389,6 +389,7 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "algebraic-declaration",
     "bound-declaration",
     "bound-instance",
+    "bound-operation",
     "all",
     "and",
     "any",
