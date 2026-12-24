@@ -1,0 +1,47 @@
+Bytes nobody wrote could be read as written when a program or contract named them another way, or when a call had handed them back unwritten. `click verify` then accepted a false claim. A read that partly overlapped a stored value also skipped the bounds and initialization checks every other read makes. This replaces #7827, whose changes it contains, and closes the hole #7880 opened.
+
+```c
+int f(unsigned char *p, unsigned char *z)
+{
+	int r = z[1];
+	int k = 0;
+	if (r < 5) k = k + 1;
+	if (r >= 5) k = k + 1;
+	return k;
+}
+int main(void) { unsigned char a[4]; return f(a, a); }
+```
+
+With `owns uninitialized(p[0..4])`, `requires z == p`, and the proof `fold(buf(z)); unfold(buf(z));`, Click proved `result == 1`. Compiled with `clang -O2`, `main` returns 0.
+
+**Causes.**
+1. Unfolding a resource names its cells, and a named cell counts as evidence that its bytes were written. Naming skipped unwritten storage only under the pointer's own spelling.
+2. A call that produces `uninitialized(...)` left the record of what was written there before it.
+3. A function returning `owns p[..]` was not asked to have those bytes written.
+
+**Fix.**
+- A cell stays unnamed when a stated equality puts unwritten bytes in it, at the same address or a constant distance away. Reads and call arguments follow the same equalities, and count each byte as written under any equal name.
+- A call returning bytes unwritten forgets every earlier write to them, under every name the facts give. When only its `ensures` can place them, it forgets the writes to all the memory it consumed, through stored pointers and nested resources too. It uses the footprint the call already computes. A list has no such footprint, so the call drops every written record that may lie in one.
+- A function returning `owns p[..]` must have those bytes written. A byte written again counts, and so does a range of unknown length that starts after the unwritten byte.
+
+These land together: the first alone makes programs reachable that the second must refuse.
+
+**Still open.** Each of these is still accepted, on `master` too:
+- Unwritten bytes folded into a plain clause and handed on, including a function that returns `owns box(p)` over them. A separate fix is in progress.
+- An equality at a variable offset: with `k == 2` and `z == x + k`, the byte is not found.
+- A returned pointer displaced from its argument, such as `result == a + 2`.
+
+**Newly refused.** `master` accepts these correct programs.
+- After a call that consumes a list and returns bytes unwritten: a read of other memory that began unwritten and was written since, once the caller no longer knows its value. No mdtest or example contract does this.
+- Bytes written through separate equal pointers, then read as one wider value through a pointer that was folded.
+- A byte written again through its own pointer after a call un-wrote it through an equal one, then read as part of a `short`.
+- One byte written through a variable index, such as `z[k] = 1` with `k == 3`, then the whole element read through its own pointer. #7827's branch already refuses it.
+A count over generated programs is being run on this head.
+
+**Tests.** 87 mdtests: 52 must fail and 35 must pass. Scaling tests cover the equality lookups and the forgetting. `RESOURCE_SEMANTICS_VERSION` rises. No checked-in proof changes.
+
+**Checks.** PENDING: gate, Clippy, linux-rbtree, json-c, cJSON, Rust suite. The nightly suite was not run.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
