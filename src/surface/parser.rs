@@ -9,6 +9,7 @@ mod float_bits;
 mod name_table;
 mod object_model;
 mod packages;
+mod result_binders;
 mod rust_generic_functions;
 mod rust_generic_resources;
 mod rust_generic_traits;
@@ -1292,6 +1293,9 @@ struct Parser {
     c_library_globals: std::sync::Arc<BTreeMap<String, (syntax::CGlobal, u64)>>,
     c_library_values: BTreeMap<String, CLibraryValue>,
     in_pure_theorem: bool,
+    /// The type parameters `T` whose `sizeof(T)` the clause being read may
+    /// name: those a pure theorem has a `T*` parameter for, in its statement.
+    theorem_element_types: BTreeSet<String>,
     recursion_peers_by_function: BTreeMap<String, Vec<String>>,
     /// Click library modules the program's C declarations bring.
     implied_library_modules: BTreeSet<&'static str>,
@@ -1467,7 +1471,6 @@ struct Parser {
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
-    current_reference_result: bool,
     /// An unnamed introduction gets its binder from the focused goal
     /// during declaration expansion. Keep bare reference names lexical
     /// until then. Explicit addresses still name their pointer carriers.
@@ -2471,6 +2474,7 @@ impl Parser {
             c_library_globals: Default::default(),
             c_library_values: BTreeMap::new(),
             in_pure_theorem: false,
+            theorem_element_types: BTreeSet::new(),
             recursion_peers_by_function: BTreeMap::new(),
             implied_library_modules: path_library_modules,
             library_module,
@@ -2478,7 +2482,6 @@ impl Parser {
             symbols,
             object_declarations_by_function,
             locals_by_function: BTreeMap::new(),
-            current_reference_result: false,
             implicit_intro: false,
             current_result_interface_type: None,
             names: NameTable::default(),
@@ -3955,7 +3958,7 @@ impl Parser {
     fn parse_predicate_definition(&mut self) -> Result<PredicateDefinition, ClickError> {
         self.expect_ident_spelling("predicate")?;
         let name = self.expect_ident("predicate name")?;
-        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -3973,7 +3976,7 @@ impl Parser {
         Ok(PredicateDefinition {
             name,
             type_parameters,
-            packable_parameters,
+            type_bounds,
             parameters,
             body,
         })
@@ -3982,7 +3985,7 @@ impl Parser {
     fn parse_click_function_definition(&mut self) -> Result<ClickFunctionDefinition, ClickError> {
         self.expect_ident_spelling("function")?;
         let name = self.expect_ident("function name")?;
-        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -4036,7 +4039,7 @@ impl Parser {
             return Ok(ClickFunctionDefinition {
                 name,
                 type_parameters,
-                packable_parameters,
+                type_bounds,
                 parameters: parsed_parameters.parameters,
                 return_type,
                 return_object_class,
@@ -4064,6 +4067,12 @@ impl Parser {
         // A `-> Integer` body is read where its result is used.
         let body = if return_type == ClickType::Integer {
             self.at_integer_position(body)
+        } else if return_type == ClickType::Program(InterfaceType::UInt128)
+            && integer_inference::contextual(&body)
+        {
+            // Unsuffixed operands need the full result width. There is
+            // no C promotion from an int literal to a Click uint128 sum.
+            self.integer_type_context(body, return_type.clone())?
         } else {
             body
         };
@@ -4074,7 +4083,7 @@ impl Parser {
         Ok(ClickFunctionDefinition {
             name,
             type_parameters,
-            packable_parameters,
+            type_bounds,
             parameters,
             return_type,
             return_object_class,
@@ -4901,7 +4910,7 @@ impl Parser {
         }
         let name_position = self.here();
         let name = self.expect_ident("theorem name")?;
-        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -4979,6 +4988,13 @@ impl Parser {
         }
         let previous_pure_theorem =
             std::mem::replace(&mut self.in_pure_theorem, executes.is_none());
+        if executes.is_none() {
+            self.theorem_element_types = parsed_parameters
+                .parameters
+                .iter()
+                .filter_map(FunctionParameter::element_type_parameter)
+                .collect();
+        }
         let mut target_instances = Vec::new();
         let body_open = self.here();
         let first_implicit_proof = self.implicit_proof_spans.len();
@@ -5144,6 +5160,7 @@ impl Parser {
             }
         }
         self.in_pure_theorem = previous_pure_theorem;
+        self.theorem_element_types.clear();
         let body_close = self.here();
         self.expect(Token::RBrace)?;
         self.names.replace_parameters(previous_parameters);
@@ -5235,7 +5252,7 @@ impl Parser {
             },
             name,
             type_parameters,
-            packable_parameters,
+            type_bounds,
             parameters,
             executes: executes.map(|execution| TheoremExecution {
                 target_instances,
@@ -5521,9 +5538,13 @@ impl Parser {
         let previous_reference_params = self
             .names
             .replace(NameKind::ReferenceParameter, reference_params);
-        let previous_reference_result = std::mem::replace(
-            &mut self.current_reference_result,
-            signature.returns_reference(),
+        let previous_reference_result = self.names.replace(
+            NameKind::ReferenceResult,
+            signature
+                .returns_reference()
+                .then(|| "result".to_string())
+                .into_iter()
+                .collect(),
         );
         let previous_result_c_type = self
             .current_result_interface_type
@@ -5546,6 +5567,14 @@ impl Parser {
                         return Err(self.error(format!(
                             "contract `let` `{}` conflicts with a C parameter in `{}`",
                             binding.name,
+                            signature.name()
+                        )));
+                    }
+                    // The contract already binds this name, as it does a
+                    // parameter's.
+                    if binding.name == "result" {
+                        return Err(self.error(format!(
+                            "contract `let` `result` conflicts with the result of `{}`",
                             signature.name()
                         )));
                     }
@@ -6158,6 +6187,13 @@ impl Parser {
                     .collect_termination_loop_clauses(&mut loop_clauses);
             }
             if let Some(clause) = loop_clauses.iter().find(|clause| clause.diverges()) {
+                if self.language == SourceLanguage::Cpp {
+                    return Err(self.error(format!(
+                        "{} in `{}` is declared `diverges`, but a C++ function requires a terminating contract: C++ makes an endless loop undefined behavior, so rank the loop with `decreases`",
+                        loop_clause_description(clause.label()),
+                        signature.name()
+                    )));
+                }
                 return Err(self.error(format!(
                     "{} in `{}` is declared `diverges`, so `{}` must be declared `diverges` too",
                     loop_clause_description(clause.label()),
@@ -6196,7 +6232,8 @@ impl Parser {
         self.names.object_declarations = previous_objects;
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.current_reference_result = previous_reference_result;
+        self.names
+            .replace(NameKind::ReferenceResult, previous_reference_result);
         self.current_result_interface_type = previous_result_c_type;
         self.names
             .replace(NameKind::IntegerParameter, previous_integer_params);
@@ -7480,12 +7517,10 @@ impl Parser {
         }
     }
 
-    fn parse_click_type_parameters(
-        &mut self,
-    ) -> Result<(Vec<String>, BTreeSet<String>), ClickError> {
-        let mut packable = BTreeSet::new();
+    fn parse_click_type_parameters(&mut self) -> Result<(Vec<String>, TypeBounds), ClickError> {
+        let mut bounds = TypeBounds::new();
         if self.peek() != Some(&Token::LessThan) {
-            return Ok((Vec::new(), packable));
+            return Ok((Vec::new(), bounds));
         }
         self.position += 1;
         let mut parameters = Vec::new();
@@ -7493,8 +7528,14 @@ impl Parser {
             let parameter = self.expect_ident("type parameter")?;
             if self.peek() == Some(&Token::Colon) {
                 self.position += 1;
-                self.expect_ident_spelling("Packable")?;
-                packable.insert(parameter.clone());
+                let bound = match self.expect_ident("type parameter bound")?.as_str() {
+                    "Packable" => TypeBound::Packable,
+                    "uintn" => TypeBound::Uintn,
+                    other => return Err(self.error(format!(
+                        "unknown bound `{other}` on `{parameter}`; expected `Packable` or `uintn`"
+                    ))),
+                };
+                bounds.insert(parameter.clone(), bound);
             }
             parameters.push(parameter);
             match self.peek() {
@@ -7512,7 +7553,7 @@ impl Parser {
                 None => return Err(self.error("expected `>` after type parameters")),
             }
         }
-        Ok((parameters, packable))
+        Ok((parameters, bounds))
     }
 
     fn scalar_struct_value_type(&self, struct_name: &str) -> Result<InterfaceType, ClickError> {
@@ -9892,12 +9933,14 @@ impl Parser {
             self.names.shadow_outer_value(&binding.name);
             let body = self.parse_proposition();
             self.names.end(names);
-            let body = body?;
+            let mut name = SurfaceBinder::from(binding.name);
+            let body = SyntaxProposition::And(Box::new(condition), Box::new(body?));
+            let (written_name, body) = self.close_result_binder([&mut name], body)?;
             return Ok(PropositionOrCall::Proposition(SyntaxProposition::Exists {
                 click_type: ClickType::Program(interface_type),
-                name: binding.name.into(),
-                written_name: None,
-                body: Box::new(SyntaxProposition::And(Box::new(condition), Box::new(body))),
+                name,
+                written_name,
+                body: Box::new(body),
             }));
         }
 
@@ -10442,24 +10485,25 @@ impl Parser {
                         }
                         reduce(operator, &mut operands);
                     }
-                    let scope = scopes.pop().expect("quantifier scope marker has a scope");
+                    let mut scope = scopes.pop().expect("quantifier scope marker has a scope");
                     self.quantifier_binders.pop();
                     self.names.end(scope.names);
                     self.unbind_let_operands(vec![scope.operand]);
                     self.integer_literal_context = scope.previous_integer_context;
                     let body = operands.pop().expect("quantifier body operand");
+                    let (written_name, body) = self.close_result_binder([&mut scope.name], body)?;
                     let mut quantifier = if scope.forall {
                         SyntaxProposition::ForAll {
                             click_type: scope.click_type,
                             name: scope.name,
-                            written_name: None,
+                            written_name,
                             body: Box::new(body),
                         }
                     } else {
                         SyntaxProposition::Exists {
                             click_type: scope.click_type,
                             name: scope.name,
-                            written_name: None,
+                            written_name,
                             body: Box::new(body),
                         }
                     };
@@ -10510,7 +10554,7 @@ impl Parser {
             ));
         }
         self.expect(Token::Pipe)?;
-        let item = self.expect_surface_binder("range item name")?;
+        let mut item = self.expect_surface_binder("range item name")?;
         self.expect(Token::Pipe)?;
         let binder_scope = self.loop_proof_value_names.clone();
         let names = self.names.scope();
@@ -10530,19 +10574,20 @@ impl Parser {
 
         self.names.end(names);
         self.loop_proof_value_names = binder_scope;
+        let (written_item, body) = self.close_result_binder([&mut item], body)?;
         match method.as_str() {
             "all" => Ok(SyntaxProposition::RangeAll {
                 start,
                 end,
                 item,
-                written_item: None,
+                written_item,
                 body: Box::new(body),
             }),
             "any" => Ok(SyntaxProposition::RangeAny {
                 start,
                 end,
                 item,
-                written_item: None,
+                written_item,
                 body: Box::new(body),
             }),
             _ => unreachable!("range proposition method checked above"),
@@ -10850,6 +10895,14 @@ impl Parser {
     }
 
     fn parse_by_clause(&mut self) -> Result<SourceProof, ClickError> {
+        // A proof reads its theorem's element sizes as the numbers they are.
+        let element_types = std::mem::take(&mut self.theorem_element_types);
+        let proof = self.parse_by_clause_after_statement();
+        self.theorem_element_types = element_types;
+        proof
+    }
+
+    fn parse_by_clause_after_statement(&mut self) -> Result<SourceProof, ClickError> {
         let start = self.here();
         let owner = self.proof_clause_owner.take();
         self.expect_ident_spelling("by")?;
@@ -12570,7 +12623,7 @@ impl Parser {
                 self.expect_empty_tactic_args(&name)?;
                 ProofTactic::Finish
             }
-            "deduce" => {
+            "deduce" | "check_uintn" => {
                 self.expect(Token::LParen)?;
                 let mut premises = Vec::new();
                 while self.peek() != Some(&Token::RParen) {
@@ -12581,7 +12634,11 @@ impl Parser {
                     self.position += 1;
                 }
                 self.expect(Token::RParen)?;
-                ProofTactic::Deduce(ProofDeduce { premises })
+                if name == "check_uintn" {
+                    ProofTactic::CheckUintn(premises)
+                } else {
+                    ProofTactic::Deduce(ProofDeduce { premises })
+                }
             }
             "close" => {
                 let start = self.position - 1;
@@ -15480,6 +15537,13 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            // `p + i` and `p - i` point where `p` does, to the same record.
+            SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
+                if self.contract_expression_struct_name(pointer).is_some()
+                    && self.contract_expression_struct_name(index).is_none() =>
+            {
+                self.contract_place_type(pointer)
+            }
             SyntaxTerm::Field {
                 field_type: Some(ty),
                 ..
@@ -16204,6 +16268,7 @@ impl Parser {
                 base,
                 offset_bytes,
                 lowered,
+                field,
                 ..
             } = &expression
             {
@@ -16238,6 +16303,12 @@ impl Parser {
                             record: Some(ProgramType::struct_type(name)),
                         },
                     });
+                }
+                // A field no layout resolved has no offset to address.
+                if matches!(lowered, ProgramExpression::Load(_)) {
+                    return Err(self.error(format!(
+                        "address-of field `{field}` requires a base whose record type is known"
+                    )));
                 }
                 let source_base = (**base).clone();
                 let Some(base) = contract_expression_as_program_expression(base) else {
@@ -16343,11 +16414,11 @@ impl Parser {
     /// Native parameter and result aliases name their referents.
     fn is_reference_binding(&self, name: &str) -> bool {
         self.names.contains(NameKind::ReferenceParameter, name)
-            || (self.current_reference_result && name == "result")
+            || self.names.contains(NameKind::ReferenceResult, name)
     }
 
     fn reference_binding_carrier(&self, name: &str) -> crate::kernel::BindingName {
-        if self.current_reference_result && name == "result" {
+        if self.names.contains(NameKind::ReferenceResult, name) {
             "result".into()
         } else {
             crate::kernel::BindingName::reference_carrier(name)
@@ -17066,7 +17137,7 @@ impl Parser {
             for binding in newly_bound {
                 self.names.remove(NameKind::ContractBinding, &binding);
             }
-            let body = body?;
+            let (_, body) = self.close_result_binder(&mut bindings, body?)?;
             arms.push(AlgebraicMatchArm {
                 type_name,
                 variant,
@@ -17696,6 +17767,8 @@ impl Parser {
             self.integer_literal_context = previous_integer;
             let body = body?;
             self.expect(Token::RBrace)?;
+            let (_, body) =
+                self.close_result_binder(parameters.iter_mut().map(|(name, _)| name), body)?;
             super::lambdas::validate_body_state(&body)?;
             return Ok(SyntaxTerm::Lambda {
                 parameters,
@@ -17768,6 +17841,16 @@ impl Parser {
                     return Ok(SyntaxTerm::ProgramExpression(layout.size_expression()));
                 }
                 size.concrete()
+            } else if let Some(name) = self
+                .peek_ident()
+                .filter(|name| self.theorem_element_types.contains(*name))
+                && self.peek_next() == Some(&Token::RParen)
+            {
+                // A theorem's element size: each use of the theorem reads it
+                // as its own element's (`generics::fix_element_sizes`).
+                let parameter = crate::kernel::TypeParameterName::intern(name);
+                self.position += 2;
+                return Ok(SyntaxTerm::ProgramExpression(parameter.size_expression()));
             } else {
                 // A Rust sidecar names the type as Rust does, `crate::Node`.
                 let parsed_type = if self.verifies_rust() {
@@ -18334,8 +18417,10 @@ self.parse_tuple_components(|parser| {
         }
         let mut body = body?;
         for (name, click_type, value, _, _) in bindings.into_iter().rev() {
+            let mut name = SurfaceBinder::from(name);
+            (_, body) = self.close_result_binder([&mut name], body)?;
             body = SyntaxTerm::Let {
-                name: name.into(),
+                name,
                 click_type,
                 value: Box::new(value),
                 body: Box::new(body),
@@ -18349,7 +18434,7 @@ self.parse_tuple_components(|parser| {
     fn parse_tuple_let_expression(&mut self) -> Result<SyntaxTerm, ClickError> {
         let bool_body = std::mem::take(&mut self.bool_value_context);
         self.expect_ident_spelling("let")?;
-        let bindings = self.parse_tuple_components(|parser| {
+        let mut bindings = self.parse_tuple_components(|parser| {
             parser.expect_surface_binder("tuple pattern binding")
         })?;
         if self.peek() == Some(&Token::Colon) {
@@ -18378,9 +18463,10 @@ self.parse_tuple_components(|parser| {
         for binding in newly_bound {
             self.names.remove(NameKind::ContractBinding, &binding);
         }
+        let (_, body) = self.close_result_binder(&mut bindings, body?)?;
         Ok(SyntaxTerm::AlgebraicMatch {
             scrutinee: Box::new(value),
-            arms: vec![crate::surface::tuples::arm(bindings, body?)],
+            arms: vec![crate::surface::tuples::arm(bindings, body)],
         })
     }
 
@@ -18855,9 +18941,9 @@ self.parse_tuple_components(|parser| {
             return Ok(lambdas::range_fold(start, end, initial, step));
         }
         self.expect(Token::Pipe)?;
-        let accumulator = self.expect_surface_binder("fold accumulator name")?;
+        let mut accumulator = self.expect_surface_binder("fold accumulator name")?;
         self.expect(Token::Comma)?;
-        let item = self.expect_surface_binder("fold item name")?;
+        let mut item = self.expect_surface_binder("fold item name")?;
         self.expect(Token::Pipe)?;
         let binder_scope = self.loop_proof_value_names.clone();
         let names = self.names.scope();
@@ -18881,6 +18967,7 @@ self.parse_tuple_components(|parser| {
 
         self.names.end(names);
         self.loop_proof_value_names = binder_scope;
+        let (_, body) = self.close_result_binder([&mut accumulator, &mut item], body)?;
         Ok(SyntaxTerm::RangeFold {
             start: Box::new(start),
             end: Box::new(end),
@@ -20565,6 +20652,7 @@ mod tactic_classification_tests {
         ("enumerate", "enumerate();"),
         ("rewrite", "rewrite(x, 1);"),
         ("instantiate", "instantiate(F, 1);"),
+        ("check-uintn", "check_uintn(x == 1);"),
         ("deduce", "deduce(x == 1);"),
         ("check-termination-local", "check_termination_local(\"f\");"),
         (

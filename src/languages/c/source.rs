@@ -11,7 +11,7 @@ use std::fmt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use super::standard_macros::standard_macro_origin;
+use super::standard_macros::{standard_macro_origin, standard_values};
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -604,7 +604,14 @@ fn expand_source<'a>(
             }
             SourceDirective::SystemInclude(header) => {
                 if !source_path.starts_with('<') {
-                    macros.insert(included_marker(header), MacroDefinition::HeaderGuard);
+                    let first = macros
+                        .insert(included_marker(header), MacroDefinition::HeaderGuard)
+                        .is_none();
+                    if first {
+                        for (name, value) in standard_values(header) {
+                            macros.insert(name.into(), MacroDefinition::ObjectLike(value.into()));
+                        }
+                    }
                 }
                 let modeled = match (target, header.as_str()) {
                     (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
@@ -3458,8 +3465,8 @@ int32 wrong_not_defined_branch(void) { return 0; }
                 .map_err(|error| error.to_string())
         };
         for (header, name) in [
-            ("stdint.h", "INT32_MAX"),
-            ("inttypes.h", "UINT64_MAX"),
+            ("stdint.h", "INT32_C"),
+            ("inttypes.h", "UINT64_C"),
             ("inttypes.h", "PRIuLEAST16"),
             ("stdbool.h", "bool"),
             ("limits.h", "PATH_MAX"),
@@ -3505,6 +3512,14 @@ int32 wrong_not_defined_branch(void) { return 0; }
         )
         .expect("answered conditions");
         assert!(!answered.contains("wrong"), "{answered}");
+        // Their values do not depend on the C library, so Click has them.
+        let valued = expand(
+            "#include <inttypes.h>\n#include <stdbool.h>\n#include <limits.h>\n\
+             #ifndef INT32_MAX\n#define INT32_MAX 7\n#endif\n\
+             #if defined(true) && defined(_POSIX_PATH_MAX)\nint x = INT32_MAX;\n#endif\n",
+        )
+        .expect("valued macros");
+        assert!(valued.contains("int x = (2147483647);"), "{valued}");
     }
 
     #[test]

@@ -211,7 +211,7 @@ impl Elaborator<'_> {
         }
 
         match expression {
-            SyntaxTerm::MachineContext(ty, _) => Some(ClickType::Program(*ty)),
+            SyntaxTerm::MachineContext(ty, _) => Some(machine_context::rigid_type(*ty)),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
             // The destination of an explicit pointer cast survives a
             // lexical binding and a change of observation point.
@@ -1293,7 +1293,7 @@ impl Elaborator<'_> {
             typing,
         )?;
         self.definitions
-            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
+            .check_type_arguments(&definition.type_bounds, &substitution)?;
         Ok(substitution)
     }
 
@@ -1317,7 +1317,7 @@ impl Elaborator<'_> {
             typing,
         )?;
         self.definitions
-            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
+            .check_type_arguments(&definition.type_bounds, &substitution)?;
         generics::instantiate_predicate(definition, &substitution)
     }
 
@@ -1777,20 +1777,24 @@ impl Elaborator<'_> {
             }
         };
         Some(match syntax {
+            // A binder hygiene renamed keeps its written spelling.
             SyntaxProposition::ForAll {
                 click_type,
                 name,
+                written_name,
                 body,
-                ..
-            } => quantified(Quantifier::All, name, name.kernel_name(), click_type, body),
-            // An `exists` binder hygiene renamed keeps its written spelling.
-            SyntaxProposition::Exists {
+            }
+            | SyntaxProposition::Exists {
                 click_type,
                 name,
                 written_name,
                 body,
             } => quantified(
-                Quantifier::Some,
+                if matches!(syntax, SyntaxProposition::ForAll { .. }) {
+                    Quantifier::All
+                } else {
+                    Quantifier::Some
+                },
                 name,
                 written_name
                     .as_ref()
