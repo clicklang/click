@@ -307,7 +307,10 @@ fn separated_read_work(objects: u32, reads: u32, stated: bool, by_clause: bool) 
             super::read_may_meet_unwritten_object(&memory, read.base(), 4, authority, &assumptions)
         })
     });
-    assert!(!meets, "{objects} objects, stated: {stated}, by clause: {by_clause}");
+    assert!(
+        !meets,
+        "{objects} objects, stated: {stated}, by clause: {by_clause}"
+    );
     work
 }
 
@@ -320,7 +323,10 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
         eprintln!("stated: {stated}, by clause: {by_clause}: {beside:?}, {reads:?}");
         for work in [beside, reads] {
             for sizes in work.windows(2) {
-                assert!(sizes[1] <= 2 * sizes[0] + 64, "{stated}, {by_clause}: {work:?}");
+                assert!(
+                    sizes[1] <= 2 * sizes[0] + 64,
+                    "{stated}, {by_clause}: {work:?}"
+                );
             }
         }
     }
