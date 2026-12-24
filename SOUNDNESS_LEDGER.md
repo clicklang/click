@@ -1893,3 +1893,4 @@ generated in resource bodies. Speed not measured.
 - 15:44 (real): 13-branch combination on 98b485c2: cJSON 30/30, json-c 16/16; gate + clippy running (~16:30).
 - 15:45 (real): 305 e2c0e29f Rust 560/560. #7865 and #7827 needed together for the fold family (lane 11); 19 programs rerun on 2a786ca8 next.
 - 15:47 (real): #7865 full version READY e5bfc475d7 on claude/soundness-21-inner-equalities (gate 10,980, rbtree ok); lanes 1, 19, 24, 26, 11 test; on yes lane 21 fast-forwards PR branch, body pr303.md, mark ready.
+- 15:50 (real): the two raise-lower failures in lane 2s new test are an old gap (same on 8e462aa1); text added to pr7833.md.
