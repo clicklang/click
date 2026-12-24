@@ -47,6 +47,7 @@ mod functions;
 mod integer_exclusions;
 pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
+pub use owned_footprint_reach::strongly_connected_components;
 mod pointer_provenance;
 mod population_access;
 // Population authority: checked anchor lifetimes, registrations and the C

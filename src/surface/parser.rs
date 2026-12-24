@@ -742,6 +742,7 @@ pub(in crate::surface) enum ImportedCallee<'a> {
 /// source scope used to parse references when inherited by an implementation.
 #[derive(Default)]
 pub(super) struct ObjectModels {
+    bound_names: BTreeSet<String>,
     cpp: BTreeMap<String, object_model::ObjectModel>,
     rust: BTreeMap<String, object_model::ObjectModel>,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
@@ -767,6 +768,7 @@ impl ObjectModels {
     }
 
     pub(super) fn import(&mut self, models: &Self) {
+        self.bound_names.extend(models.bound_names.iter().cloned());
         for (name, model) in &models.cpp {
             self.cpp
                 .entry(name.clone())
@@ -2346,6 +2348,8 @@ impl Parser {
             }
         }
         let (tokens, positions) = rewrite_model_accessors(tokens, positions, &struct_layouts);
+        let (tokens, positions) =
+            bound_items::qualify(tokens, positions, &imported_models.bound_names);
         let names::ResolvedLibraryTokens {
             tokens,
             positions,
@@ -2443,6 +2447,7 @@ impl Parser {
             rust_object_traits,
             cpp_object_methods,
             object_models: ObjectModels {
+                bound_names: BTreeSet::new(),
                 cpp: cpp_models,
                 rust: rust_models,
                 scopes: BTreeMap::new(),
@@ -2871,7 +2876,7 @@ impl Parser {
                 self.record_runtime_resource_binders(runtime);
                 thread_runtime = Some(runtime);
             } else if self.peek_ident() == Some("bound") {
-                self.parse_bound(&mut bounds)?;
+                self.parse_bound(&mut bounds, &mut click_function_definitions)?;
             } else if self.peek_ident() == Some("instance") {
                 self.parse_instance(&mut bounds)?;
             } else if self.peek_ident() == Some("spec") {
@@ -2888,7 +2893,7 @@ impl Parser {
             } else if self.peek_ident() == Some("predicate") {
                 predicate_definitions.push(self.parse_predicate_definition()?);
             } else if self.peek_ident() == Some("function") {
-                click_function_definitions.push(self.parse_click_function_definition()?);
+                click_function_definitions.push(self.parse_click_function_definition(None)?);
             } else if self.peek_ident() == Some("theorem")
                 || (self.peek_ident() == Some("axiom")
                     && matches!(self.peek_next(), Some(Token::Ident(_))))
@@ -4066,10 +4071,21 @@ impl Parser {
         })
     }
 
-    fn parse_click_function_definition(&mut self) -> Result<ClickFunctionDefinition, ClickError> {
+    fn parse_click_function_definition(
+        &mut self,
+        member: Option<(&str, &str)>,
+    ) -> Result<ClickFunctionDefinition, ClickError> {
         self.expect_ident_spelling("function")?;
-        let name = self.expect_ident("function name")?;
-        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
+        let mut name = self.expect_ident("function name")?;
+        let (type_parameters, type_bounds) = if let Some((owner, parameter)) = member {
+            if name.contains("::") {
+                return Err(self.error("a bound declares an unqualified operation name"));
+            }
+            name = format!("{owner}::{name}");
+            bound_items::member_parameters(owner, parameter)
+        } else {
+            self.parse_click_type_parameters()?
+        };
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -4104,10 +4120,13 @@ impl Parser {
         } else {
             None
         };
+        if member.is_some() && self.peek() != Some(&Token::Semicolon) {
+            return Err(self.error("a bound declares a signature ending with `;`"));
+        }
         // A primitive operation of the Click library, `function len<T>(v:
         // Vec<T>) -> uint64;`, has no definition: its axioms say what it is.
         if self.peek() == Some(&Token::Semicolon) {
-            if !self.library_primitives {
+            if member.is_none() && !self.library_primitives {
                 return Err(self.error(format!(
                     "function `{name}` needs a body; only the Click library declares a function without one"
                 )));
