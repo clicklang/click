@@ -1852,7 +1852,11 @@ are checked in under `mdtests/cpp-imports/<mdtest>/`, so the mdtest gate and
 the profile, expand, and audit commands load them without a compiler. A C++
 mdtest outside the corpus has none and needs `CLICK_CPP_EXPORTER`. After
 adding a C++ mdtest, changing its C++ fence, or changing the exporter, run
-`scripts/refresh-cpp-imports.sh` (LLVM 19.1.7) and commit the result. Where the
+`scripts/refresh-cpp-imports.sh` (LLVM 19.1.7) and commit the result. An
+exporter change that refuses C++ it accepted before, or exports the same C++
+differently, must also raise `exporter_version` in
+`src/languages/cpp/frontend-profile.json`: locks record it, so projects
+captured earlier are then captured again rather than trusted. Where the
 exporter is available, `cpp_mdtest_imports_match_the_pinned_exporter` in
 `tests/mdtests.rs` fails on a stale, missing or orphaned import.
 The C++ and C fences cannot be mixed in one mdtest. See
@@ -2187,8 +2191,8 @@ functions whose baseline result is reused, and bounded reasons. Click compares
 parsed C bodies, imported layouts, Click contracts, and proofs, so comments and
 formatting do not invalidate results. A changed function selects its transitive
 callers; the native verifier checks that set and its callees in one transaction.
-Changes to shared predicates, pure functions, resources, or theorems select the
-whole sidecar.
+Changes to shared predicates, pure functions, resources, theorems, or struct
+sizes select the whole sidecar.
 
 A different verifier executable (which includes its parser, kernel, proof
 engine, builtins, and embedded standard library), a missing or corrupt marker,

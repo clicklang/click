@@ -1613,6 +1613,8 @@ State any other theorem for the concrete element type. The laws of
 `click::separation` apply at every size. In a C++ template or a generic Rust function
 a `T*` has no step, in its contract or in C++ code
 ([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
+A pointer to a library type, such as Rust's `Option<u8>` or `Vec<u8>`, never has
+a step, because Click does not know the type's size.
 
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
@@ -3236,7 +3238,9 @@ return a resource that owns another one with a `views`, however deep, because
 (`mdtests/a_returned_resource_may_not_hide_a_borrow.md`). When the `views` is
 under an `if` in the body, the caller must have proved that condition true or
 false before the call
-(`mdtests/a_returned_guarded_borrow_needs_its_condition_decided.md`).
+(`mdtests/a_returned_guarded_borrow_needs_its_condition_decided.md`). A counted
+resource cannot return a borrow: write one `produces ... from ...` for each unit
+(`mdtests/a_counted_resource_may_not_return_a_borrow.md`).
 `requires` and `ensures` accept pure propositions
 only.
 
@@ -5090,6 +5094,12 @@ The same rule applies in `requires`, `ensures`, and `have`. A predicate body
 cannot read a resource count, even inside another call
 (`mdtests/count_argument_to_a_contract_predicate.md`,
 `mdtests/predicate_rejects_implicit_population_count.md`).
+
+A pure function's body cannot read a resource count either
+(`mdtests/function_rejects_implicit_population_count.md`). Its value depends
+only on its arguments, and the size of a population changes at each `create`
+and `destroy`. Give the function an `int32` parameter and write
+`population(count(ticket(p)))` at the call.
 
 A resource `fact` may count a population only if the same body has an
 `owns authority(...)` clause for it, with the same family and the same first

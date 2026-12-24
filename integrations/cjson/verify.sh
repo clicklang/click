@@ -71,7 +71,7 @@ for sidecar in is-number-null is-number-tag parse-string-empty parse-string-unes
     parse-string-nonquote parse-string-unterminated parse-string-scan-failure \
     parse-string-simple-escape parse-string-unicode \
     parse-string-unicode-{one-byte,two-byte,three-byte,pair,lone-surrogate,invalid-pair} \
-    parse-string-invalid-escape parse-string-allocation-failure \
+    parse-string-invalid-escape parse-string-partial-cleanup parse-string-allocation-failure \
     buffer-skip-whitespace parse-hex4 utf16-short utf16-literal-to-utf8; do
     "${CLICK:-click}" verify --locked "$work_dir/source/cjson-$sidecar.click" ||
         failed+=("cjson-$sidecar.click")

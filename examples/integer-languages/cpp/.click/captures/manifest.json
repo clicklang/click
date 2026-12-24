@@ -50,17 +50,17 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "b692fa5bcce6c0ada4ed2a45a88153a168f73115d7320fd2bfe3763be67abe00",
           "name": "clang"
         },
         "sources": {
           "integers.cpp": {
             "artifact": {
-              "bytes": 102535,
+              "bytes": 103644,
               "path": ".click/captures/integers_cpp/integers.cpp.click-cpp.json",
-              "sha256": "69a347cde93cef00678f259085abe2d1cb8bfaf54b294a5157845d2139d1988b"
+              "sha256": "fc2f3f033b9bb2b5345c46942fc82e68a90a025bebef6475015597bcc9d18baf"
             },
-            "identity": "338ae0388147a0f3ba8a8d470816781dda03a5ce3cd2d76e4782832c8415926d",
+            "identity": "f787da9d0b00ce0def883e55a504712518bc5bcb6f5549e7e6672c7b57f7db38",
             "inputs": {
               "$unit/integers.cpp": "f870461de694ef93625ee5dc96962d1562bb9e7ba0bd8f7021560ff4e03fa090"
             }

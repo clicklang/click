@@ -73,6 +73,7 @@ int32 run(struct holder *d) {
     step();
     branch {
         true => {
+            unfold(cell(&x));
             step();
             close();
         }

@@ -1,0 +1,188 @@
+# Generics across Click, C, C++ and Rust
+
+Proposal. The [Rust design](abstract-types.md) explains how a generic
+function can move and drop an unknown value. The next test is whether
+the same declaration can describe an optional owner in all four settings.
+
+## Verifier design check
+
+- **Fast part.** Binding a parameter, selecting a contract and forming a
+  resource determine the meaning of written code. Resolve a parameter by
+  declaration and slot. Look up a resource definition by nominal declaration
+  and a bound by its slot in the enclosing declaration. Substitute once per
+  affected node of the [shared type graph](kernel-types.md). Keep nested
+  resources folded until a proof opens them. A projection selects one field,
+  variant or range by index. A call never scans implementations, live
+  resources or possible argument types.
+- **Slow part.** No new search. Retain the selected declaration, arguments,
+  bound and source names for printing. Require an expanded proof to replay
+  with explicit calls, matches and resource steps.
+- **Fact stability.** Lower the same match and projections regardless of known
+  equalities. A fact can justify taking an arm or accessing a payload. It
+  cannot select an implementation, layout or resource definition.
+- **Tests.** Measure deterministic work at 16, 64 and 256 unrelated binders
+  and implementations, then at those depths of shared applications. Expect
+  indexed lookup on hits and misses and linear work in new nodes for
+  substitution. Opening one container must leave nested containers folded.
+  Include failed lookups and expansion replay in each increment.
+
+## What travels with T?
+
+Consider taking the value from a slot and leaving it empty. The result is
+the old option. That equation suffices for a pure calculation. A caller
+holding a box also needs to know **who can free the allocation**. A caller
+running a comparison needs a contract for that operation. Keep these three
+questions separate.
+
+1. **Which value?** Use [generic calls](../docs/reference/language/grammar.md#generic-calls)
+   and [type quotation](type-values-and-any.md). Check a body with rigid
+   parameters. Preserve concrete theorem instance checks. A theorem about
+   `Option<T>` needs neither a size nor a destructor.
+2. **What does it own?** Write `T(x)` for the resources transferred with a
+   program value. In a generic body this assertion is opaque. At a call,
+   substitute the argument's resource definition. Keep authority over the
+   storage containing `x` separate. A pure term may appear twice in a proof
+   without duplicating any resource.
+3. **What may the code do?** A bound supplies named operations with contracts.
+   Layout facts come from the source type's guarantees. A pure type can
+   instantiate a theorem even when it cannot instantiate a stored field.
+
+The distinction matters when two source types have the same logical
+representation. A borrowed pointer and an owning handle can carry the same
+address. Key the pure instance by the logical arguments. For program
+contracts also retain the resolved source declarations, layout and selected
+operation contracts wherever the body depends on them. Never recover
+ownership from an address, a `type` value, or equality of packed values.
+In C, where even the source type can be identical, express ownership in a
+named resource selected explicitly by the contract.
+
+## Substitution through a container
+
+At a program binder, carry a logical type and a rule mapping a value of
+that type to a resource assertion. The rule can be empty. Supplying the
+rule grants no ownership. This is related to passing a
+[resource type to a mutex](../docs/internals/resource-parameters.md),
+except that the payload becomes available only when the option is opened.
+
+For a C payload of type `int *`, consider two contracts with the same
+logical option. One borrows the pointer and the other transfers a named
+`buffer(p)`. The former contributes no payload ownership. The latter
+requires the caller to supply `buffer(p)` when inserting `Some(p)`.
+They can share a theorem about the tag. They must have distinct resource
+instances even for the same pointer. A caller cannot fold the borrowing
+instance and open it as the owning one.
+
+Require the following substitution law. Deriving the resource of
+`Option<T>` and then substituting the argument for `T` must give the same
+assertion as deriving the resource directly at that argument. Apply the
+same substitution to preconditions, results, nested fields and drop
+contracts. Retain the selected rule in the folded instance so a later
+unfold cannot choose again. A missing rule on a required program argument
+is an error. Only a known empty rule may erase a clause.
+
+## One move, four clients
+
+Use the [existing option](../library/option.click) for the logical value.
+The following are proposed resource equations. The product combines
+disjoint permissions. Empty contributes no permissions.
+
+```text
+Own(Option<T>, None)       = empty
+Own(Option<T>, Some(x))    = Own(T, x)
+Own(Pair<A,B>, (a,b))      = Own(A, a) × Own(B, b)
+```
+
+Derive the equations from the active variant or initialized fields once per
+declaration. A library can instead declare the resource explicitly, as
+[Box does](../library/rust/core.interface.click). Use one definition per
+owner. Reject conflicting definitions. Keep recursive references folded.
+
+| Client | How to express taking the slot | What must be checked |
+| --- | --- | --- |
+| Pure Click | The [two-take proof](../mdtests/generic_option_take_twice.md) relates the old, returned and new options. | Apply the generic theorem at `Option<T>` to distinguish `Some(None)` from `None`. |
+| C | A sidecar relates a tag and payload to the logical option. A resource describes the owned handle. | Read the payload only on the full branch. Clearing the tag transfers the handle under the contract. Copying pointer bits grants no right to free. |
+| C++ | A listed class template implements the slot. | Verify once when every instance uses the same operations under the declared contracts. Account for construction, move and destruction of the source. Refuse an instance that selects an uncovered overload. |
+| Rust | Call the existing `Option::take<T>` interface through a mutable reference. | Restore an empty slot and transfer the active payload to the result. Drop only the live variant. |
+
+C gains reusable specifications without changing how C functions are
+compiled or claiming a proof for every macro expansion. Check each selected
+C body. For C++, a moved-from object can still require destruction. Its
+move contract must say what remains. Rust's rule for a moved place would
+be unsound there.
+
+Existing examples exercise the pieces separately in
+[pure Click](../mdtests/algebraic_generic_theorems.md),
+[C](../mdtests/algebraic_generic_theorem_in_c_proof.md),
+[C++](../mdtests/cpp_generic_resource_checked_once.md) and
+[Rust](charon-trial/owned-generics/owned.click).
+
+## The test that distinguishes ownership from equality
+
+Start with a slot holding `Some(b)` for `b: Box<T>`. The slot owns the box
+allocation, the initialized cell and `T(*b)`. After one take the result
+owns all three. The slot still has its storage and holds `None`. A second
+take returns `None` and transfers nothing. Dropping the slot and then
+unboxing the first result must return the original value with its resource.
+Refuse freeing through the slot, returning the payload twice, or dropping
+the first result and keeping its payload. Repeat at `T = Box<u32>`, a
+zero-sized type and a user-defined owner. Repeat with a differently named
+two-variant enum to catch name-based handling.
+
+For `Vec<Option<Box<T>>>`, separate the [logical sequence](../library/rust/vec.click)
+from the buffer and the resources of initialized elements. A push transfers
+one option into the initialized prefix. Reallocation transfers the prefix
+and retires the old storage. A shared index grants a view. The current
+by-value `Vec::index` result cannot convey ownership of a non-copyable
+element. A pop transfers the last element out and shortens the prefix
+before drop. Spare capacity contributes no element resources. Count live
+elements even when their byte ranges are empty. Use a folded range with
+split and join at a selected index so a single access needs no traversal.
+The [owned range tests](abstract-types.md#borrowing-an-owned-range) cover
+borrowing and storage identity independently of element ownership.
+
+## Bounds and traits
+
+Generalize the [Rust trait contract rule](../docs/reference/rust.md#trait-method-interfaces).
+Check the generic body against the bound's interface. At a call, forward
+an enclosing bound or supply the implementation selected by the source
+language. An implementation must accept every permitted input and establish
+the promised result, resource transfer and effects. Record imported
+assumptions under the [library rules](../docs/concepts/library-interfaces.md).
+Reject a missing or ambiguous selection at the call.
+
+For example, a generic search can use a comparison callback in C, a
+selected comparator in C++, a Rust trait method or a pure Click predicate.
+Each can support a theorem that the returned index satisfies the predicate
+if the implementation contract relates its result to that predicate and
+preserves the observed data. Proving that binary search finds every present
+key additionally needs ordering laws and a sorted input. Method names
+alone imply no laws. Only pure operations may appear directly in pure terms.
+
+Keep Rust's supported `Copy` rule local to its binder. An empty resource
+alone grants no permission to run a source-language copy. A `Clone` bound
+permits a call with its own effects and result resource. It cannot justify
+duplicating the input resource. Start with statically selected operations.
+Dynamic dispatch and associated types need their own selection rules.
+
+## Implementation order
+
+1. Scope ownership to binders. The [Rust sidecar pass](../src/surface/parser/rust_type_resources.rs)
+   collects `Copy` by spelling across the file. Put `duplicate<T: Copy>`
+   beside `discard<T>`. Both must work in either order, and renaming either
+   parameter must preserve the result. A second use after moving the
+   unbounded value must still fail. Carry the enclosing impl's parameters
+   into its methods and retain source names for expansion.
+2. Resolve resource applications on typed declarations. Exercise the
+   same option equations in pure proofs and C and C++ sidecars. Preserve
+   explicit C ownership choices and reject mismatched callback contracts.
+3. Resume the [stored enum case](abstract-types.md#plan) with
+   `Slot { value: Option<u32>, count: u32 }`. Use the imported field extent
+   and alignment independently of the logical value representation. Check
+   a write preserves the adjacent count. Then derive variant ownership
+   and drop. Replace `Type::OptionBox`, the box-field rewrite and the
+   [special take path](../src/languages/rust/charon/option_take.rs) once
+   the ordinary interface passes the two-take test.
+4. Verify borrowing for `Vec<u8>`, then the nested owner case above.
+   Exercise a bound independently with a comparator and a clone that
+   allocates. Refuse a stronger precondition and a clone that gives away
+   the same allocation twice.

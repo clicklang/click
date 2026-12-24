@@ -117,6 +117,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3useR7Derivedi",
       "name": "use",
       "parameter_type_spellings": [
         "Derived &",
@@ -306,6 +307,7 @@
         "record_declaration_id": "c:@S@Derived",
         "record_name": "Derived"
       },
+      "link_symbol": "_ZN7Derived3putER4Basei",
       "name": "Derived_put",
       "parameter_type_spellings": [
         "Base &",
@@ -417,6 +419,7 @@
         "record_declaration_id": "c:@S@Base",
         "record_name": "Base"
       },
+      "link_symbol": "_ZN4Base3putERS_i",
       "name": "Base_put",
       "parameter_type_spellings": [
         "Base &",
@@ -526,6 +529,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5applyR4Basei",
       "name": "apply",
       "parameter_type_spellings": [
         "Base &",

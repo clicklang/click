@@ -98,6 +98,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3useR3BoxIiE",
       "name": "use",
       "parameter_type_spellings": [
         "Box<int> &"
@@ -202,6 +203,7 @@
           "start_line": 5
         }
       },
+      "link_symbol": "_ZN3BoxIiE8sink_allEi",
       "name": "Box__int_sink_all",
       "parameter_type_spellings": [
         "int"
@@ -527,6 +529,7 @@
         "record_declaration_id": "c:@S@Box>#$@S@__click_T",
         "record_name": "Box__param_T"
       },
+      "link_symbol": "_ZN3BoxI9__click_TE8sink_allEi",
       "name": "Box__param_T_sink_all",
       "parameter_type_spellings": [
         "int"
@@ -608,6 +611,7 @@
         "record_declaration_id": "c:@S@Box>#$@S@__click_T",
         "record_name": "Box__param_T"
       },
+      "link_symbol": "_ZN3BoxI9__click_TE4sinkEv",
       "name": "Box__param_T_sink",
       "parameter_type_spellings": [],
       "parameters": [

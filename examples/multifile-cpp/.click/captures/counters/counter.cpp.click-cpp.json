@@ -145,6 +145,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11counter_addRii",
       "name": "counter_add",
       "parameter_type_spellings": [
         "int &",
@@ -351,6 +352,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z14counter_doubleRi",
       "name": "counter_double",
       "parameter_type_spellings": [
         "int &"

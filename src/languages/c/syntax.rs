@@ -3497,9 +3497,10 @@ impl ImportedFunction {
 
     fn with_kernel_static_storage(
         &self,
-        mut function: crate::kernel::ProgramFunction,
+        function: crate::kernel::ProgramFunction,
         include_globals: bool,
     ) -> crate::kernel::ProgramFunction {
+        let mut function = function.with_shared_static_storage(self.shared_static_storage);
         if include_globals {
             function = function
                 .with_global_variables(
@@ -9260,6 +9261,7 @@ impl Parser {
             cpp_virtual: false,
             receiver_calls: Vec::new(),
             program_entry_state: None,
+            shared_static_storage: false,
             callee_static_storage: Vec::new(),
             prelowered_kernel_function: None,
             opaque_exception_constructor: None,
@@ -9273,6 +9275,7 @@ impl Parser {
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
             cpp_declaration: None,
+            cpp_link_symbol: None,
             cpp_source_signature: None,
             enums: self.enums.clone(),
             unions: self.unions.clone(),
@@ -9774,6 +9777,12 @@ impl Parser {
         header: &CFunctionHeader,
         definition: bool,
     ) -> Result<(), CSyntaxError> {
+        let name = header.source_name.as_str();
+        if definition && header.internal_linkage && compiler_builtins::called_implicitly(name) {
+            return Err(self.error_at_position(header.name_position.clone(), format!(
+                "`static` definition of `{name}` is not supported: GCC and Clang call `{name}` for ordinary object copies, clears and comparisons, even with `-ffreestanding` or `-fno-builtin`, and in this file those calls would run this body; rename the function"
+            )));
+        }
         if let Some((library, function)) = standard_library::declared(header) {
             let name = function.name;
             let prototype = function.declaration;

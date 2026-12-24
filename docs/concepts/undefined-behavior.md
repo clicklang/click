@@ -71,6 +71,10 @@ facts leave the bound open, the formation owes it as an obligation, the way a
 local array's bound is owed. A pointer whose object has no held range owes
 nothing at formation; the access through it is what is refused.
 
+Rows of a two-dimensional array are checked for subscripts and row pointers,
+but not for an element pointer: after `int *p = &m[0][0];`, Click lets `p` run
+on into `m[1]`, which C does not allow.
+
 Equality across objects is decided from the objects alone, except for the
 one configuration C leaves to object placement: a pointer one past the end of
 one object compared with the start of another (C11 6.5.9p6). That comparison
@@ -82,6 +86,12 @@ int32 a[2];
 int32 b[2];
 return (a + 2) != b;
 ```
+
+The refusal covers only a comparison where Click sees both objects. In a
+function that compares two pointer parameters it is accepted, and the proof
+takes `p == q` to agree with comparing the two addresses as integers. GCC at
+`-O2` can answer the two differently, so do not rely on such a result for a
+one-past-the-end argument.
 
 Comparing the starts of two objects, two pointers into one object, or a
 pointer with null is unaffected
