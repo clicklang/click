@@ -1860,3 +1860,4 @@ generated in resource bodies. Speed not measured.
 - 13:50 (real): lane 19: row 302 at 960f2c81 breaks linux-rbtree rbtree_erase_color.click:1523; probably cured by 350cc333, being checked. #7865 CI green on 03ce366c but still draft (mid-element hole).
 - 13:52 (real): row 155 costed: ~150 lines, +0.2%; part B (calls through another name, 40 lines, ledger: #7827 "still accepted" 2nd bullet) first, then part A (padding; memcpy between param structs lost, repair first). prototype 4f28f20a. pr7827.md updated (c[-5] loss; cJSON line TO FILL IN before use).
 - 13:54 (real): row 305 added (lane 5 l27/k1). Totals 300 found, 264 closed, 19 severe open.
+- 13:56 (real): cJSON culprit = #7866 b8c02a55 alone (24/30; separation check for `*output_pointer++ = v` cannot be raised). PR set to DRAFT. Lane 3 repairs. Row 62 + lane 12 under test.
