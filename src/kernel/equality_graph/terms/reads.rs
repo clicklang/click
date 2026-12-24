@@ -65,6 +65,36 @@ impl TermClasses {
         self.apply(head, address)
     }
 
+    /// Substituting a pointer witness into a quantified read leaves the
+    /// read at its written point. Relate it to the ordinary read without
+    /// changing either term. The point's touch index covers the entire
+    /// object of an unknown-size T, including bytes past the model width.
+    pub(super) fn intern_algebraic_read(
+        &mut self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: crate::kernel::AlgebraicType,
+    ) -> u64 {
+        let address = self.cell_address(pointer);
+        let key = point.congruence_read_key();
+        let id = self.intern_read(key, ReadResult::Algebraic(ty.clone()), address);
+        if ty.is_parameter()
+            && point.is_exact_read()
+            && point.has_certified_read_view()
+            && let Some(version) = point
+                .unchanged_since_extent(pointer, crate::kernel::AccessExtent::of_algebraic(&ty))
+            && version.congruence_read_key() != key
+        {
+            let source = self.intern_read(
+                version.congruence_read_key(),
+                ReadResult::Algebraic(ty),
+                address,
+            );
+            self.pending_parameter_reads.push((id, source));
+        }
+        id
+    }
+
     /// A pointer's metadata is selected from the cell that supplied the
     /// complete pointer. Equality of the resulting numeric words says
     /// nothing about those cells or their owners.
