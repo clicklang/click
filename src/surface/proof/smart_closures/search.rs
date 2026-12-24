@@ -13802,6 +13802,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
+        if let Some(premises) = &written
+            && premises.len() <= 4
+            && let Some(goal) = search_input.goal()
+            && (crate::kernel::proof::fact_reasoning::has_unsigned_operation(goal)
+                || premises.iter().any(|p| {
+                    crate::kernel::proof::fact_reasoning::has_unsigned_operation(&p.kernel)
+                }))
+            && let Ok(closed) = driver.apply_cited_uintn(premises)
+        {
+            return Some(closed);
+        }
         // Every strategy below cites those facts spelled from their kernel
         // terms, so none depends on how the author wrote them.
         let cited = written

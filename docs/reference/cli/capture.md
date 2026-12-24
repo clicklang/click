@@ -426,8 +426,8 @@ Clang give the C library's headers, so their usual search order applies:
    `-isystem` directories, in order.
 3. Last come Click's headers.
 
-The modeled headers have the same text, and the same meaning, as in direct
-mode: `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, and `<limits.h>` on both
+The modeled headers have the same meaning as in direct mode, and also define
+`bool` and the `INT64_C` family as macros: `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, and `<limits.h>` on both
 targets, and `<stddef.h>`, `<string.h>`, `<stdlib.h>`, `<assert.h>`, `<errno.h>`,
 `<math.h>`, and `<unistd.h>` on the user-space
 target. See the [C system headers](../language/c.md#system-headers) table.
@@ -443,6 +443,19 @@ in neither set, such as `<openssl/ssl.h>`, is missing; the compiler's
 `No such file or directory` error is followed by a note listing the headers
 Click supplies for the target. The kernel target supplies only its four
 freestanding headers, since a kernel build has no C library.
+
+A conditional cannot test a standard macro that Click's version of an included
+header omits, such as `PATH_MAX` after `<limits.h>`: GCC, reading Click's
+header, would take the branch for an undefined macro and the program's own
+build would not. Nor can it test the `__STDC_IEC_` macros or
+`__STDC_ISO_10646__`, which GCC reads from the C library even when the program
+includes nothing. On the user-space target, and in any source that opens a
+Click header, `click capture` runs the preprocessor a second time to list the
+macros the conditionals tested, and refuses the source by the macro's name. The
+refusal does not depend on order, so testing the name before the header is
+included is refused too. Using an omitted macro outside a conditional does not
+stop a capture; a proof that needs that code is refused. The macros whose value
+the target fixes, such as `INT32_MAX`, `true` and `_POSIX_PATH_MAX`, have it.
 
 Click's headers declare functions; they carry no contracts. A call is
 checked against Click's standard-library contract for the function's name,
@@ -763,7 +776,7 @@ An unsupported construct in a kept item is rejected at its original
 location. An unreferenced sibling can use features outside Click's C
 subset. Only functions with proof blocks in the sidecar are verified.
 
-Three rules keep the omission checked rather than permissive:
+Four rules keep the omission checked rather than permissive:
 
 - An exact `extern typeof(f) f;` redeclaration is never needed to type a use
   of `f`, because it repeats `f`'s own type with nothing added. The Linux
@@ -775,14 +788,24 @@ Three rules keep the omission checked rather than permissive:
   without being named.
 - Omitted assembly must not be able to change a symbol the closure uses, since
   the claim is about the functions the retained names reach. Assembly the
-  compiler emits may hold instructions, labels the closure does not use, data,
-  `.globl`, `.type`, `.size` and `.align`, and may place data in another section
-  if it returns to the one it found. The projection is refused for every other
-  directive or symbol assignment, for a used label or asm label, and for a
-  section name with characters other than letters, digits, `_`, `.`, `$` and
-  `-`. Some harmless assembly is refused too, such as a file-scope `.set` of a
+  compiler emits may hold instructions, labels and `.type` for symbols the
+  closure does not use, data, `.globl`, `.size` and `.align`, and may place data
+  in another section if it returns to the one it found. The projection is refused
+  for any other directive, for a comment, symbol assignment or unpaired quote,
+  for an asm label that names a used symbol, and for a section name with
+  characters other than letters, digits, `_`, `.`, `$` and `-`. An asm label that
+  names an unused symbol, as glibc writes for `sscanf` in C89 mode, is accepted.
+  Some harmless assembly is refused too, such as a file-scope `.set` of a
   private label. The body of an inline function counts only if the compiler
   emits it.
+
+- An omitted item, or assembly in one, must not use a section that can run code
+  without being named, such as `.init_array` or `.ctors`. A section name that
+  starts with a dot is accepted only for `.text`, `.data`, `.rodata`, `.bss`,
+  `.init.text`, `.init.data`, `.discard`, `.export_symbol`, `.smp_locks`,
+  `.altinstructions`, `.altinstr_replacement` and `.altinstr_aux`, and names
+  below them such as `.data.x`. What a custom linker script does with other names
+  is outside the claim.
 
 With an explicit list of primary functions, Click refuses file-scope assembly and GNU
 asm labels. Both can bind symbols through strings that the name-based

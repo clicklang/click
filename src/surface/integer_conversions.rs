@@ -1,5 +1,27 @@
 //! Public spelling and source types of explicit Integer conversions.
 use super::*;
+use crate::kernel::machine_integer::uintn::Operator as UnsignedOp;
+
+/// The public names of the primitive unsigned queries and conversions.
+const UNSIGNED_PRIMITIVES: &[(&str, UnsignedOp)] = &[
+    ("click::integer::bits", UnsignedOp::Bits),
+    ("click::integer::modulus", UnsignedOp::Modulus),
+    ("click::integer::max", UnsignedOp::Max),
+    ("click::integer::from_integer", UnsignedOp::Exact),
+    ("click::integer::wrapping_from", UnsignedOp::Wrap),
+];
+
+pub(super) fn unsigned_primitive(name: &str) -> Option<UnsignedOp> {
+    UNSIGNED_PRIMITIVES
+        .iter()
+        .find_map(|&(n, op)| (n == name).then_some(op))
+}
+
+pub(super) fn unsigned_primitive_name(op: UnsignedOp) -> Option<&'static str> {
+    UNSIGNED_PRIMITIVES
+        .iter()
+        .find_map(|&(name, o)| (o == op).then_some(name))
+}
 
 pub(super) fn integer_conversion_target(name: &str) -> Option<InterfaceType> {
     Some(match name {
