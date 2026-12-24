@@ -68,10 +68,11 @@ fn rust_generic_structs_have_the_layout_rustc_gives_them() {
     };
     // `nested` names `Pair<Box<u32>>` only through a field of `Outer`.
     let inner = "ensures sizeof(borrow::Pair<Box<u32>>) == 16;";
-    verify(sidecar(last, &at(9), &format!("{count}\n    {inner}"))).unwrap();
+    // `Packed` holds a box of `T`, so its layout is the same at every `T`.
+    verify(sidecar(&at(9), &at(9), &format!("{count}\n    {inner}"))).unwrap();
     for (generic, concrete) in [
         (at(16).as_str(), last),
-        (at(9).as_str(), last),
+        (at(8).as_str(), last),
         (last, at(16).as_str()),
         (last, at(8).as_str()),
     ] {
@@ -88,12 +89,13 @@ fn a_rust_capture_without_field_offsets_asks_to_be_made_again() {
     fs::write(p.root.join("borrow.click"), sidecar("", "", "")).unwrap();
     let artifact = p.artifact("borrow.rs");
     let current = fs::read(&artifact).unwrap();
-    let mut old: serde_json::Value = serde_json::from_slice(&current).unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("instance_offsets")
-        .expect("the capture records field offsets");
-    let old = serde_json::to_vec(&old).unwrap();
+    // The text, since the translation's shared values depend on key order.
+    let text = String::from_utf8(current.clone()).unwrap();
+    let start = text
+        .find("\"instance_offsets\":")
+        .expect("recorded offsets");
+    let end = start + text[start..].find("},").unwrap() + "},".len();
+    let old = format!("{}{}", &text[..start], &text[end..]).into_bytes();
     fs::write(&artifact, &old).unwrap();
     let lock = fs::read_to_string(p.lock_file()).unwrap();
     let changed = lock.replace(&digest(&current), &digest(&old)).replace(
@@ -103,7 +105,10 @@ fn a_rust_capture_without_field_offsets_asks_to_be_made_again() {
     assert_ne!(lock, changed);
     fs::write(p.lock_file(), changed).unwrap();
     let error = p.prepared().unwrap_err();
-    assert!(error.contains("has no field offsets for `"), "{error}");
+    assert!(
+        error.contains("has no field offsets for `borrow::"),
+        "{error}"
+    );
     assert!(error.contains("with `click capture`"), "{error}");
 }
 

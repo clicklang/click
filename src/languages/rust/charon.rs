@@ -1395,9 +1395,15 @@ impl Adapter<'_> {
                 }
                 self.record_struct_layout(t, id, &name);
                 let spellings = self.argument_spellings(&r.generics.types);
-                self.record_instances
-                    .borrow_mut()
-                    .insert(name.clone(), (id, arguments, spellings));
+                // One use of the instance may spell its arguments where
+                // another, through a type parameter, does not.
+                let mut instances = self.record_instances.borrow_mut();
+                let known = instances
+                    .entry(name.clone())
+                    .or_insert_with(|| (id, arguments, spellings.clone()));
+                if spellings.iter().all(Option::is_some) {
+                    known.2 = spellings;
+                }
                 Type::Record { name }
             }
             a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => Type::Enum {
@@ -4900,8 +4906,9 @@ pub(super) fn decode_with_interfaces(
             let symbolic = layout.is_none();
             if symbolic && concrete && adapter.instance_offsets.is_none() {
                 return Err(format!(
-                    "this capture has no field offsets for `{name}`: it was made before Click \
-                     recorded them. Capture the source again with `click capture`"
+                    "this capture has no field offsets for `{}`: it was made before Click \
+                     recorded them. Capture the source again with `click capture`",
+                    super::names::display_rust_names(&name)
                 ));
             }
             let layout = layout.unwrap_or_else(|| value_layouts::RecordLayout {
