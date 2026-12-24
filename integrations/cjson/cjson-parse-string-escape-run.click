@@ -558,6 +558,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     have decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) == 8u8 by { close(); }
                     step();
                     step();
+                    step();
                     have program::output[w] == 8u8 by { close(); }
                     have program::output_pointer == program::output + (w + 1u64) by { close(); }
                     have program::output[w] == decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) by { close(); }
@@ -581,6 +582,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     have old(input_buffer->content[(1u64 + (w + w)) + 1u64]) == 102 by { close(); }
                     have simple_escape(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) by { close(); }
                     have decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) == 12u8 by { close(); }
+                    step();
                     step();
                     step();
                     have program::output[w] == 12u8 by { close(); }
@@ -608,6 +610,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     have decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) == 10u8 by { close(); }
                     step();
                     step();
+                    step();
                     have program::output[w] == 10u8 by { close(); }
                     have program::output_pointer == program::output + (w + 1u64) by { close(); }
                     have program::output[w] == decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) by { close(); }
@@ -633,6 +636,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     have decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) == 13u8 by { close(); }
                     step();
                     step();
+                    step();
                     have program::output[w] == 13u8 by { close(); }
                     have program::output_pointer == program::output + (w + 1u64) by { close(); }
                     have program::output[w] == decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) by { close(); }
@@ -656,6 +660,7 @@ cJSON_bool parse_string(cJSON* const item, parse_buffer* const input_buffer) {
                     have old(input_buffer->content[(1u64 + (w + w)) + 1u64]) == 116 by { close(); }
                     have simple_escape(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) by { close(); }
                     have decode_simple(old(input_buffer->content[(1u64 + (w + w)) + 1u64])) == 9u8 by { close(); }
+                    step();
                     step();
                     step();
                     have program::output[w] == 9u8 by { close(); }
