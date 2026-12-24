@@ -1824,3 +1824,4 @@ generated in resource bodies. Speed not measured.
 - 12:14 (real): rows 46/95 (lane 13) 5f3e37d3 prototype: symbolic written ranges, proof lines 516 -> 57, +1786/-180 incl. #7827 rework, 16 mdtests + 3 examples edited; 4 must-fix items; DESIGN DECISION FOR USER: plain `owns` in a resource body means written.
 - 12:14 (real): row 228 FIFTH refused case: after a fold that names its result, the reopened pointer isn't known equal to the old one.
 - 12:20 (real): cJSON repair READY: c01514b2 `claude/soundness-01-integer-model` (~50 kernel lines, my read fine), full lib suite 10,981, cJSON 30/30, json-c 16/16; title "Know every pointer of a stated allocation is not null"; text pr7816b.md; clippy+audits running. All 8 waiting heads merge with it; combined cJSON run ~12:25.
+- 12:24 (real): #7865 ca96700d json-c 8/8, no slowdown; only cJSON left (combined run by lane 1).
