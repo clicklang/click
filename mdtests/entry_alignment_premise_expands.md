@@ -246,12 +246,16 @@ int32 arena_init(struct arena* arena, int32 capacity) {
         invariant forall (k: int32) {
             0 <= k and k < i implies occupied[k] == 0
         };
+        invariant forall (k: int32) {
+            0 <= k and k < i implies defined(occupied[k])
+        };
         owns occupied[0..capacity];
 
         initialize by close();
         maintain by {
             let iteration = statement(14).statement(0).entry;
             step();
+            have defined(occupied[i]) by { close(); }
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;
             have 0 <= to_integer(capacity) - to_integer(at(iteration, i) + 1);
@@ -292,6 +296,32 @@ int32 arena_init(struct arena* arena, int32 capacity) {
                     }
                 }
             }
+            have forall (k: int32) { 0 <= k and k < i implies defined(occupied[k]) } by {
+                intro() {
+                    intro() {
+                        have k < i;
+                        if k < at(iteration, i) {
+                            instantiate(forall (j: int32) {
+                                0 <= j and j < at(iteration, i) implies at(iteration, defined(occupied[j]))
+                            }, k);
+                            have at(iteration, defined(occupied[k])) by { close(); }
+                            have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
+                            have at(iteration, separate(memory(occupied[i]), memory(occupied[k]))) by {
+                                apply(separation::separate_elements(occupied, at(iteration, i), k));
+                            }
+                            have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
+                                deduce(at(iteration, separate(memory(occupied[i]), memory(occupied[k]))));
+                            }
+                            have at(loop(0).statement(0).exit, defined(occupied[k])) by { close(); }
+                            close();
+                        } else {
+                            have k == at(iteration, i) by { close(); }
+                            rewrite(k, at(iteration, i));
+                            close();
+                        }
+                    }
+                }
+            }
             close();
         }
     }
@@ -304,6 +334,19 @@ int32 arena_init(struct arena* arena, int32 capacity) {
                 have 0 <= k and k < i;
                 instantiate(forall (j: int32) {
                     0 <= j and j < i implies occupied[j] == 0
+                }, k);
+                close();
+            }
+        }
+    }
+    have forall (k: int32) {
+        0 <= k and k < capacity implies defined(occupied[k])
+    } by {
+        intro() {
+            intro() {
+                have 0 <= k and k < i;
+                instantiate(forall (j: int32) {
+                    0 <= j and j < i implies defined(occupied[j])
                 }, k);
                 close();
             }
@@ -327,6 +370,34 @@ int32 arena_init(struct arena* arena, int32 capacity) {
             }
         }
     }
+    have forall (k: int32) {
+        0 <= k and k < arena->capacity implies defined(arena->occupied[k])
+    } by {
+        intro() {
+            intro() {
+                have k < capacity by {
+                    close();
+                }
+                instantiate(forall (j: int32) {
+                    0 <= j and j < capacity implies at(initialize_occupied.exit, defined(occupied[j]))
+                }, k);
+                have at(initialize_occupied.exit, defined(occupied[k])) by { close(); }
+                close();
+            }
+        }
+    }
+    fold(arena_initialized_storage(
+        arena->data,
+        arena->occupied,
+        arena->capacity,
+        1
+    ));
+    fold(arena_initialized_access(
+        arena->data,
+        arena->occupied,
+        arena->capacity,
+        1
+    ));
     step();
     have result == 1 by {
         close();
@@ -347,18 +418,6 @@ int32 arena_init(struct arena* arena, int32 capacity) {
             }
         }
     }
-    fold(arena_initialized_storage(
-        arena->data,
-        arena->occupied,
-        arena->capacity,
-        result
-    ));
-    fold(arena_initialized_access(
-        arena->data,
-        arena->occupied,
-        arena->capacity,
-        result
-    ));
     fold(arena_init_result(arena, result));
     close();
     close();

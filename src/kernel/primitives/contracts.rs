@@ -3083,6 +3083,7 @@ impl MemoryRange {
             element_width,
             kind,
             formation_coverage: Default::default(),
+            promises_no_value: false,
             holes: Default::default(),
         }
     }

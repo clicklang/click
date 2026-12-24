@@ -5919,6 +5919,10 @@ pub struct MemoryRange {
     /// Parent-member bounds established while evaluating this footprint.
     /// Evidence only: it never changes the identity or authority of the range.
     pub(super) formation_coverage: Arc<[Proposition]>,
+    /// The clause that named the range was `uninitialized(...)`: it promises
+    /// nothing about the bytes, so a folded resource that holds them gives
+    /// authority to read them only where the memory records them unwritten. Like the coverage, no part of the identity.
+    pub(super) promises_no_value: bool,
     /// For the whole object of a symbolic layout, `[p, p + sizeof(L))`, the
     /// fields of `L` taken out of it, sorted: the range holds the object's
     /// bytes but theirs. Empty for every other range. Only the field rules
@@ -10061,13 +10065,24 @@ impl HeapMemory {
     /// and every `free` needs ownership of the allocation, which the body
     /// consumed, and heap identities are never reused within a proof, so a
     /// head that does not record the tombstone admits no operation the back
-    /// edge refuses. Any other difference is refused as before. Work is the
+    /// edge refuses. A body that unfolds a resource holding
+    /// `uninitialized(...)` memory likewise ends with marks the head lacks,
+    /// which [`super::functions::new_marks_touch_only_folded_memory`] judges
+    /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
     pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
         self.live_allocations == next.live_allocations
             && self.pending_allocations == next.pending_allocations
             && self.uninitialized_allocations == next.uninitialized_allocations
-            && self.uninitialized_objects == next.uninitialized_objects
+            && self
+                .uninitialized_objects
+                .diff(&next.uninitialized_objects)
+                .all(|change| match change {
+                    HashedOrdMapChange::Added(object) => {
+                        !object.base.is_local_block() && !object.base.is_static_storage_block()
+                    }
+                    _ => false,
+                })
             && self.zeroed_allocations == next.zeroed_allocations
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations

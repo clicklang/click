@@ -335,6 +335,7 @@ fn unfold_slot(
         }
     }
     let element = exposed_range(iterated.element_range(index.operand_view()), assumptions)?;
+    let state = with_exposed_elements(state, iterated, Some(&element));
     let next = iterated.with_hole(index.clone());
     let resources = replace_iterated(state.resources().clone(), current, next)?;
     // The checked owner lost exactly this element to its new hole.
@@ -342,7 +343,7 @@ fn unfold_slot(
     // construction in this same frame, not new ownership admission.
     // Keep unrelated occurrences and support metadata untouched.
     let resources = resources.unchecked_with_fact(ResourceFact::own_memory(element));
-    Ok(state.clone().with_resource_context(resources))
+    Ok(state.with_resource_context(resources))
 }
 
 /// `range` as an unfold hands it on, if it is proved to fit one `int32`
@@ -398,7 +399,7 @@ fn fold_slot(
     // that clause's coordinates instead of rediscovering its held
     // supplier through a later pointer-read spelling.
     let owned_element = iterated.element_range(index.operand_view());
-    require_written(state, &owned_element, assumptions)?;
+    require_written(state, iterated, &owned_element, assumptions)?;
     let resources = state
         .resources()
         .clone()
@@ -408,23 +409,37 @@ fn fold_slot(
     Ok(state.clone().with_resource_context(resources))
 }
 
-/// The fact holds its elements as initialized memory, so forming it, or giving
-/// an element back, requires that their bytes were written.
+/// The state in which elements taken out of `iterated` are held: a clause that
+/// makes no claim about their bytes exposes them unwritten.
+fn with_exposed_elements(
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
+    range: Option<&MemoryRange>,
+) -> ExecutionState {
+    let unwritten = range.filter(|_| iterated.is_uninitialized());
+    state.clone().with_initialization_view(unwritten, [])
+}
+
+/// A clause not written `uninitialized(...)` holds its elements as written
+/// memory, so forming it, or giving an element back, requires that.
 fn require_written(
     state: &ExecutionState,
+    iterated: &IteratedMemory,
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
-    if memory_range_is_initialized(
-        state.memory(),
-        &state.memory_point(),
-        range,
-        None,
-        assumptions,
-    ) {
+    if iterated.is_uninitialized()
+        || memory_range_is_initialized(
+            state.memory(),
+            &state.memory_point(),
+            range,
+            None,
+            assumptions,
+        )
+    {
         return Ok(());
     }
-    Err("the elements are held as initialized memory, but this function has not initialized every byte of them".to_string())
+    Err("the elements are held as initialized memory, but this function has not initialized every byte of them; a clause that may hold unwritten elements holds them as `uninitialized(...)`".to_string())
 }
 
 /// Checks whether the clause or slot captured by a `with` is already held.
@@ -518,7 +533,7 @@ pub(crate) fn apply_iterated_step(
                         "the elements do not tile one range"
                             .to_string()
                     })?;
-                    require_written(state, &covering, assumptions)?;
+                    require_written(state, template, &covering, assumptions)?;
                     let resources = state
                         .resources()
                         .clone()
@@ -541,9 +556,13 @@ pub(crate) fn apply_iterated_step(
                 ),
             }
         }
-        IteratedStep::UnfoldClause { template } => Ok(state.clone().with_resource_context(
-            prepare_iterated_clause_unfold(state, template, assumptions)?.install(),
-        )),
+        IteratedStep::UnfoldClause { template } => {
+            let exposure = prepare_iterated_clause_unfold(state, template, assumptions)?;
+            Ok(
+                with_exposed_elements(state, template, exposure.range.as_ref())
+                    .with_resource_context(exposure.install()),
+            )
+        }
     }
 }
 

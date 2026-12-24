@@ -191,10 +191,53 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
     let facts = symbolic
         .into_iter()
         .filter_map(|(segment, range)| {
-            initialized_segment_range_fact(&state, names, segment, range)
+            // Stated of the point as the proof names it: opening a body
+            // changes no byte, only what this function may assume of them.
+            initialized_segment_range_fact(names, names, segment, range)
         })
         .collect();
     (state, facts)
+}
+
+/// Whether the unwritten marks a loop body added concern only memory it folded
+/// away again. A folded resource gives no authority to read such bytes, and
+/// unfolding it marks them again, so a head without the marks admits nothing
+/// the back edge refuses. Memory the back edge holds directly is apart from what
+/// it holds folded, so only a range named from a marked object's own pointer
+/// can meet a mark; it must count as written wherever it does at the head. The marks are compared first,
+/// so a pass that adds none costs one identity check.
+pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
+    head: &ExecutionState,
+    back_edge: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (before, after) = (head.memory(), back_edge.memory());
+    if before.has_same_unwritten_marks(after) {
+        return true;
+    }
+    back_edge
+        .resources()
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_range)
+        .all(|range| {
+            crate::instrumentation::record_deterministic_work(1);
+            !super::unwritten_overlap::range_may_meet_unwritten_object(after, range, assumptions)
+                || memory_range_is_initialized(
+                    after,
+                    &back_edge.memory_point(),
+                    range,
+                    None,
+                    assumptions,
+                )
+                || !memory_range_is_initialized(
+                    before,
+                    &head.memory_point(),
+                    range,
+                    None,
+                    assumptions,
+                )
+        })
 }
 
 /// The bytes of `range` are held with no claim that they are written.
@@ -300,6 +343,9 @@ fn check_range_initialization(
     if !tracked {
         return true;
     }
+    if let Some(written) = opaque_object_is_written(memory, point, range, assumptions) {
+        return written;
+    }
     let width = range.element_width();
     match (bytes, value_runs) {
         (Some(0), _) => true,
@@ -334,6 +380,44 @@ fn check_range_initialization(
             _ => false,
         },
     }
+}
+
+/// Whether every value in an object whose size depends on a type parameter was
+/// written, asked field by field; `None` for any other range. A value of the
+/// abstract type has no byte count, so the evidence for it is the value stored
+/// at its address or a `defined` fact about it.
+fn opaque_object_is_written(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<bool> {
+    use crate::kernel::AccessExtent;
+    let value_is_written = |at: &Address, value_type: ProgramType| {
+        (match AccessExtent::of_type(value_type) {
+            AccessExtent::Bytes(bytes) => written(memory, at, bytes, assumptions),
+            AccessExtent::Object(_) => super::unwritten_overlap::base_spellings(at, assumptions)
+                .iter()
+                .filter_map(|at| memory.known_value(at))
+                .any(|value| value.program_type() == value_type),
+        }) || assumptions.has_memory_read_defined_evidence(memory, point, at, value_type)
+    };
+    let start = range.start_pointer();
+    // A layout is itself a type of unknown size, so its fields are asked first.
+    let Some(layout) = range.symbolic_object() else {
+        let parameter = range.parameter_object()?;
+        return Some(value_is_written(&start, ProgramType::Parameter(parameter)));
+    };
+    Some(
+        (0..layout.field_count())
+            .filter(|field| !range.holes().contains(field))
+            // A field with no value type is storage the layout reserves.
+            .filter_map(|field| Some((field, layout.field_type(field)?)))
+            .all(|(field, value_type)| {
+                let at = start.offset_by_layout(layout.field_offset(field));
+                value_is_written(&at, value_type)
+            }),
+    )
 }
 
 /// The bytes written, or each `width`-byte element of them written or

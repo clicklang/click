@@ -5379,6 +5379,23 @@ impl SymbolicMemory {
     /// write or `defined` evidence too.
     pub const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
 
+    /// Whether `range` is marked unwritten as one object from its own start.
+    pub(in crate::kernel) fn records_unwritten(&self, range: &MemoryRange) -> bool {
+        self.heap
+            .uninitialized_objects
+            .get(&range.start_pointer())
+            .is_some_and(|size| {
+                *size == Self::UNBOUNDED_UNWRITTEN_SPAN
+                    || range
+                        .constant_byte_count()
+                        .is_some_and(|bytes| bytes <= *size)
+            })
+    }
+
+    pub(in crate::kernel) fn has_same_unwritten_marks(&self, other: &Self) -> bool {
+        self.heap.uninitialized_objects == other.heap.uninitialized_objects
+    }
+
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
     /// authority and liveness separately; this marker supplies neither.
@@ -9008,9 +9025,13 @@ impl SymbolicMemory {
         value_type: ProgramType,
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
+        // A block keeps its unwritten mark while its bytes are written one by
+        // one, each with a record of its own.
+        let may_be_unwritten = (!self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty())
+            && !self.has_initialized_bytes_at(pointer, value_type.byte_width());
         if !self.heap.deallocated_allocations.is_empty()
-            || !self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty()
+            || may_be_unwritten
             || self.is_ended_local_address(pointer)
         {
             return false;
@@ -12733,7 +12754,7 @@ impl ExecutionState {
     /// changes, so the result is a view of the same point, and every cell
     /// keeps the version it had.
     pub(in crate::kernel) fn with_initialization_view<'a>(
-        mut self,
+        self,
         unwritten: impl IntoIterator<Item = &'a MemoryRange>,
         written: impl IntoIterator<Item = (Address, u32)>,
     ) -> Self {
@@ -12742,18 +12763,26 @@ impl ExecutionState {
         if unwritten.peek().is_none() && written.peek().is_none() {
             return self;
         }
+        self.with_same_bytes(|mut memory| {
+            for range in unwritten {
+                memory = crate::kernel::with_unwritten_range(memory, range);
+            }
+            for (pointer, bytes) in written {
+                memory = memory.with_initialized_object(&pointer, bytes);
+            }
+            memory
+        })
+    }
+
+    /// Install at this point a view of its memory that `change` makes without
+    /// changing a byte.
+    fn with_same_bytes(mut self, change: impl FnOnce(SymbolicMemory) -> SymbolicMemory) -> Self {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "a proof-only view is installed at a settled point"
         );
         let source = super::intern_memory_ref(&self.state_at().memory);
-        let mut memory = self.state_at().memory.clone();
-        for range in unwritten {
-            memory = crate::kernel::with_unwritten_range(memory, range);
-        }
-        for (pointer, bytes) in written {
-            memory = memory.with_initialized_object(&pointer, bytes);
-        }
+        let mut memory = change(self.state_at().memory.clone());
         memory.pending_steps = None;
         let view = super::intern_memory_ref(&memory);
         let point = std::mem::take(&mut self.state_at_mut().point);

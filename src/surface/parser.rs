@@ -4652,7 +4652,7 @@ impl Parser {
                 match self.peek_ident() {
                     Some("owns") => {
                         self.position += 1;
-                        elements.push(self.parse_resource_target(ResourceAccessMode::Own)?);
+                        elements.push(self.parse_function_contract_memory_binding()?);
                         self.expect(Token::Semicolon)?;
                     }
                     Some(other) => {

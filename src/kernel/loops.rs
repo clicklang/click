@@ -1099,6 +1099,7 @@ fn loop_state_components_match_at_back_edge_inner(
         .memory()
         .heap
         .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
+        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
     {
         changed.push("heap allocation lifetime");
     }
@@ -7581,6 +7582,8 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
     if let Some(refusal) = memory_range_bounds_refusal(base, &evaluated, &context) {
         return Ok(Err(refusal.into()));
     }
+    let mut evaluated = evaluated;
+    evaluated.promises_no_value = segment.is_uninitialized();
     Ok(Ok((evaluated, facts.into())))
 }
 

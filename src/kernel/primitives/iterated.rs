@@ -83,6 +83,8 @@ pub struct IteratedMemory {
     pub(in crate::kernel) lower: StoredMachineTerm,
     pub(in crate::kernel) upper: StoredMachineTerm,
     pub(in crate::kernel) guard: IteratedGuard,
+    /// The elements are held with no claim that their bytes are written.
+    pub(in crate::kernel) uninitialized: bool,
     /// Indices about which the fact currently makes no claim, in the order
     /// they were opened. Only explicit proof steps and checked C stores add
     /// one, so the list is bounded by the proof's own operations.
@@ -146,8 +148,19 @@ impl IteratedMemory {
             lower,
             upper,
             guard,
+            uninitialized: false,
             holes: Arc::from(Vec::new()),
         })
+    }
+
+    /// The same clause written `owns uninitialized(base[..])`.
+    pub fn with_uninitialized(mut self, uninitialized: bool) -> Self {
+        self.uninitialized = uninitialized;
+        self
+    }
+
+    pub fn is_uninitialized(&self) -> bool {
+        self.uninitialized
     }
 
     pub fn owner(&self) -> &str {
@@ -381,6 +394,7 @@ impl IteratedMemory {
                 holds_when_equal: self.guard.holds_when_equal,
                 value: term(&self.guard.value),
             },
+            uninitialized: self.uninitialized,
             holes: self.holes.iter().map(term).collect::<Vec<_>>().into(),
         }
     }

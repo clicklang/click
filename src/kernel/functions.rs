@@ -22347,6 +22347,7 @@ pub(super) fn evaluate_iterated_resource_spec(
     ) else {
         return failure("element shape");
     };
+    let iterated = iterated.with_uninitialized(spec.element.is_uninitialized());
     // The segment above spans the clause's indices. The pointer has to
     // designate the cells those indices scale to, and only the pointer value
     // itself keeps the subobject it designates.
@@ -25489,6 +25490,7 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
+pub(in crate::kernel) use call_initialization::new_marks_touch_only_folded_memory;
 pub use call_initialization::{memory_range_is_initialized, with_unwritten_range};
 pub(in crate::kernel) use unwritten_overlap::{
     read_may_meet_unwritten_object, read_meets_unwritten_storage_through_an_alias,

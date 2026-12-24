@@ -530,7 +530,8 @@ pub(in crate::surface) fn iterated_clause_to_spec(
     Ok(crate::kernel::IteratedSpec {
         owner: clause.owner.clone(),
         element: MemorySegment::new(shape.element_base, shape.lower, shape.upper)
-            .with_element_width(element_width),
+            .with_element_width(element_width)
+            .with_uninitialized(clause.element.is_uninitialized()),
         stride: shape.stride,
         start_offset: shape.start_offset,
         end_offset: shape.end_offset,
@@ -673,6 +674,7 @@ fn lower_iterated_shape(
             guard_value,
         ),
     )
+    .map(|iterated| iterated.with_uninitialized(clause.element.is_uninitialized()))
     .ok_or_else(|| ClickError::new("iterated ownership clause has an invalid element shape"))
 }
 
