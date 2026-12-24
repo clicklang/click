@@ -12,7 +12,11 @@ struct AlgebraicVariables {
     interface_types: ScopedBinders<InterfaceType>,
     nominal_types: ScopedBinders<ClickType>,
     checking_observation: bool,
-    explicit_integer_context: bool,
+    // In an instantiated proof, a calculated T and a variable of T
+    // both denote the rigid algebraic parameter. In a declaration
+    // they are still lexical and available for substitution.
+    rigid_parameters: bool,
+    check_integer_observations: bool,
 }
 
 impl std::ops::Deref for AlgebraicVariables {
@@ -48,6 +52,15 @@ impl AlgebraicVariables {
                 .copied()
                 .map(ClickType::Program)
         })
+    }
+
+    // A definition can go unused. Check its integer observations now,
+    // even when there is no explicit calculation or static query.
+    fn definition(parameters: &[FunctionParameter]) -> Self {
+        Self {
+            check_integer_observations: true,
+            ..Self::parameters(parameters)
+        }
     }
 
     fn parameters(parameters: &[FunctionParameter]) -> Self {
@@ -136,6 +149,13 @@ impl AlgebraicVariables {
             return Ok(Some(cast_type));
         }
         match expression {
+            SyntaxTerm::MachineContext(ty, _) => {
+                return Ok(Some(if self.rigid_parameters {
+                    machine_context::rigid_type(*ty)
+                } else {
+                    machine_context::lexical_type(*ty)
+                }));
+            }
             SyntaxTerm::Lambda {
                 parameters, result, ..
             } => return Ok(Some(lambdas::signature(parameters, result))),
@@ -936,7 +956,7 @@ pub(super) fn validate_algebraic_type_uses(
 
     let no_bounds = TypeBounds::new();
     for definition in predicates {
-        let mut variables = AlgebraicVariables::parameters(definition.parameters());
+        let mut variables = AlgebraicVariables::definition(definition.parameters());
         AlgebraicValidator {
             datatypes,
             type_bounds: &definition.type_bounds,
@@ -976,7 +996,7 @@ pub(super) fn validate_algebraic_type_uses(
             definition.parameters(),
             click_functions,
             |click_functions| {
-                let mut variables = AlgebraicVariables::parameters(definition.parameters());
+                let mut variables = AlgebraicVariables::definition(definition.parameters());
                 let body_type = AlgebraicValidator {
                     datatypes,
                     type_bounds: &definition.type_bounds,
@@ -1403,6 +1423,7 @@ pub(in crate::surface) fn validate_query(
     // Free names have just been checked. Inner binders are accounted for
     // by the validator as it enters their scopes.
     variables.checking_observation = true;
+    variables.rigid_parameters = true;
     AlgebraicValidator {
         datatypes: definitions.functions.datatypes()?,
         type_bounds: definitions.type_bounds,
@@ -2216,9 +2237,9 @@ impl AlgebraicValidator<'_> {
                 Ok(None)
             }
             SyntaxTerm::IntegerContext(value) => {
-                let previous = std::mem::replace(&mut variables.explicit_integer_context, true);
+                let previous = std::mem::replace(&mut variables.check_integer_observations, true);
                 let result = self.expression_in(value, variables, true);
-                variables.explicit_integer_context = previous;
+                variables.check_integer_observations = previous;
                 result
             }
 
@@ -2741,12 +2762,12 @@ impl AlgebraicValidator<'_> {
                             )));
                         }
                         if !is_bare_numeral(argument)
-                            && let Some(ClickType::Program(actual)) =
+                            && let Some(actual @ (ClickType::Program(_) | ClickType::Parameter(_))) =
                                 variables.argument_type(argument, self.click_functions, context)?
                         {
                             return Err(ClickError::new(format!(
                                 "function `{name}` argument {index} expects Integer, got {} in {context}; convert it with `to_integer(...)`",
-                                describe_interface_type(actual)
+                                describe_click_type(&actual)
                             )));
                         }
                         return Ok(Some(ClickType::Integer));
@@ -2790,12 +2811,21 @@ impl AlgebraicValidator<'_> {
                     })
                 })
                 .collect::<Result<Vec<_>, ClickError>>()?;
-                // An explicit calculation must be well typed at the
-                // declaration. Its inserted observations cannot assume a
-                // rigid parameter will be a machine integer at a call.
-                if variables.explicit_integer_context
+                // A lexical parameter and its rigid proof identity need
+                // the same evidence before observing them as integers.
+                if (variables.check_integer_observations || variables.checking_observation)
                     && name == "to_integer"
-                    && let [Some(ClickType::Parameter(parameter))] = actual_types.as_slice()
+                    && let [
+                        Some(
+                            ClickType::Parameter(parameter)
+                            | ClickType::Algebraic(AlgebraicTypeApplication {
+                                rigid: true,
+                                name: parameter,
+                                ..
+                            }),
+                        ),
+                    ] = actual_types.as_slice()
+                    && self.type_bounds.get(parameter) != Some(&TypeBound::Uintn)
                 {
                     return Err(ClickError::new(format!(
                         "Integer context cannot observe an operand of type parameter `{parameter}`"
@@ -3405,7 +3435,7 @@ impl GenericValidator<'_> {
                         .map_err(|error| error.message().to_owned())
                 })
                 .map_err(ClickError::new)?;
-                Ok(Some(ClickType::Program(*ty)))
+                Ok(Some(machine_context::lexical_type(*ty)))
             }
             SyntaxTerm::IntegerContext(_) => Ok(Some(ClickType::Integer)),
 
@@ -3650,6 +3680,7 @@ impl GenericValidator<'_> {
                 variables.end(scope);
                 body_type
             }
+            SyntaxTerm::Call { name, .. } if name == "to_integer" => Ok(Some(ClickType::Integer)),
             SyntaxTerm::Call { name, arguments } => {
                 let Some(function) = self.click_functions.get(name) else {
                     return Ok(None);

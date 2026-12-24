@@ -12607,7 +12607,7 @@ impl Parser {
                 self.expect_empty_tactic_args(&name)?;
                 ProofTactic::Finish
             }
-            "deduce" => {
+            "deduce" | "check_uintn" => {
                 self.expect(Token::LParen)?;
                 let mut premises = Vec::new();
                 while self.peek() != Some(&Token::RParen) {
@@ -12618,7 +12618,11 @@ impl Parser {
                     self.position += 1;
                 }
                 self.expect(Token::RParen)?;
-                ProofTactic::Deduce(ProofDeduce { premises })
+                if name == "check_uintn" {
+                    ProofTactic::CheckUintn(premises)
+                } else {
+                    ProofTactic::Deduce(ProofDeduce { premises })
+                }
             }
             "close" => {
                 let start = self.position - 1;
@@ -15517,6 +15521,13 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            // `p + i` and `p - i` point where `p` does, to the same record.
+            SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
+                if self.contract_expression_struct_name(pointer).is_some()
+                    && self.contract_expression_struct_name(index).is_none() =>
+            {
+                self.contract_place_type(pointer)
+            }
             SyntaxTerm::Field {
                 field_type: Some(ty),
                 ..
@@ -16241,6 +16252,7 @@ impl Parser {
                 base,
                 offset_bytes,
                 lowered,
+                field,
                 ..
             } = &expression
             {
@@ -16275,6 +16287,12 @@ impl Parser {
                             record: Some(ProgramType::struct_type(name)),
                         },
                     });
+                }
+                // A field no layout resolved has no offset to address.
+                if matches!(lowered, ProgramExpression::Load(_)) {
+                    return Err(self.error(format!(
+                        "address-of field `{field}` requires a base whose record type is known"
+                    )));
                 }
                 let source_base = (**base).clone();
                 let Some(base) = contract_expression_as_program_expression(base) else {
@@ -20612,6 +20630,7 @@ mod tactic_classification_tests {
         ("enumerate", "enumerate();"),
         ("rewrite", "rewrite(x, 1);"),
         ("instantiate", "instantiate(F, 1);"),
+        ("check-uintn", "check_uintn(x == 1);"),
         ("deduce", "deduce(x == 1);"),
         ("check-termination-local", "check_termination_local(\"f\");"),
         (

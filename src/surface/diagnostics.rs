@@ -8520,7 +8520,7 @@ fn describe_expression_in_context(
     match expression {
         SyntaxTerm::MachineContext(ty, value) => {
             let operand = describe_expression_in_context(value, true, Some(*ty));
-            let name = describe_let_type(&ClickType::Program(*ty));
+            let name = describe_let_type(&machine_context::lexical_type(*ty));
             // The annotation supplies the parentheses for the outermost
             // operation. Grouping inside it still fixes evaluation order.
             let text = match value.as_ref() {

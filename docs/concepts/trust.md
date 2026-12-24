@@ -38,7 +38,7 @@ builder or establish that all external inputs were tracked.
 | Smart planning and proof search | No | Part of `src/surface` | `src/surface/planning`, `src/surface/proof/smart_*` |
 | C front end and target model | Yes | 29,000 lines of Rust | `src/languages/c` |
 | C++ and Rust import, with their pinned external front ends | Yes, for those languages | 11,000 and 8,000 lines of Rust, plus a 4,500-line C++ exporter | `src/languages/cpp`, `src/languages/rust`, `tools/cpp-exporter` |
-| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 238 theorems, 41 of them kernel standard, in 8,242 lines | `library/` |
+| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 282 theorems, 43 of them kernel standard, in 8,378 lines | `library/` |
 | Library interfaces: contracts for code Click does not verify | Yes: assumptions | Eight families, each reported by `click verify` ([Library interfaces](#library-interfaces)) | `library/c/`, `src/languages/c/`, `src/languages/cpp/standard_library.rs`, `src/languages/rust/standard_library.rs`, your sidecars |
 | CLI rendering and profiling | No: they do not decide validity | 9,500 lines of Rust | `src/bin` |
 
@@ -132,11 +132,11 @@ call to one is checked against its [library interface](#library-interfaces). See
 
 ## The Click library
 
-The `library/` modules declare 238 theorems. `verify_standard_library`
+The built-in Click modules declare 282 theorems. `verify_standard_library`
 checks each one, in one of two ways; the gate runs it
 (`standard_library_theorems_are_proved_by_their_own_entry_point`):
 
-- **197 are proved.** Their written or default proofs are checked like any
+- **239 are proved.** Their written or default proofs are checked like any
   other proof. They include the `int32` increment, predecessor, order and
   definedness lemmas, the in-range `+` and `-` observation laws at `int32`,
   `int64`, `uint32` and `uint64`, the `uint32` and `uint64` product laws,
@@ -147,7 +147,7 @@ checks each one, in one of two ways; the gate runs it
   lemmas (`u32::multiply_to_integer`), each with a pinned proof of explicit
   steps (`close()` and
   `apply` of earlier library theorems).
-- **41 are kernel standard theorems.** They have no proof. The check is
+- **43 are kernel standard theorems.** They have no proof. The check is
   only that the declaration's parameters, premises and conclusion match the
   proposition a Rust kernel builder constructs (`prove_*`, mostly in
   `src/kernel/api.rs`); the theorem is then recorded as an axiom
@@ -158,7 +158,7 @@ checks each one, in one of two ways; the gate runs it
   (`int32_remainder_to_integer`; the `uint32` and `uint64` divide and
   remainder laws; 16-bit packing; and the
   `uint32_from_le_bytes` byte layout), 7 Integer truncation laws, 6 `Nat`
-  conversion laws and 15 separation laws. `separation::separate_elements` and
+  conversion laws and 17 separation laws. `separation::separate_elements` and
   `separation::distinct_elements` are generic over their index type, which
   has no rigid C form, so each is checked at each index type its builder
   admits: `int32`, `int64` and `uint64`. `distinct_elements` concludes
@@ -167,13 +167,26 @@ checks each one, in one of two ways; the gate runs it
   one 2^64-byte span. Their `sizeof(T)` is each use's own element size, which
   the builder's width is too.
 
+For `T: uintn`, the kernel interprets the five bodyless unsigned queries
+and conversions from `library/integer.click`, mathematical observation
+and the word operators at a single rigid parameter. The interpretation
+is the interval of integers from zero through M − 1, with M = 2^W for
+the type's width W. The rules in
+`src/kernel/proof/fact_reasoning/uintn.rs` compare integer polynomials
+modulo M and use the canonical interval for exact comparisons. They can
+split one sum or difference into its two carry or borrow cases. They
+never cancel a coefficient modulo M. An exact conversion carries both
+range obligations. The kernel checks these steps in the generic proof,
+independently of the concrete uses of the declaration. Specialization
+uses ordinary machine expressions and the concrete modulus.
+
 Ordinary verification then applies every library theorem as a dependency
 without re-checking it, except that a C proof that cites an `int32` library
 theorem certification consumes checks that theorem once. A proved library
 theorem is trusted to the extent that the check of its proof is; a kernel
 standard theorem is trusted to the extent that its builder is.
 
-The library also declares 159 `axiom`s, which are trusted, not proved.
+The library also declares 173 trusted `axiom`s.
 Seven are the laws of the primitive type `Vec<T>` in
 `library/rust/vec.click`, which relate its bodyless operations `vec::len`,
 `vec::get`, `vec::push` and `vec::set`
@@ -181,10 +194,7 @@ Seven are the laws of the primitive type `Vec<T>` in
 sequences of fewer than 2^64 values satisfy them all, so they are consistent.
 Rust's iterators need none: the importer holds a slice iterator as the
 slice it still covers and a `chunks_exact` iterator as its own fields, and
-runs `core`'s code over them. Another is `integer::uint32_difference_decreases_after_increment`: under
-`value < bound`, `(0 - value) + (bound - 1)` is below `(0 - value) + bound`
-as integers, because neither `bound - value` nor `(bound - 1) - value`
-wraps.
+runs `core`'s code over them.
 
 `separation::viewable_offset_nonnull` states C11 6.3.2.3p3 for viewed
 memory: an address from the start of a nonempty viewable range through one
@@ -194,7 +204,7 @@ past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
 
-The unsigned address-word library adds twenty-one elementary word axioms and thirty
+The unsigned address-word library adds nineteen elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
 `uint64` indices). They state bitwise identities, guarded low/high mask laws and C's
 unsigned shifts over wrapping `uint32` and `uint64` arithmetic, and the element-width scaling of an address. One byte-pointer distance axiom,
@@ -207,6 +217,13 @@ are checked by an independent modular arithmetic oracle at small values,
 high bits, mask boundaries and wrapping endpoints. The neutral-bit and
 alignment-weakening helpers are proved. Applications keep the exact alignment
 and mask guards; no axiom grants memory access or changes a read's identity.
+
+`integer::add_distinct` and `integer::add_sub_cancel` have generic
+proofs at `T: uintn`. The two original `uint64` declarations now apply
+these proofs. The `uint32` distance law likewise applies the generic
+`integer::difference_decreases_after_increment` after its strict-order
+requirement is met. The six width-specific wrapping functions still have
+their own one-step definitions.
 
 One of those word axioms, `integer::uint64_and_bits`, defines `&` bit by bit:
 `to_integer(a & b)` is twice the `&` of the halved operands plus the product

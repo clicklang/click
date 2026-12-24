@@ -20,6 +20,8 @@ apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
 apply_cited_rewrite
+apply_cited_uintn
+apply_unsigned_comparison
 apply_cited_planned_theorem
 apply_planned_theorem_step
 apply_step_with_obligation_proofs

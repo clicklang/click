@@ -107,7 +107,12 @@ impl Evidence {
 
     /// Only integer operators need a choice. A pointer offset or distance
     /// is a native operation even if its index contains a calculation.
-    pub(super) fn operation(self, expression: &T, other: Self) -> Self {
+    pub(super) fn operation(
+        self,
+        expression: &T,
+        other: Self,
+        is_unsigned: impl Fn(&str) -> bool,
+    ) -> Self {
         use Evidence::*;
         if matches!((&self, &other), (Literals, Literals)) {
             return Literals;
@@ -125,6 +130,19 @@ impl Evidence {
         }
         if matches!(self, Known(ClickType::Integer)) || matches!(other, Known(ClickType::Integer)) {
             return Known(ClickType::Integer);
+        }
+        // Preserve an arbitrary unsigned parameter for a useful annotation
+        // in the diagnostic. It gives no independent evidence of a domain.
+        for operand in [&self, &other] {
+            match operand {
+                Known(ClickType::Parameter(name)) if is_unsigned(name) => {
+                    return Choice(Some(InterfaceType::Parameter(
+                        crate::kernel::TypeParameterName::intern(name),
+                    )));
+                }
+                Choice(Some(ty @ InterfaceType::Parameter(_))) => return Choice(Some(*ty)),
+                _ => {}
+            }
         }
         // The promoted format is useful in a migration diagnostic only.
         // Never feed it back into the substitution.
@@ -313,7 +331,7 @@ pub(super) fn infer<E>(
         };
     }
     match expression {
-        SyntaxTerm::MachineContext(ty, _) => return Ok(Some(ClickType::Program(*ty))),
+        SyntaxTerm::MachineContext(ty, _) => return Ok(Some(machine_context::lexical_type(*ty))),
         SyntaxTerm::IntegerContext(_) => return Ok(Some(ClickType::Integer)),
         _ => {}
     }

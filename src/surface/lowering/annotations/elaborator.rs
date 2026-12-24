@@ -211,7 +211,7 @@ impl Elaborator<'_> {
         }
 
         match expression {
-            SyntaxTerm::MachineContext(ty, _) => Some(ClickType::Program(*ty)),
+            SyntaxTerm::MachineContext(ty, _) => Some(machine_context::rigid_type(*ty)),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
             // The destination of an explicit pointer cast survives a
             // lexical binding and a change of observation point.

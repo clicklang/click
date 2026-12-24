@@ -1222,6 +1222,62 @@ See `mdtests/machine_context_boundaries.md`,
 `mdtests/machine_context_scoped_binding.md`, `mdtests/machine_context_parameter.md`,
 `mdtests/machine_context_states.md` and `mdtests/machine_context_contracts.md`.
 
+For a [bounded parameter](grammar.md#generic-calls) `T: uintn`, a return
+type, typed binding, call argument or `(e : T)` annotation selects
+wrapping addition, subtraction, multiplication and negation. Each
+intermediate result has type `T`. A literal used there must fit every
+instance, so `255` works and `256` fails. A concrete call such as
+`plus<uint16>(256, 1)` checks at the written format. An untyped
+`let y = x + 1;` remains ambiguous. Write `let y: T = x + 1;` for the
+word or `let y: Integer = x + 1;` for the exact sum
+(`mdtests/uintn_calculations.md`, `mdtests/uintn_literal_outside.md`,
+`mdtests/uintn_no_context.md`).
+
+Compare two words of that same type directly. Their order agrees with
+the order of their `to_integer` observations. As with a concrete word,
+`x + 1 > x` compares the exact sum, while `(x + 1 : T) > x` compares
+the wrapping result (`mdtests/uintn_comparisons.md`). A second
+parameter `U: uintn` supplies no evidence that it equals `T`
+(`mdtests/uintn_independent.md`).
+
+Import `click::integer` for the format queries and conversions. For one
+fixed but arbitrary `T: uintn`, `integer::bits<T>()` is its width W,
+`integer::modulus<T>()` is the mathematical integer M = 2^W and
+`integer::max<T>()` is M − 1. The queries need their type argument even
+when the result is used in a typed binding. `to_integer(x)` is in
+`[0, M)`, and equal observations of two words at `T` imply equal words.
+`integer::from_integer<T>(n)` needs both `0 <= n` and `n < M`.
+The upper bound can also be written `n <= integer::max<T>()`.
+`integer::wrapping_from<T>(n)` takes any mathematical integer to its
+least nonnegative residue. In particular `-1` maps to the maximum.
+A `type_of` query alone does not incur conversion obligations. Evaluating
+a conversion in a reflexive comparison does. See
+`mdtests/uintn_conversion.md`, `mdtests/uintn_reject_out_of_range.md` and
+`mdtests/uintn_reject_upper_bound.md`.
+
+The verifier checks the generic proof once, with an arbitrary unsigned
+parameter. `close()` can prove polynomial identities modulo M. For an
+exact observation of a modular expression, cite the range or carry
+premise with `deduce`. A sum of two words has at most one carry. When
+their exact sum reaches M, its word result is smaller than either addend.
+Subtraction has a corresponding borrow. A product has its exact reading
+if it lies below M. A nonzero coefficient cannot in general be cancelled
+from a word equality. See `mdtests/uintn_proofs.md`,
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_double.md`.
+
+The ordinary functions `integer::wrapping_add`, `integer::wrapping_sub`
+and `integer::wrapping_mul` take any two words of the same unsigned type.
+`integer::wrapping_add(x, 1)` takes its type from `x`. Use an explicit
+argument when the operands provide no width, as in
+`integer::wrapping_add<uint8>(255, 1)`. The original `uint32_wrapping_*`
+and `uint64_wrapping_*` names still open with one `reveal`.
+
+Use `apply(integer::add_sub_cancel(x, y))` for either order of
+cancellation. `integer::add_to_integer` and `integer::add_with_carry`
+give the two possible values of a sum, and `integer::carry_of_add_lt`
+recovers the carry condition from the wrapping comparison. See
+`mdtests/uintn_library.md` and `mdtests/uintn_legacy.md`.
+
 `type_of((x + 1 : int32))` for `x: int32` checks the expression without
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,
@@ -1443,13 +1499,17 @@ arithmetic the same way; a library statement that means the C operation
 observes its result exactly, as `integer::int32_add_one_le_of_lt`'s
 `ensures to_integer(value + 1) <= to_integer(upper);` does, which is the
 native comparison its kernel axiom states. The former migration directive
-`arithmetic "integer";` is refused. A
-specification that means C's wrapping unsigned result names it with the
-[`integer` wrapping functions](../library/index.md#unsigned-wrapping-arithmetic),
-such as `integer::uint64_wrapping_mul(state, k)`
-(`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`);
-written with `*` and `+` the same claim says the C step never wraps
-(`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`).
+`arithmetic "integer";` is refused.
+
+To specify a wrapping unsigned result, give the calculation a machine
+type or use an [unsigned wrapping function](../library/index.md#unsigned-wrapping-arithmetic).
+For example, `integer::wrapping_mul(state, k)` takes its width from
+the operands. At `uint64` the original `integer::uint64_wrapping_mul`
+has the same result. The fixture
+`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`
+uses the original names. Writing the same comparison with bare `*` and
+`+` asserts that the C step never wraps, as shown by
+`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`.
 
 A comparison's kind follows the declared types of its operands, never the
 value a name or read holds. `x < n` over two `uint32` values is the `uint32`
