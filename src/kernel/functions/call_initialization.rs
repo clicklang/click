@@ -81,8 +81,7 @@ pub(super) fn borrowed_outputs(
             borrowed,
             environment,
             assumptions,
-        )
-        .map(|range| range.map(CallInitialization::Copy));
+        );
     }
     let memory = state.memory();
     let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
@@ -127,9 +126,11 @@ pub(super) fn borrowed_outputs(
     Ok((!forgotten.is_empty()).then_some(CallInitialization::Forget(forgotten)))
 }
 
-/// Either the source is initialized, so an ordinary call transition can
-/// keep old destination initialization, or the transition replaces it using
-/// the exact copied span. Unknown placement cannot establish either rule.
+/// A source with every copied byte written initializes a local destination,
+/// whose declaration fixes the type its bytes are read at.
+/// Another source that counts as initialized lets an ordinary call transition
+/// keep old destination initialization. Otherwise the transition replaces it
+/// using the exact copied span. Unknown placement cannot establish that rule.
 fn representation_copy_initialization(
     state: &ExecutionState,
     values: &[ProgramValue],
@@ -137,7 +138,7 @@ fn representation_copy_initialization(
     inputs: &[CheckedResourceFact],
     environment: &ExecutionEnvironment,
     assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
+) -> Result<Option<CallInitialization>, RuntimeError> {
     let memory = state.memory();
     let refusal = || {
         RuntimeError::FunctionContract("representation copy with a possibly uninitialized source needs an exact raw output or a known span in automatic or heap storage".into())
@@ -152,6 +153,24 @@ fn representation_copy_initialization(
     // bytes represent a valid Boolean. A zero-byte copy above writes none.
     if memory.has_boolean_cell_type(destination) {
         return Err(RuntimeError::TypeMismatch);
+    }
+    // Ask for evidence of each byte. A source with no initialization history
+    // counts as initialized below, but its padding may never have been written.
+    // Heap storage has no declared type: it takes the source's (C11 6.5p6), so
+    // copied bytes alone do not make a typed read of it valid.
+    if destination.base.is_local_block()
+        && let Some(bytes) = bytes.and_then(|bytes| u32::try_from(bytes).ok())
+        && destination
+            .offset
+            .as_const()
+            .and_then(|start| start.checked_add(i64::from(bytes)))
+            .is_some()
+        && bytes_are_initialized(memory, &state.memory_point(), source, bytes, 1, assumptions)
+    {
+        return Ok(Some(CallInitialization::Written {
+            destination: destination.clone(),
+            bytes,
+        }));
     }
     // A plain view already has an input initialization obligation.
     let Some(source_index) = effect.raw_source_input else {
@@ -194,11 +213,11 @@ fn representation_copy_initialization(
             .and_then(|start| start.checked_add(i64::from(bytes)))
             .ok_or_else(refusal)?;
     }
-    Ok(Some(RepresentationCopyRange {
+    Ok(Some(CallInitialization::Copy(RepresentationCopyRange {
         destination: destination.clone(),
         source: source.clone(),
         bytes,
-    }))
+    })))
 }
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
