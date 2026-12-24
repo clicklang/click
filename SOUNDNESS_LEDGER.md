@@ -408,6 +408,7 @@ local libc++ copy, which is not included.
 | 302 | 17 | SEVERE: the rule "no pointer can equal the address of a local the C never takes" is wrong once a proof applies a `forall` over pointers to `&i`; proves `result == 7` for a function returning 2 (lane 17), `soundness-repro/302`, `block_is_never_address_taken_local` in memory_state.rs; also `forall p. p == &i implies` a false frame | ? | lane 20 fixing from master (standing approval if small) |
 | 303 | 21 | SEVERE: folding then unfolding a resource through a pointer equal to the unwritten range's (`fold(buf(z)); unfold(buf(z))` with `z == p`) makes unwritten bytes readable; `main` proved to return 1, `clang -O2` returns 0; no `extern`; `soundness-repro/303` | fold's initialization check misses equal pointers (cause being found); near rows 46/95 | lane 21, after row 301; standing approval if small |
 | 304 | 5 | SEVERE: `owns uninitialized(c[-2..0])` records nothing (bounds compared as unsigned), so cells before the pointer count as written; `soundness-repro/304` | compare bounds as signed, +9/-3 in `mark_uninitialized_resource_memory` | lane 5 dd4df9a7, own PR opened by me, v99, standing approval; gate, json-c, cJSON first |
+| 305 | A call whose contract says `views a[0..4]` accepts a pointer to unwritten bytes when the caller links the two names only through memory (`pp[0]==p`, `qq==pp`, `z==qq[0]`, call `g(z)`, `owns uninitialized(p[0..4])`); `result == 1` proved. Severe | - | - | OPEN: lane 5, part B of row 155 work, ~40 lines, after #7827 |
 
 ## Large findings
 
@@ -1858,3 +1859,4 @@ generated in resource bodies. Speed not measured.
 - 13:47 (real): lane 22 historical-pointer-casts 2nd commit fixes memcpy expansion (~45 lines smart_closures.rs); checks queued. NEW regression from #7833: first statement passes &(64-bit param) to memcpy -> "internal error: could not express the requirement"; assigned to lane 2.
 - 13:50 (real): lane 19: row 302 at 960f2c81 breaks linux-rbtree rbtree_erase_color.click:1523; probably cured by 350cc333, being checked. #7865 CI green on 03ce366c but still draft (mid-element hole).
 - 13:52 (real): row 155 costed: ~150 lines, +0.2%; part B (calls through another name, 40 lines, ledger: #7827 "still accepted" 2nd bullet) first, then part A (padding; memcpy between param structs lost, repair first). prototype 4f28f20a. pr7827.md updated (c[-5] loss; cJSON line TO FILL IN before use).
+- 13:54 (real): row 305 added (lane 5 l27/k1). Totals 300 found, 264 closed, 19 severe open.
