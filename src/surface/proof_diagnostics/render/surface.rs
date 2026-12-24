@@ -606,6 +606,16 @@ impl Printer<'_> {
                         origin.text, start.text, end.text,
                     )));
                 }
+                if name == crate::kernel::SUBOBJECT_REACHES_PREDICATE
+                    && let [origin, _, to] = arguments.as_slice()
+                {
+                    let origin = self.term(origin, depth)?;
+                    let to = self.term(to, depth)?;
+                    return Some(atom(format!(
+                        "subobject bounds of {} contain {}",
+                        origin.text, to.text,
+                    )));
+                }
                 // Bookkeeping predicates have no Click spelling; their kernel
                 // name is the most honest rendering.
                 let surface = crate::kernel::predicate_source_name(name).unwrap_or(name);

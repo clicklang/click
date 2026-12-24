@@ -9560,6 +9560,8 @@ pub(in crate::kernel) fn produced_memory_ranges(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
+    // The callee showed the clauses it produces.
+    let established = assumptions.clone().assume_entry_clause_spans();
     let mut clauses = Vec::new();
     for clause in interface.resource_ensures() {
         crate::instrumentation::record_deterministic_work(1);
@@ -9581,7 +9583,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
             entry,
             state,
             instance.as_ref().unwrap_or(clause),
-            assumptions,
+            &established,
             budget,
         )?
         .ok()
@@ -10075,7 +10077,9 @@ impl<'a> OwnedFootprintDerivation<'a> {
             evaluation_assumptions: assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
-                .prefer_symbolic_external_loads(),
+                .prefer_symbolic_external_loads()
+                // The fact is owned, so its fold showed the body's clauses.
+                .assume_entry_clause_spans(),
             ranges: Vec::new(),
             reaches_unnamed: false,
             undefined_family: false,
@@ -14602,6 +14606,9 @@ fn initialize_produced_memory(
     budget: &mut ExecutionBudget,
     opaque_output: bool,
 ) -> ExecutionResult<Result<(Vec<MemoryRange>, Vec<Address>, Vec<MemoryRange>), RuntimeError>> {
+    // The body, or the implementation of a refinement, showed the clauses it
+    // produces.
+    let established = assumptions.clone().assume_entry_clause_spans();
     let mut memory = post_state.memory().clone();
     let mut word_outputs = Vec::new();
     let mut symbolic_initialized_bytes = Vec::new();
@@ -14636,7 +14643,7 @@ fn initialize_produced_memory(
             entry_state,
             output_resource_state,
             resource,
-            assumptions,
+            &established,
             budget,
         )? {
             Ok(fact) => fact,
@@ -19216,7 +19223,7 @@ fn consume_returned_resource_unit(
             required,
             interface.composite_resource_definitions(),
             Some(&state.program_point()),
-            assumptions,
+            &assumptions.clone().owe_clause_places(),
         )?;
         if !unit && written_children.iter().any(ResourceFact::is_own) {
             return None;
@@ -19359,9 +19366,13 @@ pub(super) fn resource_context_satisfies_definitional_fact(
     };
     let required_context =
         ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(required.clone());
-    let Some((required, assembled)) =
-        expand_composite_resource_context(&required_context, definitions, at, assumptions).ok()
-    else {
+    let Some((required, assembled)) = expand_composite_resource_context(
+        &required_context,
+        definitions,
+        at,
+        &assumptions.clone().owe_clause_places(),
+    )
+    .ok() else {
         return false;
     };
     assembled.iter().all(|composite| {
@@ -19544,7 +19555,7 @@ fn consume_resource_fact_definitionally(
                     required,
                     definitions,
                     at,
-                    assumptions,
+                    &assumptions.clone().owe_clause_places(),
                 )
             },
         ) {

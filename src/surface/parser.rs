@@ -15479,6 +15479,13 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            // `p + i` and `p - i` point where `p` does, to the same record.
+            SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
+                if self.contract_expression_struct_name(pointer).is_some()
+                    && self.contract_expression_struct_name(index).is_none() =>
+            {
+                self.contract_place_type(pointer)
+            }
             SyntaxTerm::Field {
                 field_type: Some(ty),
                 ..
@@ -16203,6 +16210,7 @@ impl Parser {
                 base,
                 offset_bytes,
                 lowered,
+                field,
                 ..
             } = &expression
             {
@@ -16237,6 +16245,12 @@ impl Parser {
                             record: Some(ProgramType::struct_type(name)),
                         },
                     });
+                }
+                // A field no layout resolved has no offset to address.
+                if matches!(lowered, ProgramExpression::Load(_)) {
+                    return Err(self.error(format!(
+                        "address-of field `{field}` requires a base whose record type is known"
+                    )));
                 }
                 let source_base = (**base).clone();
                 let Some(base) = contract_expression_as_program_expression(base) else {
@@ -20342,14 +20356,16 @@ mod integer_quantifier_parser_tests {
 /// element is already at the base, so `p[0].f` designates exactly the
 /// subobject of `p->f`, even when only that field is held. The written
 /// subscripts remain on the surface term. For a displacement, match
-/// the source's widened byte stride and restore the record pointer.
+/// the source's widened byte stride and restore the record pointer. As in
+/// the source, scaling only retypes the pointer: it is no conversion to a
+/// character pointer, which would forget the bounds of `p`.
 fn record_element_address(
     base: ProgramExpression,
     index: ProgramExpression,
     tag: &str,
     width: u32,
 ) -> ProgramExpression {
-    use crate::kernel::program_expression::cast;
+    use crate::kernel::program_expression::{array_data, cast};
     if let ProgramExpression::Value(value) = &index
         && value
             .machine_literal()
@@ -20364,10 +20380,10 @@ fn record_element_address(
         )),
     );
     let bytes = ProgramExpression::Add(
-        Box::new(cast(base, ProgramType::UInt8.ptr())),
+        Box::new(array_data(base, ProgramType::UInt8)),
         Box::new(stride),
     );
-    cast(bytes, ProgramType::struct_type(tag).ptr())
+    array_data(bytes, ProgramType::struct_type(tag))
 }
 
 #[cfg(test)]

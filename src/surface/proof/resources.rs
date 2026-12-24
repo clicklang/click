@@ -1671,7 +1671,11 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         parent.resource(),
         compiled,
         fact_state,
-        available_pure_facts.assumptions(),
+        // The parent is held, so its fold showed the body.
+        &available_pure_facts
+            .assumptions()
+            .clone()
+            .assume_entry_clause_spans(),
     )?;
     for (contained, lowered) in composite_body.contains().iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
@@ -2410,8 +2414,10 @@ fn instantiate_composite_resource_body_from_definition(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<(SymbolicMemory, ResourceContext), String> {
+    // The composite is held, so its fold showed the body's clauses.
+    let established = assumptions.clone().assume_entry_clause_spans();
     let children =
-        crate::kernel::lower_composite_resource_contained(composite, compiled, state, assumptions)
+        crate::kernel::lower_composite_resource_contained(composite, compiled, state, &established)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
     let naming_point = state.program_point();
     let mut memory = state.memory().clone();

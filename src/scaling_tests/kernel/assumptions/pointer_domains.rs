@@ -230,3 +230,52 @@ fn a_broader_holding_supplies_bytes_its_reader_has_coverage_for() {
         );
     }
 }
+
+/// `defined(&p->f)` and `defined(p + i)` read the coverage bucket of the
+/// claimed domain, whether they hold or not: other pointers' coverage leaves
+/// the cost flat, and the same pointer's costs at most linearly.
+#[test]
+fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
+    let measure = |unrelated: u32, related: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let p = opaque(1_006_000);
+        let mut facts = PureFactContext::new();
+        for i in 0..unrelated {
+            let other = opaque(1_007_000 + u64::from(i));
+            facts = facts.assume_proposition(coverage(&other, 0, 8));
+        }
+        for i in 0..related {
+            facts = facts.assume_proposition(coverage(&p, 64 + 8 * i, 68 + 8 * i));
+        }
+        let facts = facts.assume_proposition(coverage(&p, 0, 8));
+        let end = |bytes| p.opaque_position_fact(&p.address().offset_by_bytes(bytes)).unwrap();
+        [
+            (coverage(&p, 4, 8), true),
+            (coverage(&p, 6, 10), false),
+            (end(8), true),
+            (end(9), false),
+            (coverage(&opaque(1_090_000), 0, 4), false),
+        ]
+        .map(|(claim, holds)| {
+            let (known, work) = crate::instrumentation::measure_deterministic_work(|| {
+                facts.knows_member_coverage(&claim)
+            });
+            assert_eq!(known, holds, "{claim:?}");
+            work
+        })
+    };
+    let base = measure(0, 0);
+    for size in [16u32, 64, 256, 1024] {
+        for (work, base) in measure(size, 0).into_iter().zip(base) {
+            assert!(work <= base + 8, "unrelated={size}: {work} against {base}");
+        }
+    }
+    for size in [16u32, 64, 256] {
+        for (work, base) in measure(0, size).into_iter().zip(base) {
+            assert!(
+                work <= base + 64 * size as usize,
+                "related={size}: {work} against {base}"
+            );
+        }
+    }
+}
