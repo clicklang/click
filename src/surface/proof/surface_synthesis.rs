@@ -6147,11 +6147,8 @@ fn array_reference_names_version(
     selected: &ExecutionState,
 ) -> bool {
     pointer.pointer_payload().is_some_and(|value| {
-        selected
-            .program_point()
-            .indexed_array_version(value.node().address.atom())
-            .as_ref()
-            == Some(point)
+        crate::kernel::array_ref_read_point(&selected.program_point(), value.node().address.atom())
+            == *point
     })
 }
 

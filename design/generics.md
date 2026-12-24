@@ -142,6 +142,9 @@ borrowing and storage identity independently of element ownership.
 
 ## Bounds and traits
 
+The [typeclass proposal](typeclasses.md) separates laws that a pure model
+must satisfy from the contract that connects a program call to the model.
+
 Generalize the [Rust trait contract rule](../docs/reference/rust.md#trait-method-interfaces).
 Check the generic body against the bound's interface. At a call, forward
 an enclosing bound or supply the implementation selected by the source

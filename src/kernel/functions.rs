@@ -2667,7 +2667,6 @@ pub(super) fn execute_external_function_rule(
             framed_rule: rule
                 .is_scoped_unselected()
                 .then_some(FramedCallRule::ScopedHypothesis { _rule: rule }),
-            representation_copy: rule.representation_copy(),
             value_arguments: &[],
             statement_free,
             aggregate_result: execution_context.aggregate_call_result,
@@ -2832,7 +2831,6 @@ fn execute_verified_function_rule(
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
-            representation_copy: None,
             value_arguments: &[],
             statement_free,
             aggregate_result: execution_context.aggregate_call_result,
@@ -2881,7 +2879,6 @@ pub(super) fn suspend_verified_worker(
             storage: Some(&rule.function),
             evidence: Some(&rule.function),
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
-            representation_copy: None,
             value_arguments: &[],
             statement_free: false,
             aggregate_result: None,
@@ -3351,9 +3348,6 @@ struct FunctionContractApplication<'a> {
     /// A theorem or an established contract premise; concrete
     /// declaration storage alone never grants this frame rule.
     framed_rule: Option<FramedCallRule<'a>>,
-    /// The checked representation-copy effect of a recognized byte-copy
-    /// declaration, if this application is one.
-    representation_copy: Option<RepresentationCopyEffect>,
     /// The values a named contract's fact fixed for its value parameters.
     value_arguments: &'a [StoredProgramValue],
     /// A tactic application, which runs no C statement: it reaches no call
@@ -3393,75 +3387,14 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
     }
 }
 
-/// Either the source is initialized, so an ordinary call transition can
-/// keep old destination initialization, or the transition replaces it using
-/// the exact copied span. Unknown placement cannot establish either rule.
-fn representation_copy_initialization(
-    memory: &SymbolicMemory,
-    point: &crate::kernel::program_point::PathLink,
-    values: &[ProgramValue],
-    effect: RepresentationCopyEffect,
-    inputs: &[CheckedResourceFact],
-    assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
-    let refusal = || {
-        RuntimeError::FunctionContract("memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination".into())
-    };
-    let (destination, source, count) =
-        representation_copy_arguments(values, effect).ok_or_else(refusal)?;
-    let bytes = constant_representation_copy_count(count);
-    if bytes == Some(0) {
-        return Ok(None);
-    }
-    // A representation copy cannot establish that arbitrary source
-    // bytes represent a valid Boolean. A zero-byte copy above writes none.
-    if memory.has_boolean_cell_type(destination) {
-        return Err(RuntimeError::TypeMismatch);
-    }
-    // The recognized library declaration has exactly one source view. Use
-    // its checked range (including the index kind selected when lending it).
-    let source_view = inputs
-        .iter()
-        .filter(|input| input.fact.is_view())
-        .find_map(|input| input.fact.memory_range())
-        .ok_or_else(refusal)?;
-    if call_initialization::representation_copy_source_is_initialized(
-        memory,
-        point,
-        source_view,
-        assumptions,
-    ) {
-        return Ok(None);
-    }
-    if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
-        return Err(refusal());
-    }
-    let bytes = bytes
-        .and_then(|bytes| u32::try_from(bytes).ok())
-        .ok_or_else(refusal)?;
-    for address in [source, destination] {
-        address
-            .offset
-            .as_const()
-            .and_then(|start| start.checked_add(i64::from(bytes)))
-            .ok_or_else(refusal)?;
-    }
-    Ok(Some(RepresentationCopyRange {
-        destination: destination.clone(),
-        source: source.clone(),
-        bytes,
-    }))
-}
-
-/// Transfers initialized typed cells across a recognized byte-copy call.
+/// Recovers complete initialized cells justified by a snapshot postcondition.
 ///
 /// Only a cell whose complete byte representation lies inside the copied
 /// source range moves, and only when both endpoints are constant so the offset
 /// mapping and the alignment test are exact. A cell the copy would split, a
 /// symbolic range, or a misaligned destination is left alone: the destination
-/// keeps its post-havoc state, so the transfer can only add observations the
-/// copy's `click::bytes::equal` guarantee already justified. An untyped source has no
-/// cells, so a raw byte copy still establishes nothing typed.
+/// keeps its post-havoc state. The representation equality justifies the
+/// transferred observations. Numeric byte equality alone cannot supply them.
 pub(in crate::kernel) fn transfer_representation_copy_cells(
     entry_memory: &SymbolicMemory,
     argument_values: &[ProgramValue],
@@ -4092,31 +4025,23 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         let first_retirement_ordinal = first_mutex_ordinal + mutex_requirement_count;
-        let copy_initialization = if let Some(effect) = application.representation_copy
-            && !transfer.memory_effects.is_empty()
-        {
-            match representation_copy_initialization(
-                entry_state.memory(),
-                &entry_state.memory_point(),
-                argument_values
-                    .native_values()
-                    .expect("representation copy arguments"),
-                effect,
-                &transfer.borrowed_inputs,
-                &effective_assumptions,
-            ) {
-                Ok(copy) => copy,
-                Err(error) => {
-                    paths.push(FunctionPath::new(
-                        FunctionOutcome::RuntimeError(error),
-                        facts,
-                        obligations,
-                    ));
-                    continue;
-                }
+        let initialization = match call_initialization::borrowed_outputs(
+            &entry_state,
+            application.interface,
+            &argument_values,
+            &transfer.borrowed_inputs,
+            environment,
+            &effective_assumptions,
+        ) {
+            Ok(change) => change,
+            Err(error) => {
+                paths.push(FunctionPath::new(
+                    FunctionOutcome::RuntimeError(error),
+                    facts,
+                    obligations,
+                ));
+                continue;
             }
-        } else {
-            None
         };
         let memory = if transfer.memory_effects.is_empty() {
             entry_state.memory().clone()
@@ -4152,7 +4077,7 @@ fn execute_verified_function_applications_with_suspension(
                 &transfer.memory_effects,
                 &effective_assumptions,
                 Some(&kept),
-                copy_initialization.as_ref(),
+                initialization.as_ref(),
                 resource_bound,
             )
         };
@@ -4176,12 +4101,8 @@ fn execute_verified_function_applications_with_suspension(
         } else {
             None
         };
-        // A recognized byte-copy declaration transfers initialized typed
-        // cells across the copy. It runs after the external contract's havoc,
-        // so the copies' `click::bytes::equal` guarantee is what makes the transferred
-        // values the checked ones, and it is the only thing that turns the
-        // destination's freshly owned bytes into typed observations.
-        let memory = if let Some(effect) = application.representation_copy {
+        // Transfer only the typed cells covered by the snapshot equality.
+        let memory = if let Some(effect) = application.interface.representation_copy {
             transfer_representation_copy_cells(
                 entry_state.memory(),
                 argument_values
@@ -4289,7 +4210,6 @@ fn execute_verified_function_applications_with_suspension(
             && evidence.is_none()
             && !application.statement_free
             && application.pointer_result.is_none()
-            && application.representation_copy.is_none()
             && application.aggregate_result.is_none()
             && transfer.memory_effects.is_empty()
             && let Some(pointer) = result.pointer()
@@ -5383,7 +5303,7 @@ fn execute_verified_function_applications_with_suspension(
             &mut post_state,
             &effective_assumptions,
             budget,
-            application.evidence.is_none() && application.representation_copy.is_none(),
+            application.evidence.is_none(),
         )? {
             Ok(ranges) => ranges,
             Err(error) => {
@@ -5433,17 +5353,13 @@ fn execute_verified_function_applications_with_suspension(
             ));
             continue;
         }
-        // A representation copy from possibly unwritten storage preserves
-        // just the initialization its source had.
-        if copy_initialization.is_none() {
-            for range in &symbolic_initialized_bytes {
-                let fact = crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
-                    &post_state,
-                    range,
-                    ProgramType::UInt8,
-                );
-                facts.push(ExecutionPureFact::certified(fact));
-            }
+        for range in &symbolic_initialized_bytes {
+            let fact = crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
+                &post_state,
+                range,
+                ProgramType::UInt8,
+            );
+            facts.push(ExecutionPureFact::certified(fact));
         }
         let post_contract_state =
             with_bound_contract_interface_argument_views(&post_state, interface, &argument_values);
@@ -6795,7 +6711,6 @@ fn prepare_verified_function_call<'a>(
     // Exact shared words need no conversion or pointer/aggregate checks.
     // Keep the native route for interfaces with native argument consumers.
     let retains_words = !parameters.is_empty()
-        && application.representation_copy.is_none()
         && application.pointer_result.is_none()
         && contract_interface
             .object_type_requirements()
@@ -7890,7 +7805,6 @@ fn prepare_verified_function_call<'a>(
             .borrowed_inputs
             .iter()
             .chain(&transfer.consumed_inputs),
-        application.representation_copy.is_some(),
         &call_entry_assumptions,
         application.name == application.interface_name
             && MemoryStateIdentity::of(entry_contract_state.memory())
@@ -8531,7 +8445,6 @@ fn execute_named_contract_applications_paths(
                 storage: None,
                 evidence: None,
                 framed_rule: application.framed_rule,
-                representation_copy: None,
                 value_arguments: contract.value_arguments(),
                 statement_free: false,
                 aggregate_result: execution_context.aggregate_call_result,
@@ -25651,6 +25564,7 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
+pub(super) use call_initialization::bind_raw_outputs;
 pub use call_initialization::memory_range_is_initialized;
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_written_through_an_alias, read_may_meet_unwritten_object,
