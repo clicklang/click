@@ -1813,3 +1813,4 @@ generated in resource bodies. Speed not measured.
 - 11:41 (real): row 281 final head 6ed382fa (+684/-97 src, 44 files, v103), gate 10,983, Rust 562; full text requested; json-c/cJSON/rbtree on merging head.
 - 11:43 (real): row 281 READY FOR THE LIST: 6ed382fa, text soundness-pr-texts/pr281.md. CORRECTIONS to tell user: 5 existing tests change, not 3; an older Click re-captures over the new file (no silent accept), or stops without the front end.
 - 11:46 (real): cJSON repair works (lane 1): cJSON 30/30, json-c clean, 15 false claims refused, no proof edit, no version raise; gate+audits ~50 min. Asked for combined cJSON run of the waiting heads.
+- 11:51 (real): row 304 opened as PR #7868 (0322bc5b, v99); uint32 worry ruled out (bounds must be int32, segments.rs). NO auto-merge until json-c+cJSON. #7827 rework READY FOR USER: aa3cd84e + test commit 566ba09d (local lane 5), text soundness-pr-texts/pr7827.md; reruns queued.
