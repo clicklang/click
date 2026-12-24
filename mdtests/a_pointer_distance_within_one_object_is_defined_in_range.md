@@ -11,6 +11,18 @@ theorem signed_offsets(p: int32*, a: int64, b: int64) {
     ensures defined((p + a) - (p + b)) by { close(); }
 }
 
+theorem the_last_distance_up(p: int32*, a: int64, b: int64) {
+    requires p != 0;
+    requires a == 1152921504606846976i64 and b == -1152921504606846975i64;
+    ensures defined((p + a) - (p + b)) by { close(); }
+}
+
+theorem the_last_distance_down(p: int32*, a: int64, b: int64) {
+    requires p != 0;
+    requires a == -1152921504606846976i64 and b == 1152921504606846976i64;
+    ensures defined((p + a) - (p + b)) by { close(); }
+}
+
 theorem unsigned_offset(p: int32*, n: uint64) {
     requires p != 0;
     requires n <= 2305843009213693951u64;

@@ -3316,6 +3316,22 @@ fn apply_pointer_distance_guard(
     // Consequences of the fact, not further conditions of the subtraction.
     let whole = distance_element_width(left)
         .map(|width| whole_element_distance(left.address(), right.address(), width));
+    // A pair known to break the precondition has no defined distance. Keeping
+    // the consequences would make its path impossible instead of undefined.
+    let refuted = |condition: &StoredConditionTerm, value: bool| {
+        decide_stored_with_facts(assumptions, &facts, condition) == Some(value)
+    };
+    if [left, right]
+        .iter()
+        .any(|pointer| refuted(&pointer_object_is_null_condition(pointer.address()), true))
+        || whole.as_ref().is_some_and(|whole| refuted(whole, false))
+    {
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
+            facts,
+            obligations,
+        }];
+    }
     let keep_consequences = |facts: &mut ExecutionFacts| {
         if let Some(whole) = &whole {
             facts.push(ExecutionPureFact::certified(Proposition::condition_is(
