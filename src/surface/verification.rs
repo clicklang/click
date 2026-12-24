@@ -3353,6 +3353,9 @@ struct AssumptionWalk<'a> {
     /// Every `extern` function, by name.
     externals: &'a BTreeMap<String, ModelFamily>,
     virtual_methods: &'a mut BTreeSet<String>,
+    /// The C++ overrides no verified source defines, by the method each
+    /// overrides: a call of that method may run them.
+    assumed_overrides: &'a BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 /// A contract whose function no verified source defines. A body-less
@@ -3452,6 +3455,11 @@ fn required_functions(
             continue;
         };
         pending.extend(c_statement_calls_recording(parsed, report.operations));
+        let assumed_overrides = |method: &str| {
+            let overrides = report.assumed_overrides.get(method).into_iter().flatten();
+            overrides.map(|name| name.to_string()).collect::<Vec<_>>()
+        };
+        pending.extend(assumed_overrides(&name));
         if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
@@ -3466,6 +3474,7 @@ fn required_functions(
                         }
                     }
                     crate::kernel::CallDependency::CppVirtual(method) => {
+                        pending.extend(assumed_overrides(&method));
                         report
                             .virtual_methods
                             .insert(parsed.cpp_call_path(&method).unwrap_or(method));
@@ -3871,6 +3880,20 @@ fn program_assumptions_parsed(
             (name.to_string(), family)
         })
         .collect::<BTreeMap<_, _>>();
+    let mut assumed_overrides = BTreeMap::<_, Vec<_>>::new();
+    if file.source_language() == crate::languages::SourceLanguage::Cpp {
+        for (name, (_, function)) in parsed_sources {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(interface) = function.trait_interface()
+                && external_families.contains_key(function.source_name())
+            {
+                assumed_overrides
+                    .entry(interface)
+                    .or_default()
+                    .push(name.as_str());
+            }
+        }
+    }
     let mut assumptions = BTreeMap::new();
     for function in file
         .function_blocks()
@@ -3888,6 +3911,7 @@ fn program_assumptions_parsed(
                 operations: &mut operations,
                 externals: &external_families,
                 virtual_methods: &mut virtual_methods,
+                assumed_overrides: &assumed_overrides,
             }),
         )?;
         let mut assumed = required
@@ -6663,10 +6687,13 @@ fn check_trait_method_implementations(
         };
         // An implementation without its own contract is never verified, so
         // no interface may stand for it.
-        if !function_blocks
-            .iter()
-            .any(|block| !block.is_external() && block.signature().name() == function.source_name())
-        {
+        // A C++ override another source defines, which no source here
+        // verifies, is assumed by its `extern` contract as any function is.
+        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        if !function_blocks.iter().any(|block| {
+            (declared_only || !block.is_external())
+                && block.signature().name() == function.source_name()
+        }) {
             return Err(ClickError::new(if rust {
                 format!(
                     "`{}` implements the trait method interface `{interface}` but has no \

@@ -15642,9 +15642,9 @@ fn evaluate_contract_return_resources(
         // Only the one-level frontier names the borrows this composite
         // packages. A borrow deeper than that has no source the caller could
         // check, and the caller would end its hold on the lent memory while
-        // the output still views it. The viewed pieces of an observed
-        // population family, or of more than one unit, keep the observation
-        // reading rather than an escaping borrow.
+        // the output still views it. A counted output, of an observed
+        // population family or of more than one unit, cannot say which unit
+        // a source belongs to, so it may not borrow at all.
         let is_population = match support.resource() {
             Resource::Composite { name, .. } => {
                 !support.owned_quantity_is_unit()
@@ -15654,7 +15654,8 @@ fn evaluate_contract_return_resources(
             _ => false,
         };
         if matches!(borrow_source, Some(ReturnedBorrowSource::Input(_)))
-            && (is_population || !has_viewed_body)
+            && !is_population
+            && !has_viewed_body
         {
             return Ok(Err(RuntimeError::FunctionContract(
                 "`from` requires a produced composite with a checked viewed body".into(),
@@ -15672,24 +15673,23 @@ fn evaluate_contract_return_resources(
                 ReturnedBorrowReason::NestedView,
             )));
         }
-        if !is_population
-            && undecided_body
-            && definition.is_some_and(|definition| definition.has_a_view)
+        if definition.is_some_and(|definition| definition.has_a_view)
+            && (is_population || undecided_body)
         {
-            return Ok(Err(returned_borrow_error(
-                &support,
-                ReturnedBorrowReason::UndecidedView,
-            )));
+            let reason = if is_population {
+                ReturnedBorrowReason::CountedView
+            } else {
+                ReturnedBorrowReason::UndecidedView
+            };
+            return Ok(Err(returned_borrow_error(&support, reason)));
         }
-        if !is_population && has_viewed_body && borrow_source.is_none() {
+        if has_viewed_body && borrow_source.is_none() {
             return Ok(Err(returned_borrow_error(
                 &support,
                 ReturnedBorrowReason::ExplicitSourceRequired,
             )));
         }
-        if !is_population {
-            produced_borrowing_pieces.extend(constructed_borrowing_pieces);
-        }
+        produced_borrowing_pieces.extend(constructed_borrowing_pieces);
         return_resources = return_resources
             .unchecked_with_supported_facts_from_occurrence_with_memory(
                 support_occurrence,

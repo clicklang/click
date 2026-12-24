@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
+          "identity": "33bd88382cd9a1814dc6c6acc21412bd3a71e317895302347360b61dbe41d2c0",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/integers_cpp/integers.cpp.click-cpp.json",
               "sha256": "69a347cde93cef00678f259085abe2d1cb8bfaf54b294a5157845d2139d1988b"
             },
-            "identity": "b451fbc466e8f89ec875c572ddba82c2b7fb133f46c602887899c061f54032d2",
+            "identity": "287f0323a02ea29282e9c0e13f25d77ad8eb007215bef402a87946fa3f7dcc44",
             "inputs": {
               "$unit/integers.cpp": "f870461de694ef93625ee5dc96962d1562bb9e7ba0bd8f7021560ff4e03fa090"
             }

@@ -1948,6 +1948,25 @@ impl CppExport {
                 &mut visited,
             )?;
         }
+        // An object's conversion to its base class brings the overrides it
+        // carries, though no call here reaches them. One more override only
+        // asks for one more proof.
+        for function in self.all_functions() {
+            if function
+                .virtual_method
+                .as_ref()
+                .is_some_and(|method| !method.overrides.is_empty())
+            {
+                validate_reachable_calls(
+                    &function.declaration_id,
+                    &functions,
+                    &records,
+                    self.exception_behavior,
+                    &mut visiting,
+                    &mut visited,
+                )?;
+            }
+        }
         // A reachable override brings the methods it overrides, whose
         // contracts it refines, though no call may reach them; a generic
         // method's reachable instance brings the method it is an instance of.
@@ -2954,7 +2973,6 @@ impl CppFunction {
     fn validate_external(&self, records: &RecordIndex<'_>) -> Result<(), String> {
         if !self.body.is_empty()
             || !self.declared_noexcept
-            || self.virtual_method.is_some()
             || self.generic_instance.is_some()
             || !matches!(
                 self.function_kind,

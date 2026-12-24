@@ -160,7 +160,7 @@ impl TermRewrite<'_> {
                         .flatten()
                 })
         };
-        let mut sources = HashMap::<MachineIntegerType, KernelTerm>::new();
+        let mut sources = HashMap::new();
         let mut replacements = HashMap::<MachineIntegerType, KernelTerm>::new();
         let mut guards = HashMap::<u64, (Option<bool>, KernelTerm, bool)>::new();
         let mut pending = vec![(root.clone(), false)];
@@ -201,9 +201,14 @@ impl TermRewrite<'_> {
                     .variable()
                     .is_some_and(|variable| self.scope.program_values.contains_key(variable))
             {
+                let native = self
+                    .written_words
+                    .and_then(|words| words.source_for(&term, format));
                 let source = sources
-                    .entry(format)
-                    .or_insert_with(|| from.with_machine_observation_type(format));
+                    .entry((format, native.is_some()))
+                    .or_insert_with(|| {
+                        native.unwrap_or(from).with_machine_observation_type(format)
+                    });
                 let mut matches = *source == term;
                 let through_conversion = || {
                     root.has_machine_conversions()
@@ -224,7 +229,7 @@ impl TermRewrite<'_> {
                     let Some(found) = self
                         .bitvector_matcher
                         .get_or_insert_with(|| Box::new(MachineSourceMatcher::new(source_view)))
-                        .matches(format, &term)
+                        .matches_roots(source, &term)
                     else {
                         self.integer_work_exhausted = true;
                         return None;
