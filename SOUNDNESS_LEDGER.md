@@ -2198,3 +2198,4 @@ generated in resource bodies. Speed not measured.
 - 23:39 (real): #7902 01911842 lane 11 attack CLEAN (499). Rust subset ~23:50. `e + i == r + i` two params (real uninit read, master too) -> lane 5.
 - 23:40 (real): #7902 01911842 gate 11,044/11,044 + clippy + CI ok. Left: 26 (00:15), 24, 19 (23:45), 1 cost, 11 Rust, USER YES. Version: whichever of #7752/#7902 is ready first takes 113.
 - 23:39 (real): row 325 WIDER: any `requires y ==/!= &q->a + <nonzero>` makes entry premises contradictory (proves 0 == 1), from #7886. Lane 9 finds cause; if no small fix by 00:30 UTC ask user to revert #7886 (reopens 244).
+- 23:39 (real): #7902 01911842 Rust 437/441, all 4 failures master (3 rust_slice, 1 outdated message in 7888 nightly test, lane 20 prepares edit -> USER). #7752 suite compiling.
