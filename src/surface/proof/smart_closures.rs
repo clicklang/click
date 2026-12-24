@@ -3409,7 +3409,7 @@ impl<'a> Proof<'a> {
             None
         };
         if let Some(surface) = recorded {
-            let surface = self.anchor_shadowed_entry_slice_ranges(surface.clone(), requirement);
+            let surface = self.anchor_entry_separation_ranges(surface.clone(), requirement);
             let lowered = self
                 .lower_surface_goal(&surface, "recorded tactic requirement")
                 .map_err(|error| error.with_kind(crate::surface::ClickErrorKind::Internal))?;
@@ -3504,7 +3504,7 @@ impl<'a> Proof<'a> {
             execution_view.surface_propositions,
         );
         let admit = |candidate: SyntaxProposition| {
-            let candidate = self.anchor_shadowed_entry_slice_ranges(candidate, requirement);
+            let candidate = self.anchor_entry_separation_ranges(candidate, requirement);
             let lowered = self
                 .lower_surface_goal(&candidate, "step obligation")
                 .ok()?;
@@ -3592,7 +3592,7 @@ impl<'a> Proof<'a> {
 
     /// Keep an incoming slice descriptor at function entry when a local
     /// shadows its name. Both the base and bounds belong to that scope.
-    fn anchor_shadowed_entry_slice_ranges(
+    fn anchor_entry_separation_ranges(
         &self,
         mut surface: SyntaxProposition,
         requirement: &UnresolvedRequirement,
@@ -3615,45 +3615,38 @@ impl<'a> Proof<'a> {
         else {
             return surface;
         };
-        let source_at_entry = |resource: &Resource| {
-            let Resource::Memory(range) = resource else {
-                return None;
-            };
-            let segment = entry.ranges.get(range)?;
-            // A slice parameter's range `bytes[0..bytes.len()]`, once a
-            // local hides `bytes`, is the parameter's at entry.
-            let ContractSegmentSurface::Range {
-                end: SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(slice)),
-                ..
-            } = &segment.surface
-            else {
-                return None;
-            };
-            let ProgramExpression::Variable(name @ crate::kernel::BindingName::Named(_)) =
-                slice.as_ref()
-            else {
-                return None;
-            };
-            execution
-                .core
-                .state
-                .locals()
-                .visible_local_declaration(name.source_name())
-                .is_some()
-                .then(|| ResourceSubject::At {
-                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                        region: CodeRegionRef::Function,
-                        kind: ProgramPointKind::Entry,
-                    }),
-                    resource: Box::new(ResourceSubject::Memory(segment.clone())),
-                })
-        };
-        if let Some(source) = source_at_entry(required_left) {
-            *left = source;
+        // An entry clause names the values at function entry. A later write
+        // can rebind a parameter just as a local can hide a slice parameter.
+        // Keep that provenance on each matching leaf, including mixed stars
+        // whose other resources only exist in the current state.
+        fn anchor(
+            subject: &mut ResourceSubject,
+            resource: &Resource,
+            entry: &EntrySeparationSources,
+        ) {
+            match resource {
+                Resource::Star(pair) => {
+                    if let ResourceSubject::Star(left, right) = subject {
+                        anchor(left, &pair.0, entry);
+                        anchor(right, &pair.1, entry);
+                    }
+                }
+                Resource::Memory(range) => {
+                    if let Some(segment) = entry.ranges.get(range) {
+                        *subject = ResourceSubject::At {
+                            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                                region: CodeRegionRef::Function,
+                                kind: ProgramPointKind::Entry,
+                            }),
+                            resource: Box::new(ResourceSubject::Memory(segment.clone())),
+                        };
+                    }
+                }
+                _ => {}
+            }
         }
-        if let Some(source) = source_at_entry(required_right) {
-            *right = source;
-        }
+        anchor(left, required_left, entry);
+        anchor(right, required_right, entry);
         surface
     }
 }

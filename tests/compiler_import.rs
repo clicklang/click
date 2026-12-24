@@ -2856,3 +2856,43 @@ int32 f(Buf* b, Buf* s, uint8* a, uint64 n) {
     let imports = load_imports(&project.config()).unwrap();
     verify_c_prepared_sources(proof, &imports).unwrap();
 }
+
+#[test]
+fn replay_regression_entry_views_survive_parameter_increment() {
+    for extra_view in ["", "views y[0..1];"] {
+        let project = Project::new();
+        configure_userspace(&project);
+        // Taking q's address makes both assignments require separation
+        // from the same borrowed bytes, even after x advances.
+        let c = r"void f(unsigned char *x, unsigned char *y) {
+    unsigned char q = 0;
+    x++;
+    q = 1;
+    (void)&q;
+}
+";
+        let proof = format!(
+            r#"verifying "main.c";
+void f(uint8* x, uint8* y) {{
+    {extra_view}
+    views x[0..2];
+    ensures true;
+}} by {{
+    step_until(function.exit);
+}}
+"#
+        );
+        fs::write(project.0.join("main.c"), c).unwrap();
+        create_lock(&project.config()).unwrap();
+        let imports = load_imports(&project.config()).unwrap();
+        let inputs = ProgramInputs::Prepared(&imports);
+        let label = claims::claim(&proof, &inputs, "} ‸by");
+        let expanded =
+            click::surface::expand_c_prepared_claim_source_by_label(&proof, &imports, &label)
+                .unwrap();
+        click::surface::without_implicit_solve_for_claim(&label, || {
+            verify_c_prepared_sources(&expanded, &imports).map_err(|error| error.report())
+        })
+        .unwrap();
+    }
+}
