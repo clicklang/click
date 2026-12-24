@@ -4064,6 +4064,12 @@ impl Parser {
         // A `-> Integer` body is read where its result is used.
         let body = if return_type == ClickType::Integer {
             self.at_integer_position(body)
+        } else if return_type == ClickType::Program(InterfaceType::UInt128)
+            && integer_inference::contextual(&body)
+        {
+            // Unsuffixed operands need the full result width. There is
+            // no C promotion from an int literal to a Click uint128 sum.
+            self.integer_type_context(body, return_type.clone())?
         } else {
             body
         };
@@ -6158,6 +6164,13 @@ impl Parser {
                     .collect_termination_loop_clauses(&mut loop_clauses);
             }
             if let Some(clause) = loop_clauses.iter().find(|clause| clause.diverges()) {
+                if self.language == SourceLanguage::Cpp {
+                    return Err(self.error(format!(
+                        "{} in `{}` is declared `diverges`, but a C++ function requires a terminating contract: C++ makes an endless loop undefined behavior, so rank the loop with `decreases`",
+                        loop_clause_description(clause.label()),
+                        signature.name()
+                    )));
+                }
                 return Err(self.error(format!(
                     "{} in `{}` is declared `diverges`, so `{}` must be declared `diverges` too",
                     loop_clause_description(clause.label()),

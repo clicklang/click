@@ -328,7 +328,7 @@ pub(crate) fn project_dependency_closure_with_options(
         }
         let runs = emitted[index] || is_file_scope_asm(&item.tokens);
         if let Some((at, cause)) = item.tokens.iter().enumerate().find_map(|(at, _)| {
-            rebinds_symbol(&item.tokens[at..], runs, &is_used).map(|cause| (at, cause))
+            rebinds_symbol(&item.tokens[at..], runs, is_used).map(|cause| (at, cause))
         }) {
             // Tokens borrow `source`, so the assembly's own line is the number
             // of lines before it, not the line its declaration starts on.
@@ -489,7 +489,7 @@ fn is_harmless(statement: &str, is_used: impl Fn(&str) -> bool) -> bool {
         }
         ".asciz" | ".string" => {
             // Whole strings: quotes in pairs, and no escapes.
-            only(rest, b"\"") && rest.matches('"').count() % 2 == 0
+            only(rest, b"\"") && rest.matches('"').count().is_multiple_of(2)
         }
         ".type" => {
             only(rest, b"")

@@ -87,7 +87,9 @@ fn checked_operator_children(root: &KernelTerm) -> Option<&[KernelTerm]> {
             format,
             operator,
             arguments,
-        } if format.bits() < 32 && crate::kernel::is_native_narrow_operator(*operator) => {
+        } if (format.bits() < 32 && crate::kernel::is_native_narrow_operator(*operator))
+            || (*format == MachineIntegerType::UInt128 && operator.is_uint128_operator()) =>
+        {
             Some(arguments)
         }
         KernelTermNode::MachineUnary {
@@ -97,9 +99,9 @@ fn checked_operator_children(root: &KernelTerm) -> Option<&[KernelTerm]> {
     }
 }
 
-/// Fold only literal operands of a narrow operator. The original narrow format
+/// Fold only literal operands of a modular operator. The original format
 /// and the shift count's independent width survive a symbolic or refused fold.
-fn normalize_narrow_operator(term: &KernelTerm, children: &[KernelTerm]) -> KernelTerm {
+fn normalize_modular_operator(term: &KernelTerm, children: &[KernelTerm]) -> KernelTerm {
     use KernelTermNode as N;
     let literal = |format, child| match MachineOperandView::Shared(child).written_literal_bits() {
         Some((written, bits)) if written == format => Some(bits),
@@ -121,7 +123,7 @@ fn normalize_narrow_operator(term: &KernelTerm, children: &[KernelTerm]) -> Kern
                     .map(u128::from)
             };
             let folded = literal(*format, left).and_then(|left| {
-                operator.evaluate_narrow(*format, left, literal(*format, right).or_else(count)?)
+                operator.evaluate_modular(*format, left, literal(*format, right).or_else(count)?)
             });
             if let Some(bits) = folded {
                 KernelTerm::written_machine_literal(*format, bits)
@@ -141,7 +143,7 @@ fn normalize_narrow_operator(term: &KernelTerm, children: &[KernelTerm]) -> Kern
                 KernelTerm::machine_unary_shared(*format, *operator, operand.clone())
             }
         }
-        _ => unreachable!("narrow operator and its operands"),
+        _ => unreachable!("modular operator and its operands"),
     };
     result.with_machine_observation_type(format(term))
 }
@@ -328,9 +330,9 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 let result = if matches!(
                     term.node(),
                     N::MachineBinary { format, .. } | N::MachineUnary { format, .. }
-                    if format.bits() < 32
+                    if format.bits() < 32 || *format == MachineIntegerType::UInt128
                 ) {
-                    normalize_narrow_operator(term, &children)
+                    normalize_modular_operator(term, &children)
                 } else {
                     crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(
                         term, &children,

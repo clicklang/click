@@ -636,7 +636,7 @@ does not act on them and they are accepted and ignored.
 | `__builtin_unreachable`, `__builtin_assume`, `assume` statement attribute | Refused in every mode | Unchecked promises the frontend never accepted. |
 | `cold`, `hot`, `noinline`, `warn_unused_result`, `nonstring` | Refused in every mode | Harmless to the optimizer's semantics (layout, inlining, and diagnostics only), but not supported by the frontend. |
 | `always_inline`, `gnu_inline`, `nothrow`, `weak`, `deprecated`, `unused`, `no_instrument_function` | Accepted | Inlining choice, linkage, or diagnostics; C has no exceptions for `nothrow` to promise about. |
-| `__builtin_expect` | Accepted | A branch-probability hint; its value is its first operand. |
+| `__builtin_expect` | Accepted | A branch-probability hint; its value is its first operand, converted to `long`. |
 
 A C++ unit refuses, at an optimizing level, `nonnull` (on the function or a
 parameter), `returns_nonnull`, `const`, `pure`, `leaf`, `noreturn` (also as
@@ -707,6 +707,22 @@ signed overflow, null or out-of-bounds access, and reads of uninitialized
 storage, which Click refuses to prove. The three safety options turn off the
 remaining assumptions Click does not make: type-based aliasing, overflow, and
 null-check deletion.
+
+Clang does assume, from `-O1` and in C11 and later, that a C loop ends when its
+controlling expression is not a constant. What Click proves about a `diverges`
+function holds for a Clang build only with `-fno-finite-loops`.
+
+Click rounds each floating-point operation separately, and a compiler may
+instead compute `a * b + c` in one step, rounding once. Build C that uses
+`float` or `double` with `-ffp-contract=off`. Clang contracts by default: from
+`-O1` it does so when it folds constants, and it does so in any build for a
+processor with fused multiply-add. GCC contracts for such a processor
+(`-mfma`, `-march=haswell`) unless it is given an ISO standard such as
+`-std=c11`. Without the flag a verified result can differ from the program's:
+`a * a + c == 0.0` with `a = 1.0000000000000002` and
+`c = -1.0000000000000004` is true to Click and false from Clang at `-O2`.
+A capture runs GCC with `-std=c11` or `-std=gnu11` and refuses the options that
+select such a processor or relax floating point, such as `-ffast-math`.
 
 ## Dependency-closure projection
 
