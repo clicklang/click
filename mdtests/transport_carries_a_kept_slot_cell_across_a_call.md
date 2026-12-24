@@ -90,7 +90,11 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
     apply(separation::separate_restrict(memory(*pool) * b, memory(*first), memory(*pool) * b, memory(first->at)));
 
     have separate(memory(*pool), memory(pool->data[first_at..first_end])) by { close(); }
-    have separate(b, memory(pool->data[first_at..first_end])) by { close(); }
+    have separate(b, memory(first_data[first_at..first_end])) by { close(); }
+    have separate(b, memory(pool->data[first_at..first_end])) by {
+        rewrite(pool->data, first_data);
+        close();
+    }
     apply(separation::separate_star(memory(*pool), b, memory(pool->data[first_at..first_end])));
     apply(separation::contains_element(pool->data, first_at, first_end, first_at));
     have contains(memory(pool->data[first_at]), memory(*(pool->data + first_at))) by { close(); }
