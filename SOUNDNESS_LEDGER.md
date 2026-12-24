@@ -422,6 +422,7 @@ local libc++ copy, which is not included.
 | 316 | 21 | SEVERE a call that hands back unwritten memory reached only through a loaded pointer inside a consumed resource (`box(p)` with `p->d == d`, or a list's `next`) keeps the record that `*d` was written, so a read of it verifies | the forgetting in 301 follows stated names, not loads inside a consumed resource | open; lane 21 after 303+301; on master and 65335b23 |
 | 317 | 3 | `memcpy` may put a byte other than 0 or 1 into a `_Bool` field that is not at the start of the destination; `r == 0 or r == 1` is proved and gcc -O0 returns 0; `soundness-repro/317` | the bool check looks only at the destination's first address | DUPLICATE of row 139 |
 | 318 | 14 | SEVERE: a `contains` or `separate` fact about a resource outlives unfolding it and refolding it around another pointer; a function returning 1 proved to return 7 on master; `soundness-repro/318` | facts name a resource by its arguments, not by the held instance | open; lanes 14+17 design; 72 does NOT refuse it; lane 17 instance step (in #7710) does |
+| 319 | 11 | memory handed over in one call and returned unwritten by a later assumed (`extern`) call is still read as written, as with an external allocator that reuses an address; with every function verified it is refused | needs an `extern`; on master and on #7902 | open; lane 21 has the program; follow-up to #7902 |
 
 ## Large findings
 
@@ -2115,3 +2116,4 @@ generated in resource bodies. Speed not measured.
 - 21:32 (real): #7710 new shape 87e77d06c4 (lane 14 branch): total +1,590/-235, rule +77/-5; also loses viewable(...) by arguments, named instances still work; gate running. #7903 = 314/315 draft.
 - 21:33 (real): 310 head 7b09d3a225 clean (17 Rust failures = master), PR text coming, open with auto-merge. 281+311: +860/-145, 21 layouts attacked, none false; repr(packed) generics refused (loss to tell).
 - 21:33 (real): #7902 text: memcpy loss widened (plain memcpy through pointer params of a call-unwritten partly rewritten range). OPEN: lane 26 has ONE false program 65335b23 refused and a9274537 accepts (old master too): lane 21 finds cause; HOLD #7902 until answered.
+- 21:35 (real): lane 11 attack on #7902 a9274537: previous hole fixed, no regression; new row 319 (extern allocator reuse, master too). Rust suite running. 313 found / 277 closed.
