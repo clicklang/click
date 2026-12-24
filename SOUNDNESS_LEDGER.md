@@ -2081,3 +2081,4 @@ generated in resource bodies. Speed not measured.
 - 20:46 (real): instance step NOT enough: predicate hiding a separation still proves 7; also breaks true `ensures contains(r(0), *b)`. Lane 17 now builds the BLUNT rule first (no separate/contains about pointer-hiding resources) and tests whether it closes 318 + 228 even WITHOUT #7710 (1,516 lines).
 - 20:49 (real): check-in; next 21:50. #7893 in the queue build; 309 88771b1b cJSON 30/30, rerun on e9a1697a.
 - 20:53 (real): #7893 MERGED (181), master v109, 276 closed. #7894 (312) at a8f148d3ab v110, auto-merge ON. Leftover of 181(b): odd spelling WRITE_ONCE(x, n-->__value): ask lane 4 whether #7893 covers it.
+- 20:52 (real): 181 fully closed (odd spelling fixed by #7728). Lane 4 now attacks #7895 (bounds), report only.
