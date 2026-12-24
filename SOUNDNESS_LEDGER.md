@@ -1633,3 +1633,4 @@ generated in resource bodies. Speed not measured.
 - 05:51: item 6 OPENED as #7840 (d281905e), auto-merge OFF until lane 19's nightly unit tests pass.
 - 05:54: row 294: lane 4 1c9695ca (150 source lines; gate passes), quoted form refused, but refuses an absent `__has_include("config.h")`: ASK THE USER (after 287); lane 4 costing "ask the real compiler".
 - 05:56: row 294 options: (A) as pushed, 150 lines, refuses absent own header; (B, recommended) also ask the real compiler, ~190 lines with absences recorded in the lock, accepts absent config.h, trusts the capture machine has the build machine's headers. For tomorrow.
+- 05:59: item 9 OPENED as #7841 (lane 16, 3a5647ed), auto-merge OFF until cJSON. It extends row 46 (unwritten bytes viewed through a named resource) to function-call lengths; leaves two false refusals for a separate fix.
