@@ -1867,3 +1867,4 @@ generated in resource bodies. Speed not measured.
 - 14:12 (real): cJSON: row 62 + lane 12 PASS 30/30. cJSON repair b7eb421f clippy clean: ALL CHECKS DONE, only user yes + CI. Question to user is now TWELVE (adds #7866 with 5-step proof edit).
 - 14:15 (real): lane 2 #7833 repair: 64-bit param fixed too; scaling flake 0/300 (39/200 on master); final gate/nightly ~16:15; asked to push branch now + text.
 - 14:17 (real): #7833 repair PUSHED 717371db on claude/soundness-02-nightly-repairs (+77/-2 src), text pr7833.md ("checks running" to fill), title "Repair three regressions from the non-null rule for zero-count memory calls". Needs user (2 mdtests edited). THIRTEENTH.
+- 14:19 (real): #7866 repaired head f576fecd pushed (draft), body updated; gate 10,977; lanes 1, 19 rerunning. Possible new hole: back(a+2) `result + 2 == u` then q[3] read (lane 21), being checked against #7827.
