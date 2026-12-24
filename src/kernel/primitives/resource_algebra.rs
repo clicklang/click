@@ -8327,6 +8327,32 @@ impl ResourceContext {
         }
     }
 
+    /// The owner whose range is written from the object's own pointer, as the
+    /// clause that left the object unwritten is: one index lookup, which asks
+    /// the facts nothing about places.
+    fn owner_written_at_object(
+        &self,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> Option<(ResourceEntryId, &MemoryRange)> {
+        let held_at = |base: &Address| {
+            let entries = self.storage.index.memory_by_base.get(base)?;
+            // Few clauses share a base. A longer list is left to the search.
+            entries.iter().take(4).find_map(|entry| {
+                let fact = self.fact(*entry);
+                let range = fact.memory_own_range()?;
+                (range.constant_byte_access(object, size) == Some(true)
+                    && fact.has_proven_positive_quantity(assumptions))
+                .then_some((*entry, range))
+            })
+        };
+        held_at(object).or_else(|| {
+            let base = object.object_base();
+            (base != *object).then(|| held_at(&base)).flatten()
+        })
+    }
+
     /// The independent owners that together hold the `size` bytes at
     /// `object`. A call can hand an object back in consecutive pieces, so
     /// there may be several; the cost is one lookup for each.
@@ -8339,7 +8365,10 @@ impl ResourceContext {
         let independent = |(owner, range): (ResourceEntryId, _)| {
             (self.source_entry(owner) == Some(owner)).then_some((owner, range))
         };
-        if let Some(whole) = self.owned_memory_member_covering_access(object, size, assumptions) {
+        let whole = self
+            .owner_written_at_object(object, size, assumptions)
+            .or_else(|| self.owned_memory_member_covering_access(object, size, assumptions));
+        if let Some(whole) = whole {
             return Some(vec![independent(whole)?]);
         }
         let mut owners = Vec::new();
