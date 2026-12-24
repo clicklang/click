@@ -1665,8 +1665,8 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
         mdtest_sources("mdtests/preserve_apply_names_its_missing_viewable.md");
     check_ranked_search_without_transport(&source, &c_sources);
 
-    // The pointer and length are unchanged. Either observation can
-    // establish viewability for the saved pointer.
+    // The premise is owed at `iter`, where the saved array is read. The
+    // observation at the start of the body establishes it there.
     let without_saved = source.replace("observe(at(iter, visited)[0..n]);", "");
     assert_ne!(without_saved, source);
     let without_observation = without_saved.replace("observe(visited[0..n]);", "");
@@ -1680,8 +1680,9 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
     let report = error.report();
     assert!(
         report.contains("theorem `unmarked_point_update` has an unproved obligation")
-            && report
-                .contains("viewable(memory(at(statement(1).statement(0).entry, visited)[0..n]))"),
+            && report.contains(
+                "(let x = n; prop { at(statement(1).statement(0).entry, viewable(memory(visited[0..x]))) })"
+            ),
         "{report}"
     );
 }

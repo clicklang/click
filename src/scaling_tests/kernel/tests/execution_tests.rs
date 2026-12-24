@@ -648,3 +648,53 @@ fn maintenance_join_ignores_ambient_facts() {
         "{work:?}"
     );
 }
+
+/// Returning the address of a local mints one unknown address, whatever
+/// number of locals, ended objects and earlier such addresses the path holds.
+#[test]
+fn returning_a_locals_address_ignores_other_locals_and_ended_objects() {
+    let samples = [16usize, 256, 4096].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut state = ExecutionState::new();
+        for index in 0..count {
+            state = execute_declaration(
+                &state,
+                &program_declare(&format!("other{index}"), ProgramType::Int32),
+            );
+        }
+        let mut memory = state.memory().clone();
+        for index in 0..count {
+            memory.end_unknown_local(crate::kernel::primitives::AddressBase::Symbolic(Variable(
+                940_000 + index as u64,
+            )));
+        }
+        state.set_memory(memory);
+        let state = execute_declaration(&state, &program_declare("x", ProgramType::Int32));
+        let local = state.locals().slot("x").unwrap().clone();
+        let statement = program_return(crate::kernel::program_expression::addr_of("x"));
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            execute_execution_statement_paths(
+                &state,
+                &statement,
+                &PureFactContext::new(),
+                ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+                &mut ExecutionBudget::default(),
+            )
+            .unwrap()
+        });
+        let [path] = paths.as_slice() else {
+            panic!("one return path: {paths:?}");
+        };
+        let StatementOutcome::Return { value, state } = &path.outcome else {
+            panic!("a return: {path:?}");
+        };
+        let returned = value.pointer().expect("a pointer result").address();
+        assert_ne!(returned.base, local.base);
+        assert!(state.memory().is_ended_local_block(&returned.base));
+        work
+    });
+    assert!(
+        samples[2] <= samples[0] + 64,
+        "work grows with unrelated locals: {samples:?}"
+    );
+}

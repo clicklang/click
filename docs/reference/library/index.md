@@ -7746,6 +7746,8 @@ Click does not verify an implementation of the external function.
 
 ```click
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
+    requires bytes == 0u64 implies source != 0;
     views source[0..bytes];
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
@@ -7769,6 +7771,15 @@ destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
 effect is bound to this declaration, not to the name `memcpy`.
 
+Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
+`-O2` deletes a later null test of either one
+([`mdtests/memcpy_of_no_bytes_needs_a_destination.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_no_bytes_needs_a_destination.md)).
+The requirement holds when the caller knows `bytes` is not zero. A caller that
+owns or views at least one byte at the pointer proves it with
+[`separation::viewable_offset_nonnull`](#separationviewable_offset_nonnull)
+([`mdtests/byte_functions_accept_no_bytes_at_non_null_pointers.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_functions_accept_no_bytes_at_non_null_pointers.md)).
+`memcmp` and `memset` have the same requirement.
+
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
 **Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) checks its typed-copy effect, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
@@ -7777,6 +7788,8 @@ effect is bound to this declaration, not to the name `memcpy`.
 
 ```click
 int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
+    requires bytes == 0u64 implies left != 0;
+    requires bytes == 0u64 implies right != 0;
     views left[0..bytes];
     views right[0..bytes];
     requires forall (k: uint64) { k < bytes implies defined(left[k]) and defined(right[k]) };
@@ -7784,7 +7797,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 }
 ```
 
-**Meaning:** Reads both `bytes`-long byte ranges (a `size_t` count, as in C) under views, without mutation. Equal ranges yield zero. For unequal ranges, the first differing byte determines the sign, with both bytes interpreted as unsigned: smaller left means negative and larger left means positive. No exact magnitude is promised. Views are shared, so one viewed or owned range can be both operands. The zero-count case yields zero. The external contract is an assumption about the C library; the `bytes::comparison_*` theorems are checked consequences of its comparison relation.
+**Meaning:** Reads both `bytes`-long byte ranges (a `size_t` count, as in C) under views, without mutation. Equal ranges yield zero. For unequal ranges, the first differing byte determines the sign, with both bytes interpreted as unsigned: smaller left means negative and larger left means positive. No exact magnitude is promised. Views are shared, so one viewed or owned range can be both operands. The zero-count case yields zero; both pointers must be non-null there too, as for [`memcpy`](#memcpy). The external contract is an assumption about the C library; the `bytes::comparison_*` theorems are checked consequences of its comparison relation.
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
@@ -7794,6 +7807,7 @@ int32 memcmp(const uint8 left[], const uint8 right[], uint64 bytes) {
 
 ```click
 uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
+    requires bytes == 0u64 implies destination != 0;
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures (0u64..bytes).all(|k| {
@@ -7805,7 +7819,8 @@ uint8* memset(uint8 destination[], int32 value, uint64 bytes) {
 **Meaning:** Fills `bytes` bytes (a `size_t` count, as in C) of an owned
 destination with `value` converted to `unsigned char`, and returns the
 destination pointer. Every `int32` fill value is accepted. Conversion reduces
-it modulo 256: `-1` fills with 255 and `300` fills with 44.
+it modulo 256: `-1` fills with 255 and `300` fills with 44. The destination must
+be non-null even for a zero count, as for [`memcpy`](#memcpy).
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
@@ -10760,6 +10775,8 @@ theorem separate_emp(A: Resource) { ensures separate(separation::emp, A); }
 ```click
 theorem separate_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[i]), memory(p[j]));
 }
 ```
@@ -10774,7 +10791,17 @@ an interval or inspecting memory history. These are logical resource descriptors
 the law grants no ownership or permission to read or write either element.
 Executable pointer arithmetic and accesses retain their normal definedness checks.
 
-The premise is the disequality of the index values at type `I`. For an
+Addresses repeat after 2^64 bytes: for a `uint64*` `p`, `p + 2305843009213693952u64`
+is `p` again. The last two premises say that both elements lie within one such
+span, whichever comes first. `sizeof(T)` is the element's size at each use. The
+index types alone prove them for every `int32` index and for one-byte elements,
+and there `apply` asks for nothing. For other 64-bit indices, `apply` proves them
+from bounds on the indices: a constant one, or `i < n` and `j < n` where
+`p[0..n]` is owned or viewed
+([`element_addresses_repeat_after_the_address_space.md`](https://github.com/clicklang/click/blob/master/mdtests/element_addresses_repeat_after_the_address_space.md),
+[`owned_elements_at_64_bit_indices_are_separate.md`](https://github.com/clicklang/click/blob/master/mdtests/owned_elements_at_64_bit_indices_are_separate.md)).
+
+The first premise is the disequality of the index values at type `I`. For an
 `int32` index `m - 1` that is `((m - 1) as int32) != 0`, not the
 mathematical Integer fact `m - 1 != 0`, which is a
 different proposition. State the word fact with `have ((m - 1) as int32) != 0 by
@@ -10790,6 +10817,8 @@ close();`, which `close()` proves from the Integer fact where the facts keep
 ```click
 theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures &p[i] != &p[j];
 }
 ```
@@ -10797,9 +10826,10 @@ theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
 **Meaning:** Unequal indices of one typed array give unequal element
 addresses. Like `separation::separate_elements`, both indices have the same inferred
 type `I` (`int32`, `int64`, or `uint64`), the addresses are the exact scaled
-offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the premise is the
+offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the first premise is the
 disequality of the index values at type `I`, such as
-`((m - 1) as int32) != 0` or `j != 0u64`. The law states only the address
+`((m - 1) as int32) != 0` or `j != 0u64`. The other two are the span premises of
+`separation::separate_elements`. The law states only the address
 disequality; it grants no ownership and checks no pointer arithmetic.
 `close()` applies it to a goal `&q[j] != &q[0]` after proving the index
 disequality. Expansion states the premise with `have` before `apply`
@@ -10872,6 +10902,7 @@ their usual evaluation obligations.
 theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
     requires lo <= mid;
     requires mid <= hi;
+    requires (to_integer(hi) - to_integer(lo)) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[lo..mid]), memory(p[mid..hi]));
 }
 ```
@@ -10880,8 +10911,10 @@ theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
 Either interval may be empty. The bounds share one index type (`int32` or
 `uint64`); descriptors use exact element coordinates, without endpoint
 subtraction or modular byte arithmetic. The law grants no ownership or access
-permission. Application requires both explicit ordering premises and does not
-inspect memory history or search for ranges.
+permission. Application requires both explicit ordering premises, and that the
+two intervals together span at most the 2^64 bytes after which addresses repeat;
+as in `separation::separate_elements`, `int32` bounds and one-byte elements prove
+that themselves. It does not inspect memory history or search for ranges.
 
 **Verified use:** [`mdtests/separation_adjacent_ranges.md`](https://github.com/clicklang/click/blob/master/mdtests/separation_adjacent_ranges.md).
 

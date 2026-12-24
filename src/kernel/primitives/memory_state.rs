@@ -10311,6 +10311,13 @@ impl SymbolicMemory {
                 .any(|block| !block.is_local_block() && !block.is_havoc_block())
     }
 
+    /// Records an ended object whose address is unknown.
+    pub(in crate::kernel) fn end_unknown_local(&mut self, base: AddressBase) {
+        let forgotten = std::sync::Arc::make_mut(&mut self.forgotten);
+        forgotten.ended_local_blocks.insert(base.clone());
+        forgotten.ended_addressable_local_blocks.insert(base);
+    }
+
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
@@ -10728,7 +10735,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10807,6 +10814,10 @@ impl ExecutionState {
             (
                 "whether an enclosing frame holds locals",
                 self.enclosing_frame_holds_locals != other.enclosing_frame_holds_locals,
+            ),
+            (
+                "whether the function returns a record",
+                self.returns_record != other.returns_record,
             ),
             ("the state", self != other),
         ];
@@ -10887,6 +10898,7 @@ impl ExecutionState {
             }
             && self.next_local_lifetime == other.next_local_lifetime
             && self.enclosing_frame_holds_locals == other.enclosing_frame_holds_locals
+            && self.returns_record == other.returns_record
     }
 
     /// Check restoration at a proof-only join. Compare the resource

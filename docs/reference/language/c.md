@@ -1209,7 +1209,11 @@ Supported C surface includes:
   after the parameter list. Supported function attributes may share a
   comma-separated list or appear in repeated `__attribute__((...))` groups.
   These annotations contribute no proof facts in the C model: bodies, calls, memory
-  effects, and safety obligations are checked as usual. It does not implement
+  effects, and safety obligations are checked as usual. Compilers do act on
+  them, so `nonnull`, `const` and `noreturn` are refused on a function the file
+  defines, calls or names as a value, unless it is a library function whose
+  contract implies the promise; `restrict` is supported only in a prototype
+  ([optimizer promises](../cli/capture.md#optimizer-promises)). It does not implement
   C++ exception semantics or use `leaf` to infer purity or absence of callbacks.
   Weak linkage and `returns_twice` are retained on declarations, but calls and
   function-address uses are refused until symbol availability or returning-twice
@@ -2152,6 +2156,9 @@ Separate occurrences can share storage, including a common suffix.
 For example, `"hello" + 1` and `"ello"` may compare equal or unequal
 (`mdtests/overlapping_string_literals_undecided.md`), and no proof shows two
 occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
+A resource that owns bytes of two occurrences is therefore not lent as a view
+(`mdtests/two_string_literals_do_not_back_a_view_of_a_pair.md`,
+`mdtests/a_folded_pair_of_string_literals_is_not_lent.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
