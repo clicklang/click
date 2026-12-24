@@ -2447,13 +2447,12 @@ pub(in crate::surface) fn prove_claims_by_implicit_tail(
 /// takes, when a claim reads the entry state: `if c { unfold(R(x)); ... }
 /// else { unfold(R(x)); }`, each arm executing to the exit.
 ///
-/// A resource whose body is `if c { owns S(..); }`, as an option of a box's
-/// type resource is, holds its contents only on one side of `c`. A claim
-/// that reads those contents at entry, `old(self.slot.value)`, needs them
-/// related to the reads the program makes after it has stored to the place,
-/// and the facts that relate them are the ones the unfolded body gives at
-/// entry. Splitting there is one case analysis on the resource's own
-/// condition, written out by expansion; the closer folds at the exit.
+/// A resource whose body is `if c { owns S(..); }` holds its contents
+/// only on one side of `c`. When a claim reads those contents at entry,
+/// unfolding there supplies facts that relate those reads to the ones
+/// the program makes after a store. Splitting there is one case analysis
+/// on the resource's own condition. Expansion writes out both arms,
+/// and the closer folds at the exit.
 fn entry_type_resource_split(
     function_block: &FunctionBlock,
     claims: &[FunctionClaimRef<'_>],
@@ -2481,9 +2480,25 @@ fn entry_type_resource_split(
         let definition = resource_environment.get(name)?;
         let body = definition.composite_body()?;
         let condition = body.condition()?;
-        let [inner @ ResourceClause::Declared { .. }] = body.contains() else {
+        let [
+            inner @ ResourceClause::Declared {
+                arguments: fields, ..
+            },
+        ] = body.contains()
+        else {
             return None;
         };
+        // A Boolean split cannot bind an enum's payload. Leave its
+        // resource folded for a call that takes the whole value. A match
+        // supplies the constructor when a proof needs to open it.
+        if fields.iter().any(|field| {
+            matches!(
+                field,
+                SyntaxTerm::ProgramExpression(crate::kernel::ProgramExpression::EnumField { .. })
+            )
+        }) {
+            return None;
+        }
         if definition.parameters().len() != arguments.len() {
             return None;
         }
