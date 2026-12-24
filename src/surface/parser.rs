@@ -15480,6 +15480,13 @@ impl Parser {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => self.contract_place_type(inner),
+            // `p + i` and `p - i` point where `p` does, to the same record.
+            SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
+                if self.contract_expression_struct_name(pointer).is_some()
+                    && self.contract_expression_struct_name(index).is_none() =>
+            {
+                self.contract_place_type(pointer)
+            }
             SyntaxTerm::Field {
                 field_type: Some(ty),
                 ..
@@ -16204,6 +16211,7 @@ impl Parser {
                 base,
                 offset_bytes,
                 lowered,
+                field,
                 ..
             } = &expression
             {
@@ -16238,6 +16246,12 @@ impl Parser {
                             record: Some(ProgramType::struct_type(name)),
                         },
                     });
+                }
+                // A field no layout resolved has no offset to address.
+                if matches!(lowered, ProgramExpression::Load(_)) {
+                    return Err(self.error(format!(
+                        "address-of field `{field}` requires a base whose record type is known"
+                    )));
                 }
                 let source_base = (**base).clone();
                 let Some(base) = contract_expression_as_program_expression(base) else {
