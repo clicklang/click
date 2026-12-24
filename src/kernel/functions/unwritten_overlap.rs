@@ -56,9 +56,9 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
-    memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
+    memory.any_unwritten_object_meets(pointer, width, |object, size, _| {
         // What permits the read may hold none of the object, at any index.
-        if i32::try_from(size).is_ok() && authority.is_apart_from(object, size, assumptions) {
+        if authority.is_apart_from(object, size, assumptions) {
             return false;
         }
         let (bases, range) = read.get_or_insert_with(|| {
@@ -77,11 +77,9 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
         }
         // Missing an equality is no proof that two pointers differ, so only
         // separate storage keeps the read out. An object of unknown length
-        // has no range to show separate.
-        if i32::try_from(size).is_err() {
-            return by_spelling;
-        }
-        !separate_from_object(object, size, pointer, width, assumptions)
+        // has no byte range to look a separation up by.
+        size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
+            || !separate_from_object(object, size, pointer, width, assumptions)
     })
 }
 
@@ -95,11 +93,7 @@ pub(super) fn input_may_meet_unwritten_object(
 ) -> bool {
     let start = range.start_pointer();
     let mut lent = None;
-    memory.any_unwritten_object_meets(&start, 1, |object, size, by_spelling| {
-        // An object of unknown length has no range to show separate.
-        if i32::try_from(size).is_err() {
-            return by_spelling;
-        }
+    memory.any_unwritten_object_meets(&start, 1, |object, size, _| {
         let (bases, authority) = lent.get_or_insert_with(|| {
             (
                 base_spellings(range.base(), assumptions),
@@ -222,8 +216,9 @@ fn proven_apart(
     ) {
         let bytes = |index: i64| index.checked_mul(i64::from(width));
         return bytes(last).is_some_and(|last| last <= object_start)
-            || bytes(first)
-                .is_some_and(|first| object_start.saturating_add(i64::from(size)) <= first);
+            || size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
+                && bytes(first)
+                    .is_some_and(|first| object_start.saturating_add(i64::from(size)) <= first);
     }
     let holds = |order: StoredConditionTerm| {
         assumptions.decide_boolean_operand(order.producer_view()) == Some(true)

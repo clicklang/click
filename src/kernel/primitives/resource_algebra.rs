@@ -8376,6 +8376,32 @@ impl ResourceContext {
         })
     }
 
+    /// Every owner written from the pointer of an object of unknown length, if
+    /// one of them starts where the object does. The clause that left the object
+    /// unwritten is one of them, or was split into several, and a stricter
+    /// answer only refuses more. Two index lookups, which ask the facts nothing.
+    fn owners_from_object(&self, object: &Address) -> Option<Vec<(ResourceEntryId, &MemoryRange)>> {
+        let root = object.object_base();
+        let mut owners = Vec::new();
+        for base in std::iter::once(object).chain((root != *object).then_some(&root)) {
+            let Some(entries) = self.storage.index.memory_by_base.get(base) else {
+                continue;
+            };
+            // Few clauses share a base. A longer list is left undecided.
+            if entries.len() > 4 {
+                return None;
+            }
+            owners.extend(entries.iter().filter_map(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                Some((*entry, self.fact(*entry).memory_own_range()?))
+            }));
+        }
+        owners
+            .iter()
+            .any(|(_, range)| range.start_pointer() == *object)
+            .then_some(owners)
+    }
+
     /// The independent owners that together hold the `size` bytes at
     /// `object`. A call can hand an object back in consecutive pieces, so
     /// there may be several; the cost is one lookup for each.
@@ -8388,6 +8414,10 @@ impl ResourceContext {
         let independent = |(owner, range): (ResourceEntryId, _)| {
             (self.source_entry(owner) == Some(owner)).then_some((owner, range))
         };
+        if size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN {
+            let owners = self.owners_from_object(object)?;
+            return owners.into_iter().map(independent).collect();
+        }
         let whole = self
             .owner_written_at_object(object, size, assumptions)
             .or_else(|| self.owned_memory_member_covering_access(object, size, assumptions));

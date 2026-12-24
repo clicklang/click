@@ -307,3 +307,58 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
         }
     }
 }
+
+/// Work of one read of `p[0]` and one call lent `p[0..n]`, beside `objects`
+/// unwritten ranges of unknown length under other pointers, each held with
+/// `beside` more clauses of its own pointer.
+fn unknown_length_work(objects: u32, beside: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let length = crate::kernel::test_terms::int32_var(Variable(980_000));
+    let range = |base: &Address, start: u32, end: &KernelTerm| {
+        let start = KernelTerm::int32_literal(start);
+        MemoryRange::new_with_element_width(base.clone(), &start, end, 1)
+    };
+    let lent = range(&parameter_address(990_000), 0, &length);
+    let first = range(&parameter_address(990_001), 0, &KernelTerm::int32_literal(4));
+    let mut memory = SymbolicMemory::new();
+    let mut held = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_memory(lent.clone()))
+        .unchecked_with_fact(ResourceFact::own_memory(first.clone()));
+    for index in 0..objects {
+        let object = parameter_address(1_000_000 + u64::from(index));
+        memory = memory
+            .with_uninitialized_object(object.clone(), SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+        held =
+            held.unchecked_with_fact(ResourceFact::own_memory(range(&object, 0, &length)));
+        for cell in 0..beside {
+            let end = KernelTerm::int32_literal(1_001 + 2 * cell);
+            let cell = range(&object, 1_000 + 2 * cell, &end);
+            held = held.unchecked_with_fact(ResourceFact::own_memory(cell));
+        }
+    }
+    let assumptions = PureFactContext::new();
+    // A pointer with many clauses is left undecided, at no greater cost.
+    let undecided = beside >= 4;
+    let (meets, read) = crate::instrumentation::measure_deterministic_work(|| {
+        let authority = held.designated_memory_read(first.base(), None, 4, &assumptions);
+        super::read_may_meet_unwritten_object(&memory, first.base(), 4, authority, &assumptions)
+    });
+    assert_eq!(meets, undecided, "read, {objects} objects, {beside} beside");
+    let (meets, call) = crate::instrumentation::measure_deterministic_work(|| {
+        super::super::unwritten_overlap::input_may_meet_unwritten_object(&memory, &lent, &held, &assumptions)
+    });
+    assert_eq!(meets, undecided, "call, {objects} objects, {beside} beside");
+    [read, call]
+}
+
+#[test]
+fn unwritten_ranges_of_unknown_length_are_checked_by_their_own_clauses() {
+    let objects = [16, 32, 64, 128].map(|objects| unknown_length_work(objects, 0));
+    for sizes in objects.windows(2) {
+        for (before, after) in sizes[0].iter().zip(sizes[1]) {
+            assert!(after <= 2 * before + 64, "{objects:?}");
+        }
+    }
+    let crowded = [8, 16, 32, 64].map(|beside| unknown_length_work(1, beside));
+    assert!(crowded.iter().all(|work| *work == crowded[0]), "{crowded:?}");
+}
