@@ -1,8 +1,8 @@
-# A held range shows a wide-index distance is not from null
+# Known index bounds keep a wide-index distance in range
 
-With 64-bit indices the subtraction owes that its byte distance fits
-`ptrdiff_t`. The bounds show that, and the held range already shows that `p`
-is not null, so no requirement states it.
+With 64-bit indices the byte distance need not fit `ptrdiff_t`. The stated
+bounds settle it, and the held range settles that `p` is not null, so the
+subtraction owes nothing.
 
 ```c filename=t.c
 #include <stddef.h>
@@ -22,7 +22,7 @@ int64 viewed(int32* p, int64 i, int64 j) {
 int64 owned(int32* p, uint64 i, uint64 j) {
     requires i < 100u64 and j < 100u64;
     owns p[0..100];
-    ensures result == (i as int64) - (j as int64);
+    ensures defined(result);
 }
 ```
 

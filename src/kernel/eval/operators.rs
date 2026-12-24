@@ -2434,9 +2434,41 @@ fn displaced_distance_guards(
 struct ElementDifference {
     left: SharedMachineIntegerTerm,
     right: SharedMachineIntegerTerm,
-    /// What makes the indices exact and keeps their byte distance in
-    /// `ptrdiff_t`.
+    /// What makes the indices exact.
     guards: Vec<PointerFormationGuard>,
+    /// What keeps their byte distance in `ptrdiff_t`, where the offsets as
+    /// written do not.
+    range: Vec<PointerFormationGuard>,
+}
+
+/// Whether both indices are known to lie within half the element distance
+/// that fits `ptrdiff_t`, so that their byte distance fits. Four lookups; an
+/// open one leaves the exact byte range owed.
+fn indices_known_near(
+    indices: [&SharedMachineIntegerTerm; 2],
+    byte_width: u32,
+    facts: &ExecutionFacts,
+    assumptions: &PureFactContext,
+) -> bool {
+    let limit = i64::MAX / i64::from(byte_width.max(1)) / 2;
+    indices.into_iter().all(|index| {
+        [
+            (CompareRelation::LessEqual, limit),
+            (CompareRelation::GreaterEqual, -limit),
+        ]
+        .into_iter()
+        .all(|(relation, limit)| {
+            let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                MachineIntegerType::Int64,
+                relation,
+                [
+                    index.operand_view(),
+                    MachineOperandView::Shared(&int64_literal(limit)),
+                ],
+            );
+            decide_stored_with_facts(assumptions, facts, &condition) == Some(true)
+        })
+    })
 }
 
 /// The element indices of two pointers whose offsets from one origin are whole
@@ -2525,6 +2557,7 @@ fn element_difference(
         Some(sum.unwrap_or_else(|| signed_coordinate(0)))
     };
     let (left, right) = (index(left)?, index(right)?);
+    let mut range = Vec::new();
     if let Some(bytes) = bytes {
         for bound in crate::kernel::machine_integer::definedness::ordinary_bounds(
             MachineIntegerType::Int64,
@@ -2533,13 +2566,14 @@ fn element_difference(
             let Proposition::ConditionIs(condition, value) = bound else {
                 unreachable!("ordinary range bound");
             };
-            guards.push(PointerFormationGuard { condition, value });
+            range.push(PointerFormationGuard { condition, value });
         }
     }
     Some(ElementDifference {
         left,
         right,
         guards,
+        range,
     })
 }
 
@@ -2603,7 +2637,8 @@ fn apply_pointer_difference(
     let Some(ElementDifference {
         left,
         right,
-        guards,
+        mut guards,
+        range,
     }) = element_difference(left, right, byte_width)
     else {
         // The operands are built on different terms, such as two reads of
@@ -2644,6 +2679,9 @@ fn apply_pointer_difference(
             },
         );
     };
+    if !range.is_empty() && !indices_known_near([&left, &right], byte_width, &facts, assumptions) {
+        guards.extend(range);
+    }
     // Check the signed readings in construction order, before subtracting
     // and checking the range of the ptrdiff_t result.
     let conditions = guards
@@ -2928,15 +2966,9 @@ fn apply_pointer_object_nonnull_guard(
     if pointer_has_object_provenance_evidence(state, pointer.address(), assumptions, &facts)
         || assumptions.allocation_known_nonnull(pointer.provenance())
     {
-        // The evidence settles the fact, so a later requirement of this
-        // operation does not owe it again.
         let mut facts = facts;
-        match decide_stored_with_facts(assumptions, &facts, &is_null) {
-            Some(true) => return Vec::new(),
-            Some(false) => {}
-            None => facts.push(ExecutionPureFact::certified(Proposition::condition_is(
-                is_null, false,
-            ))),
+        if add_condition_path_fact(&mut facts, assumptions, is_null, false).is_none() {
+            return Vec::new();
         }
         return apply(facts, obligations);
     }
