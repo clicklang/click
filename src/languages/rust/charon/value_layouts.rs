@@ -195,13 +195,19 @@ impl Adapter<'_> {
         // state them: an optional box's, that of the box, and a vector's, "a
         // (pointer, capacity, length) triplet".
         .or_else(|| {
+            let word = self
+                .krate
+                .target_information
+                .get(out::TARGET)?
+                .target_pointer_size;
+            let word = u32::try_from(word).ok()?;
             if matches!(ty, Type::Vec { .. }) {
-                return self.is_globally_allocated(t).then_some((24, 8));
+                return self.is_globally_allocated(t).then_some((3 * word, word));
             }
             let payload = self.option_payload(t)?;
             (matches!(self.ty(payload), Ok(Type::Box { .. }))
                 && self.is_globally_allocated(payload))
-            .then_some((8, 8))
+            .then_some((word, word))
         });
         if let Some(layout) = layout {
             self.value_layouts.borrow_mut().insert(ty.clone(), layout);
@@ -219,8 +225,7 @@ impl Adapter<'_> {
             _ => return false,
         };
         matches!(allocator, a::TyKind::Adt(r) if self.krate.type_decls.get(r.id)
-            .is_some_and(|decl| !decl.item_meta.is_local
-                && protocol::path(&decl.item_meta.name, &["alloc", "alloc", "Global"])))
+            .is_some_and(|decl| decl.item_meta.lang_item == Some(LangItem::GlobalAlloc)))
     }
 
     /// [`spelling`] of `t`, with each type parameter in scope at the type

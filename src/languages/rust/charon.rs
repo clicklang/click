@@ -1585,8 +1585,10 @@ impl Adapter<'_> {
         let [element, _allocator] = r.generics.types.as_raw_slice() else {
             return None;
         };
-        (!decl.item_meta.is_local && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
-            .then_some(element)
+        (!decl.item_meta.is_local
+            && decl.item_meta.diagnostic_item.as_deref() == Some("Vec")
+            && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
+        .then_some(element)
     }
     /// The `Ok` and `Err` payload types of a `core::result::Result<T, E>`.
     fn result_payloads<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
