@@ -2184,7 +2184,7 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
     if (!crate::kernel::eval::is_external_memory_pointer(source)
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && !state.memory().requires_explicit_scalar_ownership(source)
+        && !state.memory().requires_explicit_read_authority(source)
         && !assumptions.should_require_owned_expression_loads())
         || (assumptions.should_allow_symbolic_contract_loads()
             && !assumptions.should_require_owned_expression_loads())

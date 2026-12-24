@@ -1767,6 +1767,200 @@
         ],
         "pure": false
       }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Wrap>#i@F@put#i#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Wrap>#i",
+        "record_name": "Wrap__unsigned_int"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Wrap>#$@S@__click_T@F@put#S0_#",
+        "name": "Wrap__param_T_put",
+        "span": {
+          "end_column": 51,
+          "end_line": 8,
+          "file": "holders.cpp",
+          "start_column": 5,
+          "start_line": 8
+        }
+      },
+      "name": "Wrap__unsigned_int_put",
+      "parameter_type_spellings": [
+        "unsigned int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Wrap>#i@F@put#i#@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 8,
+            "file": "holders.cpp",
+            "start_column": 10,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Wrap>#i",
+              "is_const": false,
+              "kind": "record",
+              "name": "Wrap__unsigned_int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:holders.cpp@188@S@Wrap>#i@F@put#i#@x",
+          "name": "x",
+          "span": {
+            "end_column": 17,
+            "end_line": 8,
+            "file": "holders.cpp",
+            "start_column": 14,
+            "start_line": 8
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": false,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Wrap<unsigned int>",
+        "put"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 51,
+        "end_line": 8,
+        "file": "holders.cpp",
+        "start_column": 5,
+        "start_line": 8
+      },
+      "virtual": {
+        "overridden_by": [],
+        "overrides": [
+          {
+            "declaration_id": "c:@S@Holder>#i@F@put#i#",
+            "name": "Holder__unsigned_int_put",
+            "span": {
+              "end_column": 21,
+              "end_line": 2,
+              "file": "holders.cpp",
+              "start_column": 18,
+              "start_line": 2
+            }
+          }
+        ],
+        "pure": false
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Holder>#i@F@put#i#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Holder>#i",
+        "record_name": "Holder__unsigned_int"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Holder>#$@S@__click_T@F@put#S0_#",
+        "name": "Holder__param_T_put",
+        "span": {
+          "end_column": 39,
+          "end_line": 2,
+          "file": "holders.cpp",
+          "start_column": 5,
+          "start_line": 2
+        }
+      },
+      "name": "Holder__unsigned_int_put",
+      "parameter_type_spellings": [
+        "unsigned int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Holder>#i@F@put#i#@this",
+          "name": "self",
+          "span": {
+            "end_column": 21,
+            "end_line": 2,
+            "file": "holders.cpp",
+            "start_column": 18,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Holder>#i",
+              "is_const": false,
+              "kind": "record",
+              "name": "Holder__unsigned_int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:holders.cpp@55@S@Holder>#i@F@put#i#@x",
+          "name": "x",
+          "span": {
+            "end_column": 25,
+            "end_line": 2,
+            "file": "holders.cpp",
+            "start_column": 22,
+            "start_line": 2
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": false,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Holder<unsigned int>",
+        "put"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 39,
+        "end_line": 2,
+        "file": "holders.cpp",
+        "start_column": 5,
+        "start_line": 2
+      },
+      "virtual": {
+        "overridden_by": [
+          {
+            "declaration_id": "c:@S@Wrap>#i@F@put#i#",
+            "name": "Wrap__unsigned_int_put",
+            "span": {
+              "end_column": 13,
+              "end_line": 8,
+              "file": "holders.cpp",
+              "start_column": 10,
+              "start_line": 8
+            }
+          }
+        ],
+        "overrides": [],
+        "pure": true
+      }
     }
   ],
   "records": [

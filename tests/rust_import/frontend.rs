@@ -781,6 +781,82 @@ fn cargo_workspace_recaptures_one_member_with_shared_lock() {
     assert_eq!(original, fs::read_to_string(lock).unwrap());
 }
 
+#[test]
+#[ignore = "requires Cargo and the pinned Rust frontend"]
+fn cargo_capture_refuses_a_configured_cfg_it_does_not_compile_with() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    for (path, text) in [
+        ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n"),
+        (
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [lints.rust]\nunexpected_cfgs = \"allow\"\n",
+        ),
+        (
+            "app/src/lib.rs",
+            "#[cfg(five)]\npub fn value() -> u32 { 5 }\n\
+             #[cfg(not(five))]\npub fn value() -> u32 { 7 }\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "click.project.json",
+            r#"{"units":{"app":{"language":"rust","manifest":"app/Cargo.toml","roots":["app::value"]}}}"#,
+        ),
+        (
+            "value.click",
+            "verifying \"app/src/lib.rs\";\nfn app::value() -> u32 { ensures result == 7u32; }\n",
+        ),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let capture = || {
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["click", "capture", "value.click"])
+            .output()
+            .unwrap()
+    };
+    // `cargo build` compiles the body that returns 5 under each of these.
+    for (directory, config) in [
+        (".", "[build]\nrustflags = [\"--cfg\", \"five\"]\n"),
+        ("app", "[target.'cfg(unix)']\nrustflags = \"--cfg=five\"\n"),
+    ] {
+        let directory = root.join(directory).join(".cargo");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("config.toml"), config).unwrap();
+        let out = capture();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains("rustflags set `--cfg five`"),
+            "{config}: {error}"
+        );
+        assert!(!root.join(".click/captures/manifest.json").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+    // Flags that select no source still capture, as does another target's cfg.
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[build]\nrustflags = [\"-Dwarnings\", \"-Clink-arg=-s\"]\n\
+         [target.wasm32-unknown-unknown]\nrustflags = [\"--cfg\", \"five\"]\n",
+    )
+    .unwrap();
+    success(capture());
+    success(cli(
+        Path::new(env!("CARGO_BIN_EXE_click")),
+        &temp.path().join("home"),
+        &root,
+        &["verify", "--locked", "value.click"],
+    ));
+}
+
 const ALIAS_PROJECT: &str = "tests/fixtures/rust-aliases";
 #[test]
 fn cargo_aliases_replay_with_distinct_contracts() {
