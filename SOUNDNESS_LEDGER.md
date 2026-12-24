@@ -1543,3 +1543,4 @@ generated in resource bodies. Speed not measured.
 - USER APPROVED the #7746 repair (lane 8, claude/soundness-08-produced-spans) incl. refreshed expansion file: open and merge once lane 23 finds no false claim, it is no slower, and tests pass.
 - 02:27: #7822 merged (exporter 5). Next: lane 11 template repair, then lane 21 (134/191 refresh to 5) once that merges.
 - 02:34: C++ template repair (row 288) opened as #7823, auto-merge on; lane 11 watches.
+- 02:40: lane 23 BROKE the #7746 repair (fbe67b46): a call whose outputs move can write the pointer cell after the rule calls it unwritten; false claim verified (branch only, not master). Lane 8 narrows it (kept or lent cells, by-value parameter fields); lane 23 reruns. Not opened.
