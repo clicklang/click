@@ -1804,3 +1804,4 @@ generated in resource bodies. Speed not measured.
 - 11:14 (real): rows 82/253/285 = #7752 READY FOR THE LIST: bef18da8, v99, CI green, +2,288/-148 (~1,560 verifier code), no slowdown; six kinds of correct programs refused (list in lane 10 message 11:07 / PR text). cJSON+json-c to rerun on the merging head.
 - 11:17 (real): row 303 opened as PR #7865 (head ca96700d, v102, ~120 src lines, my read fine), NO auto-merge until json-c (lane 19) and cJSON (lane 1, after master repair) pass on the merging head. Leftover fold-of-unwritten = rows 46/95.
 - 11:21 (real): rows 7/52/75/150 opened as PR #7866 (b8c02a55, v108, 267 src lines, user-approved), NO auto-merge until json-c + cJSON on the merging head. Row 52 only PARTLY closed ({ next(), next() } still left-to-right).
+- 11:25 (real): cJSON repair (lane 1): verifier-side, keep the non-null mark on the whole class of equal allocations; no proof edit; only cjson-byte-cursors fails of 30. Result ~11:35.
