@@ -9552,7 +9552,12 @@ pub(in crate::kernel) fn produced_memory_ranges(
     let mut clauses = Vec::new();
     for clause in interface.resource_ensures() {
         crate::instrumentation::record_deterministic_work(1);
-        if clause.role() != ResourceTransferRole::Produce
+        let returned = clause.role() == ResourceTransferRole::Borrow
+            && matches!(
+                clause.term(),
+                ResourceTerm::Composite { .. } | ResourceTerm::Instance { .. }
+            );
+        if !(clause.role() == ResourceTransferRole::Produce || returned)
             || !matches!(
                 clause.term(),
                 ResourceTerm::Memory(_)
