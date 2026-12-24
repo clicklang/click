@@ -2147,6 +2147,9 @@ Separate occurrences can share storage, including a common suffix.
 For example, `"hello" + 1` and `"ello"` may compare equal or unequal
 (`mdtests/overlapping_string_literals_undecided.md`), and no proof shows two
 occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
+A resource that owns bytes of two occurrences is therefore not lent as a view
+(`mdtests/two_string_literals_do_not_back_a_view_of_a_pair.md`,
+`mdtests/a_folded_pair_of_string_literals_is_not_lent.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
