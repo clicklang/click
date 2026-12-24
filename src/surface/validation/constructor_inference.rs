@@ -700,7 +700,11 @@ impl ConstructorTypes {
     }
 
     pub(super) fn is_unsigned_parameter(&self, name: &str) -> bool {
-        self.variables.borrow().type_bounds.get(name) == Some(&TypeBound::Uintn)
+        self.variables
+            .borrow()
+            .type_bounds
+            .get(name)
+            .is_some_and(|set| set.contains("uintn"))
     }
 
     /// Give the unapplied constructors in `expression`'s own result
