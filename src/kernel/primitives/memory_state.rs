@@ -5466,6 +5466,10 @@ impl SymbolicMemory {
         )
     }
 
+    pub(in crate::kernel) fn has_unwritten_objects(&self) -> bool {
+        !self.heap.uninitialized_objects.is_empty()
+    }
+
     /// The unwritten objects recorded in `block` itself, with their sizes in
     /// bytes. Seeks to the block and charges one work unit for each object.
     pub(in crate::kernel) fn unwritten_objects_in_block<'a>(

@@ -806,6 +806,7 @@ fn aggregate_read_refusal(
         state.path_link(),
         source.address(),
         layout,
+        Some(state.resources()),
         assumptions,
     )
     .then_some(FunctionOutcome::UndefinedBehavior(
@@ -1069,6 +1070,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
         destination,
         layout,
         naming,
+        Some(state.resources()),
         assumptions,
     )
 }
@@ -1087,6 +1089,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
         destination,
         layout,
         None,
+        None,
         &PureFactContext::new(),
     )
 }
@@ -1098,6 +1101,7 @@ fn copy_aggregate_fields_checked_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     if let Some(bytes) = layout.bit_field_bytes.as_deref() {
@@ -1115,6 +1119,7 @@ fn copy_aggregate_fields_checked_from(
             site.path_link(),
             source,
             layout,
+            resources,
             assumptions,
         )
     {

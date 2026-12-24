@@ -1819,6 +1819,9 @@ impl MemorySplitOrigins {
 pub(in crate::kernel) struct ReadAuthority<'a> {
     pub(in crate::kernel) held: bool,
     supplier: Option<(&'a ResourceContext, ResourceEntryId)>,
+    /// Contract text is read without asking for permission. It names a value
+    /// and never makes an unwritten byte readable in the program.
+    pub(in crate::kernel) is_contract_text: bool,
 }
 
 impl From<bool> for ReadAuthority<'_> {
@@ -1826,11 +1829,19 @@ impl From<bool> for ReadAuthority<'_> {
         Self {
             held,
             supplier: None,
+            is_contract_text: false,
         }
     }
 }
 
 impl ReadAuthority<'_> {
+    pub(in crate::kernel) fn contract_text() -> Self {
+        Self {
+            is_contract_text: true,
+            ..true.into()
+        }
+    }
+
     /// Whether the permitting entry holds none of the `size` bytes at `object`.
     pub(in crate::kernel) fn is_apart_from(
         self,
@@ -8296,6 +8307,7 @@ impl ResourceContext {
         ReadAuthority {
             held: memory_resource_fact_permits_read(resource, &address, byte_width, assumptions),
             supplier: Some((self, entry)),
+            is_contract_text: false,
         }
     }
 
