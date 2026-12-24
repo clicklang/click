@@ -3869,7 +3869,9 @@ impl PureFactContext {
             return true;
         }
         // A folded resource the state owns exactly is separate from a range
-        // inside a memory member it also owns: they are two members.
+        // inside a memory member it also owns: they are two members. The
+        // folded one can hide a string literal, which may share its storage
+        // with another.
         if let (folded @ Resource::Composite { .. }, Resource::Memory(range))
         | (Resource::Memory(range), folded @ Resource::Composite { .. }) = (left, right)
         {
@@ -3877,7 +3879,9 @@ impl PureFactContext {
                 .exact_resource_facts(folded)
                 .iter()
                 .any(ResourceFact::is_own)
-                && self.held_member_covering_range(resources, range).is_some();
+                && self
+                    .held_member_covering_range(resources, range)
+                    .is_some_and(|(_, owner)| !owner.is_string_literal());
         }
         // Finding an operand inside a larger owned member is a memory rule.
         let (Resource::Memory(left_range), Resource::Memory(right_range)) = (left, right) else {
