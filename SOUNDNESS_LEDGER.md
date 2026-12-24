@@ -1703,3 +1703,4 @@ generated in resource bodies. Speed not measured.
 - 07:37 (real): lane 17's "new" predicate hole = row 160 (approved fix 3b41a690 in lane 28, waiting for the user to allow its push); lane 28 runs the new forms. Lane 17's row 72 route through it closes with 160 too.
 - 07:38 (real): row 62 trial merged head ca7b7a3b (master f0e9bf2e): gate and clippy pass; cJSON left. #7861 green, waits for #7842.
 - 07:40 (real): row 72 depends on row 160 (k6.click). Order: 160, then 72.
+- 07:42 (real): lane 16 head a5240108 (4dfeb2c3 + unit test; PR text adds a test line): mixed-width branch attacked, holds. Left: cJSON (building), Rust tests (lane 11), user yes.
