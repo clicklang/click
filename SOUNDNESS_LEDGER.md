@@ -2183,3 +2183,4 @@ generated in resource bodies. Speed not measured.
 - 23:04 (real): #7902 a1393d08ca cJSON 30/30. Conflict with 295 in functions.rs ~9680, lane 23 told; order 7902, 72, 295.
 - 23:09 (real): lane 26 rerun on e000a97a: correct 4,245: 18 newly refused / 138 gained; false 4,662: 62 vs 517 master, none new; 470 hand ones clean. Adds symbolic-offset shapes for next head. Chain gap wider (returned unwritten through stored-pointer chain, no call; on master too).
 - 23:11 (real): second Clippy error on master tests/rust_import/refusals.rs:60; goes into #294 PR (lane 4). #7903 old head rbtree/Bitcoin ok.
+- 23:12 (real): #7916 MERGED (master 492694f3). Lane 15: #7905 no new raise-lower failures; master 118 failing of 179,736, 30 from #7808 representation (missing byte view), fix ~8 lines being built -> USER list. #294 gate+docs ok, finishing.
