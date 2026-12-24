@@ -1941,3 +1941,4 @@ generated in resource bodies. Speed not measured.
 - 17:49 (real): row 309 (d) ready locally in lane 20 (v119, predicate route closed; by-value x==old(x) is fine); push to its own branch only after #7882 merges; user hasn't chosen.
 - 17:49 (real): MERGED 7876, 7878, 7879. 7885 conflicts only on the version line; its turn after 7866.
 - 17:55 (real): MERGED 7880. .result.values prototype pushed: claude/soundness-22-returned-struct-arrays (91 src lines, no kernel), on the expansion branch; draft PR after its gate. Its two notes: failed goal shows ((char*)..+4); older 'internal error' for .result.right through a returned struct pointer.
+- 17:55 (real): row 244 = PR #7886 (05a60a41, v112, cost unchanged +783/-79, approved); waits cJSON, json-c, Rust.
