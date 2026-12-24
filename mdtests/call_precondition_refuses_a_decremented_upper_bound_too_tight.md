@@ -30,5 +30,5 @@ int32 caller(int32 n) {
 ```
 
 ```expect
-fail: unproved obligation: `(n - 1) as int32 <= 98`
+fail: unproved obligation: `((n - 1) as int32) <= 98`
 ```
