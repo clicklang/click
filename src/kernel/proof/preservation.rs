@@ -202,7 +202,7 @@ fn read_type(result: &Proposition) -> Option<ReadType> {
         return None;
     };
     (left.ty() == right.ty())
-        .then(|| ReadType::Abstract(crate::kernel::TypeParameterName::of(&ty).cell_width()))
+        .then(|| ReadType::Abstract(crate::kernel::TypeParameterName::of(ty).cell_width()))
 }
 
 /// Interpret an explicitly bounded logical range as a physical observation.

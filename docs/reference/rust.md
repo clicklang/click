@@ -2705,12 +2705,12 @@ gives its type: `Option<u8>` two, `Option<u64>` 16 and `Vec<u8>` 24 on the
 supported target. `click capture` records each size by a second, monomorphic
 Charon translation of the same source, so no size is written in Click. A
 capture made before sizes were recorded has none, and a value over 4096
-bytes or of no bytes gets none: its bytes are `sizeof(Option<u64>)`, a term with no
-known value. A claim that depends on the number is then not proved, and
-neither is a store of such a value into a struct field, or that another such
-value keeps its own across a store. Capture an old unit again to record its
-sizes. A struct field of
-such a type is a value in a contract, `ensures p.v == v;` or
+bytes or of no bytes gets none: its bytes are `sizeof(Option<u64>)`, a term
+with no known value. A claim that depends on the number is then not proved,
+and neither is a store of such a value into a struct field, or that another
+such value keeps its own across a store. Capture an old unit again to record
+its sizes. A struct field of such a type is a value in a contract,
+`ensures p.v == v;` or
 `requires click::rust::vec::len(p.v) < 5u64;`
 ([`design/charon-trial/value-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/value-sizes/sizes.click),
 [`design/charon-trial/enum-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-sizes/sizes.click)).
