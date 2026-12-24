@@ -2049,3 +2049,4 @@ generated in resource bodies. Speed not measured.
 - 20:05 (real): lane 3: #7808 attack DONE, no false program from its own rules (C only; C++/Rust/threads untried). Padding find = row 155.
 - 20:06 (real): row 312 fixed by lane 28 829fe14e (+89/-33, no contract edits), gate+scaling ok; standing approval confirmed by lane; push + PR after 5 reruns.
 - 20:08 (real): 314+315: lane 24 trial ~15 lines (hold own literals as a VIEW, callers get the view); 26 false refused; 5 mdtest contracts must change (`produces result[0..k]` -> `ensures result == f.string_literal(0)`), 1 snprintf loss to repair -> USER decision when complete.
+- 20:08 (real): #7890 (user PR) CI red on mdtests 3/5: call_precondition_refuses_a_decremented_upper_bound_too_tight.md (extra casts in expected text); #7891 avoids it with one condition (comparison_types_arithmetic). Only one of the two should land; user to choose. .result.values = convenience only.
