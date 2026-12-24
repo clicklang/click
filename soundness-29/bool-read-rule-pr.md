@@ -93,7 +93,7 @@ On this commit, based on master d144cd4a:
 - 220 nightly tests matching bool, flag, byte, memcpy, representation,
   Bitcoin, rbtree and json-c passed. The full nightly suite was not run.
 - Fact-stability audit over `mdtests`: 0 failing.
-- 91 false programs are refused. New mdtests cover `memcpy` into a struct that
+- 88 false programs are refused. New mdtests cover `memcpy` into a struct that
   a callee reads, a struct copy, a byte write and a representation copy.
 
 The same change on the earlier master 33c94d1a passed cJSON and all eight
