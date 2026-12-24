@@ -808,6 +808,13 @@ path = "reference/language/grammar.md#word-index"
 id = "language.word.memory"
 path = "reference/language/grammar.md#word-index"
 
+[[item]]
+id = "language.word.moves_in"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.moves_out"
+path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.normalize"
@@ -1014,6 +1021,10 @@ id = "language.word.uninitialized"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.law"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.bound"
 path = "reference/language/grammar.md#word-index"
 
@@ -1097,6 +1108,10 @@ path = "reference/language/grammar.md#declared-bounds"
 [[item]]
 id = "language.bound-operation"
 path = "reference/language/grammar.md#declared-bounds"
+
+[[item]]
+id = "language.bound-law"
+path = "reference/language/grammar.md#bound-laws"
 
 [[item]]
 id = "language.bound-instance"
@@ -2885,6 +2900,10 @@ path = "reference/library/index.md#vect-methods"
 
 [[item]]
 id = "library.rust.Vec::new"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
+id = "library.rust.Vec::pop"
 path = "reference/library/index.md#vect-methods"
 
 [[item]]

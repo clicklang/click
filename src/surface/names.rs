@@ -60,10 +60,16 @@ pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaratio
                     bound = None;
                 }
             }
-            Token::Ident(word) if depth == 1 && word == "function" && bound.is_some() => {
+            Token::Ident(word)
+                if depth == 1 && matches!(word.as_str(), "function" | "law") && bound.is_some() =>
+            {
                 if let (Some(owner), Some(Token::Ident(slot))) = (bound, tokens.get(index + 1)) {
                     declarations.push(TopLevelDeclaration {
-                        kind: DeclarationKind::Function,
+                        kind: if word == "law" {
+                            DeclarationKind::Theorem
+                        } else {
+                            DeclarationKind::Function
+                        },
                         name: format!("{owner}::{slot}"),
                         at: index + 1,
                     });

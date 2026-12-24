@@ -1064,6 +1064,7 @@ fn instantiate_generic_theorem_application_definition(
         check_element_sizes(definition, &substitution, spec_definitions)?;
     }
     spec_definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
+    bounds::check_proofs(spec_definitions, &definition.type_bounds, &substitution)?;
     let mut concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
     generics::fix_element_sizes(definition, &mut concrete, |name| {
         match substitution.get(name) {

@@ -4486,13 +4486,120 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
     assert!(!rendered.contains("__rust_mir_"), "{rendered}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
+const OWNED_VECTORS: &str = include_str!("../design/charon-trial/owned-vectors/vecs.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector ownership and negative contracts"]
+fn charon_vectors_transfer_each_element_once() {
+    let p = Project::from_fixture("design/charon-trial/owned-vectors");
+    fs::write(p.root.join("borrow.click"), OWNED_VECTORS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(OWNED_VECTORS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, clauses) in [
+        // Holding only the slot cannot authorize a push or pop.
+        ("append", "owns *v;"),
+        ("remove", "owns *v;"),
+        ("length", "views *v;"),
+        // Neither a view of x nor one retained copy of its owner suffices.
+        ("append", "views T(x);"),
+        ("append", "owns T(x);"),
+        // Returning from a push cannot duplicate the buffer or element.
+        (
+            "single",
+            "produces Vec<T>(result); produces Vec<T>(result);",
+        ),
+        ("single", "produces T(x);"),
+        // A single pop produces at most one active element.
+        (
+            "remove",
+            "produces Option<T>(result); produces Option<T>(result);",
+        ),
+        // Dropping the vector also consumes its unpopped payload.
+        ("discard", "owns Option<Box<T>>(x);"),
+        ("nested", "owns Option<Box<T>>(x);"),
+    ] {
+        let head = format!("fn owned_vectors::{function}<");
+        let at = OWNED_VECTORS.find(&head).unwrap();
+        let mut invalid = OWNED_VECTORS.to_string();
+        invalid.insert_str(
+            at + invalid[at..].find('{').unwrap() + 1,
+            &format!("\n    {clauses}"),
+        );
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector ownership contract must fail");
+        let report = error.report();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{clauses}: {report}"
+        );
+        assert!(report.contains(function), "{clauses}: {report}");
+    }
+
+    for (function, before, after, reason) in [
+        (
+            "append",
+            "    requires v.len() < 18446744073709551615u64;\n",
+            "",
+            "Vec::push",
+        ),
+        (
+            "last",
+            "    requires 0u64 < v.len();\n",
+            "",
+            "Option::unwrap",
+        ),
+        // Knowing the sequence cannot manufacture another vector owner.
+        (
+            "round_trip",
+            "have vec::len(v) == 0u64;",
+            "fold(Vec<T>(v));",
+            "abstract token",
+        ),
+        // A saved address does not let the caller open a pushed box.
+        (
+            "boxed",
+            "have 0u64 < vec::len(v);",
+            "unfold(Box<T>(ptr));",
+            "owns Box<T>",
+        ),
+        // The first value stays in the vector when the second one is popped.
+        (
+            "owners",
+            "ensures result == y;",
+            "ensures result == x;",
+            "owners",
+        ),
+    ] {
+        let head = format!("fn owned_vectors::{function}<");
+        let mut invalid = OWNED_VECTORS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let at = start + invalid[start..].find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector contract or proof must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
 const VEC_VALUE_SIDECAR: &str = include_str!("../design/charon-trial/vec-values/vecs.click");
 
 // A `Vec<u32>` is the library's `Vec<uint32>`: `Vec::new`, `with_capacity`,
 // `push`, `len` and `v[i]` call externs whose contracts state each with the
 // library's `vec` functions, a contract reads `v.len()` and `v[i]`, and a
-// drop has no effect. Each claim mutated false is refused, and `v[0]` without
-// the caller showing the vector is nonempty is refused as Rust's panic.
+// drop consumes the vector. False claims are refused, including `v[0]` without
+// the caller showing the vector is nonempty.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7.3s in the parallel gate"]
@@ -6224,6 +6331,363 @@ fn change(b: Box<u32>) -> Box<u32> {
 
 const OWNED_OPTIONS_SIDECAR: &str = include_str!("../design/charon-trial/owned-options/slot.click");
 
+// A generic body sees an opaque `v: T` and cannot change what it owns. The
+// same clause at `T = Box<u32>` speaks of the box's contents too, which a
+// function not holding `v` may have written.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_generic_contract_cannot_keep_a_quantified_owner_unchanged() {
+    let p = Project::new(
+        "pub fn g<T>(x: T, y: &mut u32) -> T { *y = 0; x }\n\
+         pub fn f() -> u32 { let mut b = Box::new(5u32); let k = Box::new(1u32); let _r = g(k, &mut b); *b }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(x: T, y: &mut u32) -> T {
+    ensures result == x;
+    ensures *y == 0u32;
+}
+fn borrow::f() -> u32 {
+    ensures result == 0u32;
+} by {
+    step_until(statement(2).call(0).entry);
+    fold(Box<u32>(k));
+    step();
+    unfold(Box<u32>(statement(2).call(0).result));
+    step_until(function.exit);
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // The caller would conclude that `b` still holds 5.
+    let invalid = source
+        .replace(
+            "ensures *y == 0u32;",
+            "ensures forall (v: T) { v == old(v) };",
+        )
+        .replace("ensures result == 0u32;", "ensures result == 5u32;")
+        .replace(
+            "    unfold(",
+            "    instantiate(forall (v: Box<u32>) { v == at(statement(2).call(0).entry, v) }, b);\n    unfold(",
+        );
+    // A `Copy` bound the Rust source does not have changes nothing.
+    let bounded = invalid.replace("fn borrow::g<T>", "fn borrow::g<T: Copy>");
+    assert_ne!(bounded, invalid);
+    for invalid in [invalid, bounded] {
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a generic function cannot keep every value unchanged");
+        let report = error.report();
+        assert!(
+            report.contains("reads a quantified value at another program point"),
+            "{report}"
+        );
+    }
+}
+
+// A call can drop the value `*p` held, and the allocator can give its address
+// to the box the call returns: the address says nothing of the contents.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_dropped_owner_is_not_unchanged_at_a_reused_address() {
+    let p = Project::new(
+        "pub fn g<T>(p: &mut T, x: T, n: u32) -> Box<u32> { *p = x; Box::new(n) }\n\
+         pub fn f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> { g(a, x, n) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(p: &mut T, x: T, n: u32) -> Box<u32> {
+    owns *p;
+    consumes T(*p);
+    produces T(*p);
+    produces Box<u32>(result);
+    ensures *result == n;
+    ensures *p == x;
+} by {
+    step_until(function.exit);
+    fold(Box<u32>(result));
+    close();
+}
+fn borrow::f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> {
+    owns *a;
+    consumes Box<u32>(*a);
+    consumes Box<u32>(x);
+    produces Box<u32>(*a);
+    produces Box<u32>(result);
+    ensures *result == n;
+} by {
+    step_until(statement(0).call(0).entry);
+    step();
+    step_until(function.exit);
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let invalid = source.replace(
+        "    ensures *p == x;",
+        "    ensures *p == x;\n    ensures forall (v: T) { old(*p) == v implies v == old(v) };",
+    );
+    assert_ne!(invalid, source);
+    let report = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("the old value was dropped")
+        .report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
+}
+
+// An arm's `==` compares a box by address, so a generic clause may match on an
+// option the call drops. If that `==` ever compared contents, the caller below
+// would learn them, and the clause would need the rule for quantified values.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_match_on_a_dropped_option_gives_a_caller_no_contents() {
+    let p = Project::new(
+        "pub fn g<T>(o: Option<T>, n: u32) -> Box<u32> { drop(o); Box::new(n) }\n\
+         pub fn f(o: Option<Box<u32>>, n: u32) -> Box<u32> { g(o, n) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(o: Option<T>, n: u32) -> Box<u32> {
+    consumes Option<T>(o);
+    produces Box<u32>(result);
+    ensures *result == n;
+    ensures match o { Option::None => true, Option::Some(v) => (v == old(v)) };
+}
+fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
+    consumes Option<Box<u32>>(o);
+    produces Box<u32>(result);
+    ensures *result == n;
+} by {
+    match o {
+        Option::None => { step_until(function.exit); close(); },
+        Option::Some(b) => {
+            step_until(statement(0).call(0).entry);
+            step();
+            have match Option<Box<u32>>::Some(b) {
+                Option::None => true,
+                Option::Some(v) => (v == at(statement(0).call(0).entry, v))
+            };
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let fact = "at(statement(0).call(0).entry, v))\n            };";
+    let invalid = source.replace(
+        fact,
+        &format!(
+            "{fact}\n            have *b == at(statement(0).call(0).entry, *b) by {{\n\
+             if *b == at(statement(0).call(0).entry, *b) {{ close(); }} else {{ close(); }}\n}}"
+        ),
+    );
+    assert_ne!(invalid, source);
+    let report = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("the box was dropped")
+        .report();
+    assert!(
+        report.contains("could not establish") && report.contains("*b == at("),
+        "{report}"
+    );
+}
+
+// The value a clause reads at another point needs an origin in the entry
+// state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
+// clause does not read the value itself, which the call may have dropped.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust optional owner contracts"]
+fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    let source = OWNED_OPTIONS_SIDECAR;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let head = "fn owned_options::forward<U>(slot: Option<U>) -> Option<U> {";
+    let with = |definitions: &str, clause: &str| {
+        let written = source
+            .replacen(head, &format!("{head}\n    ensures {clause};"), 1)
+            .replacen(
+                "verifying \"slot.rs\";",
+                &format!("verifying \"slot.rs\";\n{definitions}"),
+                1,
+            );
+        assert_ne!(written, source);
+        verify_rust_proof_after(&written, &prepared, "fn owned_options::forward<")
+            .map_err(|error| error.report())
+    };
+    for clause in [
+        "forall (v: U) { slot == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
+        "forall (v: U) { old(slot) == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
+        // `forward` also states `result == slot`.
+        "forall (v: U) { result == Option<U>::Some(v) implies slot == Option<U>::Some(old(v)) }",
+        "forall (i: uint32) { i == old(i) }",
+    ] {
+        with("", clause).unwrap_or_else(|report| panic!("{clause}: {report}"));
+    }
+    for clause in [
+        "forall (v: U) { v == old(v) }",
+        "forall (v: U) { v == at(function.entry, v) }",
+        "forall (v: U) { v != old(v) implies false }",
+        "forall (p: Box<U>) { representation((p as (uint8*)), 0u64, 4u64) == old(representation((p as (uint8*)), 0u64, 4u64)) }",
+        "forall (v: Option<U>) { v == old(v) }",
+        // The call may drop a value it took, and a new box have its address.
+        "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v) == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies old(at(function.exit, v)) == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v == old(v)) }",
+        "at(function.exit, forall (v: U) { v == old(v) })",
+        "true implies at(function.exit, forall (v: U) { v == old(v) })",
+        "forall (i: int32) { at(function.exit, forall (v: U) { v == old(v) }) }",
+        "at(function.exit, at(function.exit, forall (v: U) { v == old(v) }))",
+        "exists (v: U) { v != old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) and result == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) and slot == Option<U>::Some(w) implies w == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) and w == v implies w == old(v) }",
+        // These premises say nothing of where the value read came from.
+        "forall (v: U) { slot != Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) implies w == old(w) }",
+        "forall (v: U) { slot == Option<U>::Some(v) or true implies v == old(v) }",
+        // A quantifier hides the parameter of its name.
+        "forall (slot: Option<U>) { slot == old(slot) }",
+    ] {
+        let report = with("", clause).expect_err(clause);
+        assert!(
+            report.contains("reads a quantified value at another program point"),
+            "{clause}: {report}"
+        );
+    }
+
+    // At one point a snapshot of a box's bytes is an ordinary read.
+    let dispose = "fn owned_options::dispose<T>(slot: Option<Box<T>>) {";
+    let snapshot = "representation((p as (uint8*)), 0u64, 4u64)";
+    let written = source.replacen(
+        dispose,
+        &format!("{dispose}\n    ensures forall (p: Box<T>) {{ {snapshot} == {snapshot} }};"),
+        1,
+    );
+    assert_ne!(written, source);
+    ProgramVerificationSession::new_program_prepared(&written, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    // Without that clause, `result` may be a value the call made.
+    let from_result = source.replacen(
+        &format!("{head}\n    ensures result == slot;"),
+        &format!(
+            "{head}\n    ensures forall (v: U) {{ result == Option<U>::Some(v) implies slot == Option<U>::Some(old(v)) }};"
+        ),
+        1,
+    );
+    assert_ne!(from_result, source);
+    let report = verify_rust_proof_after(&from_result, &prepared, "fn owned_options::forward<")
+        .expect_err("a result of unknown origin")
+        .report();
+    assert!(report.contains("reads a quantified value"), "{report}");
+
+    // `old(*slot)` is a value the reference borrows. `slot[1]` is a place the
+    // call does not hold, which another parameter may write through.
+    let take = "    ensures *slot == Option<Box<T>>::None;";
+    for (place, accepted) in [("*slot", true), ("slot[1]", false), ("*(slot + 1)", false)] {
+        let written = source.replacen(
+            take,
+            &format!(
+                "{take}\n    ensures forall (v: Option<Box<T>>) {{ old({place}) == v implies result == old(v) }};"
+            ),
+            1,
+        );
+        assert_ne!(written, source);
+        let result = ProgramVerificationSession::new_program_prepared(&written, &prepared);
+        let report = result.err().map(|error| error.report()).unwrap_or_default();
+        assert_eq!(
+            report.contains("reads a quantified value at another program point"),
+            !accepted,
+            "{place}: {report}"
+        );
+        assert!(!accepted || report.is_empty(), "{place}: {report}");
+    }
+
+    // A predicate cannot hide the read from the contract that calls it.
+    with(
+        "predicate same<T>(v: T, w: T) { v == w }",
+        "forall (v: U) { same(v, v) implies same(v, v) }",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    for definition in [
+        "predicate same<T>(v: T) { v == old(v) }",
+        "predicate same<T>(v: T) { at(function.entry, v) == v }",
+    ] {
+        let report = with(definition, "forall (v: U) { same(v) }").expect_err(definition);
+        assert!(
+            report.contains("predicate `same` reads `v` at another program point"),
+            "{definition}: {report}"
+        );
+    }
+    let report = with(
+        "predicate all<T>(d: T) { forall (v: Option<T>) { v == old(v) } }",
+        "forall (v: U) { all(v) }",
+    )
+    .expect_err("a quantifier in a predicate");
+    assert!(report.contains("predicate `all` reads `v`"), "{report}");
+    let report = with(
+        "predicate part<T>(d: Option<T>) { match d { Option::None => true, Option::Some(w) => (w == old(w)) } }",
+        "forall (v: U) { part(Option<U>::Some(v)) }",
+    )
+    .expect_err("a part of a predicate's parameter");
+    assert!(report.contains("predicate `part` reads `w`"), "{report}");
+    let report = with(
+        "predicate same<T>(v: Option<T>) { v == old(v) }",
+        "forall (v: U) { same(Option<U>::Some(v)) }",
+    )
+    .expect_err("a payload's owner");
+    assert!(report.contains("predicate `same` reads `v`"), "{report}");
+    let report = with(
+        "predicate same<T>(v: T, w: T) { v == w }",
+        "forall (v: U) { same(v, old(v)) }",
+    )
+    .expect_err("an argument read at entry");
+    assert!(report.contains("reads a quantified value"), "{report}");
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust optional owner contracts"]
@@ -6438,20 +6902,59 @@ fn charon_owned_option_methods_expand_and_replay() {
 
 #[cfg(not(feature = "fast-gate"))]
 fn replay_owned_options(functions: &[&str]) {
-    let p = Project::from_fixture("design/charon-trial/owned-options");
-    let source = OWNED_OPTIONS_SIDECAR;
+    replay_rust_functions("owned-options", OWNED_OPTIONS_SIDECAR, functions);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector certificates"]
+fn charon_vector_proofs_expand_and_replay() {
+    replay_rust_functions("vec-values", VEC_VALUE_SIDECAR, &["append"]);
+    let prepared = replay_rust_functions(
+        "owned-vectors",
+        OWNED_VECTORS,
+        &[
+            "append",
+            "remove",
+            "round_trip",
+            "nested",
+            "boxed",
+            "owners",
+            "pop_wrap",
+            "move_one",
+        ],
+    );
+    // Expanding a single claim attaches its proof to the clause. The
+    // Marker instance must get the claim alone, just as for grouped proofs.
+    verify_and_replay_rust_contract(
+        OWNED_VECTORS,
+        &prepared,
+        "fn owned_vectors::twice<C: Copy>(x: C) -> usize {\n    ‸ensures result == 2u64",
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn replay_rust_functions(
+    fixture: &str,
+    source: &str,
+    functions: &[&str],
+) -> click::languages::rust::PreparedRustImport {
+    let p = Project::from_fixture(&format!("design/charon-trial/{fixture}"));
+    let module = fixture.replace('-', "_");
     fs::write(p.root.join("borrow.click"), source).unwrap();
     let prepared = p.prepared().unwrap();
     let inputs = click::surface::ProgramInputs::program(&prepared);
     for &function in functions {
-        let declaration = format!("fn owned_options::{function}");
+        let declaration = format!("fn {module}::{function}");
         let start = source.find(&declaration).unwrap();
         let end = start + source[start..].find("\n}").unwrap() + 2;
         let by = format!("{} ‸by {{", &source[start..end]);
         let location = if source[end..].starts_with(" by {") {
             by.clone()
         } else {
-            format!("fn ‸owned_options::{function}")
+            // An implicit group is anchored at the closing brace. Its
+            // individual clauses need not cover the declaration's name.
+            format!("{}‸}}", &source[start..end - 1])
         };
         let claim = claims::claim_prepared(source, &prepared, &location);
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
@@ -6468,6 +6971,7 @@ fn replay_owned_options(functions: &[&str]) {
         })
         .unwrap_or_else(|error| panic!("{function}: {error}"));
     }
+    prepared
 }
 
 const OWNED_GENERICS_SIDECAR: &str =
@@ -10663,4 +11167,47 @@ fn m::beside() -> i32 {{ ensures {beside}; }}
     verify("result == 5", "result == 7").unwrap();
     assert!(verify("result == 7", "result == 7").is_err());
     assert!(verify("result == 5", "result == 5").is_err());
+}
+
+// `T` has a size, so the generic contract may view it as bytes. At a box the
+// operand is a pointer to a pointer, which has no byte view: the caller's
+// refusal is an ordinary one, not an internal error.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_byte_view_refused_at_a_type_argument_is_unsupported() {
+    let p = Project::new(
+        "pub fn g<T>(b: Box<T>) -> Box<T> { b }\n\
+         pub fn f(b: Box<Box<u32>>) -> Box<Box<u32>> { g(b) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(b: Box<T>) -> Box<T> {
+    ensures representation((b as (uint8*)), 0u64, 4u64)
+        == representation((b as (uint8*)), 0u64, 4u64);
+}
+fn borrow::f(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures true; }
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .err()
+        .expect("a pointer has no byte view");
+    let report = error.report();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Unsupported,
+        "{report}"
+    );
+    assert!(
+        report.contains("byte-view cast expects a scalar object pointer"),
+        "{report}"
+    );
 }

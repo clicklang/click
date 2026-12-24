@@ -2266,6 +2266,7 @@ impl<'a> Proof<'a> {
                     loop_clause,
                     resolved_exit_interface.as_deref(),
                     &proof_locals,
+                    self.local_algebraic_values(),
                     self.facts(),
                     &mut execution,
                     &tactic_context,

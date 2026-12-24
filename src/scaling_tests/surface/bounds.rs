@@ -18,7 +18,9 @@ fn bound_lookup_and_forwarding() {
             Instance {
                 ty: one.clone(),
                 functions: BTreeMap::new(),
-                at: None,
+                laws: BTreeMap::new(),
+                sealed_after: None,
+                at: InstanceSite::default(),
             },
         )
         .unwrap();
@@ -33,7 +35,9 @@ fn bound_lookup_and_forwarding() {
                     Instance {
                         ty,
                         functions: BTreeMap::new(),
-                        at: None,
+                        laws: BTreeMap::new(),
+                        sealed_after: None,
+                        at: InstanceSite::default(),
                     },
                 )
                 .unwrap();
@@ -53,7 +57,9 @@ fn bound_lookup_and_forwarding() {
                         Instance {
                             ty: one.clone(),
                             functions: BTreeMap::new(),
-                            at: None
+                            laws: BTreeMap::new(),
+                            sealed_after: None,
+                            at: InstanceSite::default()
                         }
                     )
                     .is_err()
@@ -100,6 +106,70 @@ fn bound_member_lookup() {
     }
     assert!(
         samples[0] > 0 && samples.windows(2).all(|pair| pair[0] == pair[1]),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn bound_forwarding_checks_only_the_written_applications() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let predicates = PredicateEnvironment::new(&[]);
+    let mut functions = ClickFunctionEnvironment::new(&[]);
+    let required = TypeBounds::from([("T".into(), TypeBound::from(["Label".into()]))]);
+    let concrete = generics::TypeSubstitution::from([("T".into(), ClickType::Integer)]);
+    let rigid = generics::TypeSubstitution::from([("T".into(), ClickType::Parameter("R".into()))]);
+    let allowed = TypeBounds::from([("R".into(), TypeBound::from(["Label".into()]))]);
+    let catalog = std::sync::Arc::make_mut(&mut functions.bounds);
+    catalog
+        .insert(
+            "Label".into(),
+            Instance {
+                ty: ClickType::Integer,
+                functions: BTreeMap::new(),
+                laws: BTreeMap::from([("same".into(), "proof".into())]),
+                sealed_after: Some(1),
+                at: InstanceSite::default(),
+            },
+        )
+        .unwrap();
+    catalog.proof_order.insert("proof".into(), 1);
+    catalog.proof_order.insert("client".into(), 2);
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let catalog = std::sync::Arc::make_mut(&mut functions.bounds);
+        for i in catalog.instances.len() - 1..size {
+            let name = format!("unrelated_{i}");
+            catalog.proof_order.insert(name.clone(), i + 3);
+            let other = catalog.instances["Label"].clone();
+            catalog.instances.insert(name, other);
+        }
+        let context = SpecDefinitions {
+            proving: Some("client"),
+            type_bounds: &allowed,
+            ..SpecDefinitions::without_structs(&predicates, &functions)
+        };
+        let run = |count| {
+            instrumentation::measure_deterministic_work(|| {
+                for _ in 0..count {
+                    context.check_type_arguments(&required, &rigid).unwrap();
+                    check_proofs(context, &required, &rigid).unwrap();
+                    context.check_type_arguments(&required, &concrete).unwrap();
+                    check_proofs(context, &required, &concrete).unwrap();
+                    let cycle = SpecDefinitions {
+                        proving: Some("proof"),
+                        ..context
+                    };
+                    assert!(check_proofs(cycle, &required, &concrete).is_err());
+                }
+            })
+            .1
+        };
+        let unit = run(1);
+        assert_eq!(run(size), size * unit);
+        samples.push(unit);
+    }
+    assert!(
+        samples[0] > 0 && samples.windows(2).all(|p| p[0] == p[1]),
         "{samples:?}"
     );
 }

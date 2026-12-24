@@ -160,7 +160,7 @@ supplies the format length, field plan, and lengths of `%s` arguments.
 
 A gap is a missing feature in an interface that follows the principles:
 
-- `Vec<T>` is an abstract value with no memory behind it, so its interface
-  cannot describe a borrow into the vector, `&mut v[i]`, `iter_mut` or
-  `as_mut_slice`. Giving it a buffer owned through its resource closes the
-  gap when a program needs those borrows.
+- The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
+  and initialized elements opaquely. A borrow into the buffer, such as
+  `&mut v[i]`, `iter_mut` or `as_mut_slice`, would also need a contract
+  exposing the borrowed cells and their relationship to the sequence.
