@@ -2065,3 +2065,4 @@ generated in resource bodies. Speed not measured.
 - 20:22 (real): lane 5 on 65335b23: 16 more false refused, +5 correct; closes `owns p[0..4]` with p[0] left unwritten; but loses 6 correct (`owns p[0..n]`, variable n, unwritten then rewritten) -> lane 21 to fix or name. 115 per-byte up to 4096: efficiency answer asked.
 - 20:23 (real): lane 19: json-c no slowdown (39/38/37 -> 37/37/36 s). e8df7f64 expansion audit 32,797/32,801, the 4 are what #7890 covers. Now 1c5aa7f8 comparison to ~21:25.
 - 20:24 (real): 65335b23: cJSON 30/30, json-c 16/16, no slowdown. 314/315: snprintf repaired, one-of-two literals works (`or` + caller split), 159 example sidecars verify; 5 contract edits; gate running -> user list, recommend A.
+- 20:25 (real): lane 17 prototype of the instance step: +55/-10, one indexed lookup, refuses the refold program; goes INTO #7710 after 72. Open: (A) two equal instances, (B)=318 on 72 alone.
