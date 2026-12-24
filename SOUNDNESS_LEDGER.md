@@ -398,6 +398,7 @@ local libc++ copy, which is not included.
 | 292 | 16, 14 | Unfolding one unit of `2 of r(0)` uses up both units but opens one, so a real memory leak verifies on master (also for resources that hide nothing, says lane 14) | quantity bug, separate from 228; fixed on lane 14's e3bfe3c6b4 | split out as its own small fix if it can be; lane 14; 03:09; 03:25 CANNOT close alone: the quantity fix by itself leaves the leaks (master gives both hidden pointers one name); closed only by 228's trial |
 | 293 | 9 | In specifications `&(q + 3)->c` ignores the member: `ensures &(q + 3)->c == &(q + 3)->b` verifies on master, and an unknown member is accepted | false address claim; fix in src/surface/parser.rs with 2 regressions, written inside the 244 trial | small soundness fix, own branch, auto-merge after gate and affected nightly tests; 03:27 |
 | 294 | 4 | In a capture, `__has_include(<sys/epoll.h>)` (or any installed header outside C11 and POSIX) is false, so the wrong branch is proved | false result against a real Linux build | likely fix: refuse `__has_include` of a `<...>` header found nowhere; lane 4 costs it; 03:46 |
+| 295 | 23 | SEVERE: a call that produces a NAMED resource at a pointer the call itself moves (`produces box(*p)`, `*p` changed) keeps old values; proves `result == 2`, `result == 9` and so `0 == 1` | `forget_produced_memory` in src/kernel/functions.rs skips named clauses; wider than #7746's stated gap (recursive ones only) | reproduction soundness-repro/295; lane 23 writes and costs the fix; 03:57 |
 
 ## Large findings
 
@@ -1580,3 +1581,4 @@ generated in resource bodies. Speed not measured.
 - 03:48: row 35 (lane 27, version 85): gate, Clippy, audits, cJSON, json-c, rbtree pass; nightly comparison left, then head. Two Bitcoin failures there are #7746 (lane 8).
 - 03:54: 134/191 OPENED as #7825 (lane 21, a8967cdf) with auto-merge. Row 290: json-c 8/8, rbtree 15/15; cJSON left.
 - 03:55: #7820 (row 195) CLEARED by lane 12, auto-merge ON. More master nightly failures: `frontier_local_loop...` (`(1 : Integer)`, likely #7771), `pure_apply_obligations_expand...`, `outcome_solve_materializes...`, `ranked_search_preserves...`, `foreign_layout_tree...` (maybe machine). Row 291: json-c 8/8, no slowdown.
+- 03:57: count is now 290 found, 14 severe open (62, 72, 139, 151, 160, 217, 228, 244, 253, 269, 281, 285, 291, 295). Lane 23 CLEARED lane 8's #7746 repair at de276a21 (nothing newly false); left: lane 8's timing, scaling test, exporter 5, expansion file.
