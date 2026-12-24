@@ -5447,6 +5447,14 @@ impl SymbolicMemory {
                     return external_argument_offset_derives_from(base, pointer)
                         || argument_meets(base, *size);
                 }
+                // An object under an unknown pointer was named by a clause,
+                // as was whatever lets another unknown pointer be read.
+                if base.base != pointer.base
+                    && base.has_symbolic_block()
+                    && pointer.has_symbolic_block()
+                {
+                    return argument_meets(base, *size);
+                }
                 true
             },
         )
