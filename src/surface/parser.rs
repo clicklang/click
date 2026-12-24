@@ -994,10 +994,26 @@ fn names_the_object(before: &[Token], after: &[Token]) -> bool {
     false
 }
 
+/// How many tokens the parenthesized group `tokens` starts with takes.
+fn group_length(tokens: &[Token]) -> usize {
+    let mut depth = 0u32;
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            Token::LParen => depth += 1,
+            Token::RParen if depth > 0 => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return if at == 0 { 0 } else { at + 1 };
+        }
+    }
+    0
+}
+
 /// Every name in the operand of an `&` in `tokens`: `i` in `&i`,
 /// `&program::i`, `&(i)` and `&at(point, i)`. A binary `&` counts its right
-/// operand too. `&p->next` and `&p[n]` are addresses in what `p` points at,
-/// not of `p`. `*(&i)` is `i`, and the range in `memory((&i)[0..1])` is
+/// operand too. `&p->next`, `&p[n]` and `&at(point, p)->next` are addresses in
+/// what `p` points at, not of `p`. `*(&i)` is `i`, and the range in `memory((&i)[0..1])` is
 /// `memory(i)`. None gives a proof the address of the local.
 fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
@@ -1012,12 +1028,8 @@ fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
             .iter()
             .take_while(|token| matches!(token, Token::Ident(_) | Token::ColonColon))
             .count();
-        if path > 0
-            && matches!(
-                tokens.get(read + path),
-                Some(Token::Arrow | Token::LBracket)
-            )
-        {
+        let base = read + path + group_length(&tokens[read + path..]);
+        if base > read && matches!(tokens.get(base), Some(Token::Arrow | Token::LBracket)) {
             continue;
         }
         if path > 0 && names_the_object(&tokens[..at], &tokens[read + path..]) {
@@ -20223,6 +20235,8 @@ fn addressed_names_are_those_whose_own_address_is_written() {
     }
     assert_eq!(names("&at(before, i) == j"), ["at", "before", "i"]);
     assert!(names("&i->next == &i[0] and i == *i").is_empty());
+    assert!(names("&at(before, i)->next == &(i)->next").is_empty());
+    assert_eq!(names("&at(before, *f(&i))->next"), ["i"]);
     assert_eq!(names("&a[&i] == 0"), ["i"]);
     assert!(names("memory((&i)[0..1]) == memory(((&i) as (uint8 *))[0..4])").is_empty());
     assert!(names("memory(*(&i)) == *&i").is_empty());
