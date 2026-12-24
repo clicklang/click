@@ -23,6 +23,17 @@ pub(super) fn normalize_argument(ty: &mut ClickType) {
     }
 }
 
+/// A logical parameter can occur both inside a datatype and on its own.
+/// Infer the same application in either position, as for an explicit type
+/// argument. A pointer's element must instead keep its program carrier.
+fn logical_application(ty: &ClickType) -> Option<ClickType> {
+    let ClickType::Program(ty) = ty else {
+        return None;
+    };
+    crate::instrumentation::record_deterministic_work(1);
+    AlgebraicTypeApplication::of_enum_interface_type(*ty).map(ClickType::Algebraic)
+}
+
 fn bind_type_argument(
     name: &str,
     mut actual: ClickType,
@@ -156,6 +167,19 @@ pub(super) fn check_bounds(
     Ok(())
 }
 
+pub(super) fn forwarded_parameter(ty: &ClickType) -> Option<&str> {
+    match ty {
+        ClickType::Parameter(p)
+        | ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: true,
+            name: p,
+            ..
+        }) => Some(p.as_str()),
+        ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => Some(p.name()),
+        _ => None,
+    }
+}
+
 pub(super) fn check_requirements(
     required: &TypeBound,
     ty: &ClickType,
@@ -169,19 +193,7 @@ pub(super) fn check_requirements(
             "Packable" => check_packable(ty, datatypes, allowed)?,
             "uintn" => check_uintn(ty, Some(allowed))?,
             _ => {
-                let parameter = match ty {
-                    ClickType::Parameter(p)
-                    | ClickType::Algebraic(AlgebraicTypeApplication {
-                        rigid: true,
-                        name: p,
-                        ..
-                    }) => Some(p.as_str()),
-                    ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => {
-                        Some(p.name())
-                    }
-                    _ => None,
-                };
-                if let Some(p) = parameter {
+                if let Some(p) = forwarded_parameter(ty) {
                     if !allowed.get(p).is_some_and(|set| set.contains(name)) {
                         return Err(format!(
                             "type parameter `{p}` requires the bound `{p}: {name}`"
@@ -261,7 +273,7 @@ pub(super) fn explicit_substitution(
     }
     for (parameter, ty) in parameters.iter().zip(types) {
         crate::instrumentation::record_deterministic_work(1);
-        let actual = primitive_instance_value_type(ty).unwrap_or_else(|| ty.clone());
+        let actual = logical_application(ty).unwrap_or_else(|| ty.clone());
         bind_type_argument(parameter, actual, &mut substitution)?;
     }
     Ok(substitution)
@@ -401,9 +413,7 @@ pub(super) fn unify_click_type(
     // Option<ptr<T>>, including the argument of the imported Option.
     // A program position still checks the actual program type.
     let value_type = match (pattern, actual) {
-        (ClickType::Algebraic(_), ClickType::Program(ty)) => {
-            AlgebraicTypeApplication::of_enum_interface_type(*ty).map(ClickType::Algebraic)
-        }
+        (ClickType::Algebraic(_) | ClickType::Parameter(_), _) => logical_application(actual),
         _ => primitive_instance_value_type(actual),
     };
     let actual = value_type.as_ref().unwrap_or(actual);
@@ -789,7 +799,7 @@ pub(super) fn instantiate_function_for_surface_call(
         argument_type,
     )?;
     definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
-    instantiate_function(definition, &substitution)
+    bounds::select_function(definitions.functions, definition, &substitution)
 }
 
 /// An explicit cast fixes the argument's logical C type. Its destination
@@ -1901,6 +1911,44 @@ mod explicit_call_tests {
         let mut inferred = TypeSubstitution::new();
         unify_click_type(&parameter, &argument, &allowed, &mut inferred).unwrap();
         assert_eq!(inferred["P"], ClickType::Program(pointer));
+
+        // `(Container<P>, P)` at a program slot, in either order, and
+        // with an explicit type argument.
+        let logical = click_type_from_algebraic_value_type(&slot.value_type());
+        let p = ClickType::Parameter("P".into());
+        let container = |ty| {
+            ClickType::Algebraic(AlgebraicTypeApplication {
+                rigid: false,
+                name: "Container".into(),
+                arguments: vec![ty],
+            })
+        };
+        let outer = (container(p.clone()), container(logical.clone()));
+        let inner = (p, argument.clone());
+        for pairs in [[&outer, &inner], [&inner, &outer]] {
+            let mut inferred = TypeSubstitution::new();
+            for (pattern, actual) in pairs {
+                unify_click_type(pattern, actual, &allowed, &mut inferred).unwrap();
+            }
+            assert_eq!(inferred["P"], logical);
+        }
+        let explicit = explicit_substitution(
+            "function",
+            "put",
+            &["P".into()],
+            std::slice::from_ref(&argument),
+        )
+        .unwrap();
+        assert_eq!(explicit["P"], logical);
+
+        let pointer_to = |parameter| ClickType::Program(InterfaceType::Parameter(parameter).ptr());
+        let pattern = pointer_to(TypeParameterName::intern("P"));
+        let actual = pointer_to(TypeParameterName::of(&slot));
+        let mut inferred = TypeSubstitution::new();
+        unify_click_type(&pattern, &actual, &allowed, &mut inferred).unwrap();
+        assert_eq!(inferred["P"], argument);
+        assert_eq!(instantiate_click_type(&pattern, &inferred).unwrap(), actual);
+
         let mut wrong =
             TypeSubstitution::from([("P".into(), ClickType::Program(InterfaceType::UInt32.ptr()))]);
         assert!(unify_click_type(&parameter, &argument, &allowed, &mut wrong).is_err());

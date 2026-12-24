@@ -16,18 +16,70 @@ use super::rust_generic_resources::abstract_parameters;
 use super::rust_generic_traits::INSTANCE_SCALARS;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
 use super::*;
+use std::borrow::Cow;
+
+/// An instantiated extern retains the claims of a verified function.
+/// A proof attached to an individual claim, like a proof attached to the
+/// whole function, runs only for the generic definition. Remove it once
+/// before substituting any type arguments or detecting resource clauses.
+fn instance_contract(source: &[Spanned]) -> Cow<'_, [Spanned]> {
+    // A single tactic can have its own proof, as in `by step() by { ... }`.
+    fn proof_end(source: &[Spanned], mut by: usize) -> Option<usize> {
+        while is_ident(source.get(by), "by") {
+            match source.get(by + 1..)? {
+                [(Token::LBrace, _), ..] => return matching(source, by + 1),
+                [(Token::Ident(_), _), (Token::LParen, _), ..] => {
+                    by = matching(source, by + 2)? + 1;
+                    match source.get(by)?.0 {
+                        Token::Semicolon => return Some(by),
+                        Token::LBrace => return matching(source, by),
+                        _ => {}
+                    }
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+    let mut output = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    while at < source.len() {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(end) = proof_end(source, at) else {
+            at += 1;
+            continue;
+        };
+        output.extend_from_slice(&source[start..at]);
+        output.push((Token::Semicolon, source[at].1.clone()));
+        crate::instrumentation::record_deterministic_work(end - at);
+        at = end + 1;
+        if source
+            .get(at)
+            .is_some_and(|(token, _)| *token == Token::Semicolon)
+        {
+            at += 1;
+        }
+        start = at;
+    }
+    if start == 0 {
+        return Cow::Borrowed(source);
+    }
+    output.extend_from_slice(&source[start..]);
+    Cow::Owned(output)
+}
 
 /// A top-level generic `fn` block.
-struct Block {
+struct Block<'a> {
     /// The index after its proof, or after its clause block when it has
     /// none.
     end: usize,
     /// The index of its path's first segment.
     path_start: usize,
-    /// The indices of its type parameter list's `<` and `>`.
-    parameters: (usize, usize),
-    /// The index of its clause block's closing brace.
-    clauses_end: usize,
+    /// The index of the `<` following the path.
+    path_end: usize,
+    /// The signature after its type parameters and the proof-free clauses.
+    contract: Cow<'a, [Spanned]>,
     /// Its type parameters' names.
     names: Vec<String>,
     /// Its parameters' names, by position, `None` for one that names none,
@@ -123,7 +175,7 @@ pub(super) fn expand_generic_functions(
 
 /// The generic `fn` block at `start`, with the function's importer name,
 /// when its type parameters are all abstract, `<T>` or `<T: Copy>`.
-fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block)>, ClickError> {
+fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block<'_>)>, ClickError> {
     let path_start = start + 1;
     let mut segments = Vec::new();
     let mut index = path_start;
@@ -178,8 +230,8 @@ fn block_at(source: &[Spanned], start: usize) -> Result<Option<(String, Block)>,
         Block {
             end,
             path_start,
-            parameters: (open, close),
-            clauses_end,
+            path_end: open,
+            contract: instance_contract(&source[close + 1..=clauses_end]),
             names,
             parameters_named: parameter_names(source, close + 1, parameters_close),
         },
@@ -214,7 +266,7 @@ fn parameter_names(source: &[Spanned], open: usize, close: usize) -> Vec<Option<
 }
 
 /// A top-level generic struct's `impl` block.
-struct ImplBlock {
+struct ImplBlock<'a> {
     /// The index after its closing brace.
     end: usize,
     /// The indices of its path's first segment and of the `<` after it.
@@ -222,8 +274,8 @@ struct ImplBlock {
     /// The struct's type arguments: the block's parameters, `T` of
     /// `Cell<T>`, in the struct's order.
     arguments: Vec<String>,
-    /// Each method's `fn` index and its clause block's closing brace.
-    methods: Vec<(usize, usize)>,
+    /// Each method from `fn` through its proof-free clause block.
+    methods: Vec<Cow<'a, [Spanned]>>,
     /// Whether the block is `impl<T> Destruct for path::Node<T>`, the
     /// contract of a generic struct's drop glue, rather than the struct's
     /// own methods.
@@ -236,7 +288,7 @@ struct ImplBlock {
 fn impl_block_at(
     source: &[Spanned],
     start: usize,
-) -> Result<Option<(ImplKey, ImplBlock)>, ClickError> {
+) -> Result<Option<(ImplKey, ImplBlock<'_>)>, ClickError> {
     let open = start + 1;
     if source.get(open).map(|(token, _)| token) != Some(&Token::LessThan) {
         return Ok(None);
@@ -314,7 +366,7 @@ fn impl_block_at(
         let clauses_end = matching(source, clauses_open).ok_or_else(unterminated)?;
         // A method with type parameters of its own is not written out.
         if source.get(at + 2).map(|(token, _)| token) != Some(&Token::LessThan) {
-            methods.push((at, clauses_end));
+            methods.push(instance_contract(&source[at..=clauses_end]));
         }
         at = clauses_end + 1;
         if is_ident(source.get(at), "by")
@@ -349,7 +401,7 @@ fn impl_block_at(
 fn impl_instance(
     source: &[Spanned],
     start: usize,
-    block: &ImplBlock,
+    block: &ImplBlock<'_>,
     arguments: &[String],
 ) -> Vec<Spanned> {
     let position = source[start].1.clone();
@@ -358,13 +410,11 @@ fn impl_instance(
         .iter()
         .zip(arguments)
         .collect::<BTreeMap<_, _>>();
-    let substituted = |range: std::ops::RangeInclusive<usize>| {
-        source[range].iter().map(|(token, position)| match token {
-            Token::Ident(word) if substitution.contains_key(word) => {
-                (Token::Ident(substitution[word].clone()), position.clone())
-            }
-            token => (token.clone(), position.clone()),
-        })
+    let substituted = |(token, position): &Spanned| match token {
+        Token::Ident(word) if substitution.contains_key(word) => {
+            (Token::Ident(substitution[word].clone()), position.clone())
+        }
+        token => (token.clone(), position.clone()),
     };
     let mut tokens = vec![source[start].clone()];
     if block.destruct {
@@ -380,9 +430,9 @@ fn impl_instance(
     }
     tokens.push((Token::GreaterThan, position.clone()));
     tokens.push((Token::LBrace, position.clone()));
-    for &(method, clauses_end) in &block.methods {
-        tokens.push((Token::Ident("extern".into()), source[method].1.clone()));
-        tokens.extend(substituted(method..=clauses_end));
+    for method in &block.methods {
+        tokens.push((Token::Ident("extern".into()), method[0].1.clone()));
+        tokens.extend(method.iter().map(substituted));
     }
     tokens.push((Token::RBrace, position));
     tokens
@@ -398,7 +448,6 @@ fn impl_instance(
 /// value states what it owns itself and needs none.
 fn moved_boxes(
     source: &[Spanned],
-    block: &Block,
     substitution: &BTreeMap<&String, &String>,
     parameters: &[String],
 ) -> Vec<(&'static str, String, String)> {
@@ -415,8 +464,9 @@ fn moved_boxes(
                         .map(|(_, argument)| argument)
                     {
                         substituted = true;
-                        spelled
-                            .push_str(&crate::languages::rust::names::display_rust_names(argument));
+                        spelled.push_str(&crate::languages::rust::names::contract_type_argument(
+                            argument,
+                        ));
                     } else {
                         spelled.push_str(word);
                     }
@@ -434,18 +484,17 @@ fn moved_boxes(
         let boxed = spelled.starts_with("Box<") || generic_struct_spelling(&spelled);
         (substituted && (boxed || generic_struct)).then_some(spelled)
     };
-    let head = &source[block.parameters.1 + 1..=block.clauses_end];
-    let clauses = head
+    let clauses = source
         .iter()
         .position(|(token, _)| *token == Token::LBrace)
-        .map_or(&head[..0], |brace| &head[brace + 1..]);
+        .map_or(&source[..0], |brace| &source[brace + 1..]);
     // A resource clause of the generic contract naming `value`.
     let written = |value: &str| {
         super::rust_trait_objects::split_clauses(clauses)
             .iter()
             .filter(|clause| {
                 matches!(clause.first(), Some((Token::Ident(word), _))
-                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces"))
+                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"))
             })
             .any(|clause| {
                 clause.iter().enumerate().any(|(at, (token, _))| {
@@ -459,7 +508,7 @@ fn moved_boxes(
             })
     };
     let mut moved = Vec::new();
-    let open = block.parameters.1 + 1;
+    let open = 0;
     let Some(close) = matching(source, open) else {
         return moved;
     };
@@ -519,7 +568,7 @@ fn generic_struct_spelling(spelled: &str) -> bool {
 fn instance(
     source: &[Spanned],
     start: usize,
-    block: &Block,
+    block: &Block<'_>,
     arguments: &[String],
     parameters: &[String],
 ) -> Result<Vec<Spanned>, ClickError> {
@@ -551,7 +600,7 @@ fn instance(
         (Token::Ident("extern".into()), position.clone()),
         source[start].clone(),
     ];
-    tokens.extend(source[block.path_start..block.parameters.0].iter().cloned());
+    tokens.extend(source[block.path_start..block.path_end].iter().cloned());
     tokens.push((Token::LessThan, position.clone()));
     for (at, argument) in arguments.iter().enumerate() {
         if at > 0 {
@@ -560,38 +609,35 @@ fn instance(
         tokens.push((Token::Ident(argument.clone()), position.clone()));
     }
     tokens.push((Token::GreaterThan, position.clone()));
-    let moved = moved_boxes(source, block, &substitution, parameters);
-    for at in block.parameters.1 + 1..=block.clauses_end {
+    let contract = &block.contract;
+    let moved = moved_boxes(contract, &substitution, parameters);
+    for (at, (token, position)) in contract.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
         // What a value moved in or out owns, `T(x)`, which a generic
         // function's contract leaves unwritten, is written at a box argument
         // as that box's type resource, `consumes Box<u32>(x);`.
-        if at == block.clauses_end {
+        if at + 1 == contract.len() {
             for (access, boxed, value) in &moved {
                 let (spelled, _) =
                     tokenizer::tokenize(&format!("{access} {boxed}({value});"), None).map_err(
-                        |_| {
-                            error_at(
-                                &position,
-                                format!("type argument `{boxed}` is no Rust type"),
-                            )
-                        },
+                        |_| error_at(position, format!("type argument `{boxed}` is no Rust type")),
                     )?;
                 tokens.extend(spelled.into_iter().map(|token| (token, position.clone())));
             }
         }
-        let (token, position) = &source[at];
         // A field or path segment of a parameter's spelling is not the
         // parameter.
-        let member = matches!(
-            source[at - 1].0,
-            Token::Dot | Token::Arrow | Token::ColonColon
-        );
+        let member = at > 0
+            && matches!(
+                contract[at - 1].0,
+                Token::Dot | Token::Arrow | Token::ColonColon
+            );
         // A crate struct argument, named by the importer's encoded name in
         // the head, is read in the clauses at its path, `crate_name::Pair`,
         // and a box argument as its type, `Box<u32>`.
         if let Token::Ident(word) = token
             && let Some(argument) = substitution.get(word)
-            && let spelled = crate::languages::rust::names::display_rust_names(argument)
+            && let spelled = crate::languages::rust::names::contract_type_argument(argument)
             && (spelled.contains("::") || spelled != argument.as_str())
         {
             // The path's type arguments, `generic_stack::Node<T>`, are
@@ -626,6 +672,11 @@ fn instance(
         });
     }
     Ok(tokens)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/parser/rust_generic_functions/tests.rs");
 }
 
 #[cfg(test)]
@@ -674,6 +725,24 @@ mod tests {
             ),
             "{written}"
         );
+    }
+
+    #[test]
+    fn an_instance_keeps_each_claim_without_the_generic_clause_proof() {
+        let written = expand(
+            "fn m::take<T>(x: T) -> T {
+                ensures result == x by { step() by { close(); } close(); }
+                ensures result == x by close();
+                ensures true by step() by { close(); }
+            }",
+            &[(&["m", "take"], &["u32"], &["value"])],
+        );
+        let (generic, instance) = written.split_once("extern fn").unwrap();
+        assert!(generic.contains("step"));
+        assert!(!instance.contains("by"), "{instance}");
+        assert!(instance.ends_with(
+            "`{` ensures result `==` value `;` ensures result `==` value `;` ensures true `;` `}`"
+        ), "{instance}");
     }
 
     // A Click library generic function is dropped with its `extern`: only

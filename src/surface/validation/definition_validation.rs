@@ -333,6 +333,7 @@ pub(in crate::surface) fn validate_module_definitions(
     // just their address and provenance, even when a match extracts them.
     let independent =
         memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
+    bounds::validate_functions(file, local, &click_function_definition_map, &independent)?;
     let mut function_calls = BTreeMap::new();
     for definition in function_bodies.clone() {
         crate::surface::enter_ambient_declaration(definition.name());
@@ -370,6 +371,9 @@ pub(in crate::surface) fn validate_module_definitions(
         collect_click_function_calls(body, &mut calls);
         function_calls.insert(definition.name().to_string(), calls);
     }
+    if !local.bounds.instances.is_empty() {
+        bounds::check_implementation_cycles(&file.bounds, &click_function_definition_map)?;
+    }
     // A recursive component cannot cross the acyclic import boundary.
     validate_well_founded_click_recursion(function_bodies, &function_calls, &algebraic_types)?;
 
@@ -390,6 +394,18 @@ pub(in crate::surface) fn validate_module_definitions(
             )
         })?;
     }
+
+    bounds::validate_laws(
+        file,
+        local,
+        SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.record_sizes,
+        ),
+        &independent,
+        theorem_definitions.iter(),
+    )?;
 
     let user_click_functions = file
         .click_function_definitions()
@@ -3780,8 +3796,24 @@ fn symbolic_segment_covers(
             }
         }
     }
-    crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
-        && crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound)
+    // Segment comparisons can include nonnegativity checks for converted
+    // operands. Decide each conjunct before asking search for evidence,
+    // including when validating imported definitions during checked replay.
+    fn checked_bound(assumptions: &PureFactContext, bound: &Proposition) -> bool {
+        match bound {
+            Proposition::And(left, right) => {
+                checked_bound(assumptions, left) && checked_bound(assumptions, right)
+            }
+            _ => crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                assumptions,
+                bound,
+            ),
+        }
+    }
+    (checked_bound(assumptions, &lower_bound)
+        || crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound))
+        && (checked_bound(assumptions, &upper_bound)
+            || crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound))
 }
 
 fn constant_segment_covers_index(
