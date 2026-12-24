@@ -5468,8 +5468,8 @@ pub(in crate::surface) fn parse_verified_sources(
 ///
 /// A proof is not limited to the pointers the program computes: it can
 /// instantiate a quantified pointer at `&i`, so what is proved of every
-/// pointer must allow for `i`. The names whose address the proofs may form
-/// are published too, and only a program's pointer is kept apart from them.
+/// pointer must allow for `i`. A name whose address the proofs write counts
+/// as one the program addresses.
 ///
 /// A verification that joins an enclosing session (it continues from an
 /// earlier one's environment) must not raise the answer, because the memo
@@ -5482,17 +5482,15 @@ fn record_never_address_taken_locals(
     addressed_names: &BTreeSet<String>,
     session_is_fresh: bool,
 ) {
-    let summary = crate::languages::c::address_taken::summarize_address_taken(
+    let mut summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
-    let proof_addressable = summary.proof_addressable(addressed_names);
+    summary.take_names(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
-        crate::kernel::limit_proof_addressable_locals(proof_addressable);
         return;
     }
-    let withdrawn = summary.taken().union(&proof_addressable).cloned().collect();
-    if crate::kernel::withdraw_never_address_taken_locals(&withdrawn) {
+    if crate::kernel::withdraw_never_address_taken_locals(summary.taken()) {
         crate::kernel::clear_memory_resolution_memos_and_caches();
     }
 }

@@ -81,7 +81,7 @@ impl ResourceContext {
                         | AddressBase::FunctionSymbolic(_)
                         | AddressBase::ExternalArgument
                         | AddressBase::ExternalObject(_)
-                ) && !range.base().base.is_proof_chosen()
+                )
             })
         {
             return Clear;

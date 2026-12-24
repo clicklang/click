@@ -16172,12 +16172,9 @@ fn bind_composite_witness_values(
                     held_child_witness(definition, witness.name(), arguments, held, assumptions)
                 })
             })
-            // Unfolding names the witness as a value the program computes
-            // (`Variable::is_program_value`), so a fold takes no other.
-            .filter(|pointer| {
-                !pointer.base.is_proof_chosen()
-                    && !block_is_never_address_taken_local(&pointer.base)
-            });
+            // Unfolding names the witness as an unknown pointer, which is never
+            // a local no one addresses, so a fold cannot take one here.
+            .filter(|pointer| !block_is_never_address_taken_local(&pointer.base));
         // A witness with no recorded origin is named by the content of the
         // instance that introduces it: the definition, the witness position,
         // the argument values, and the word's own value term. The word term

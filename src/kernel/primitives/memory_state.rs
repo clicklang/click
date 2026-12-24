@@ -10075,7 +10075,6 @@ impl SymbolicMemory {
                 // so a store through one asks only the cells a pointer can
                 // reach, unless a stated equality places it in such a local.
                 (matches!(normalized_pointer.base, AddressBase::Symbolic(_))
-                    && !normalized_pointer.base.is_proof_chosen()
                     && !assumptions
                         .exact_pointer_aliases(&normalized_pointer)
                         .any(|alias| {
@@ -13699,7 +13698,6 @@ pub(crate) fn registered_block_alignment_charged(
 pub(crate) struct BlockRegistriesState {
     alignment: BTreeMap<AddressBase, u64>,
     never_address_taken: BTreeSet<BindingName>,
-    proof_addressable: BTreeSet<BindingName>,
     never_address_taken_key: std::sync::Arc<()>,
 }
 
@@ -13707,7 +13705,6 @@ pub(crate) fn capture_block_registries() -> BlockRegistriesState {
     BlockRegistriesState {
         alignment: BLOCK_ALIGNMENT_REGISTRY.with(|registry| registry.borrow().clone()),
         never_address_taken: NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| registry.borrow().clone()),
-        proof_addressable: PROOF_ADDRESSABLE_LOCALS.with(|registry| registry.borrow().clone()),
         never_address_taken_key: never_address_taken_locals_key(),
     }
 }
@@ -13718,8 +13715,6 @@ pub(crate) fn restore_block_registries(state: &BlockRegistriesState) {
     BLOCK_ALIGNMENT_REGISTRY.with(|registry| *registry.borrow_mut() = state.alignment.clone());
     NEVER_ADDRESS_TAKEN_LOCALS
         .with(|registry| *registry.borrow_mut() = state.never_address_taken.clone());
-    PROOF_ADDRESSABLE_LOCALS
-        .with(|registry| *registry.borrow_mut() = state.proof_addressable.clone());
     advance_never_address_taken_generation();
 }
 
@@ -13737,10 +13732,6 @@ thread_local! {
     /// are addressable by default; a session revision scopes resolution caches.
     static NEVER_ADDRESS_TAKEN_LOCALS_KEY: std::cell::RefCell<std::sync::Arc<()>> = std::cell::RefCell::new(std::sync::Arc::new(()));
     static NEVER_ADDRESS_TAKEN_LOCALS: std::cell::RefCell<BTreeSet<BindingName>> =
-        const { std::cell::RefCell::new(BTreeSet::new()) };
-    /// Those of the declarations above whose address a proof may form. A
-    /// pointer the proof binds may be such a local's address.
-    static PROOF_ADDRESSABLE_LOCALS: std::cell::RefCell<BTreeSet<BindingName>> =
         const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 
@@ -13776,21 +13767,7 @@ pub(in crate::kernel) enum ResourceParameterRefusal {
     WrongType(usize),
 }
 
-/// Limits the locals whose address a proof may form to `names`. Until then a
-/// proof may form every one's.
-pub fn limit_proof_addressable_locals(names: BTreeSet<BindingName>) {
-    PROOF_ADDRESSABLE_LOCALS.with(|registry| *registry.borrow_mut() = names);
-    advance_never_address_taken_generation();
-}
-
-/// Whether a proof may form the address of some local the program never takes
-/// the address of.
-pub(in crate::kernel) fn proofs_may_address_hidden_locals() -> bool {
-    PROOF_ADDRESSABLE_LOCALS.with(|registry| !registry.borrow().is_empty())
-}
-
 pub fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
-    PROOF_ADDRESSABLE_LOCALS.with(|registry| *registry.borrow_mut() = names.clone());
     NEVER_ADDRESS_TAKEN_LOCALS_KEY.with(|key| *key.borrow_mut() = std::sync::Arc::new(()));
     NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| *registry.borrow_mut() = names);
     advance_never_address_taken_generation();
@@ -13851,8 +13828,8 @@ fn local_block_object_name(block: &AddressBase) -> Option<BindingName> {
 /// with the bounds obligation on every displaced access
 /// (`MemoryCanStore` / `access_in_bounds`), and an integer cast to a pointer
 /// is outside the supported C subset. A `&x` written in a *proof* creates no
-/// runtime pointer, but a variable the proof binds may stand for it: a rule
-/// about one pointer asks [`local_block_unreachable_from`].
+/// runtime pointer, so an annotation cannot make an object addressable that
+/// the program never addresses.
 ///
 /// This is therefore a claim about addressability, not about one pair of
 /// pointers: a never-address-taken object is not memory any pointer value can
@@ -13864,22 +13841,6 @@ pub(crate) fn block_is_never_address_taken_local(block: &AddressBase) -> bool {
         return false;
     };
     NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| registry.borrow().contains(&name))
-}
-
-/// Whether `pointer` cannot lie in `block` because the program never takes
-/// that local's address. This holds for a pointer the program computes. A
-/// proof that forms `&x` itself can supply it for a variable it binds, so a
-/// pointer it may have chosen is not separated from `x`.
-pub(crate) fn local_block_unreachable_from(block: &AddressBase, pointer: &AddressBase) -> bool {
-    block_is_never_address_taken_local(block)
-        && !(pointer.is_proof_chosen() && local_is_proof_addressable(block))
-}
-
-/// Whether a proof may form the address of the never-taken local `block`.
-pub(in crate::kernel) fn local_is_proof_addressable(block: &AddressBase) -> bool {
-    local_block_object_name(block).is_some_and(|name| {
-        PROOF_ADDRESSABLE_LOCALS.with(|registry| registry.borrow().contains(&name))
-    })
 }
 
 pub(crate) fn clear_never_address_taken_locals() {

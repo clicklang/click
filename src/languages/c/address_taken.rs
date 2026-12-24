@@ -37,8 +37,6 @@ pub struct AddressTakenSummary {
     /// aggregate type somewhere, so that its name converts to a pointer on
     /// use, or occurring anywhere under an address-forming node.
     taken: BTreeSet<crate::kernel::BindingName>,
-    /// Whether another frontend lowered one of the bodies.
-    has_lowered_body: bool,
 }
 
 impl AddressTakenSummary {
@@ -50,18 +48,15 @@ impl AddressTakenSummary {
             .collect()
     }
 
-    /// The never-taken names whose address a proof may form, given the names
-    /// its text writes under `&`. A proof about another frontend's body can
-    /// pass a local by reference without writing `&`, so there every name is.
-    pub fn proof_addressable(
-        &self,
-        names: &BTreeSet<String>,
-    ) -> BTreeSet<crate::kernel::BindingName> {
-        let mut addressable = self.never_taken();
-        if !self.has_lowered_body && !names.contains(EVERY_LOCAL) {
-            addressable.retain(|declaration| names.contains(declaration.source_name()));
-        }
-        addressable
+    /// Counts the declarations whose address a proof's text writes, given by
+    /// source name, as addressed here.
+    pub fn take_names(&mut self, names: &BTreeSet<String>) {
+        let every = names.contains(EVERY_LOCAL);
+        let taken = self
+            .scalar_declarations
+            .iter()
+            .filter(|declaration| every || names.contains(declaration.source_name()));
+        self.taken.extend(taken.cloned());
     }
 
     /// The names this bundle shows to be addressable. A name absent from both
@@ -86,12 +81,10 @@ pub fn summarize_address_taken<'a>(
     let mut summary = AddressTakenSummary {
         scalar_declarations: BTreeSet::new(),
         taken: BTreeSet::new(),
-        has_lowered_body: false,
     };
     let mut unreadable_body = false;
     for function in functions {
         if let Some(lowered) = function.prelowered_kernel_function() {
-            summary.has_lowered_body = true;
             unreadable_body |= !lowered::summarize(lowered, &mut summary);
             continue;
         }

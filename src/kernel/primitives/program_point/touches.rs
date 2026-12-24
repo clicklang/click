@@ -211,10 +211,6 @@ pub(super) struct TouchIndex {
     /// The newest point at which a named object a caller's pointer may
     /// reach (a global or a `static`) may have changed.
     visible_latest: Touch,
-    /// The newest point at which a local whose address the program never
-    /// takes changed. Only a read through a pointer a proof may have chosen
-    /// can see one, so only it reads this clock.
-    hidden_latest: Touch,
     blocks: PersistentMap<AddressBase, TouchObject>,
 }
 
@@ -280,7 +276,6 @@ impl TouchIndex {
             latest: touch.clone(),
             nonlocal_latest: touch.clone(),
             visible_latest: touch.clone(),
-            hidden_latest: touch.clone(),
             blocks: PersistentMap::default(),
         }
     }
@@ -306,7 +301,7 @@ impl TouchIndex {
     pub(super) fn last_block_change(&self, base: &AddressBase) -> Touch {
         let own = match touch_bucket(base) {
             None if is_function_entry_load(base) => self.nonlocal_latest.clone(),
-            None => self.unplaced_change(base),
+            None => self.latest.clone(),
             Some(bucket) => self
                 .blocks
                 .get(bucket)
@@ -325,16 +320,6 @@ impl TouchIndex {
         }
     }
 
-    /// The newest change a read through `base`, which names no object, may
-    /// see.
-    fn unplaced_change(&self, base: &AddressBase) -> Touch {
-        if base.is_proof_chosen() {
-            self.latest.clone().newer(&self.hidden_latest)
-        } else {
-            self.latest.clone()
-        }
-    }
-
     /// [`Self::last_change`] counting only changes made through the cell's
     /// own bucket.
     fn object_change(&self, pointer: &Address, bytes: u32) -> Touch {
@@ -342,7 +327,7 @@ impl TouchIndex {
             return if is_function_entry_load(&pointer.base) {
                 self.nonlocal_latest.clone()
             } else {
-                self.unplaced_change(&pointer.base)
+                self.latest.clone()
             };
         };
         let Some(block) = self.blocks.get(bucket) else {
@@ -367,13 +352,10 @@ impl TouchIndex {
     }
 
     /// Note a change in `bucket` at `touch`. A local whose address the
-    /// program never takes is memory no pointer the program computes
-    /// designates, so a read through one cannot see the change.
+    /// program never takes is memory no pointer value designates, so a read
+    /// through an unknown pointer cannot see the change.
     fn touched(&mut self, bucket: &AddressBase, touch: &Touch) {
         if crate::kernel::primitives::memory_state::block_is_never_address_taken_local(bucket) {
-            if crate::kernel::primitives::memory_state::local_is_proof_addressable(bucket) {
-                self.hidden_latest = touch.clone();
-            }
             return;
         }
         self.latest = touch.clone();
@@ -501,13 +483,7 @@ impl TouchIndex {
             | MemoryDerivation::LoopHavoc {
                 mutable_ranges: Some(mutable_ranges),
                 ..
-            } => {
-                // A loop also reassigns locals its ranges need not list.
-                if matches!(step, MemoryDerivation::LoopHavoc { .. }) {
-                    self.hidden_latest = touch.clone();
-                }
-                self.havoc(mutable_ranges, touch);
-            }
+            } => self.havoc(mutable_ranges, touch),
             // A lifetime end retires one object and changes no byte of any
             // other, as a free does below; a later read of the ended object
             // is refused by liveness, not by this index.
@@ -602,9 +578,6 @@ impl TouchIndex {
             }
             if !other.visible_latest.same(&first.visible_latest) {
                 result.visible_latest = touch.clone();
-            }
-            if !other.hidden_latest.same(&first.hidden_latest) {
-                result.hidden_latest = touch.clone();
             }
             for (key, left, right) in first.blocks.diff(&other.blocks) {
                 let merged = TouchObject::joined(
