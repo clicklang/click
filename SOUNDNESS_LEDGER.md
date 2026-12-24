@@ -1521,3 +1521,4 @@ generated in resource bodies. Speed not measured.
 - 00:39: #7746 broke eight true nightly C++ proofs (one pinned_writable_byte_span..., seven pinned_bitcoin_read32_*, tests/bitcoin_core_money_range.rs); no proof-only repair found; lane 8 looks for a verifier repair; user told. Lane 19 runs the runnable nightly C++ tests on master. GitHub's nightly starts about 13:40 UTC.
 - 00:41: #7705 fast-forwarded to 4bac83a4, ready, auto-merge on; lane 26 watches.
 - 00:44: repair of the two #7713 nightly tests is PR #7813, auto-merge on.
+- 01:10: #7713 also refuses true programs: a direct struct copy ignores `defined(member)` facts, so a struct filled by a call or `memset` can't be copied. Lane 5 repairs it in a small PR after #7817; accepting `memset` then copy with no proof steps is costed only. Row 130 on master: only "`return &x;` is non-null" is still accepted (lane 5).
