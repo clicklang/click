@@ -1272,12 +1272,20 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// A call is an opaque value at its declared format. Reading or
+    /// comparing that value does not require a wide arithmetic operation.
+    pub(in crate::kernel) fn declared_call_at(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        matches!(root.node(), KernelTermNode::Call { .. })
+            && root.ty() == &KernelType::Program(ty.program_type())
+            && root.declared_result().get() == Some(root.ty())
+    }
+
     pub(in crate::kernel) fn unsigned_wide_operation(self, ty: MachineIntegerType) -> bool {
         let Self::Shared(root) = self;
         ty == MachineIntegerType::UInt128
             && root.ty() == &KernelType::Program(ty.program_type())
-            && ((matches!(root.node(), KernelTermNode::Call { .. })
-                && root.declared_result().get() == Some(root.ty()))
+            && (self.declared_call_at(ty)
                 || self.unary().is_some_and(|(format, _, _)| format == ty)
                 || self
                     .binary()
@@ -1723,9 +1731,10 @@ impl<'a> MachineOperandView<'a> {
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
-            // Wide calls retain their declared type. Never reinterpret a
-            // narrower or signed result as the operand of a wide sum.
-            if ty.bits() == 128 && !self.unsigned_wide_operation(ty) {
+            // Both wide formats have an exact Integer observation. Check
+            // the producer's declaration before imposing an observation
+            // type. Only the unsigned format admits wide arithmetic.
+            if ty.bits() == 128 && !self.declared_call_at(ty) {
                 return None;
             }
             return Some(IntegerTerm::Machine(
