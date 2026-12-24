@@ -10259,9 +10259,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 }
             }
             Resource::MutexUse(_) | Resource::Publication(_) | Resource::MutexLive(_) => {}
-            Resource::Composite { name, arguments } => {
-                self.composite(name, &(arguments).native_values())
-            }
+            Resource::Composite { name, arguments } => self.composite(name, arguments),
             Resource::Instance(instance) => {
                 let Some(definition) = self.definition(instance.name()) else {
                     self.undefined_family = true;
@@ -10307,7 +10305,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
         true
     }
 
-    fn composite(&mut self, name: &str, arguments: &[AlgebraicValue]) {
+    fn composite(&mut self, name: &str, arguments: &ResourceArguments) {
         let Some(definition) = self.definition(name) else {
             self.undefined_family = true;
             return;
@@ -10321,10 +10319,10 @@ impl<'a> OwnedFootprintDerivation<'a> {
         }
         let mut evaluation = ExecutionState::at_point(&self.state.program_point());
         evaluation.preserves_mutex_protocols = self.state.preserves_mutex_protocols;
-        if !Self::bind_parameters(definition, arguments, &mut evaluation)
+        if !Self::bind_parameters(definition, &arguments.native_values(), &mut evaluation)
             || bind_composite_witnesses(
                 definition,
-                &arguments.into(),
+                arguments,
                 &mut evaluation,
                 WitnessedBody::Held,
                 self.assumptions,
@@ -10342,6 +10340,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             &[],
             None,
             None,
+            arguments.mark(),
         );
     }
 
@@ -10405,6 +10404,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 fields,
                 None,
                 None,
+                InstanceMark::default(),
             );
             return;
         };
@@ -10433,6 +10433,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 fields,
                 constructor.as_deref(),
                 Some(arm),
+                InstanceMark::default(),
             );
         }
     }
@@ -10497,6 +10498,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
         fields: &[Option<AlgebraicValue>],
         constructor: Option<&[AlgebraicValue]>,
         matched_arm: Option<&ResourceMatchArm>,
+        outer: InstanceMark,
     ) {
         let mut budget = ExecutionBudget::beside_live_state();
         // An undecided guard counts the body as active: the footprint is an
@@ -10509,7 +10511,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
         ) {
             return;
         }
-        for spec in contains {
+        for (index, spec) in contains.iter().enumerate() {
             // Abstract tokens own no memory, regardless of their quantity.
             // Footprint discovery need not prove that quantity nonnegative;
             // the actual resource exchange still checks it. A population
@@ -10529,6 +10531,15 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 self.reaches_unnamed = true;
                 continue;
             };
+            let mut fact = identify_nested_instance(outer, index, fact, &evaluation);
+            // The hidden memory of several units is unknown, and one name
+            // stands for all of it: the clause that owns them.
+            if let Some(outer) = outer.identity
+                && matches!(fact.resource(), Resource::Composite { .. })
+                && fact.instance_mark().identity.is_none()
+            {
+                fact = fact.with_identity(outer.inside(index));
+            }
             evaluation.resources = evaluation
                 .resources
                 .clone()
@@ -16067,11 +16078,7 @@ pub(super) fn identify_nested_instance(
         .path_link()
         .nested_instance(outer, index)
         .unwrap_or_else(|| outer.inside(index));
-    let mark = child.instance_mark();
-    child.with_instance_mark(InstanceMark {
-        identity: Some(identity),
-        ..mark
-    })
+    child.with_identity(identity)
 }
 
 /// Begin a `fold` of `composite` at `state`: return the new instance it makes,

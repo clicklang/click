@@ -762,8 +762,8 @@ fn check_refinement_write_ranges(
             budget,
         );
     }
-    let contract_projection =
-        project_refinement_effects(contract, contract_entry, assumptions, budget)?.map_err(
+    let mut contract_transition =
+        refinement_transition(contract, contract_entry, assumptions, budget)?.map_err(
             |reason| {
                 ContractRefinementPreparationError::evaluation_detail(
                     "the target contract's permitted writes",
@@ -771,8 +771,8 @@ fn check_refinement_write_ranges(
                 )
             },
         )?;
-    let function_projection =
-        project_refinement_effects(function, function_entry, assumptions, budget)?.map_err(
+    let mut function_transition =
+        refinement_transition(function, function_entry, assumptions, budget)?.map_err(
             |reason| {
                 ContractRefinementPreparationError::evaluation_detail(
                     "the source contract's permitted writes",
@@ -780,6 +780,36 @@ fn check_refinement_write_ranges(
                 )
             },
         )?;
+    name_supplied_instances(
+        contract_transition.as_deref_mut().unwrap_or_default(),
+        function_transition.as_deref_mut().unwrap_or_default(),
+    );
+    let contract_projection = project_refinement_effects(
+        contract,
+        contract_entry,
+        contract_transition.as_deref(),
+        assumptions,
+        budget,
+    )?
+    .map_err(|reason| {
+        ContractRefinementPreparationError::evaluation_detail(
+            "the target contract's permitted writes",
+            reason,
+        )
+    })?;
+    let function_projection = project_refinement_effects(
+        function,
+        function_entry,
+        function_transition.as_deref(),
+        assumptions,
+        budget,
+    )?
+    .map_err(|reason| {
+        ContractRefinementPreparationError::evaluation_detail(
+            "the source contract's permitted writes",
+            reason,
+        )
+    })?;
     // Range containment is indexed by memory family and element width before
     // the proof-sensitive endpoint check. This avoids comparing every
     // implementation range with every unrelated target range while retaining
@@ -941,9 +971,57 @@ fn check_guarded_refinement_write_ranges(
     Ok(())
 }
 
+/// The owned and borrowed clauses a resource-derived write footprint is of.
+fn refinement_transition(
+    interface: &FunctionContractInterface,
+    entry: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Result<Option<Vec<CheckedResourceFact>>, String>> {
+    if !interface.resource_derived_mutable_frame() {
+        return Ok(Ok(None));
+    }
+    Ok(evaluate_function_resource_context_with_metadata(
+        entry,
+        interface.resource_requires(),
+        interface.composite_resource_definitions(),
+        assumptions,
+        budget,
+    )?
+    .map(|(_, checked)| Some(checked))
+    .map_err(|error| format!("could not evaluate resource transition: {error}")))
+}
+
+/// The resources the source contract takes are those the target contract
+/// supplies, so an owned clause of the source is the same instance as an equal
+/// one of the target, and what it hides is the same memory. Each clause of the
+/// target supplies one of the source.
+fn name_supplied_instances(target: &mut [CheckedResourceFact], source: &mut [CheckedResourceFact]) {
+    let owned_composite = |checked: &&mut CheckedResourceFact| {
+        checked.fact.is_own() && matches!(checked.fact.resource(), Resource::Composite { .. })
+    };
+    let mut supplied = BTreeMap::<ResourceFact, Vec<HeldInstance>>::new();
+    for checked in target.iter_mut().filter(owned_composite) {
+        crate::instrumentation::record_deterministic_work(1);
+        let instance = HeldInstance::fresh();
+        checked.fact = checked.fact.clone().with_identity(instance);
+        supplied
+            .entry(checked.fact.clone())
+            .or_default()
+            .push(instance);
+    }
+    for checked in source.iter_mut().filter(owned_composite) {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(instance) = supplied.get_mut(&checked.fact).and_then(Vec::pop) {
+            checked.fact = checked.fact.clone().with_identity(instance);
+        }
+    }
+}
+
 pub(super) fn project_refinement_effects(
     interface: &FunctionContractInterface,
     entry: &ExecutionState,
+    transition: Option<&[CheckedResourceFact]>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<FunctionMemoryEffectProjection, String>> {
@@ -1005,7 +1083,7 @@ pub(super) fn project_refinement_effects(
     project_contract_memory_effects_with_guard_policy(
         entry,
         interface,
-        None,
+        transition,
         &projection_assumptions,
         budget,
         true,

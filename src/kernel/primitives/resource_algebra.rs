@@ -14836,6 +14836,14 @@ impl ResourceFact {
         self.is_own().then(|| self.instance_mark().identity)?
     }
 
+    pub(in crate::kernel) fn with_identity(self, identity: HeldInstance) -> Self {
+        let mark = self.instance_mark();
+        self.with_instance_mark(InstanceMark {
+            identity: Some(identity),
+            ..mark
+        })
+    }
+
     pub(in crate::kernel) fn with_instance_mark(mut self, mark: InstanceMark) -> Self {
         let (ResourceFact::Own(resource, _) | ResourceFact::View(resource)) = &mut self;
         if let Resource::Composite { arguments, .. } = resource {
