@@ -1800,3 +1800,4 @@ generated in resource bodies. Speed not measured.
 - 11:06 (real): lane 1 confirms #7816 broke cjson-byte-cursors (passes at f0774139); premises look sufficient, verifier-side fix first. RULE: cJSON + json-c on the exact head that merges.
 - 11:08 (real): row 244 trial: merge exposed a refusal bug (`defined((p + k) as (int32 *))`), fixed locally; gate, nightly comparison, audit rerunning; json-c/cJSON to repeat on the new head. Due 17:00 UTC. The 3 nightly mdtests it names = #7654, repaired by #7840/#7842.
 - 11:10 (real): row 72 970b230b: json-c 8/8, 41 vs 39 s. Expansion audit on 52ff6477 started (~2 h, lane 19).
+- 11:12 (real): #7833 repair (lane 2): two small kernel changes (literal-false guard dropped at any call; shared literal node no longer charged to whichever thread builds it), one mdtest changed; 300-run check + full nightly on 9f9771bf next.
