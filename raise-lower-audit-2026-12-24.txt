@@ -1,0 +1,463 @@
+Raise-lower audit on master 52ff6477, 2026-12-24
+=================================================
+
+70 failing of 176,796 facts checked. Reproduce with `scripts/audit.sh raise-lower`.
+
+Before the hunt (8f808ba0, and the nightly of Dec 22) there were 29 failures. All 29 are gone.
+69 of the 70 are in tests the hunt added; one is a regression in an older test (group 13).
+
+Of the 69, 43 are in files that already fail this audit on the pre-hunt verifier (old gaps
+that new tests expose). For the other 26 this is unclear: the old verifier mostly does not get
+through those tests.
+
+The causes and sizes are judged from the audit's output, not from reading the code.
+"PR" is the pull request that added the test, not necessarily the cause.
+Fact-stability on the same commit: 0 failures of 919,085. Expansion: not finished.
+
+
+1. Integer signs: 13
+------------------------------------------------------------
+PR: #7769 (11), #7747, #7776
+Cause: `a as uint64 + 1i64` comes back with `1u64`: the printed form loses the constant's sign.
+Size of the repair (a guess): medium
+
+  differs  mdtests/a_call_reads_a_written_range_at_an_offset.md
+    fact:    statement(0).call(at, 0).result == old(*(q[(a + 5)])) as int32
+    raised:  to_integer(statement(0).call(at, 0).result) == to_integer((q[(a + 5)] as int32))
+    lowered: statement(0).call(at, 0).result == old(*(q[(a + 5)])) as int32
+    run:     click audit raise-lower --claim a_call_reads_a_written_range_at_an_offset.md:24:1 mdtests/a_call_reads_a_written_range_at_an_offset.md
+
+  differs  mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md
+    fact:    to_integer(c as uint64 - c as uint64 / b) == 1i64
+    raised:  ((c as uint64 - (c as uint64) / b) as uint64) == 1u64
+    lowered: to_integer(c as uint64 - c as uint64 / b) == 1u64
+    run:     click audit raise-lower --claim a_value_equal_to_its_own_unsigned_difference_is_decided.md:19:5 mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(18446744073709551609u64) - 1 <= 9223372036854775807 and to_integer(18446744073709551609u64) - 1 >= -9223372036854775808
+    raised:  (to_integer((18446744073709551609u64 as int64)) - 1) <= 9223372036854775807 and (to_integer((18446744073709551609u64 as int64)) - 1) >= -9223372036854775808
+    lowered: -7 - 1 <= 9223372036854775807 and -7 - 1 >= -9223372036854775808
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(18446744073709551609u64) - 1 <= 9223372036854775807
+    raised:  (to_integer((18446744073709551609u64 as int64)) - 1) <= 9223372036854775807
+    lowered: -7 - 1 <= 9223372036854775807
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(18446744073709551609u64) - 1 >= -9223372036854775808
+    raised:  (to_integer((18446744073709551609u64 as int64)) - 1) >= -9223372036854775808
+    lowered: -7 - 1 >= -9223372036854775808
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(a as uint64 - 1i64) == -8
+    raised:  to_integer(((a as uint64 - 1i64) as int64)) == -(8 : Integer)
+    lowered: to_integer(a as uint64 - 1u64) == -8
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(18446744073709551316u64) * 2 <= 9223372036854775807 and to_integer(18446744073709551316u64) * 2 >= -9223372036854775808
+    raised:  (to_integer((18446744073709551316u64 as int64)) * 2) <= 9223372036854775807 and (to_integer((18446744073709551316u64 as int64)) * 2) >= -9223372036854775808
+    lowered: -300 * 2 <= 9223372036854775807 and -300 * 2 >= -9223372036854775808
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(18446744073709551316u64) * 2 <= 9223372036854775807
+    raised:  (to_integer((18446744073709551316u64 as int64)) * 2) <= 9223372036854775807
+    lowered: -300 * 2 <= 9223372036854775807
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md
+    fact:    a as uint64 as int64 <= 127i64
+    raised:  (a as uint64) <= 127i64
+    lowered: a as uint64 <= 127u64
+    run:     click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md
+
+  differs  mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md
+    fact:    -128i64 <= a as uint64 as int64
+    raised:  -128i64 as int64 <= (a as uint64)
+    lowered: 18446744073709551488u64 <= a as uint64
+    run:     click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md
+
+  differs  mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md
+    fact:    to_integer(a as uint64 + 1i64) == to_integer(a as uint64) + 1
+    raised:  to_integer(((a as uint64 + 1i64) as int64)) == (to_integer((a as uint64)) + 1)
+    lowered: to_integer(a as uint64 + 1u64) == to_integer(a as uint64) + 1
+    run:     click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    to_integer(18446744073709551316u64) * 2 >= -9223372036854775808
+    raised:  (to_integer((18446744073709551316u64 as int64)) * 2) >= -9223372036854775808
+    lowered: -300 * 2 >= -9223372036854775808
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+  differs  mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+    fact:    (c as uint64 * 2i64) as uint32 == 4294966696u32
+    raised:  (((c as uint64) * 2i64) as int32) == -600
+    lowered: (c as uint64 * 2u64) as uint32 == 4294966696u32
+    run:     click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md
+
+2. Sequences after opening a quantifier: 11
+------------------------------------------------------------
+PR: #7610
+Cause: No Surface form for `[w] == [p]` or `[flag(w)] ++ [z]`.
+Size of the repair (a guess): medium, probably one fix
+
+  unraised  mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+    fact:    [a] == [p] implies a == p
+    run:     click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:20:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+
+  unraised  mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+    fact:    [flag(w)] ++ [z] == [z, z]
+    run:     click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+
+  unraised  mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+    fact:    exists (t: Tag) { [flag(t)] ++ [z] == [z, z] and t == Tag::Zero }
+    run:     click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+
+  unraised  mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+    fact:    [flag(w)] ++ [z] == [z, z] implies w == Tag::Zero
+    run:     click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+
+  unraised  mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+    fact:    [flag(w)] ++ [z] == [z, z] and w == Tag::Zero
+    run:     click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+
+  unraised  mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+    fact:    [flag(t)] == [flag(t)]
+    run:     click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:40:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md
+
+  unraised  mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md
+    fact:    [flag(w)] == [z]
+    run:     click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md
+
+  unraised  mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md
+    fact:    forall (t: Tag) { [flag(t)] == [z] }
+    run:     click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md
+
+  unraised  mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md
+    fact:    [flag(t)] == [z]
+    run:     click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md
+
+  unraised  mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md
+    fact:    [w] == [p]
+    run:     click audit raise-lower --claim an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md:12:5 mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md
+
+  unraised  mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md
+    fact:    [a] == [p] implies a == p
+    run:     click audit raise-lower --claim an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md:12:5 mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md
+
+3. A global hidden by a local: 8
+------------------------------------------------------------
+PR: #7686 (6), #7801 (2)
+Cause: The global's fact prints as `g == 3`, where `g` means the local, so it reads back as `7 == 3`. Fix first.
+Size of the repair (a guess): medium to large; may need a language decision
+
+  differs  mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md
+    fact:    g[0] == 3
+    raised:  g == 3
+    lowered: 7 == 3
+    run:     click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md
+
+  unraised  mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md
+    fact:    contains(memory(g[0..1]), region(2).footprint)
+    run:     click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md
+
+  differs  mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md
+    fact:    statement(3).call(geti, 0).result == at(statement(1).effect, g[0])
+    raised:  statement(3).call(geti, 0).result == g
+    lowered: statement(3).call(geti, 0).result == 8
+    run:     click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md
+
+  differs  mdtests/a_local_does_not_take_over_the_global_it_hides.md
+    fact:    g[0] == 3
+    raised:  g == 3
+    lowered: 7 == 3
+    run:     click audit raise-lower --claim a_local_does_not_take_over_the_global_it_hides.md:35:1 mdtests/a_local_does_not_take_over_the_global_it_hides.md
+
+  unraised  mdtests/a_local_does_not_take_over_the_global_it_hides.md
+    fact:    contains(memory(g[0..1]), region(2).footprint)
+    run:     click audit raise-lower --claim a_local_does_not_take_over_the_global_it_hides.md:35:1 mdtests/a_local_does_not_take_over_the_global_it_hides.md
+
+  differs  mdtests/a_local_does_not_take_over_the_global_it_hides.md
+    fact:    statement(3).call(geti, 0).result == at(statement(1).effect, g[0])
+    raised:  statement(3).call(geti, 0).result == g
+    lowered: statement(3).call(geti, 0).result == 4
+    run:     click audit raise-lower --claim a_local_does_not_take_over_the_global_it_hides.md:35:1 mdtests/a_local_does_not_take_over_the_global_it_hides.md
+
+  differs  mdtests/an_entry_read_names_the_global_a_local_hides_later.md
+    fact:    old(*p) == 6
+    raised:  y == 6
+    lowered: 3 == 6
+    run:     click audit raise-lower --claim an_entry_read_names_the_global_a_local_hides_later.md:31:3 mdtests/an_entry_read_names_the_global_a_local_hides_later.md
+
+  differs  mdtests/an_entry_read_names_the_global_a_local_hides_later.md
+    fact:    forall (y: int32) { y == 1 implies old(*p) == 6 }
+    raised:  forall (x: int32) { x == 1 implies y == 6 }
+    lowered: forall (y: int32) { y == 1 implies false }
+    run:     click audit raise-lower --claim an_entry_read_names_the_global_a_local_hides_later.md:31:3 mdtests/an_entry_read_names_the_global_a_local_hides_later.md
+
+4. Pointer casts in ranges and results: 9
+------------------------------------------------------------
+PR: #7660 (2), #7696, #7645, #7717 (2), #7756, #7708 (2)
+Cause: Mostly the same place written with extra casts.
+Size of the repair (a guess): small to medium, perhaps two fixes
+
+  differs  mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md
+    fact:    contains(memory(q[1]), region(8).footprint)
+    raised:  contains(memory(((((q + 1) as (void *)) as (uint8 *)) as (int32 *))[0..1]), region(8).footprint)
+    lowered: contains(memory(q[1]), region(8).footprint)
+    run:     click audit raise-lower --claim a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md:37:5 mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md
+
+  differs  mdtests/a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md
+    fact:    contains(memory(q[0]), region(8).footprint)
+    raised:  contains(memory((((q as (void *)) as (uint8 *)) as (int32 *))[0..1]), region(8).footprint)
+    lowered: contains(memory(q[0]), region(8).footprint)
+    run:     click audit raise-lower --claim a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md:36:5 mdtests/a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md
+
+  differs  mdtests/a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md
+    fact:    statement(7).statement(0).result == a
+    raised:  region(9).result == (a as (uint8 *))
+    lowered: statement(7).statement(0).result == a
+    run:     click audit raise-lower --claim a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md:39:3 mdtests/a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md
+
+  differs  mdtests/a_pointer_into_a_returned_struct_reads_its_values.md
+    fact:    statement(0).call(same, 0).result == statement(0).call(make_pair, 0).result
+    raised:  statement(0).call(same, 0).result == (region(1).result as (int32 *))
+    lowered: statement(0).call(same, 0).result == statement(0).call(make_pair, 0).result
+    run:     click audit raise-lower --claim a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md
+
+  differs  mdtests/a_pointer_into_a_returned_struct_reads_its_values.md
+    fact:    statement(1).call(same, 0).result == statement(1).call(make_pair, 0).result
+    raised:  statement(1).call(same, 0).result == (region(6).result as (int32 *))
+    lowered: statement(1).call(same, 0).result == statement(1).call(make_pair, 0).result
+    run:     click audit raise-lower --claim a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md
+
+  differs  mdtests/a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md
+    fact:    separate(memory(p[(0i64 - (i as int64))..((0i64 - (i as int64)) + i)]), memory(p[-1..0]))
+    raised:  separate(memory(((p + (0i64 - ((i as uint32) as int64))) as (int32 *))[0..i]), memory((p as (int32 *))[-1..0]))
+    lowered: separate(memory(p[(0i64 - (i as int64))][0u64..(i as uint64)]), memory(p[-1..0]))
+    run:     click audit raise-lower --claim a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md:9:5 mdtests/a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md
+
+  differs  mdtests/calloc_zeros_end_at_a_write_beside_a_returned_pointer.md
+    fact:    contains(memory(q[1]), region(8).footprint)
+    raised:  contains(memory(((((q + 1) as (void *)) as (uint8 *)) as (int32 *))[0..1]), region(8).footprint)
+    lowered: contains(memory(q[1]), region(8).footprint)
+    run:     click audit raise-lower --claim calloc_zeros_end_at_a_write_beside_a_returned_pointer.md:26:13 mdtests/calloc_zeros_end_at_a_write_beside_a_returned_pointer.md
+
+  differs  mdtests/resource_fact_index_and_range_of_different_signedness.md
+    fact:    viewable((p as (uint8 *))[0..(4u32 as uint64 - 0u32 as uint64) * 4u64])
+    raised:  viewable(p[0u64..(((4u32 as uint32) as uint64) - ((0u32 as uint32) as uint64))])
+    lowered: viewable((p as (uint8 *))[0..4u64 * 4u64])
+    run:     click audit raise-lower --claim resource_fact_index_and_range_of_different_signedness.md:31:3 mdtests/resource_fact_index_and_range_of_different_signedness.md
+
+  differs  mdtests/resource_fact_index_and_range_of_different_signedness.md
+    fact:    contains(signed_index(p, 4u32, 2), memory(p[(0u32 as uint64)..(4u32 as uint64)]))
+    raised:  contains(signed_index(p, 4u32, 2), memory((p as (int32 *))[((0u32 as uint32) as uint64)..((4u32 as uint32) as uint64)]))
+    lowered: contains(signed_index(p, 4u32, 2), memory(p[0u64..4u64]))
+    run:     click audit raise-lower --claim resource_fact_index_and_range_of_different_signedness.md:31:3 mdtests/resource_fact_index_and_range_of_different_signedness.md
+
+5. Iterated and published resources: 5
+------------------------------------------------------------
+PR: #7589 (4), #7725
+Cause: `&c->occ` prints as `&load<int32[1]>(byte_offset(c, 4))`.
+Size of the repair (a guess): small to medium
+
+  differs  mdtests/iterated_ownership_accepts_strided_elements_that_fill_a_member.md
+    fact:    contains(cells(p, occ), region(2).footprint)
+    raised:  contains(cells(p, occ), region(2).footprint)
+    lowered: contains(cells(p, occ), region(2).footprint)
+    run:     click audit raise-lower --claim iterated_ownership_accepts_strided_elements_that_fill_a_member.md:43:3 mdtests/iterated_ownership_accepts_strided_elements_that_fill_a_member.md
+
+  differs  mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md
+    fact:    contains(payload(&c->occ), memory(c->occ))
+    raised:  contains(payload(&load<int32[1]>(byte_offset(c, 4))), memory(((argument as (struct channel *))->occ)[0..1]))
+    lowered: contains(payload(&c->occ), memory(c->occ))
+    run:     click audit raise-lower --claim iterated_ownership_is_dropped_by_publishing_its_guards.md:68:3 mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md
+
+  differs  mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md
+    fact:    contains(cleared(&c->occ, got), memory(c->occ))
+    raised:  contains(cleared(byte_offset(c, 4), got), memory(c->occ[0..1]))
+    lowered: contains(cleared(&c->occ, got), memory(c->occ))
+    run:     click audit raise-lower --claim iterated_ownership_is_dropped_by_publishing_its_guards.md:93:3 mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md
+
+  differs  mdtests/publishing_a_cell_a_worker_clears_and_returns.md
+    fact:    contains(payload(&c->occ), memory(c->occ))
+    raised:  contains(payload(&load<int32[1]>(byte_offset(c, 4))), memory(((argument as (struct channel *))->occ)[0..1]))
+    lowered: contains(payload(&c->occ), memory(c->occ))
+    run:     click audit raise-lower --claim publishing_a_cell_a_worker_clears_and_returns.md:66:3 mdtests/publishing_a_cell_a_worker_clears_and_returns.md
+
+  differs  mdtests/publishing_a_cell_a_worker_clears_and_returns.md
+    fact:    contains(cleared(&c->occ, got), memory(c->occ))
+    raised:  contains(cleared(byte_offset(c, 4), got), memory(c->occ[0..1]))
+    lowered: contains(cleared(&c->occ, got), memory(c->occ))
+    run:     click audit raise-lower --claim publishing_a_cell_a_worker_clears_and_returns.md:91:3 mdtests/publishing_a_cell_a_worker_clears_and_returns.md
+
+6. Floats: 5
+------------------------------------------------------------
+PR: #7833 (4), #7580 (1)
+Cause: No Surface form for a float call result here.
+Size of the repair (a guess): small
+
+  unraised  mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md
+    fact:    statement(0).call(identity, 0).result == x
+    run:     click audit raise-lower --claim c_float_negation_of_any_float_operand_keeps_signed_zero.md:37:5 mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md
+
+  unraised  mdtests/promises_a_library_contract_implies_are_accepted.md
+    fact:    isnan(x) implies isnan(statement(1).call(fabs, 0).result)
+    run:     click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md
+
+  unraised  mdtests/promises_a_library_contract_implies_are_accepted.md
+    fact:    ieee_eq(x, float64_from_bits(0x0000000000000000u64)) implies statement(1).call(fabs, 0).result == float64_from_bits(0x0000000000000000u64)
+    run:     click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md
+
+  unraised  mdtests/promises_a_library_contract_implies_are_accepted.md
+    fact:    x < float64_from_bits(0x0000000000000000u64) implies statement(1).call(fabs, 0).result == -x
+    run:     click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md
+
+  unraised  mdtests/promises_a_library_contract_implies_are_accepted.md
+    fact:    x > float64_from_bits(0x0000000000000000u64) implies statement(1).call(fabs, 0).result == x
+    run:     click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md
+
+7. C++: 5
+------------------------------------------------------------
+PR: #7683 (3), #7663 (2)
+Cause: Object state beside a pointee; a returned reference that prints correctly but does not read back.
+Size of the repair (a guess): small to medium, two causes
+
+  differs  mdtests/cpp_class_object_state_beside_a_pointee.md
+    fact:    at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == old(square->slot) as uint64
+    raised:  at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == (address(old(square.slot)) as int64)
+    lowered: at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == old(square->slot) as uint64 as uint64
+    run:     click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md
+
+  unraised  mdtests/cpp_class_object_state_beside_a_pointee.md
+    fact:    contains((Shape::object(&square) * memory(slot[0])), region(1).footprint)
+    run:     click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md
+
+  differs  mdtests/cpp_class_object_state_beside_a_pointee.md
+    fact:    at(call(store, 0).effect, square->slot) as uint64 == at(call(store, 0).exit, call(store, 0).parameter(shape).address)
+    raised:  (address(square.slot) as int64) == at(call(store, 0).exit, call(store, 0).parameter(shape).address)
+    lowered: at(call(store, 0).effect, square->slot) as uint64 as uint64 == at(call(store, 0).exit, call(store, 0).parameter(shape).address)
+    run:     click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md
+
+  unlowered  mdtests/cpp_returned_polymorphic_reference_must_be_live.md
+    fact:    call(same, 0).result == &square
+    raised:  call(same, 0).result == &square
+    run:     click audit raise-lower --claim cpp_returned_polymorphic_reference_must_be_live.md:41:5 mdtests/cpp_returned_polymorphic_reference_must_be_live.md
+
+  unlowered  mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md
+    fact:    call(same, 0).result == &square
+    raised:  call(same, 0).result == &square
+    run:     click audit raise-lower --claim cpp_returned_polymorphic_reference_to_a_live_object.md:37:5 mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md
+
+8. Before the first statement: 3
+------------------------------------------------------------
+PR: #7674
+Cause: A parameter whose address is taken has no form there.
+Size of the repair (a guess): small
+
+  unraised  mdtests/a_first_statement_passes_the_address_of_a_parameter.md
+    fact:    8u64 == 8u64 implies at(statement(0).entry, k) == 5
+    run:     click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md
+
+  unraised  mdtests/a_first_statement_passes_the_address_of_a_parameter.md
+    fact:    8u64 == 8u64 implies k == 5
+    run:     click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md
+
+  unraised  mdtests/a_first_statement_passes_the_address_of_a_parameter.md
+    fact:    k == 5
+    run:     click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md
+
+9. Struct copy: 3
+------------------------------------------------------------
+PR: #7764
+Cause: `old(v->w)` prints as `load<uint64>(v)`.
+Size of the repair (a guess): small
+
+  differs  mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md
+    fact:    ((old(v->w) & 18446744073709551612u64) as (struct n *)) == v
+    raised:  old(((load<uint64>(v) & 18446744073709551612u64) as (struct n *))) == v
+    lowered: ((old(v->w) & 18446744073709551612u64) as (struct n *)) == v
+    run:     click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md
+
+  differs  mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md
+    fact:    ((u->w & 18446744073709551612u64) as (struct n *)) == v
+    raised:  ((load<uint64>(u) & 18446744073709551612u64) as (struct n *)) == v
+    lowered: ((u->w & 18446744073709551612u64) as (struct n *)) == v
+    run:     click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md
+
+  differs  mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md
+    fact:    q == v
+    raised:  q == v
+    lowered: q == v
+    run:     click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md
+
+10. Address comparisons: 3
+------------------------------------------------------------
+PR: #7756 (2), #7577 (1)
+Cause: `address(..) == address(..)` prints as a pointer comparison.
+Size of the repair (a guess): small
+
+  differs  mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md
+    fact:    address(&q[1]) == address(p)
+    raised:  (q + 1) as int32 == p
+    lowered: &q[1] == p
+    run:     click audit raise-lower --claim a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:20:5 mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md
+
+  differs  mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md
+    fact:    address(q) == address((char *)p + 17179869180)
+    raised:  q == (p + 4294967295u64) as uint64
+    lowered: q == ((char *)p + 17179869180)
+    run:     click audit raise-lower --claim a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:35:3 mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md
+
+  differs  mdtests/wide_pointer_order.md
+    fact:    address(byte_offset(old(b->p), 0u64 + 1 + n as int32)) == address(byte_offset(old(b->p), 7))
+    raised:  (b->p + 0u64 + 1 + n as int32) == (b->p + 7)
+    lowered: address(byte_offset(old(b->p), 1 + n as int32)) == address(byte_offset(old(b->p), 7))
+    run:     click audit raise-lower --claim wide_pointer_order.md:46:3 mdtests/wide_pointer_order.md
+
+11. Bytes at a loop head: 2
+------------------------------------------------------------
+PR: #7609
+Cause: `&x` prints as `x`, and the loop head as a statement entry.
+Size of the repair (a guess): small
+
+  unlowered  mdtests/a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md
+    fact:    click::bytes::equal(&x, 0u64, at(loop(0).head, &y), 0u64, 8u64)
+    raised:  click::bytes::equal(x, 0u64, at(statement(7).statement(0).entry, y), 0u64, 8u64)
+    run:     click audit raise-lower --claim a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md:34:3 mdtests/a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md
+
+  unlowered  mdtests/a_loop_may_copy_initialized_bytes_over_initialized_ones.md
+    fact:    click::bytes::equal(&x, 0u64, at(loop(0).head, &y), 0u64, 8u64)
+    raised:  click::bytes::equal(x, 0u64, at(statement(8).statement(0).entry, y), 0u64, 8u64)
+    run:     click audit raise-lower --claim a_loop_may_copy_initialized_bytes_over_initialized_ones.md:35:3 mdtests/a_loop_may_copy_initialized_bytes_over_initialized_ones.md
+
+12. Singles: 2
+------------------------------------------------------------
+PR: #7831, #7599
+Cause: A by-value record's place; `to_integer(q - p) == k`.
+Size of the repair (a guess): small each
+
+  unlowered  mdtests/a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md
+    fact:    *at(call(fill, 0).effect, region(5).result[0]) == 1
+    raised:  call(fill, 0).parameter(d).p[0] == 1
+    run:     click audit raise-lower --claim a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md:54:3 mdtests/a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md
+
+  unraised  mdtests/uint8_pointer_distance_of_a_bounded_offset_uint64.md
+    fact:    to_integer(q - p) == k
+    run:     click audit raise-lower --claim uint8_pointer_distance_of_a_bounded_offset_uint64.md:14:5 mdtests/uint8_pointer_distance_of_a_bounded_offset_uint64.md
+
+13. The one regression: 1
+------------------------------------------------------------
+PR: between 3a2dd50a and 288e7cd8: #7746, #7779, #7782, #7784 or #7785
+Cause: `viewable((&p->b as (uint8 *))[0..4])` prints as `viewable(p->b)`, which reads back as a fact about function entry.
+Size of the repair (a guess): unknown
+
+  differs  mdtests/user_tactic_reshapes_owned_resources.md
+    fact:    viewable((&p->b as (uint8 *))[0..4])
+    raised:  viewable(p->b)
+    lowered: at(function.entry, viewable((&p->b as (uint8 *))[0..4]))
+    run:     click audit raise-lower --claim user_tactic_reshapes_owned_resources.md:59:3 mdtests/user_tactic_reshapes_owned_resources.md
