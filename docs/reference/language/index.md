@@ -2454,6 +2454,9 @@ fresh local's are, so a read needs a store before it or `defined` evidence
 A callee states the bytes it initialized with `ensures defined(...)`, and the
 caller may read those after the call; owning a range never says by itself
 that the callee wrote it.
+Naming a byte is not writing it either: folding and unfolding a resource
+through an equal pointer leaves its unwritten bytes unwritten
+(`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click

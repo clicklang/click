@@ -18165,10 +18165,13 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         operation,
         InstanceBodyOperation::UnfoldNamingCells | InstanceBodyOperation::Destroy
     ) {
-        let named = state.naming_resource_cells(evaluated.iter().filter_map(|checked| {
-            let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
-            Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
-        }));
+        let named = state.naming_resource_cells(
+            evaluated.iter().filter_map(|checked| {
+                let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
+                Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
+            }),
+            entry_assumptions,
+        );
         next.keep_memory_of(&named);
     }
     Ok(ResourceInstanceRewriteResult {
@@ -18663,7 +18666,8 @@ fn construct_composite_resource_body_with_source(
             && let (Some(layout), Some(range)) =
                 (contained.cell_layout.as_deref(), child.memory_range())
         {
-            **named = named.naming_resource_cells_at(point, [(layout, range)]);
+            **named =
+                named.naming_resource_cells_at(point, [(layout, range)], &evaluation_assumptions);
             state.keep_memory_of(named);
         }
         state.resources = state
@@ -25606,7 +25610,8 @@ mod unwritten_overlap;
 mod verified_call_initialization_tests;
 pub use call_initialization::memory_range_is_initialized;
 pub(in crate::kernel) use unwritten_overlap::{
-    bytes_are_written_through_an_alias, read_may_meet_unwritten_object,
+    bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
+    cell_is_unwritten_through_an_alias, read_may_meet_unwritten_object,
     read_meets_unwritten_storage_through_an_alias,
 };
 

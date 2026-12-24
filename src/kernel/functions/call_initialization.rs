@@ -259,7 +259,9 @@ fn elements_are_initialized(
     }
     (0..bytes / width).all(|index| {
         let element = start.offset_by_bytes(index * width);
+        let names = || super::unwritten_overlap::base_spellings(&element, assumptions);
         written(memory, &element, width, assumptions)
+            || super::unwritten_overlap::bytes_are_written(memory, &names(), width, assumptions)
             || element_types_of_width(width).iter().any(|value_type| {
                 assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
             })

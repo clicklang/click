@@ -331,3 +331,41 @@ fn reads_beside_separate_unwritten_objects_are_linear_in_both() {
         }
     }
 }
+
+/// One equality puts an object inside the element. Every read beside many
+/// other unwritten objects still asks the facts once.
+#[test]
+fn reads_with_an_equality_inside_the_element_add_the_same_work_beside_any_objects() {
+    let pointer = parameter_address(990_000);
+    let inside = parameter_address(990_001);
+    let samples = [1u32, 64, 512].map(|objects| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(inside.clone(), 2);
+        for index in 0..objects {
+            let other = parameter_address(1_200_000 + u64::from(index));
+            memory = memory.with_uninitialized_object(other, 4);
+        }
+        let assumptions = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&pointer.offset_by_bytes(2), &inside),
+            true,
+        );
+        [1u32, 16].map(|reads| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                for _ in 0..reads {
+                    assert!(super::read_may_meet_unwritten_object(
+                        &memory,
+                        &pointer,
+                        4,
+                        false.into(),
+                        &assumptions
+                    ));
+                }
+            })
+            .1
+        })
+    });
+    for ([one, many], objects) in samples.into_iter().zip([1usize, 64, 512]) {
+        assert!(one <= samples[0][0] + objects, "{samples:?}");
+        assert!(many <= 16 * one, "{samples:?}");
+    }
+}
