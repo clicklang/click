@@ -13707,3 +13707,28 @@ fn equal_instances_that_hide_pointers_are_linear_in_the_instances() {
     }
     assert_near_linear_scaling("equal instances", &samples);
 }
+
+/// Equal clauses of one body that hide a pointer stay as many resources when
+/// it is opened, and telling them apart does not compare them pairwise.
+#[test]
+fn opening_equal_children_that_hide_pointers_is_linear_in_the_children() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let click = format!(
+            "resource cell(p: int32*) {{ owns *p; }}
+            resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+            resource w(k: int32) {{ {} }}
+            verifying \"probe.c\";
+            int32 f() {{ owns w(0); ensures result == 0; }} by {{
+                unfold(w(0)); fold(w(0)); step(); close();
+            }}",
+            "owns r(k); ".repeat(size),
+        );
+        let (verified, sample) = scaling_sample(size, || {
+            verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} children: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("equal children", &samples);
+}

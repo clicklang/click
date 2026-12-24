@@ -2714,7 +2714,14 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .flatten()
         })
     {
-        abstract_resource = authority.clone();
+        let authority = authority.clone();
+        // Several units may be held; only those asked for are opened.
+        abstract_resource = match &requested_quantity {
+            Some(quantity) if authority.is_own() => {
+                ResourceFact::own_quantity(authority.resource().clone(), quantity.clone())
+            }
+            _ => authority,
+        };
     }
     // Everything below reads the body of this one instance.
     abstract_resource = crate::kernel::select_opened_instance(
@@ -3600,6 +3607,15 @@ fn fold_composite_resources_on_outcome_with_facts(
         // leaves alone; it is this body's own only while its body is open.
         let held_beside_its_body;
         let folded_instance = {
+            // The whole count is held, not one unit of it.
+            let folded = lower_resource_clause_at_state_with_assumptions(
+                resource,
+                parameter_binding,
+                current,
+                result,
+                pure_facts.assumptions(),
+                Some(spec_definitions),
+            )?;
             let resource = match resource {
                 ResourceClause::Quantified { resource, .. } => resource.as_ref(),
                 _ => resource,
@@ -3615,7 +3631,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             held_beside_its_body = matches!(closure, ResourceBodyClosure::CloseOpen { .. })
                 || current
                     .resources()
-                    .satisfies_fact(&target, pure_facts.assumptions())
+                    .satisfies_fact(&folded, pure_facts.assumptions())
                     && (!crate::kernel::resource_hides_pointer(
                         target.resource(),
                         crate::surface::verification::compiled_composite_resource_definitions(

@@ -106,6 +106,28 @@ fn propagate_hidden_pointers(definitions: &mut [CompositeResourceDefinition]) {
             }
         }
     }
+    // A body's clauses say it too, so that two of its children which hide a
+    // pointer stay two resources when the body is opened.
+    let hiding: std::collections::BTreeSet<String> = definitions
+        .iter()
+        .filter(|definition| definition.hides_pointer)
+        .map(|definition| definition.name.clone())
+        .collect();
+    for definition in definitions {
+        let arms = definition
+            .matched
+            .iter_mut()
+            .flat_map(|body| &mut body.arms);
+        let clauses = definition
+            .contains
+            .iter_mut()
+            .chain(arms.flat_map(|arm| &mut arm.contains));
+        for clause in clauses {
+            clause.hides_pointer = clause
+                .declared_name()
+                .is_some_and(|name| hiding.contains(name));
+        }
+    }
 }
 
 /// Marks what each definition reaches through its body: a population, or a

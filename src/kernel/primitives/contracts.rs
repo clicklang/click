@@ -6122,21 +6122,6 @@ impl PreparedCompositeResourceDefinitions {
         definitions.sort_by(|left, right| left.name().cmp(right.name()));
         super::super::thread_confinement::propagate_thread_confinement(&mut definitions);
         super::super::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
-        let hiding = definitions
-            .iter()
-            .map(|definition| {
-                definition
-                    .contains
-                    .iter()
-                    .map(|clause| clause_hides_pointer(clause, &definitions))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        for (definition, hiding) in definitions.iter_mut().zip(hiding) {
-            for (clause, hides) in definition.contains.iter_mut().zip(hiding) {
-                clause.hides_pointer = hides;
-            }
-        }
         let need_entry_cases = definitions.iter().any(|definition| {
             definition.is_recursive()
                 || definition.condition().is_some()

@@ -16058,6 +16058,8 @@ pub(super) fn identify_nested_instance(
     let Some(outer) = outer
         .identity
         .filter(|_| matches!(child.resource(), Resource::Composite { .. }))
+        // Several units are several instances, which have no one identity.
+        .filter(|_| child.is_view() || child.owned_quantity() == Some(1))
     else {
         return child;
     };
@@ -18663,6 +18665,11 @@ fn construct_composite_resource_body_with_source(
         && !composite.is_view()
         && !composite.has_proven_positive_quantity(assumptions)
     {
+        return Ok(CompositeBodyConstruction::opaque(context));
+    }
+    // Each of several units hides a pointer of its own, so no one body stands
+    // for them. `unfold` takes one unit out and names its pointer.
+    if definition.hides_pointer && composite.is_own() && composite.owned_quantity() != Some(1) {
         return Ok(CompositeBodyConstruction::opaque(context));
     }
     // A viewed composite carries its borrow dependency on the folded

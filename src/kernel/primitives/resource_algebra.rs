@@ -10343,6 +10343,9 @@ enum NormalizationPosition {
 enum ResourceNormalizationKey {
     Instance(InstanceId),
     TrackedResource(Resource),
+    /// An owner that hides a pointer. It never merges with an equal owner, so
+    /// owners do not look for one another here; only views look for it.
+    HidingOwner(Resource),
     ExactShape(ResourceFamily, String, usize),
     /// A token or composite whose first argument is a pointer into a block
     /// proven distinct from every block but itself and a symbolic one.
@@ -10585,9 +10588,12 @@ struct ResourceNormalizationIndex {
 
 impl ResourceNormalizationIndex {
     fn keys(&self, fact: &ResourceFact) -> Vec<ResourceNormalizationKey> {
-        let mut keys = vec![ResourceNormalizationKey::TrackedResource(
-            fact.resource().clone(),
-        )];
+        let hiding_owner = fact.is_own() && fact.instance_mark().hides_pointer;
+        let mut keys = vec![if hiding_owner {
+            ResourceNormalizationKey::HidingOwner(fact.resource().clone())
+        } else {
+            ResourceNormalizationKey::TrackedResource(fact.resource().clone())
+        }];
         keys.extend(symbolic_field_keys(fact));
         match fact.resource() {
             Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
@@ -10740,6 +10746,11 @@ impl ResourceNormalizationIndex {
         let mut keys = vec![ResourceNormalizationKey::TrackedResource(
             fact.resource().clone(),
         )];
+        if fact.is_view() {
+            keys.push(ResourceNormalizationKey::HidingOwner(
+                fact.resource().clone(),
+            ));
+        }
         keys.extend(symbolic_field_keys(fact));
         match fact.resource() {
             Resource::Memory(range) if self.written_only => {
