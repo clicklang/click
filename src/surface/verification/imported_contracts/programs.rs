@@ -146,17 +146,17 @@ impl Compared {
             };
             let left = &ours.functions[left];
             let right = &theirs.execution.functions[right];
-            let same = left.declares_same_cpp_function(right)
-                && match (
-                    left.prelowered_kernel_function(),
-                    right.prelowered_kernel_function(),
-                ) {
-                    (Some(body), Some(_)) => {
-                        pending.extend(crate::kernel::program_function_callees(body));
-                        left.same_definition_apart_from_uses(right)
-                    }
-                    _ => left.declares_same_interface(right),
-                };
+            let same = match (
+                left.prelowered_kernel_function(),
+                right.prelowered_kernel_function(),
+            ) {
+                // Each file can define its own function of the name.
+                (Some(body), Some(_)) => {
+                    pending.extend(crate::kernel::program_function_callees(body));
+                    left.same_definition_apart_from_uses(right)
+                }
+                _ => left.declares_same_cpp_function(right) && left.declares_same_interface(right),
+            };
             if !same {
                 return Err(format!(
                     "the two sidecars' sources define `{}` differently",

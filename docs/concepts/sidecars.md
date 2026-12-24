@@ -145,10 +145,10 @@ refused when that sidecar, verified by itself, has another C target or mode
 A contract belongs to the definition it was proved for. An imported one applies
 to a definition in a source both sidecars verify. It applies to a definition of
 that name in another source only if Click can show that it is the same one, as
-with an `inline` function of a shared header: the same lowered body, reaching
+with a function of a shared header: the same lowered body, reaching
 the same functions. Otherwise the import is refused, naming what differs
-(`imported_contracts_apply_only_to_the_definition_they_were_proved_for`). A C++
-function with internal linkage is never the one another source defines.
+(`imported_contracts_apply_only_to_the_definition_they_were_proved_for`). A
+`static` function copied into another file qualifies if its body does.
 
 Sources of project units are compared as captured, so the capture of the
 imported sidecar's sources must be current too. Both sidecars' sources must then

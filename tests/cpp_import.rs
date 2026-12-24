@@ -22896,23 +22896,37 @@ fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
             "#define W 1\nstruct S { int x; int y; };\n",
             Some("declare `S` differently"),
         ),
+        // Each file has its own copy of the functions.
+        ("#define W 1 // copy\n", "\n\n#define W 1 // copy\n", None),
+        (
+            "#define W 1 // copy\n",
+            "#define W 2 // copy\n",
+            Some("define `h` differently"),
+        ),
     ] {
+        let header = "inline int h() noexcept { int v = W; return v; }\ninline int k() noexcept { return h(); }\n";
+        let included = |source: &str| {
+            if source.contains("copy") {
+                header.replace("inline", "static")
+            } else {
+                "#include \"k.h\"\n".to_string()
+            }
+        };
         let project = scratch_copy("imported-contract");
         let entry =
             "import \"a.click\";\nverifying \"b.cpp\";\nint32 go() { ensures result == 1; }\n";
         for (file, text) in [
             (
                 "k.h",
-                "inline int h() noexcept { int v = W; return v; }\ninline int k() noexcept { return h(); }\n"
-                    .to_string(),
+                header.to_string(),
             ),
             (
                 "a.cpp",
-                format!("{theirs}#include \"k.h\"\nint use() noexcept {{ return k(); }}\n{}", if theirs.contains("struct") { "int size(S& s) noexcept { return s.x; }\n" } else { "" }),
+                format!("{theirs}{}int use() noexcept {{ return k(); }}\n{}", included(theirs), if theirs.contains("struct") { "int size(S& s) noexcept { return s.x; }\n" } else { "" }),
             ),
             (
                 "b.cpp",
-                format!("{ours}#include \"k.h\"\nint go() noexcept {{ return k(); }}\n{}", if ours.contains("struct") { "int size2(S& s) noexcept { return s.x; }\n" } else { "" }),
+                format!("{ours}{}int go() noexcept {{ return k(); }}\n{}", included(ours), if ours.contains("struct") { "int size2(S& s) noexcept { return s.x; }\n" } else { "" }),
             ),
             (
                 "a.click",
@@ -22925,16 +22939,20 @@ fn an_imported_cpp_contract_is_compared_with_this_programs_function() {
         }
         let functions = |function: &str, extra: &str, source: &str| {
             let mut functions = vec![function.to_string()];
+            if source.contains("copy") {
+                functions.extend(["h".to_string(), "k".to_string()]);
+            }
             if source.contains("struct") {
                 functions.push(extra.to_string());
             }
             functions
         };
+        let dependencies: &[&str] = if ours.contains("copy") { &[] } else { &["k.h"] };
         let unit = |source: &str, functions: Vec<String>| {
             serde_json::json!({
                 "language": "c++",
                 "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
-                "sources": {source: {"functions": functions, "dependencies": ["k.h"]}},
+                "sources": {source: {"functions": functions, "dependencies": dependencies}},
             })
         };
         let project_file = project.join(click::project::FILE_NAME);

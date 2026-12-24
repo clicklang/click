@@ -213,7 +213,9 @@ fn lower_function(
         .collect::<BTreeSet<_>>();
     let function_name = names.require(&source.declaration_id)?;
     // A header function's locals are the same in each source that includes it.
-    let owner = LocalFunctionId::new(Some(source.span.file.clone()), function_name.to_owned());
+    // One with internal linkage may be written alike in several files.
+    let file = (source.link_symbol.is_some()).then(|| source.span.file.clone());
+    let owner = LocalFunctionId::new(file, function_name.to_owned());
     let parameters = source
         .parameters
         .iter()
