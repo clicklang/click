@@ -1569,3 +1569,4 @@ generated in resource bodies. Speed not measured.
 - 03:25: `loop_initialization...` is #7771 (user's other work): expanding twice adds `: Integer` labels; spelling only. Lane 19 to try printing only labels a person wrote.
 - 03:27: count is now 288 found. Lane 12 on #7820: mdtests, examples same on head and base; 11 nightly Rust tests fail on head, 5 known; base run decides the rest; auto-merge stays off.
 - 03:28: group 3 repair (#7654): no known cost to true proofs; lane 19 CORRECTED its "still refused" claim (own mistake). One change on lane 19's branch: three proof lines, readable message (about 30 lines), text, two regression mdtests, one test wording. Tests queued. Asked the user (item 6).
+- 03:29: lane 16 CLEARED 228 at d0b0b5c64f (556 programs, none false; equal contracts refine). Later head 45309ebf57 adds a master merge. C++/Rust resources untested. #7710 (draft) still points at the UNSOUND 9fa80b4d6d: update before anything.
