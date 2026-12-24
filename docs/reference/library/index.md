@@ -10775,6 +10775,8 @@ theorem separate_emp(A: Resource) { ensures separate(separation::emp, A); }
 ```click
 theorem separate_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[i]), memory(p[j]));
 }
 ```
@@ -10789,7 +10791,17 @@ an interval or inspecting memory history. These are logical resource descriptors
 the law grants no ownership or permission to read or write either element.
 Executable pointer arithmetic and accesses retain their normal definedness checks.
 
-The premise is the disequality of the index values at type `I`. For an
+Addresses repeat after 2^64 bytes: for a `uint64*` `p`, `p + 2305843009213693952u64`
+is `p` again. The last two premises say that both elements lie within one such
+span, whichever comes first. `sizeof(T)` is the element's size at each use. The
+index types alone prove them for every `int32` index and for one-byte elements,
+and there `apply` asks for nothing. For other 64-bit indices, `apply` proves them
+from bounds on the indices: a constant one, or `i < n` and `j < n` where
+`p[0..n]` is owned or viewed
+([`element_addresses_repeat_after_the_address_space.md`](https://github.com/clicklang/click/blob/master/mdtests/element_addresses_repeat_after_the_address_space.md),
+[`owned_elements_at_64_bit_indices_are_separate.md`](https://github.com/clicklang/click/blob/master/mdtests/owned_elements_at_64_bit_indices_are_separate.md)).
+
+The first premise is the disequality of the index values at type `I`. For an
 `int32` index `m - 1` that is `((m - 1) as int32) != 0`, not the
 mathematical Integer fact `m - 1 != 0`, which is a
 different proposition. State the word fact with `have ((m - 1) as int32) != 0 by
@@ -10805,6 +10817,8 @@ close();`, which `close()` proves from the Integer fact where the facts keep
 ```click
 theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures &p[i] != &p[j];
 }
 ```
@@ -10812,9 +10826,10 @@ theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
 **Meaning:** Unequal indices of one typed array give unequal element
 addresses. Like `separation::separate_elements`, both indices have the same inferred
 type `I` (`int32`, `int64`, or `uint64`), the addresses are the exact scaled
-offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the premise is the
+offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the first premise is the
 disequality of the index values at type `I`, such as
-`((m - 1) as int32) != 0` or `j != 0u64`. The law states only the address
+`((m - 1) as int32) != 0` or `j != 0u64`. The other two are the span premises of
+`separation::separate_elements`. The law states only the address
 disequality; it grants no ownership and checks no pointer arithmetic.
 `close()` applies it to a goal `&q[j] != &q[0]` after proving the index
 disequality. Expansion states the premise with `have` before `apply`
@@ -10887,6 +10902,7 @@ their usual evaluation obligations.
 theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
     requires lo <= mid;
     requires mid <= hi;
+    requires (to_integer(hi) - to_integer(lo)) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[lo..mid]), memory(p[mid..hi]));
 }
 ```
@@ -10895,8 +10911,10 @@ theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
 Either interval may be empty. The bounds share one index type (`int32` or
 `uint64`); descriptors use exact element coordinates, without endpoint
 subtraction or modular byte arithmetic. The law grants no ownership or access
-permission. Application requires both explicit ordering premises and does not
-inspect memory history or search for ranges.
+permission. Application requires both explicit ordering premises, and that the
+two intervals together span at most the 2^64 bytes after which addresses repeat;
+as in `separation::separate_elements`, `int32` bounds and one-byte elements prove
+that themselves. It does not inspect memory history or search for ranges.
 
 **Verified use:** [`mdtests/separation_adjacent_ranges.md`](https://github.com/clicklang/click/blob/master/mdtests/separation_adjacent_ranges.md).
 
