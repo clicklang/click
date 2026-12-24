@@ -1067,6 +1067,7 @@ fn checks_population_member_exchange(
         || before.next_local_frame != after.next_local_frame
         || before.next_local_lifetime != after.next_local_lifetime
         || before.enclosing_frame_holds_locals != after.enclosing_frame_holds_locals
+        || before.returns_record != after.returns_record
     {
         return Err("population member rewrite changed unrelated execution state".into());
     }
@@ -1739,6 +1740,7 @@ impl CheckedResourceRewrite {
             || before_state.next_local_frame != after_state.next_local_frame
             || before_state.next_local_lifetime != after_state.next_local_lifetime
             || before_state.enclosing_frame_holds_locals != after_state.enclosing_frame_holds_locals
+            || before_state.returns_record != after_state.returns_record
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2659,10 +2661,16 @@ impl CheckedAutomaticLifetimeEnd {
     pub(crate) fn before_state(&self) -> &ExecutionState {
         &self.before_state
     }
-    fn advance_checked(&self, state: &ExecutionState) -> Option<ExecutionState> {
+    /// `facts` are the ones the trace has established where the scope ends.
+    fn advance_checked(
+        &self,
+        state: &ExecutionState,
+        facts: &PureFactContext,
+    ) -> Option<ExecutionState> {
         if state != &self.before_state
             || self.after_state
-                != crate::kernel::eval::end_scope_automatic_lifetimes(state, &self.names).ok()?
+                != crate::kernel::eval::end_scope_automatic_lifetimes(state, &self.names, facts)
+                    .ok()?
         {
             return None;
         }
@@ -7452,14 +7460,15 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                 }
             }
             CheckedExecutionEvent::AutomaticLifetimeEnd(end) => {
-                if let Some((outcome, _)) = completed.as_mut().or(fallthrough.as_mut()) {
+                if let Some((outcome, executed_under)) = completed.as_mut().or(fallthrough.as_mut())
+                {
                     let state = match outcome {
                         StatementOutcome::Return { state, .. }
                         | StatementOutcome::Throw { state, .. } => state,
                         _ => return Err("lifetime end follows a stateless outcome"),
                     };
                     **state = end
-                        .advance_checked(state)
+                        .advance_checked(state, executed_under)
                         .ok_or("lifetime end has mismatched state")?;
                 }
             }
@@ -10553,12 +10562,13 @@ impl ExecutionProofCore {
         &mut self,
         state: &ExecutionState,
         names: &[BindingName],
+        facts: &PureFactContext,
     ) -> Result<ExecutionState, RuntimeError> {
         self.last_footprint = None;
         if names.is_empty() {
             return Ok(state.clone());
         }
-        let after_state = crate::kernel::eval::end_scope_automatic_lifetimes(state, names)?;
+        let after_state = crate::kernel::eval::end_scope_automatic_lifetimes(state, names, facts)?;
         if after_state == *state {
             return Ok(after_state);
         }
@@ -11924,6 +11934,7 @@ impl ExecutionProofCore {
         retained_after_state.locals = before_state.locals().clone();
         retained_after_state.enclosing_frame_holds_locals =
             before_state.enclosing_frame_holds_locals;
+        retained_after_state.returns_record = before_state.returns_record;
         Arc::make_mut(&mut retained_after_state.population_effects).predicate_count_permissions =
             before_state
                 .population_effects

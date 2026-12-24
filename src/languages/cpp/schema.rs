@@ -534,6 +534,11 @@ pub struct CppProfile {
 #[serde(deny_unknown_fields)]
 pub struct CppFunction {
     pub declaration_id: String,
+    /// The linker symbol of an externally visible project function, which
+    /// `declaration_id` does not determine for a template's instance or an
+    /// ABI-tagged function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_symbol: Option<String>,
     pub name: String,
     /// Its C++ path, `["Square", "area"]`, as a sidecar writes it, which
     /// names it in a proof (`super::names::path_name`).
@@ -1948,6 +1953,25 @@ impl CppExport {
                 &mut visited,
             )?;
         }
+        // An object's conversion to its base class brings the overrides it
+        // carries, though no call here reaches them. One more override only
+        // asks for one more proof.
+        for function in self.all_functions() {
+            if function
+                .virtual_method
+                .as_ref()
+                .is_some_and(|method| !method.overrides.is_empty())
+            {
+                validate_reachable_calls(
+                    &function.declaration_id,
+                    &functions,
+                    &records,
+                    self.exception_behavior,
+                    &mut visiting,
+                    &mut visited,
+                )?;
+            }
+        }
         // A reachable override brings the methods it overrides, whose
         // contracts it refines, though no call may reach them; a generic
         // method's reachable instance brings the method it is an instance of.
@@ -2954,7 +2978,6 @@ impl CppFunction {
     fn validate_external(&self, records: &RecordIndex<'_>) -> Result<(), String> {
         if !self.body.is_empty()
             || !self.declared_noexcept
-            || self.virtual_method.is_some()
             || self.generic_instance.is_some()
             || !matches!(
                 self.function_kind,
@@ -8431,6 +8454,7 @@ mod tests {
             span: span.clone(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -8594,6 +8618,7 @@ mod tests {
     #[test]
     fn static_helper_artifacts_require_class_identity_and_scalar_signature() {
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -8925,6 +8950,7 @@ mod tests {
                 .is_err()
         );
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9008,6 +9034,7 @@ mod tests {
             span: cleanup_span(),
         };
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9124,6 +9151,7 @@ mod tests {
     #[test]
     fn return_call_graphs_check_callee_identity_destination_arguments_and_cycles() {
         let function = |name: &str, body| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9280,6 +9308,7 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9419,6 +9448,7 @@ mod tests {
     fn wide_artifact_function_boundaries_require_matching_types() {
         let sources = BTreeSet::from(["fixture.cpp".into()]);
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9808,6 +9838,7 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,

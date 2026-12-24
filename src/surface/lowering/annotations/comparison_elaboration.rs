@@ -3,7 +3,9 @@
 //! Elaboration chooses the comparison's kind from both operands
 //! (`design/typed-surface.md`); lowering then reads the kind and lowers each
 //! operand the way the kind says, without inspecting the operands again.
+mod uintn;
 use super::*;
+use crate::kernel::machine_integer::uintn::Operator as UnsignedOp;
 use crate::surface::typed_surface::RangeElementWidth;
 
 /// Lowering's refusal of a cast to `uint8 *` of an operand that is no
@@ -1308,6 +1310,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::Unsigned { .. }
             | SurfaceTerm::NatToInteger { .. }
             | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. } => {
@@ -1817,6 +1820,15 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_integer(operand, environment)
                 }
             }
+            SurfaceTerm::Unsigned {
+                parameter,
+                op,
+                operands,
+            } => {
+                check_integer_lowering_work(1)?;
+                let call = self.lower_unsigned(*parameter, *op, operands, environment)?;
+                Ok(SpecIntegerExpression::PureFunctionApplication { call })
+            }
             // Converts a natural number: its
             // algebraic value, when that is the conversion `Nat`.
             SurfaceTerm::NatToInteger { operand } => {
@@ -2042,6 +2054,32 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// The parameter and operator select the entire signature, including
+    /// which arguments are words and which are mathematical integers.
+    fn lower_unsigned(
+        &mut self,
+        parameter: crate::kernel::TypeParameterName,
+        op: UnsignedOp,
+        operands: &[SurfaceTerm],
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecPureCall, String> {
+        use crate::kernel::SpecPureFunctionArgument as A;
+        let signature = op.signature(parameter.name())?;
+        let arguments = operands
+            .iter()
+            .zip(signature.parameters())
+            .map(|(term, ty)| match ty {
+                crate::kernel::KernelType::Integer => self
+                    .lower_surface_integer(term, environment)
+                    .map(A::Integer),
+                _ => self
+                    .lower_surface_algebraic(term, environment)
+                    .map(A::Algebraic),
+            })
+            .collect::<Result<_, _>>()?;
+        signature.bind(arguments)
+    }
+
     /// Lower an algebraic Surface term: a typed constructor as the Syntax
     /// lowering builds one, its fields at their kinds.
     /// Hands back the binder level.
@@ -2140,6 +2178,21 @@ impl AnnotationLowerer<'_> {
         // specialized body.
         if let SurfaceTerm::Specialized { body } = term {
             return self.lower_surface_algebraic(body, environment);
+        }
+        if let SurfaceTerm::Unsigned {
+            parameter,
+            op,
+            operands,
+        } = term
+        {
+            let call = self.lower_unsigned(*parameter, *op, operands, environment)?;
+            let crate::kernel::KernelType::Algebraic(ty) = call.function().result() else {
+                unreachable!("elaborated as a word");
+            };
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: ty.clone(),
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication { call },
+            });
         }
         // Converts an Integer to a natural number.
         if let SurfaceTerm::ToNat { operand } = term {
@@ -2813,6 +2866,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(value) = self.unsigned_primitive(&term, typing) {
+            return value;
+        }
         let boxed_integer = |child: SyntaxTerm| Box::new(self.integer_surface_term(child, typing));
         // A generated binder bound as an Integer, by the clause or an
         // enclosing scope such as a witness's `let` alias.
@@ -3032,6 +3088,19 @@ impl Elaborator<'_> {
             SyntaxTerm::Call { name, arguments }
                 if name == "to_integer"
                     && arguments.len() == 1
+                    && let Some(parameter) = self.unsigned_parameter(&arguments[0], typing) =>
+            {
+                let [argument] =
+                    <[SyntaxTerm; 1]>::try_from(arguments.values).expect("one argument");
+                SurfaceTerm::Unsigned {
+                    parameter,
+                    op: UnsignedOp::Observe,
+                    operands: vec![self.algebraic_surface_term(argument, typing)],
+                }
+            }
+            SyntaxTerm::Call { name, arguments }
+                if name == "to_integer"
+                    && arguments.len() == 1
                     && (self.contract_expression_is_integer(&arguments[0], typing)
                         || self.is_nat_operand(&arguments[0], typing)
                         || self.native_operand(&arguments[0], typing).is_some()) =>
@@ -3220,6 +3289,56 @@ impl Elaborator<'_> {
             })
     }
 
+    fn unsigned_parameter(
+        &self,
+        operand: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<crate::kernel::TypeParameterName> {
+        let name = match self.contract_expression_click_type(operand, typing)? {
+            ClickType::Algebraic(AlgebraicTypeApplication {
+                rigid: true, name, ..
+            })
+            | ClickType::Parameter(name) => name,
+            ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => {
+                p.name().to_string()
+            }
+            _ => return None,
+        };
+        (self.definitions.type_bounds.get(&name) == Some(&TypeBound::Uintn))
+            .then(|| crate::kernel::TypeParameterName::intern(&name))
+    }
+
+    fn unsigned_calculation(
+        &self,
+        parameter: crate::kernel::TypeParameterName,
+        value: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        use SyntaxTerm as T;
+        crate::instrumentation::record_deterministic_work(1);
+        let (op, left, right) = match value {
+            T::IntegerLiteral(_) => {
+                return SurfaceTerm::Unsigned {
+                    parameter,
+                    op: UnsignedOp::Literal,
+                    operands: vec![self.integer_surface_term(value, typing)],
+                };
+            }
+            T::Add(a, b) => (UnsignedOp::Add, a, b),
+            T::Subtract(a, b) => (UnsignedOp::Subtract, a, b),
+            T::Multiply(a, b) => (UnsignedOp::Multiply, a, b),
+            leaf => return self.algebraic_surface_term(leaf, typing),
+        };
+        SurfaceTerm::Unsigned {
+            parameter,
+            op,
+            operands: vec![
+                self.unsigned_calculation(parameter, *left, typing),
+                self.unsigned_calculation(parameter, *right, typing),
+            ],
+        }
+    }
+
     /// Whether `operand` is a natural number: an algebraic value of the
     /// built-in `Nat`, which `to_integer` converts.
     fn is_nat_operand(&self, operand: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
@@ -3384,6 +3503,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(value) = self.unsigned_primitive(&term, typing) {
+            return value;
+        }
         let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
         use ArithmeticOperator as Op;
         // A lambda application, or a `let` of a lambda or a `Prop` value,
@@ -6122,6 +6244,22 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(value) = self.unsigned_primitive(&term, typing) {
+            return value;
+        }
+        if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {
+            if self.definitions.type_bounds.get(p.name()) != Some(&TypeBound::Uintn) {
+                return SurfaceTerm::Refused {
+                    message: format!("arithmetic requires the bound `{}: uintn`", p.name()),
+                };
+            }
+            if let Err(message) = machine_context::check(ty, &value, |leaf| {
+                Ok(self.contract_expression_click_type(leaf, typing))
+            }) {
+                return SurfaceTerm::Refused { message };
+            }
+            return self.unsigned_calculation(p, *value, typing);
+        }
         if let SyntaxTerm::Package { form, operand } = term {
             return self
                 .package_surface_term(form, *operand, typing)
@@ -6460,7 +6598,7 @@ impl Elaborator<'_> {
         }
         if let SyntaxTerm::Call { name, arguments } = &term
             && let Some(definition) = self.definitions.functions.get(name)
-            && !definition.packable_parameters.is_empty()
+            && !definition.type_bounds.is_empty()
             && let Err(message) =
                 self.instantiate_click_function_for_call(definition, arguments, typing)
         {

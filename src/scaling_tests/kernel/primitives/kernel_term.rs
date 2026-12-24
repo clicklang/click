@@ -17,11 +17,48 @@ fn interner_hits_advance_one_cleanup_entry() {
         let live = (0..count)
             .map(|i| interner.intern(key(i)))
             .collect::<Vec<_>>();
-        let first = interner.cleanup[0];
-        let second = interner.cleanup[1];
+        let first = interner.cleanup[0].1.clone();
+        let second = interner.cleanup[1].1.clone();
         assert_eq!(interner.intern(key(0)), live[0]);
-        assert_eq!(interner.cleanup[0], second);
-        assert_eq!(interner.cleanup.back(), Some(&first));
+        assert!(interner.cleanup[0].1.ptr_eq(&second));
+        assert!(interner.cleanup.back().unwrap().1.ptr_eq(&first));
+    }
+}
+
+/// Live entries never need a bucket probe, even on a miss or when all
+/// fingerprints collide. The removal callback receives only the dead node.
+#[test]
+fn cleanup_only_probes_dead_entries() {
+    for count in [16, 64, 256] {
+        let live: Vec<_> = (0..count).map(Arc::new).collect();
+        let mut queue: VecDeque<_> = live.iter().map(|item| (7, Arc::downgrade(item))).collect();
+        for hit in [true, false] {
+            sweep_interner(&mut queue, hit, |_, _| panic!("visited live bucket"));
+        }
+        // One rotation for the hit and eight for the miss.
+        assert!(queue[0].1.ptr_eq(&Arc::downgrade(&live[9])));
+        let expired = Arc::downgrade(&Arc::new(-1));
+        queue.push_front((7, expired.clone()));
+        let mut probes = 0;
+        sweep_interner(&mut queue, true, |key, node| {
+            probes += 1;
+            assert_eq!(key, 7);
+            assert!(node.ptr_eq(&expired));
+        });
+        assert_eq!(probes, 1);
+        assert_eq!(queue.len(), live.len());
+
+        // Exercise the actual removal with the same fingerprint on both
+        // sides of a dead entry. Its live neighbours must stay interned.
+        queue.push_front((7, expired.clone()));
+        let mut buckets = crate::id_hash::U64Map::default();
+        let mut bucket: Vec<_> = live.iter().map(Arc::downgrade).collect();
+        bucket.insert(1, expired);
+        buckets.insert(7, bucket);
+        let last = lookup_and_cleanup(&mut buckets, &mut queue, 7, |value| *value == count - 1);
+        assert!(Arc::ptr_eq(&last.unwrap(), live.last().unwrap()));
+        assert_eq!(buckets[&7].len(), live.len());
+        assert!(buckets[&7].iter().all(|node| node.strong_count() > 0));
     }
 }
 

@@ -38,6 +38,12 @@ impl ProgramValueBindings {
     ) -> Option<RetainedProgramValue> {
         self.0.insert(name, value.into())
     }
+    pub(super) fn remove(&mut self, name: &str) -> Option<RetainedProgramValue> {
+        self.0.remove(name)
+    }
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.0.retain(|name, _| keep(name));
+    }
     #[cfg(test)]
     pub(super) fn keys(&self) -> impl DoubleEndedIterator<Item = &String> + ExactSizeIterator {
         self.0.keys()

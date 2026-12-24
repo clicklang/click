@@ -238,6 +238,11 @@ path = "mdtests/termination_ordinary_proof_steps.md"
 needle = "check_termination_callbacks("
 
 [[form]]
+id = "check-uintn"
+path = "mdtests/uintn_observations.md"
+needle = "check_uintn("
+
+[[form]]
 id = "create-resource"
 path = "mdtests/authority_local_numeric_batch.md"
 needle = "create(3 of token(&pool));"

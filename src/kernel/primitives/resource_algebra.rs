@@ -4152,6 +4152,29 @@ impl ResourceContext {
         owned.next().is_none().then_some(fact)
     }
 
+    /// The flags at constant offsets inside `block` that some right here
+    /// names. The index orders flags by object, so only they are visited.
+    pub(in crate::kernel) fn publication_flags_in_block(
+        &self,
+        block: &AddressBase,
+    ) -> Vec<Address> {
+        let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));
+        let mut from = at(i64::MIN);
+        let mut flags = Vec::new();
+        while let Some(((ResourceFamily::Publication, flag), _)) = self
+            .storage
+            .index
+            .mutex_authorities
+            .get_greater_than(&(ResourceFamily::Publication, from))
+            && flag.base == *block
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            flags.push(flag.clone());
+            from = flag.clone();
+        }
+        flags
+    }
+
     /// The subscriber rights read by an acquire load whose value no C branch
     /// has decided yet, found through their own index.
     pub(crate) fn has_observed_publication_rights(&self) -> bool {
@@ -8725,6 +8748,29 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         self.without_fact_incrementally_impl(fact, assumptions, None)
+    }
+
+    /// `fact` under the name of the one owner here that supplies its memory, or
+    /// `fact` itself where no single owner does.
+    pub(in crate::kernel) fn memory_fact_as_owned(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> ResourceFact {
+        let named = || {
+            let candidates =
+                self.memory_fact_candidates(fact.memory_own_range()?, true, assumptions);
+            let entry = candidates.entries.single_supplier()?;
+            let owner = self.fact(entry).memory_own_range()?;
+            let mut named = candidates.requirement(entry, fact)?;
+            if let ResourceFact::Own(Resource::Memory(range), _) = &mut named {
+                range.provenance = owner.provenance.clone();
+                range.typed_carrier = owner.typed_carrier;
+                range.carrier = owner.carrier.clone();
+            }
+            Some(named)
+        };
+        named().unwrap_or_else(|| fact.clone())
     }
 
     /// Consume every clause in `facts`, the owners first. An owner supplies a

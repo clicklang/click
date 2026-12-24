@@ -147,7 +147,7 @@ pub(in crate::surface) fn verify_theorem_definition(
         verify_concrete_theorem_definition(
             &symbolic,
             SpecDefinitions {
-                packable_parameters: &theorem.packable_parameters,
+                type_bounds: &theorem.type_bounds,
                 stand_in_elements: &pointer_elements,
                 ..spec_definitions
             },
@@ -220,6 +220,7 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
         (theorem, spec_definitions)
     };
     let context = pure_theorem_context(theorem, spec_definitions)?;
+    let premises = TheoremPremises::new(&context.requires);
     theorem
         .ensures()
         .iter()
@@ -233,6 +234,7 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
                 ensure_clause,
                 &claim_label,
                 &context,
+                &premises,
                 spec_definitions,
                 theorem_environment,
                 function_environment,
@@ -274,6 +276,51 @@ pub(super) struct PureTheoremContext {
     pub(super) native_parameter_types: std::sync::Arc<BTreeMap<String, ClickType>>,
 }
 
+/// The ordered requirements of one concrete theorem, including its range
+/// guards. Only a clause that needs an ordinary proof context builds the
+/// index. Lowering and each proof start from their own persistent fork.
+pub(super) struct TheoremPremises<'a> {
+    ordered: &'a [Proposition],
+    facts: std::cell::OnceCell<PureFactStore>,
+}
+
+impl<'a> TheoremPremises<'a> {
+    pub(super) fn new(ordered: &'a [Proposition]) -> Self {
+        Self {
+            ordered,
+            facts: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn indexed(&self) -> &PureFactStore {
+        self.facts
+            .get_or_init(|| PureFactStore::from_ordered(self.ordered))
+    }
+
+    pub(super) fn for_proof(
+        &self,
+        definitions: &[crate::kernel::proof::LetDefinition],
+    ) -> PureFactStore {
+        if definitions.is_empty() {
+            return self.indexed().clone();
+        }
+        // A clause-local let introduces a fresh value. Keep these facts
+        // in source order after all written premises, before consequences.
+        PureFactStore::from_ordered(
+            &self
+                .ordered
+                .iter()
+                .chain(
+                    definitions
+                        .iter()
+                        .map(crate::kernel::proof::LetDefinition::fact),
+                )
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
 impl PureTheoremContext {
     /// The theorem's parameter values as a contract environment, its native
     /// parameters at the types the theorem declares.
@@ -290,12 +337,13 @@ impl PureTheoremContext {
     /// unchanged: its clauses read each `let` through a `let` binding.
     fn with_declaration_bindings(
         &self,
+        premises: &TheoremPremises<'_>,
         bindings: &[(String, Option<ClickType>, SyntaxTerm)],
         spec_definitions: SpecDefinitions<'_>,
     ) -> Result<Self, ClickError> {
         let mut context = self.clone();
         let state = ExecutionState::at_point(&context.point);
-        let assumptions = assumptions_from_propositions(&context.requires);
+        let assumptions = premises.indexed().assumptions().clone();
         let mut diagnostic_names = context.diagnostic_names.to_vec();
         for (name, click_type, value) in bindings {
             // A value reads an earlier `let` by its name: one with a proof
@@ -935,6 +983,7 @@ fn theorem_statement_error(
             | ExecutionLimit::BoolOrdered
             | ExecutionLimit::PureFunctionArity { .. }
             | ExecutionLimit::PureFunctionArgumentType(_)
+            | ExecutionLimit::IntegerConversionOutOfRange(_)
             | ExecutionLimit::MixedBoolArms,
             _,
         ) => diagnostic.with_proof_refusal(ProofRefusal::Contract),
@@ -1124,6 +1173,7 @@ fn verify_theorem_ensure(
     ensure_clause: &EnsureClause,
     claim_label: &crate::surface::ClaimId,
     context: &PureTheoremContext,
+    premises: &TheoremPremises<'_>,
     spec_definitions: SpecDefinitions<'_>,
     theorem_environment: &TheoremEnvironment,
     function_environment: Option<&ExecutionEnvironment>,
@@ -1139,8 +1189,11 @@ fn verify_theorem_ensure(
     let context = if ensure_clause.proof_bindings.is_empty() {
         context
     } else {
-        scoped_context =
-            context.with_declaration_bindings(&ensure_clause.proof_bindings, spec_definitions)?;
+        scoped_context = context.with_declaration_bindings(
+            premises,
+            &ensure_clause.proof_bindings,
+            spec_definitions,
+        )?;
         &scoped_context
     };
     let Ensure::Proposition(surface_goal) = ensure_clause.ensure() else {
@@ -1162,7 +1215,7 @@ fn verify_theorem_ensure(
     )? {
         return Ok(verified);
     }
-    let lowering_assumptions = assumptions_from_propositions(&statement_context.requires);
+    let lowering_assumptions = premises.indexed().assumptions().clone();
     let state = ExecutionState::at_point(&statement_context.point);
     let (goal, goal_introductions, _, obligations) =
         lower_stated_proposition_retaining_requirements(
@@ -1224,7 +1277,7 @@ fn verify_theorem_ensure(
             substitute_click_proposition(proof_surface_goal, &context.declaration_bindings)
                 .map_err(ClickError::new)?
         };
-        let assumptions = assumptions_from_propositions(&context.requires);
+        let assumptions = premises.indexed().assumptions().clone();
         Some(
             lower_stated_proposition_retaining_requirements(
                 &bound_goal,
@@ -1252,19 +1305,23 @@ fn verify_theorem_ensure(
         |(surface, goal, introductions)| (*surface, goal, introductions),
     );
 
+    let root = |surface: &SyntaxProposition, goal: &Proposition, induction| {
+        Proof::for_pure_goal_with_surface_and_induction(
+            claim_label,
+            premises,
+            goal.clone(),
+            Some(surface.clone()),
+            context,
+            spec_definitions,
+            theorem_environment,
+            induction,
+        )
+    };
     if theorem.is_axiom() {
         // A Click library axiom is trusted: it states what the library's
         // primitive operations mean, as the kernel's integer laws do for its
         // integers. Its domains are still checked, as an ordinary theorem's.
-        let root = Proof::for_pure_surface_goal(
-            claim_label,
-            &context.requires,
-            goal.clone(),
-            surface_goal.clone(),
-            context,
-            spec_definitions,
-            theorem_environment,
-        );
+        let root = root(surface_goal, &goal, None);
         root.driver()
             .discharge_entry_requirements(surface_goal, &entry_requirements)?;
         return Ok(VerifiedPureTheorem {
@@ -1285,15 +1342,7 @@ fn verify_theorem_ensure(
         // A registered axiom supplies the conclusion, not permission to
         // evaluate partial syntax in its declaration. Check those domains
         // through the same proof entry operation as ordinary theorems.
-        let root = Proof::for_pure_surface_goal(
-            claim_label,
-            &context.requires,
-            goal.clone(),
-            surface_goal.clone(),
-            context,
-            spec_definitions,
-            theorem_environment,
-        );
+        let root = root(surface_goal, &goal, None);
         root.driver()
             .discharge_entry_requirements(surface_goal, &entry_requirements)?;
         return verify_kernel_standard_theorem_axiom(
@@ -1317,13 +1366,10 @@ fn verify_theorem_ensure(
                     SourceProof::Tactic(SmartTactic::ImplicitTail)
                 ),
                 claim_label,
-                context,
+                root(proved_surface_goal, proved_goal, None),
                 proved_surface_goal,
-                proved_goal,
                 proved_goal_introductions,
                 &entry_requirements,
-                spec_definitions,
-                theorem_environment,
             )?;
             let kind = if matches!(
                 ensure_clause.proof(),
@@ -1354,15 +1400,11 @@ fn verify_theorem_ensure(
             )?;
             let (certificate, completion) = check_pure_script_with_proof(
                 claim_label,
-                context,
+                root(proved_surface_goal, proved_goal, setup),
                 proved_surface_goal,
-                proved_goal,
                 proved_goal_introductions,
                 &entry_requirements,
                 tactics,
-                setup.as_ref(),
-                spec_definitions,
-                theorem_environment,
             )?;
             (
                 ProofKind::TacticScript,
@@ -1504,6 +1546,7 @@ fn refinement_preparation_error(
                 | ExecutionLimit::BoolArithmetic
                 | ExecutionLimit::PureFunctionArity { .. }
                 | ExecutionLimit::PureFunctionArgumentType(_)
+                | ExecutionLimit::IntegerConversionOutOfRange(_)
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
@@ -2029,29 +2072,16 @@ pub(super) fn claim_script_sites(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_direct_pure_goal_with_proof(
     has_written_tactic: bool,
     implicit: bool,
     claim_label: &crate::surface::ClaimId,
-    context: &PureTheoremContext,
+    root: Proof<'_>,
     surface_goal: &SyntaxProposition,
-    goal: &Proposition,
     goal_introductions: &crate::kernel::LoweringIntroductions,
     entry_requirements: &super::execution_planning::OpenObligationProbe,
-    spec_definitions: SpecDefinitions<'_>,
-    theorem_environment: &TheoremEnvironment,
 ) -> Result<(ProofCertificate, crate::kernel::proof::CheckedProposition), ClickError> {
-    let root = Proof::for_pure_surface_goal(
-        claim_label,
-        &context.requires,
-        goal.clone(),
-        surface_goal.clone(),
-        context,
-        spec_definitions,
-        theorem_environment,
-    )
-    .with_recorded_goal_introductions(Some(goal_introductions.clone()));
+    let root = root.with_recorded_goal_introductions(Some(goal_introductions.clone()));
     let root = root
         .driver()
         .discharge_entry_requirements(surface_goal, entry_requirements)?;
@@ -2573,41 +2603,15 @@ fn verify_kernel_standard_theorem_axiom(
 }
 
 /// Run source once through the checked operation driver and retain its result.
-#[allow(clippy::too_many_arguments)]
 fn check_pure_script_with_proof(
     claim_label: &crate::surface::ClaimId,
-    context: &PureTheoremContext,
+    root: Proof<'_>,
     surface_goal: &SyntaxProposition,
-    goal: &Proposition,
     goal_introductions: &crate::kernel::LoweringIntroductions,
     entry_requirements: &super::execution_planning::OpenObligationProbe,
     tactics: &[ProofTactic],
-    induction_setup: Option<&PureInductionSetup>,
-    spec_definitions: SpecDefinitions<'_>,
-    theorem_environment: &TheoremEnvironment,
 ) -> Result<(ProofCertificate, crate::kernel::proof::CheckedProposition), ClickError> {
-    let root = match induction_setup {
-        Some(setup) => Proof::for_pure_surface_goal_with_induction(
-            claim_label,
-            &context.requires,
-            goal.clone(),
-            surface_goal.clone(),
-            context,
-            spec_definitions,
-            theorem_environment,
-            setup.clone(),
-        ),
-        None => Proof::for_pure_surface_goal(
-            claim_label,
-            &context.requires,
-            goal.clone(),
-            surface_goal.clone(),
-            context,
-            spec_definitions,
-            theorem_environment,
-        ),
-    }
-    .with_recorded_goal_introductions(Some(goal_introductions.clone()));
+    let root = root.with_recorded_goal_introductions(Some(goal_introductions.clone()));
     let all_sites = claim_script_sites(&root, tactics, 0);
     let prefix = if entry_requirements.recorded.is_empty() {
         0
@@ -3873,6 +3877,25 @@ mod tests {
         Ok(verified.remove(0))
     }
 
+    #[cfg(not(feature = "fast-gate"))]
+    #[test]
+    #[ignore = "nightly: 0.65s in the parallel gate"]
+    fn sibling_conclusions_keep_ordered_premises_and_separate_proof_goals() {
+        let source = "theorem sibling(x: int32) {
+            requires x != 1;
+            requires x != 2;
+            requires x != 1;
+            ensures x != 2 by close();
+            ensures x != 1 by close();
+        }";
+        let first = verify_instantiation_theorem(source).unwrap();
+        assert_eq!(first.requires.len(), 3);
+        assert_eq!(first.requires[0], first.requires[2]);
+        assert_ne!(first.requires[0], first.requires[1]);
+        let missing = source.replace("ensures x != 1", "ensures x != 3");
+        assert!(verify_instantiation_theorem(&missing).is_err());
+    }
+
     #[test]
     fn multi_argument_instantiation_checks_all_values_and_replays() {
         let quantified =
@@ -4251,7 +4274,7 @@ mod tests {
             .push(crate::surface::ClickFunctionDefinition {
                 name: "observe".into(),
                 type_parameters: Vec::new(),
-                packable_parameters: Default::default(),
+                type_bounds: Default::default(),
                 parameters,
                 return_type: ClickType::Integer,
                 return_object_class: None,

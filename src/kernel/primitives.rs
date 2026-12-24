@@ -581,6 +581,8 @@ pub enum Producer {
     ResourceWitness,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
+    /// The unknown address a `return` of the function's own local leaves.
+    EndedLocalAddress,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -2970,9 +2972,11 @@ impl AddressBase {
                 && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
         };
         // A literal can overlap another literal (including a suffix)
-        // but is never a declared object or a function.
+        // but is never a function or a declared object, except that clang
+        // merges one into a constant object with external linkage.
         let literal_versus_declared = |left: &Self, right: &Self| {
             matches!(left, Self::StringLiteral { .. })
+                && !matches!(right, Self::Concrete(name) if Self::is_global_name(name))
                 && matches!(
                     right,
                     Self::AggregateReturn { .. }
@@ -6715,6 +6719,9 @@ pub struct FunctionContractInterface {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ProgramFunction {
     pub(super) program_entry: bool,
+    /// The program may start threads, so reading its non-constant static
+    /// storage needs an owner or a view.
+    pub(super) shared_static_storage: bool,
     pub(super) name: String,
     /// Header-provided `static inline` or `static __always_inline` functions
     /// have a checked body but no
@@ -8206,6 +8213,9 @@ pub enum ReturnedBorrowReason {
     NestedView,
     /// The output's `views` are under an `if` the caller has not decided.
     UndecidedView,
+    /// The output has a `views` and is counted: more than one unit, or one
+    /// of a family the call observes a count of.
+    CountedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
@@ -8378,6 +8388,11 @@ pub enum RuntimeError {
         alignment: u32,
     },
     UnsupportedMutexStorageRetirement,
+    /// A local's lifetime ends while a resource or another party still owns
+    /// some of its storage.
+    AutomaticStorageOwnerMissing {
+        local: String,
+    },
     /// The automatic object cannot expire while initialized mutex storage
     /// is known (or may be constrained) to lie in it.
     MutexStorageScopeEnd {
@@ -8474,6 +8489,8 @@ pub enum ExecutionLimit {
     BoolOrdered,
     /// Arithmetic on a `Bool`, an implicit promotion included.
     BoolArithmetic,
+    /// An exact conversion of a closed Integer outside the target range.
+    IntegerConversionOutOfRange(MachineIntegerType),
     /// A conditional with an `int32` arm and a `Bool` arm.
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
@@ -8591,6 +8608,11 @@ impl ExecutionLimit {
             Self::BoolComparedWithInteger => "a `Bool` compared with an integer".to_string(),
             Self::BoolOrdered => "an order on `Bool`".to_string(),
             Self::BoolArithmetic => "arithmetic on a `Bool`".to_string(),
+            Self::IntegerConversionOutOfRange(ty) => {
+                let (lower, upper) = ty.bounds();
+                let prefix = if ty.is_signed() { "int" } else { "uint" };
+                format!("exact conversion to `{prefix}{}` requires an Integer from {lower} through {upper}", ty.bits())
+            }
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
@@ -10081,6 +10103,9 @@ impl HeapMemory {
 pub struct MemoryBlock {
     pub(super) size: AllocationSize,
     pub(super) read_only: bool,
+    /// Another thread may write this static object, so a program read must
+    /// find an owner or a view of the bytes it reads.
+    pub(super) shared: bool,
     /// A complete automatic scalar's declared type, independent of whether
     /// its representation has been initialized. Untyped blocks and arrays
     /// carry no scalar declaration.
@@ -11755,6 +11780,9 @@ pub struct ExecutionState {
     /// nothing — the outermost one — has nothing to collide with and keeps
     /// the plain spelling.
     pub(super) enclosing_frame_holds_locals: bool,
+    /// Whether this frame's function returns a record by value, which a
+    /// `return` carries as the record's address.
+    pub(super) returns_record: bool,
     /// The results of the calls a statement makes inside its expressions,
     /// by the call's number in its function, while that statement runs: the
     /// call step sets one, the rest of the statement reads it, and the
@@ -11842,6 +11870,7 @@ impl ExecutionState {
             next_local_frame,
             next_local_lifetime,
             enclosing_frame_holds_locals,
+            returns_record,
             step_results,
             aggregate_step_objects,
             literal_values,
@@ -11877,6 +11906,7 @@ impl ExecutionState {
                 next_local_frame,
                 next_local_lifetime,
                 enclosing_frame_holds_locals,
+                returns_record,
                 step_results,
                 aggregate_step_objects,
                 literal_values,
