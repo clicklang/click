@@ -21,6 +21,11 @@ pub(super) struct Catalog {
     pub instances: BTreeMap<String, BTreeMap<AlgebraicValueType, Instance>>,
 }
 
+/// A malformed bound or instance declaration is a type error in the source.
+fn declaration_error(message: impl Into<String>) -> ClickError {
+    ClickError::new(message).with_kind(ClickErrorKind::Type)
+}
+
 fn builtin(name: &str) -> bool {
     matches!(name, "Packable" | "uintn")
 }
@@ -32,12 +37,12 @@ impl Catalog {
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
         if builtin(&name) {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "cannot redefine built-in bound `{name}`"
             )));
         }
         if self.declarations.insert(name.clone(), bound).is_some() {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "duplicate bound declaration `{name}`"
             )));
         }
@@ -46,13 +51,13 @@ impl Catalog {
 
     pub fn insert(&mut self, name: String, mut instance: Instance) -> Result<(), ClickError> {
         if builtin(&name) {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "cannot declare an instance of built-in bound `{name}`"
             )));
         }
         generics::normalize_argument(&mut instance.ty);
-        let key =
-            lowering::click_type_to_algebraic_value_type(&instance.ty).map_err(ClickError::new)?;
+        let key = lowering::click_type_to_algebraic_value_type(&instance.ty)
+            .map_err(declaration_error)?;
         instrumentation::record_deterministic_work(1);
         let table = self.instances.entry(name.clone()).or_default();
         match table.entry(key) {
@@ -65,7 +70,7 @@ impl Catalog {
                     (Some(first), Some(second)) => format!(" at {first} and {second}"),
                     _ => String::new(),
                 };
-                Err(ClickError::new(format!(
+                Err(declaration_error(format!(
                     "conflicting instances of `{name}<{}>`{locations}",
                     validation::describe_click_type(&instance.ty)
                 )))
@@ -108,12 +113,12 @@ pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Resu
             .declarations
             .get(name)
             .or_else(|| imports?.bounds.declarations.get(name))
-            .ok_or_else(|| ClickError::new(format!("unknown bound `{name}`")))
+            .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))
     };
     for (name, declaration) in &file.bounds.declarations {
         for parent in &declaration.parents {
             if !builtin(parent) && !visible(parent)?.parents.is_empty() {
-                return Err(ClickError::new(format!(
+                return Err(declaration_error(format!(
                     "bound `{name}` cannot extend `{parent}`: cyclic or nested parents"
                 )));
             }
@@ -164,13 +169,13 @@ pub(super) fn check_parents(
             .bounds
             .declarations
             .get(name)
-            .ok_or_else(|| ClickError::new(format!("unknown bound `{name}`")))?;
+            .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))?;
         for instance in table.values() {
             let ty = &instance.ty;
             if !local.bounds.declarations.contains_key(name)
                 && !matches!(ty, ClickType::Algebraic(app) if owned_types.contains(app.name.as_str()))
             {
-                return Err(ClickError::new(format!(
+                return Err(declaration_error(format!(
                     "an instance of `{name}` must be declared by the owner of the bound or the type"
                 )));
             }
@@ -181,7 +186,7 @@ pub(super) fn check_parents(
                 &file.bounds,
                 &NO_TYPE_BOUNDS,
             )
-            .map_err(ClickError::new)?;
+            .map_err(declaration_error)?;
         }
     }
     Ok(())
