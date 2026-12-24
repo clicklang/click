@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
+use std::collections::HashSet;
 
 #[cfg(test)]
 thread_local! {
@@ -1989,7 +1990,11 @@ fn validate_resource_fact_memory_read_authority(
     });
     // A clause may read a cell that a resource the body owns holds in turn.
     if !clauses.is_empty() {
-        ordered.contains = with_nested_memory(ordered.contains, resource_definitions);
+        let mut stated = HashSet::new();
+        for proposition in facts.iter().chain(&composite_body.condition) {
+            collect_conjuncts(proposition, &mut stated);
+        }
+        ordered.contains = with_nested_memory(ordered.contains, &stated, resource_definitions);
     }
     let root = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new());
     let (materialized, formation) = crate::surface::proof::probe_open_obligations(|| {
@@ -3090,14 +3095,31 @@ fn clauses_by_first_cell(
         .collect()
 }
 
+fn collect_conjuncts<'a>(
+    proposition: &'a SyntaxProposition,
+    conjuncts: &mut HashSet<&'a SyntaxProposition>,
+) {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        if let SyntaxProposition::And(left, right) = proposition {
+            pending.extend([left.as_ref(), right.as_ref()]);
+        } else {
+            conjuncts.insert(proposition);
+        }
+    }
+}
+
 /// `clauses`, each followed by the memory its resource owns outright: the plain
-/// memory clauses of an unguarded body, at the arguments the clause passes, and
-/// those of the resources that body owns. A body with fields or witnesses names
-/// values its owner cannot, and is not entered. A recursive resource has no
-/// last level, so the walk stops at a fixed depth and size: stopping early only
-/// leaves a read uncovered.
+/// memory clauses of its body, at the arguments the clause passes, and those of
+/// the resources that body owns. A guarded body holds them only when its guard
+/// does, so every conjunct of the guard must be among `stated`, what the owner
+/// itself states. A body with fields or witnesses names values its owner
+/// cannot, and is not entered. A recursive resource has no last level, so the
+/// walk stops at a fixed depth and size: stopping early only leaves a read
+/// uncovered.
 fn with_nested_memory(
     clauses: Vec<ResourceClause>,
+    stated: &HashSet<&SyntaxProposition>,
     definitions: &BTreeMap<&str, &ResourceDefinition>,
 ) -> Vec<ResourceClause> {
     const DEPTH: usize = 4;
@@ -3124,7 +3146,6 @@ fn with_nested_memory(
             let Some(body) = definition.composite_body().filter(|body| {
                 resource_type_arguments.is_empty()
                     && resource_arguments.is_empty()
-                    && body.condition.is_none()
                     && body.matched.is_none()
                     && body.fields.is_empty()
                     && body.witnesses.is_empty()
@@ -3137,6 +3158,18 @@ fn with_nested_memory(
                 .map(|it| it.name().to_owned());
             let substitutions: BTreeMap<String, SyntaxTerm> =
                 names.zip(arguments.iter().cloned()).collect();
+            if let Some(guard) = &body.condition {
+                let Ok(guard) =
+                    crate::surface::lowering::substitute_click_proposition(guard, &substitutions)
+                else {
+                    continue;
+                };
+                let mut needed = HashSet::new();
+                collect_conjuncts(&guard, &mut needed);
+                if !needed.is_subset(stated) {
+                    continue;
+                }
+            }
             for contained in body.contains().iter().take(budget) {
                 budget -= 1;
                 match crate::surface::verification::substitute_resource_clause_for_summary(

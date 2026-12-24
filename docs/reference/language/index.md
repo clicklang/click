@@ -3156,9 +3156,12 @@ folded. `owns *n; owns buf[0..*n];` is accepted and `owns buf[0..*n];` alone is
 refused (`resource_clauses_read_the_cells_they_own.md`,
 `resource_bound_reads_a_cell_it_does_not_own_rejected.md`). A cell that a nested
 `owns` resource holds in a plain memory clause also counts, up to four resources
-deep (`resource_clauses_read_cells_a_nested_resource_owns.md`); one held under a
-guard, `match`, `forall` or `views`, or by a resource with fields or witnesses,
-does not, and the body must then own the cell itself.
+deep (`resource_clauses_read_cells_a_nested_resource_owns.md`). If the nested
+resource has a guard, the body must state that guard, as a fact or as its own
+guard (`resource_clauses_read_cells_a_guarded_nested_resource_owns.md`); it is
+matched as written, not proved. A cell held under a `match`, `forall` or
+`views`, or by a resource with fields or witnesses, does not count, and the body
+must then own the cell itself.
 
 The rule covers every pointer loaded on the way to the memory. `owns **q;`
 alone is refused, because storing another pointer in `*q` would change which
