@@ -20,9 +20,9 @@ unsupported:
 
 A clause whose own error was already classified keeps that classification. What Click accepts does not change.
 
-A second commit drops a needless borrow in `tests/rust_import/generic_traits.rs`, the one error Clippy reports on `master`.
+A second commit drops a needless borrow in `tests/rust_import/generic_traits.rs` that Clippy refuses on `master`. A second one, hidden behind it, remains at `tests/rust_import/refusals.rs:60`.
 
-**Tests.** One gate test covers `at` in a `requires` and in an `ensures`. One nightly test covers the byte view and passes. The rest of the nightly suite was not run.
+**Tests.** One gate test covers `at` in a `requires` and in an `ensures`. One nightly test covers the byte view and passes. `scripts/check.sh` passes. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
