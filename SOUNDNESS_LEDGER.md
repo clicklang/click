@@ -2063,3 +2063,4 @@ generated in resource bodies. Speed not measured.
 - 20:18 (real): #7893 CI green at 108, waits for 7886 then 109. Lane 21 repair of 316 in the combination: reuse call footprint, ~50-70 lines; recursive resources: refuse or leave open, NO scan. 65335b23 gate ok 11,007.
 - 20:21 (real): repair 2 = PR #7896 (247ce95049), auto-merge ON. Lane 8 now finds causes of 4 older expansion failures (cells:42, vecs:28, errors:10, inclusive:62) -> user list.
 - 20:22 (real): lane 5 on 65335b23: 16 more false refused, +5 correct; closes `owns p[0..4]` with p[0] left unwritten; but loses 6 correct (`owns p[0..n]`, variable n, unwritten then rewritten) -> lane 21 to fix or name. 115 per-byte up to 4096: efficiency answer asked.
+- 20:23 (real): lane 19: json-c no slowdown (39/38/37 -> 37/37/36 s). e8df7f64 expansion audit 32,797/32,801, the 4 are what #7890 covers. Now 1c5aa7f8 comparison to ~21:25.
