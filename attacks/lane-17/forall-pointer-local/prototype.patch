@@ -1,0 +1,168 @@
+diff --git a/src/languages/c/address_taken.rs b/src/languages/c/address_taken.rs
+index 50a3d9262a..a1f896ba85 100644
+--- a/src/languages/c/address_taken.rs
++++ b/src/languages/c/address_taken.rs
+@@ -45,6 +45,15 @@ impl AddressTakenSummary {
+             .collect()
+     }
+ 
++    /// Counts every declared scalar spelled like one of `names` as addressable.
++    pub fn take_spelled(&mut self, names: &BTreeSet<String>) {
++        let spelled = self
++            .scalar_declarations
++            .iter()
++            .filter(|declaration| names.contains(declaration.source_name()));
++        self.taken.extend(spelled.cloned());
++    }
++
+     /// The names this bundle shows to be addressable. A name absent from both
+     /// sets was never declared here and is addressable by default.
+     pub fn taken(&self) -> &BTreeSet<crate::kernel::BindingName> {
+diff --git a/src/surface.rs b/src/surface.rs
+index 4d01c85f73..b34589944c 100644
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -946,6 +946,9 @@ pub struct ClickFile {
+     /// Where the parser read the entry module's declarations and proofs, so
+     /// a tool addresses the source through what the parser read.
+     source_spans: std::sync::Arc<parser::SourceSpans>,
++    /// Every name written under `&` in this file or a module it imports. A
++    /// proof can instantiate a pointer at such an object's address.
++    addressed_names: BTreeSet<String>,
+ }
+ 
+ #[derive(Clone, Debug, Eq, PartialEq)]
+diff --git a/src/surface/modules.rs b/src/surface/modules.rs
+index 767d6e7a71..1690fc8827 100644
+--- a/src/surface/modules.rs
++++ b/src/surface/modules.rs
+@@ -607,6 +607,7 @@ fn merge_imports(
+         declaration_owners: BTreeMap::new(),
+         entry_module: Some(entry.to_string()),
+         source_spans: own.source_spans.clone(),
++        addressed_names: BTreeSet::new(),
+     };
+     for (identity, local) in imported
+         .iter()
+@@ -664,6 +665,9 @@ fn merge_imports(
+                 merged.library_imports.push(library.clone());
+             }
+         }
++        merged
++            .addressed_names
++            .extend(local.addressed_names.iter().cloned());
+         merged.c_library_values.extend(
+             local
+                 .c_library_values
+diff --git a/src/surface/parser.rs b/src/surface/parser.rs
+index c4972e38e6..703aa85a04 100644
+--- a/src/surface/parser.rs
++++ b/src/surface/parser.rs
+@@ -966,6 +966,34 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
+     })
+ }
+ 
++/// Every name in the operand of an `&` in `tokens`: `i` in `&i`,
++/// `&program::i`, `&(i)` and `&at(point, i)`. A binary `&` counts its right
++/// operand too. One pass over the tokens.
++fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
++    let mut names = BTreeSet::new();
++    // The bracket depth of the operand being read, if any.
++    let mut operand: Option<u32> = None;
++    for token in tokens {
++        operand = match (token, operand) {
++            (Token::Amp, None) => Some(0),
++            (_, None) => None,
++            (Token::Ident(name), Some(depth)) => {
++                names.insert(name.clone());
++                Some(depth)
++            }
++            (Token::LParen | Token::LBracket, Some(depth)) => Some(depth + 1),
++            (Token::RParen | Token::RBracket, Some(depth)) => depth.checked_sub(1),
++            (
++                Token::Amp | Token::Star | Token::Dot | Token::Arrow | Token::ColonColon,
++                Some(depth),
++            ) => Some(depth),
++            (_, Some(0)) => None,
++            (_, Some(depth)) => Some(depth),
++        };
++    }
++    names
++}
++
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub(super) enum Token {
+     /// The input view carried into the loan of a generated shared pack.
+@@ -3205,6 +3233,7 @@ impl Parser {
+                 termination_span,
+                 declaration_owners: BTreeMap::new(),
+                 entry_module: None,
++                addressed_names: addressed_names(&self.tokens),
+                 source_spans: std::sync::Arc::new(SourceSpans {
+                     proof_blocks: std::mem::take(&mut self.proof_block_spans),
+                     proof_clauses: std::mem::take(&mut self.proof_clause_spans),
+diff --git a/src/surface/verification.rs b/src/surface/verification.rs
+index ee46619c3e..2d78f4235a 100644
+--- a/src/surface/verification.rs
++++ b/src/surface/verification.rs
+@@ -1550,6 +1550,7 @@ pub fn c_incremental_selection(
+         binding_contracts,
+         termination_proof,
+         tactic_definitions,
++        addressed_names,
+         // Compared by function below, with the parsed C bodies.
+         function_blocks: _,
+         verifying_sources: _,
+@@ -1584,13 +1585,14 @@ pub fn c_incremental_selection(
+         || *override_contracts != baseline_file.override_contracts
+         || *binding_contracts != baseline_file.binding_contracts
+         || *termination_proof != baseline_file.termination_proof
+-        || *tactic_definitions != baseline_file.tactic_definitions;
++        || *tactic_definitions != baseline_file.tactic_definitions
++        || *addressed_names != baseline_file.addressed_names;
+     if shared_environment_changed {
+         return Ok(IncrementalSelection {
+             selected_functions: current_names.iter().cloned().collect(),
+             reused_functions: Vec::new(),
+             reasons: vec![
+-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, or struct sizes changed"
++                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the names written under `&` changed"
+                     .to_string(),
+             ],
+             full_rebuild: true,
+@@ -2259,7 +2261,7 @@ fn verify_program_in_context(
+         super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
+         let (file, parsed_sources) =
+             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
+-        record_never_address_taken_locals(&parsed_sources, session_is_fresh);
++        record_never_address_taken_locals(&parsed_sources, &file.addressed_names, session_is_fresh);
+         if session_is_fresh {
+             super::lowering::reset_input_identities();
+         }
+@@ -5464,6 +5466,11 @@ pub(in crate::surface) fn parse_verified_sources(
+ /// So a name that survives the pass cannot be addressed by anything that runs
+ /// here.
+ ///
++/// A proof is not limited to the pointers the program computes: it can
++/// instantiate a quantified pointer at `&i`, so what is proved of every
++/// pointer must allow for `i`. A name the Click source writes under `&` is
++/// therefore addressable too.
++///
+ /// A verification that joins an enclosing session (it continues from an
+ /// earlier one's environment) must not raise the answer, because the memo
+ /// tables may already hold one. It can only lower it, by withdrawing a name
+@@ -5472,11 +5479,13 @@ pub(in crate::surface) fn parse_verified_sources(
+ /// joins a session today, so this is a lock rather than a code path in use.
+ fn record_never_address_taken_locals(
+     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
++    addressed_names: &BTreeSet<String>,
+     session_is_fresh: bool,
+ ) {
+-    let summary = crate::languages::c::address_taken::summarize_address_taken(
++    let mut summary = crate::languages::c::address_taken::summarize_address_taken(
+         parsed_sources.values().map(|(_, function)| function),
+     );
++    summary.take_spelled(addressed_names);
+     if session_is_fresh {
+         crate::kernel::set_never_address_taken_locals(summary.never_taken());
+         return;
