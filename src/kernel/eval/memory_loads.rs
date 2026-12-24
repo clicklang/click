@@ -5460,24 +5460,41 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
-    let MemoryDerivation::CallHavoc {
-        base,
-        kept_by_caller: Some(kept),
-        ..
-    } = derivation.as_ref()
-    else {
-        return None;
-    };
-    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    let mut base = kept_call_edge_base(point.seen_memory().derivation()?.as_ref(), cell, bytes)?;
     let [before] = &*point.path_link().predecessors() else {
         return None;
     };
     // The call starts from the predecessor's state, or from a view of it
     // that named more of its cells there (observing the call's arguments).
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base))
-        .then(|| ProgramPoint::of_fact(base.memory(), before))
+    let starts_at = |base: &SharedMemory| {
+        before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)
+    };
+    if !starts_at(&base) {
+        // A call that hands back memory forgets it in a second edge, over the
+        // one for its inputs. The caller kept the range across both.
+        base = kept_call_edge_base(base.derivation()?.as_ref(), cell, bytes)?;
+    }
+    starts_at(&base).then(|| ProgramPoint::of_fact(base.memory(), before))
+}
+
+/// The memory a call's edge starts from, when the edge records a range the
+/// caller kept that holds the `bytes` at `cell`.
+fn kept_call_edge_base(
+    edge: &MemoryDerivation,
+    cell: &Address,
+    bytes: u32,
+) -> Option<SharedMemory> {
+    let MemoryDerivation::CallHavoc {
+        base,
+        kept_by_caller: Some(kept),
+        ..
+    } = edge
+    else {
+        return None;
+    };
+    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    Some(base.clone())
 }
 
 /// The same pointer read made just before the call its version names, when

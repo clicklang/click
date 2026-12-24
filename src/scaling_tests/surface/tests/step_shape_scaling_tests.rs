@@ -2993,25 +2993,32 @@ fn a_call_that_produces_memory_ignores_unrelated_stored_cells() {
 
 #[test]
 fn a_call_that_moves_a_produced_resource_ignores_unrelated_stored_cells() {
-    let mut samples = Vec::new();
-    for count in [4, 16, 64] {
+    // Naming a place read from the memory a call hands back costs a little per
+    // stored cell for a plain range too, so compare with one. The first call
+    // builds the ownership index over the stores; measure the next.
+    let work = |count: u32, produced: &str| {
         let stores = (0..count)
             .map(|index| format!("    a[{index}] = {index};\n"))
             .collect::<String>();
         let c = format!(
-            "void give(int **p);\n\
-             int f(int **p, int *a) {{\n{stores}    give(p);\n    return 0;\n}}\n"
+            "void give(int **p);\nvoid take(int **p);\n\
+             int f(int **p, int *a) {{\n{stores}    give(p);\n    take(p);\n    give(p);\n    return 0;\n}}\n"
         );
-        let proof = "verifying \"give.c\";\n\
-             resource box(q: int32*) { owns *q; }\n\
-             extern void give(int32** p) { owns *p; produces box(*p); }\n\
-             int32 f(int32** p, int32* a) {\n    owns *p;\n    owns a[0..64];\n    produces box(*p);\n\
+        let proof = format!(
+            "verifying \"give.c\";\n\
+             resource box(q: int32*) {{ owns *q; }}\n\
+             extern void give(int32** p) {{ owns *p; produces {produced}; }}\n\
+             extern void take(int32** p) {{ owns *p; consumes {produced}; }}\n\
+             int32 f(int32** p, int32* a) {{\n    owns *p;\n    owns a[0..64];\n    produces {produced};\n\
                  requires separate(memory(*p), memory(a[0..64]));\n    ensures result == 0;\n\
-             } by { step_until(call(give, 0).entry); step(); step_until(function.exit); close(); }\n";
-        samples.push(last_step_work(proof, &c));
-    }
+             }} by {{ step_until(call(give, 1).entry); step(); step_until(function.exit); close(); }}\n"
+        );
+        last_step_work(&proof, &c)
+    };
+    let extra =
+        [4, 16, 64].map(|count| work(count, "box(*p)").saturating_sub(work(count, "(*p)[0..1]")));
     assert!(
-        samples.iter().all(|work| work.abs_diff(samples[0]) <= 64),
-        "forgetting a moved resource should not visit unrelated cells: {samples:?}"
+        extra.iter().all(|work| *work <= extra[0] + 64),
+        "forgetting a moved resource should not visit unrelated cells: {extra:?}"
     );
 }
