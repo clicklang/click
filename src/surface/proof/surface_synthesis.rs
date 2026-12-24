@@ -4496,7 +4496,7 @@ fn synthesize_surface_atomic_proposition(
                         )?;
                         if let Some(root) = value.producer_root() {
                             raise_kernel_term(&root, parameter_binding, state, bound_variables)
-                                .map(|argument| typed_call_argument(argument, value.program_type()))
+                                .map(|argument| typed_word_operand(argument, value.program_type()))
                                 .or_declined(|| {
                                     format!(
                                         "predicate {name}: argument {index}'s value is unspelled"
@@ -4982,13 +4982,7 @@ fn synthesize_surface_atomic_proposition(
                 return Some(SyntaxTerm::signed_literal(value));
             }
             let expression = raise_written_word(term, parameter_binding, state, bound_variables)?;
-            // A bare arithmetic spine is promoted when parsed. Preserve
-            // the native width of a narrow operation after substitution.
-            if crate::surface::parser::has_narrow_arithmetic_spine(&expression) {
-                Some(typed_narrow_operation(expression, format))
-            } else {
-                Some(expression)
-            }
+            Some(typed_word_operand(expression, format.program_type()))
         };
         let comparison = SyntaxProposition::Comparison {
             left: operand(left)?,
@@ -5250,22 +5244,7 @@ fn synthesize_surface_atomic_proposition(
         if signed_conditional_equality && term.conditional_view().is_some() {
             return synthesize_observation_operand(expression, ProgramType::Int32);
         }
-        // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
-        // Give the generated uint32 word expression an explicit machine context.
-        if unsigned_word_equality
-            && matches!(
-                term.binary(),
-                Some((
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
-                    _,
-                ))
-            )
-            && matches!(
-                expression,
-                SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
-            )
-        {
+        if unsigned_word_equality && needs_uint32_context(term, &expression) {
             synthesize_uint32_operand(expression)
         } else if !signed_conditional_equality
             && (matches!(
@@ -5505,6 +5484,24 @@ fn raise_signed_low_word_sum(
         }
     }
     Some(sum)
+}
+
+/// When an equality is printed as a directed rewrite, a bare sum can
+/// become Integer arithmetic and a complement can take the signed type
+/// of the other operand's literal.
+fn needs_uint32_context(term: MachineOperandView<'_>, expression: &SyntaxTerm) -> bool {
+    match expression {
+        SyntaxTerm::BitwiseNot(_) => true,
+        SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..) => matches!(
+            term.binary(),
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
+                _,
+            ))
+        ),
+        _ => false,
+    }
 }
 
 fn is_signed_variable_arithmetic32(term: MachineOperandView<'_>, expression: &SyntaxTerm) -> bool {
@@ -5882,7 +5879,7 @@ fn raise_call_argument(
     let argument = raise_call_argument_value(term, inputs)?;
     let argument = unsuffixed_int32_literal(&argument).unwrap_or(argument);
     Some(match term.ty() {
-        crate::kernel::KernelType::Program(ty) => typed_call_argument(argument, *ty),
+        crate::kernel::KernelType::Program(ty) => typed_word_operand(argument, *ty),
         // A raised call bypasses the parser's parameter contexts. Keep
         // the exact domain of a calculation such as first<Integer>(1 + 2, 0).
         crate::kernel::KernelType::Integer
@@ -5895,12 +5892,31 @@ fn raise_call_argument(
     })
 }
 
-/// A raised call goes straight to lowering. Preserve a byte or short
-/// operation here, just as a written type argument would during parsing.
-fn typed_call_argument(argument: SyntaxTerm, ty: ProgramType) -> SyntaxTerm {
+/// Raised arguments and narrow comparison operands bypass the parser's
+/// type contexts. Restore the reading of the selected slot after rewriting.
+fn typed_word_operand(argument: SyntaxTerm, ty: ProgramType) -> SyntaxTerm {
+    // A 32-bit comparison can store the replacement as a signed word.
+    // Its negative spelling cannot supply a uint32 argument.
+    if ty == ProgramType::UInt32
+        && let Some(bits) = argument
+            .machine_word(MachineIntegerType::Int32)
+            .and_then(|word| word.written_word32())
+        && bits > i32::MAX as u32
+    {
+        return SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint32_literal(
+            bits,
+        ));
+    }
+    // A shift is printed with the same operator as a promoted C shift.
+    // Its count may have a wider type than the selected left operand.
     if let Some(format) = MachineIntegerType::from_program_type(ty)
         && format.bits() < 32
-        && crate::surface::parser::has_narrow_arithmetic_spine(&argument)
+        && (crate::surface::parser::has_narrow_arithmetic_spine(&argument)
+            || (!format.is_signed()
+                && matches!(
+                    argument,
+                    SyntaxTerm::RustShiftLeft(..) | SyntaxTerm::RustShiftRight(..)
+                )))
     {
         typed_narrow_operation(argument, format)
     } else {
