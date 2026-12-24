@@ -5231,7 +5231,10 @@ impl PureFactContext {
         // spelling. A retained additive alias can introduce a symbolic zero
         // displacement that obscures concrete bounds of this same range.
         // Other bases still use the graph's checked coordinate conversion.
-        let resolved = if pointer.base == base.base {
+        let resolved = if pointer.base == base.base
+            && pointer.offset.as_const().is_some()
+            && base.offset.as_const().is_some()
+        {
             pointer.clone()
         } else if pointer == base || self.pointers_known_equal(pointer, base) {
             base.clone()

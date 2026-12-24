@@ -47,6 +47,10 @@ It also verifies the static `parse_string` for these cases.
 - [Prefixed simple escape](cjson-parse-string-prefixed-escape.click) checks
   a literal byte followed by any of the eight simple escapes at offset zero.
   It checks both output bytes, the terminator, the cursor and allocation failure.
+- [Prefixed Unicode escape](cjson-parse-string-prefixed-unicode.click) checks
+  one literal byte followed by a Unicode escape encoding one byte. The proof
+  checks the copied byte, decoded byte and terminator at their writes, and
+  guarantees the copied byte, terminator, cursor and allocation on success.
 - [Truncated Unicode escape](cjson-parse-string-unicode-truncated.click) checks
   a quoted `\u` followed by zero to three bytes other than quotes or backslashes
   at offset zero. Parsing fails at offset one, preserves the item and frees
