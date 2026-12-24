@@ -42,6 +42,7 @@ and superseded proposals in Git.
 | [Pointer cleanup cases](pointer-cleanup.md) | Deferred | cJSON loop exits and read identity, rbtree rewrites and packed parents |
 | [Subobject bounds](pointer-subobject-bounds.md) | Implemented | Permitted arithmetic and pointer origins |
 | [Pointers in integers](pointer-integer-representations.md) | Implemented | Packed words and designation |
+| [Object representations](representation.md) | Implemented subset | Direct copy contracts and initialized byte loops |
 | [Typed indices](typed-indices.md) | Implemented | Index widths and offsets |
 | [Heap allocation sizes](heap-allocation-sizes.md) | Implemented | Byte counts and checked extents |
 | [Place-based clauses](place-based-resource-clauses.md) | Implemented | Fields, referents and ranges |

@@ -23,6 +23,7 @@ fits into verification.
 ## Proof and execution models
 
 - [Undefined behavior](undefined-behavior.md)
+- [C model differences](c-model-differences.md)
 - [C fragments](c-fragments.md)
 - [Loops and invariants](loops-and-invariants.md)
 - [Predicates](predicates.md)

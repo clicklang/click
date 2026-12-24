@@ -2179,7 +2179,9 @@ fn verified_output_frame_rule_expands_without_geometry_discovery() {
     replay_expanded_claim(&source, &expanded, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    // An external description cannot issue a verified frame rule.
+    // A function given only `cell(p)` cannot hand back a cell the caller
+    // still owns, so an external description's output is beside `*q` too.
+    // The description itself stays an assumption.
     let external = r#"
 resource cell(p: int32*) { owns *p; }
 verifying "external_output_frame.c";
@@ -2190,7 +2192,7 @@ extern int32* wrap(int32* p) {
 int32 caller(int32* p, int32* q) {
     consumes cell(p);
     owns *q;
-    ensures result == 0;
+    ensures result == 5;
 } by { step_until(function.exit); close(); }
 "#;
     let external_sources = [(
@@ -2198,17 +2200,44 @@ int32 caller(int32* p, int32* q) {
         r#"
 int *wrap(int *p);
 int caller(int *p, int *q) {
+    *q = 5;
     int *h = wrap(p);
-    return 0;
+    return *q;
 }
 "#,
     )];
-    let error = without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(external, &external_sources, "ensures result == 0;"),
-        || verify_c_sources(external, &external_sources).map_err(|error| error.report()),
-    )
-    .expect_err("a description cannot issue the verified frame rule");
-    assert!(error.contains("symbolic ownership boundary"), "{error}");
+    let verify =
+        |source: &str| verify_c_sources(source, &external_sources).map_err(|error| error.report());
+    verify(external).unwrap_or_else(|error| panic!("{error}"));
+    let error = verify(&external.replace("result == 5", "result == 6"))
+        .expect_err("the call does not change `*q`");
+    assert!(error.contains("`ensures result == 6` failed"), "{error}");
+
+    // An output that is the caller's own cell contradicts what it holds.
+    let own = external
+        .replace("wrap(int32* p)", "wrap(int32* p, int32* q)")
+        .replace(
+            "produces cell(result);",
+            "produces cell(result);\n    ensures result == q;",
+        );
+    let own_sources = [(
+        "external_output_frame.c",
+        r#"
+int *wrap(int *p, int *q);
+int caller(int *p, int *q) {
+    *q = 5;
+    int *h = wrap(p, q);
+    return *q;
+}
+"#,
+    )];
+    let error = verify_c_sources(&own, &own_sources)
+        .map_err(|error| error.report())
+        .expect_err("the caller still owns `*q`");
+    assert!(
+        error.contains("overlaps a resource the caller already holds"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -27196,6 +27225,69 @@ int member(struct holder *h, struct node *p) {
         crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
             .unwrap();
     }
+}
+
+#[test]
+fn a_requirement_on_an_argument_computed_from_variables_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 at(int32 m) { requires 0 < m; ensures result == m; }
+int32 wide(int64 m) { requires m > 0; ensures result == 1; }
+int32 word(int32 n, int32 i) {
+    requires 0 <= i and i < n;
+    ensures result == n - i;
+}
+int32 long_word(int64 n, int64 i) {
+    requires 0 <= i and i < n;
+    ensures 0 < result;
+}
+"#;
+    let sources = [(
+        "a.c",
+        r#"int at(int m) { return m; }
+int wide(long m) { return 1; }
+int word(int n, int i) { return at(n - i); }
+int long_word(long n, long i) { return wide(n - i); }
+"#,
+    )];
+    for (claim, requirement) in [
+        (
+            "ensures result == n - i",
+            "requires 0 < ((n - i) as int32) by",
+        ),
+        ("ensures 0 < result", "requires ((n - i) as int64) > 0 by"),
+    ] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        assert!(expanded.contains(requirement), "{expanded}");
+        crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 scaled(int32 a, int64* p) {
+    views p[0..1];
+    requires a == 3;
+    requires p[0] == ((a * 3) as int64);
+    ensures result == 9001;
+}
+"#;
+    let sources = [(
+        "a.c",
+        "int scaled(int a, long *p) { return 1 + (int)*p * 1000; }\n",
+    )];
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result == 9001");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    assert!(
+        expanded.contains("requires (to_integer((load<uint64>(p) as int32)) * 1000) <= 2147483647"),
+        "{expanded}"
+    );
+    crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap();
 }
 
 #[test]

@@ -1477,7 +1477,9 @@ pub(super) fn matching_wide_integer_operands(
         return None;
     }
     let observe = |operand: MachineOperandView<'_>| match operand {
-        MachineOperandView::Shared(_) if format.accepts_wide_operand(operand) => {
+        MachineOperandView::Shared(_)
+            if operand.declared_call_at(format) || format.accepts_wide_operand(operand) =>
+        {
             operand.observe(format)
         }
         MachineOperandView::Shared(_) => None,
@@ -7774,6 +7776,48 @@ fn subobject_formation_guards(
     }
 }
 
+/// What `defined(p + i)` claims of the sum's position: it lies in `p`'s own
+/// object, one past its end included. Known bounds state it as conditions,
+/// opaque bounds as the claim every state owes in the same words. `None` for
+/// a position known bounds cannot be related to.
+pub(in crate::kernel) fn pointer_position_claims(
+    state: &ExecutionState,
+    pointer: &Pointer,
+    result: &Address,
+    byte_width: u32,
+    assumptions: &PureFactContext,
+) -> Option<Vec<Proposition>> {
+    use crate::kernel::assumptions::PointerDomain;
+    if result == pointer.address() {
+        return Some(Vec::new());
+    }
+    let guards = match assumptions.pointer_domain(pointer) {
+        PointerDomain::Unknown => {
+            return Some(pointer.opaque_position_fact(result).into_iter().collect());
+        }
+        PointerDomain::Selected(bounds) => {
+            subobject_bounds_guards(result, &bounds, 0, &ExecutionFacts::new(), &[], assumptions)?
+        }
+        PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
+    };
+    Some(
+        guards
+            .into_iter()
+            .map(|guard| Proposition::condition_is(guard.condition, guard.value))
+            .collect(),
+    )
+}
+
+/// The claim that `pointer`'s opaque bounds cover the `width` bytes at it.
+fn member_coverage(pointer: &Pointer, width: u32) -> Option<Proposition> {
+    pointer.opaque_coverage_fact(&MemoryRange::new_with_element_width(
+        pointer.address().clone(),
+        &int32_literal(0u32),
+        &int32_literal(width),
+        1,
+    ))
+}
+
 /// `ProgramExpression::Subobject`: the pointer narrowed to the `width` bytes at
 /// its address. A pointer that already designates a subobject may select
 /// only a part of it.
@@ -7781,7 +7825,7 @@ pub(in crate::kernel) fn subobject_paths(
     pointer: Pointer,
     width: u32,
     mut facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     resources: &ResourceContext,
 ) -> Vec<ExpressionPath> {
@@ -7793,8 +7837,8 @@ pub(in crate::kernel) fn subobject_paths(
         )];
     }
     // A pointer type alone does not establish the bounds of an enclosing
-    // object. Entry clauses establish their selected member's full bounds;
-    // subsequent selections consume that evidence or a matching held range.
+    // object. `defined(&p->f)` claims it, and executed selections consume
+    // that evidence or a matching held range.
     let domain = assumptions.pointer_domain(&pointer);
     let path_context = (domain == crate::kernel::assumptions::PointerDomain::Unknown)
         .then(|| assumptions_with_path_context(assumptions, &facts, &obligations));
@@ -7802,41 +7846,46 @@ pub(in crate::kernel) fn subobject_paths(
     if context.pointer_domain(&pointer) == crate::kernel::assumptions::PointerDomain::Unknown
         && pointer.bounds_owner().is_some()
     {
-        if assumptions.should_assume_entry_clause_spans() {
-            if let Some(coverage) =
-                pointer.opaque_coverage_fact(&MemoryRange::new_with_element_width(
-                    pointer.address().clone(),
-                    &int32_literal(0u32),
-                    &int32_literal(width),
-                    1,
-                ))
-            {
-                facts.push(ExecutionPureFact::new(coverage));
-            }
-        } else if !crate::kernel::eval::SpecificationAccessScope::is_active() {
+        if assumptions.claims_member_coverage() {
+            // The one place coverage is claimed. Every state owes the same
+            // proposition: entry assumes the clause, a call and a
+            // postcondition prove it. Memory held here does not answer for
+            // it: a contract's temporary argument views reach past every
+            // pointer. Held ranges publish their own coverage.
+            obligations.extend(member_coverage(&pointer, width).map(ProofObligation::new));
+        } else if assumptions.assumes_clause_places() {
+            // The call or fold that supplied this resource clause showed the
+            // same selection, below.
+            facts.extend(member_coverage(&pointer, width).map(ExecutionPureFact::new));
+        } else if !assumptions.owes_clause_places()
+            && (assumptions.should_assume_entry_clause_spans()
+                || crate::kernel::eval::SpecificationAccessScope::is_active())
+        {
             // A specification's member selection names an address, as its
             // pointer offsets do (`subobject_formation_guards`); the read it
-            // makes is checked against the memory held. Only the C program's
-            // own selections must show the bytes lie in the designated object.
+            // makes is checked against the memory held. It claims nothing in
+            // any state: a call shows only what the clause states, so entry
+            // may not assume more.
+        } else {
+            // The C program's own selections, and the places a call's or a
+            // fold's resource clauses name, must show the bytes lie in the
+            // designated object. Memory answers only for the program: the
+            // argument views a contract's evaluation adds reach past every
+            // pointer.
             if !context.opaque_pointer_covers(&pointer, pointer.address(), width)
-                && !resources.permits_designated_storage_read(
-                    pointer.address(),
-                    Some(pointer.access_provenance()),
-                    width,
-                    context,
-                )
+                && (assumptions.owes_clause_places()
+                    || !resources.permits_designated_storage_read(
+                        pointer.address(),
+                        Some(pointer.access_provenance()),
+                        width,
+                        context,
+                    ))
             {
                 return vec![ExpressionPath {
                     outcome: ExpressionOutcome::UndefinedBehavior(
                         UndefinedBehavior::SubobjectAccess {
                             required: Box::new(
-                                pointer
-                                    .opaque_coverage_fact(&MemoryRange::new_with_element_width(
-                                        pointer.address().clone(),
-                                        &int32_literal(0u32),
-                                        &int32_literal(width),
-                                        1,
-                                    ))
+                                member_coverage(&pointer, width)
                                     .expect("the refused pointer has a bounds owner"),
                             ),
                         },
