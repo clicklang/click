@@ -1639,3 +1639,4 @@ generated in resource bodies. Speed not measured.
 - 06:07: #7833: CI green, nightly-only examples fine; only cJSON left.
 - 06:14: MERGED: #7835 (cJSON repair, row 289), #7836 (Adler/zlib), #7837 (two tests). Master e24a42c046.
 - 06:16: USER APPROVED the #7797 fact-stability repair (lane 5, 26bb0917): open after #7827 merges, merge once GitHub and cJSON pass.
+- 06:20: #7828 (row 296): cJSON 25/25, auto-merge ON. Row 298 fixed locally by lane 24 (9abacff5, ~120 kernel lines, 7 mdtests, no proof edits; also a fifth way in: equal string literals share storage); pushed after #7828 merges, then json-c, cJSON, and a trial merge with #7841. #7841 attack (lane 24) clean incl. Rust.
