@@ -2497,27 +2497,32 @@ fn evaluate_retained_memory_load_case(
     // A read that splits first splits off every written cell it may hit,
     // decided without the facts; the case past them, whose memory no longer
     // holds such a cell, is the one this asks about.
-    if purpose != LoadPurpose::Logical
-        && ((memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
-            && !written.has_initialized_bytes_under(
+    let source_memory = memory;
+    let may_read_unwritten_heap = || {
+        purpose != LoadPurpose::Logical
+            && ((source_memory.is_uninitialized_heap_address(
                 &pointer,
                 value_type.byte_width(),
                 assumptions,
-            )
-            && !assumptions.has_memory_read_defined_evidence(
+            ) && !written.has_initialized_bytes_under(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            ) && !assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ))
-            || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
-                memory,
+            )) || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
+                source_memory,
                 written,
                 &read_point,
                 &pointer,
                 value_type,
                 assumptions,
             ))
+    };
+    if may_read_unwritten_heap()
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
@@ -2938,14 +2943,36 @@ fn evaluate_retained_memory_load_case(
                             .assume_proposition(distinct_case_condition(&pointer, &stored_pointer)),
                     });
             } else {
+                if may_read_unwritten_heap() {
+                    owe_initialized_read(
+                        &mut obligations,
+                        assumptions,
+                        written,
+                        &read_point,
+                        &pointer,
+                        value_type,
+                    );
+                }
                 // The cell may still hold some of the loaded bytes, so the
                 // load's value is its load over this state, which keeps
-                // the cell, and no further case is split from it.
-                paths.push(symbolic_path(
+                // the cell, and no further case is split from it. The other
+                // bytes still owe their bounds and initialization. The cell
+                // may cover zeroed bytes, so none is read as zero, and no
+                // earlier version of the read is named.
+                paths.extend(finish_unresolved_load(
                     &memory,
+                    written,
+                    &pointer,
+                    value_type,
                     distinct_facts,
                     obligations,
                     assumptions,
+                    has_external_read_resource,
+                    true,
+                    purpose,
+                    None,
+                    &read_point,
+                    symbolic_path,
                 ));
             }
         }
