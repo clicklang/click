@@ -6432,11 +6432,12 @@ impl Parser {
             .collect();
 
         if self.verifies_rust() && !self.rust_abstract_type_parameters.is_empty() {
-            if rust_generic_states::reads_value_of_unknown_origin(&ensures, signature.parameters())
-            {
+            if rust_generic_states::reads_value_not_held(&ensures, signature.parameters()) {
                 return Err(self.error(format!(
                     "`{}`: a clause reads a quantified value at another program point, where a \
-                     type parameter can own memory; first say which parameter it came from, as in `o == Option<T>::Some(v) implies result == old(v)`",
+                     type parameter can own memory; say which parameter it came from, and compare \
+                     `old(v)` with a value the call still holds, not with `v`: \
+                     `o == Option<T>::Some(v) implies result == old(v)`",
                     signature.name(),
                 )));
             }

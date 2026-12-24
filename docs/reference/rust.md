@@ -955,7 +955,10 @@ writes through another parameter. `old(v)` or `at(point, v)` of a quantified
 value needs a premise that says where the value came from: `o ==
 Option<T>::Some(v) implies result == old(v)` for a by-value parameter `o`,
 `old(*p)` for a reference parameter `p`, or a `result` another clause equates
-to one of these. A `T: Copy` bound does not lift this. A generic
+to one of these. The clause
+compares `old(v)` with `result` or a place such as `*p`, not with `v`, which
+the call may have dropped, unless a premise says `v` is part of `result`. A
+`T: Copy` bound does not lift this. A generic
 predicate cannot read its own `v: T` at another point; it takes the two values
 as two parameters. At a struct, `exchange<T: Copy>(left: &mut T, right:
 &mut T)` called with two `&mut generic_struct_values::Pair` is the instance

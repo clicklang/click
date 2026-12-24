@@ -6233,8 +6233,74 @@ fn borrow::f() -> u32 {
     }
 }
 
+// A call can drop the value `*p` held, and the allocator can give its address
+// to the box the call returns: the address says nothing of the contents.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_dropped_owner_is_not_unchanged_at_a_reused_address() {
+    let p = Project::new(
+        "pub fn g<T>(p: &mut T, x: T, n: u32) -> Box<u32> { *p = x; Box::new(n) }\n\
+         pub fn f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> { g(a, x, n) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(p: &mut T, x: T, n: u32) -> Box<u32> {
+    owns *p;
+    consumes T(*p);
+    produces T(*p);
+    produces Box<u32>(result);
+    ensures *result == n;
+    ensures *p == x;
+} by {
+    step_until(function.exit);
+    fold(Box<u32>(result));
+    close();
+}
+fn borrow::f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> {
+    owns *a;
+    consumes Box<u32>(*a);
+    consumes Box<u32>(x);
+    produces Box<u32>(*a);
+    produces Box<u32>(result);
+    ensures *result == n;
+} by {
+    step_until(statement(0).call(0).entry);
+    step();
+    step_until(function.exit);
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let invalid = source.replace(
+        "    ensures *p == x;",
+        "    ensures *p == x;\n    ensures forall (v: T) { old(*p) == v implies v == old(v) };",
+    );
+    assert_ne!(invalid, source);
+    let report = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("the old value was dropped")
+        .report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
+}
+
 // The value a clause reads at another point needs an origin in the entry
-// state: a by-value parameter, `old(*p)`, or a `result` equal to one.
+// state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
+// clause reads the value itself only where the call still holds it.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust optional owner contracts"]
@@ -6257,8 +6323,8 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
             .map_err(|error| error.report())
     };
     for clause in [
-        "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",
-        "forall (v: U) { old(slot) == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
+        "forall (v: U) { old(slot) == Option<U>::Some(v) implies result == Option<U>::Some(old(v)) }",
         // `forward` also states `result == slot`.
         "forall (v: U) { result == Option<U>::Some(v) implies v == old(v) }",
         "forall (i: uint32) { i == old(i) }",
@@ -6270,6 +6336,10 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         "forall (v: U) { v == at(function.entry, v) }",
         "forall (v: U) { v != old(v) implies false }",
         "forall (v: Option<U>) { v == old(v) }",
+        // The call may drop a value it took, and a new box have its address.
+        "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) and slot == Option<U>::Some(w) implies w == old(v) }",
+        "forall (v: U, w: U) { slot == Option<U>::Some(v) and w == v implies w == old(v) }",
         // These premises say nothing of where the value read came from.
         "forall (v: U) { slot != Option<U>::Some(v) implies v == old(v) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) implies w == old(w) }",
@@ -6305,7 +6375,7 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         let written = source.replacen(
             take,
             &format!(
-                "{take}\n    ensures forall (v: Option<Box<T>>) {{ old({place}) == v implies true or v == old(v) }};"
+                "{take}\n    ensures forall (v: Option<Box<T>>) {{ old({place}) == v implies result == old(v) }};"
             ),
             1,
         );
