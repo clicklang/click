@@ -150,7 +150,6 @@ mod spec;
 pub use spec::LOOP_ITERATIONS_VARIABLE;
 pub(crate) use spec::LoweredTermPath;
 pub use spec::SpecCaptureRefusal;
-pub use spec::predicate_array_read_point;
 #[cfg(any(test, feature = "test-support"))]
 pub use spec::pure_slice_application_value;
 pub use spec::required_constructions::is_required_construction;
@@ -158,6 +157,7 @@ pub use spec::{
     algebraic_argument_evaluation_guards, capture_spec_algebraic_value, capture_spec_integer_value,
     capture_spec_integer_value_with_guards, refine_object_pointer_argument_using_facts,
 };
+pub use spec::{array_ref_read_point, predicate_array_read_point};
 pub use spec::{retained_sequence_equality_view, sequence_membership_view};
 mod termination;
 pub use termination::StatementProofInput;
