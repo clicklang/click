@@ -394,6 +394,7 @@ local libc++ copy, which is not included.
 | 288 | 11 | C++ callbacks (#7783): a non-pure `Base::put` whose body is in a file Click does not see is skipped as an interface once any class overrides `put`, so a program where it may call back is accepted as terminating; refused with no override | small, in the #7783 repair (about 26 lines + docs + two mdtests) | needs the user's yes with the repair of six nightly C++ tests; 01:46 |
 | 289 | 21 | Skipped assembly in captured C (#7812) still too loose: `.type f, @gnu_indirect_function`, and an assembler comment opened in one omitted function and closed in a later one, change or hide the proved `f` | in lane 21's repair of #7812 (which also accepts cJSON's `__isoc99_sscanf` again) | being built; needs the user's yes; 01:59 |
 | 290 | 21 | Captured C projection: omitted code can put a function pointer in `.init_array` or `.ctors` (attribute or `.pushsection`), which runs before `main` and changes a global; `main` proved 1, returns 2 | about 15 lines: allowlist of dotted section names; projection only | open; asked the user 02:48; repro in lane 21's message (`x = 1; main returns x; k sets x = 2; p in .init_array = k`) |
+| 291 | 5 | SEVERE: reading a byte of a partly written object at a variable index (`q[i]`) skips the unwritten-bytes check (`evaluate_retained_memory_load_case`); `f(5)` proved 1, clang -O1/-O2 returns 0; ordinary C; old, not from this week. Repro `soundness-repro/291` (lane 5; not re-run by the coordinator) | small: apply the existing check at that exit | lane 5 fixing; 02:51 |
 
 ## Large findings
 
@@ -1550,3 +1551,4 @@ generated in resource bodies. Speed not measured.
 - 02:48: count is now 285 found.
 - 02:49: group 3 (4 tests, refused `apply`, no Surface form): caused by #7654 (lane 28), confirmed by builds; lane 19 has an about-30-line trial, not built; no PR until the user says yes.
 - 02:50: #7713 `defined` repair READY (lane 5, claude/soundness-05-struct-copy-defined-members a4643920e5): 54 lines, no proof edits, no slowdown; lane 24 attacks it; asked the user. `memset` then copy (B): needs a new contract form "owned, unwritten before, written after", 60 to 150 lines (estimate), for the 12-24 list. Row 155's prototype still lets the false claim through three ways. New nightly failure: Rust `loop_initialization_duplicate_clauses_keep_distinct_bodies` (lane 19).
+- 02:51: count is now 286 found; 13 severe open (62, 72, 139, 151, 160, 217, 228, 244, 253, 269, 281, 285, 291).
