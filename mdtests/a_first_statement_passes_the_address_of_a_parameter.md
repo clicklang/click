@@ -2,7 +2,8 @@
 
 `&k` is available to a proof before the first statement runs, as it is after
 any other statement. A callee's requirement about that address can be proved
-there, both implicitly and with an explicit `have`.
+there, both implicitly and with an explicit `have`. `written` passes 0, which
+leaves the requirement open; with 8 its guard is false and nothing is owed.
 
 ```c filename=address.c
 void use(int *d, unsigned long n);
@@ -13,7 +14,7 @@ int implication(int k) {
 }
 
 int written(int k) {
-    use(&k, 8);
+    use(&k, 0);
     return 1;
 }
 ```
