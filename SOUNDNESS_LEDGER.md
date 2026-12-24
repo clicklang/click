@@ -2079,3 +2079,4 @@ generated in resource bodies. Speed not measured.
 - 20:43 (real): #7710 class also via PREDICATE and THEOREM statements (lane 14); lane 17 tests on merge + step first; viewable: no attack found. 309 frozen at e9a1697a67.
 - 20:44 (real): repair 5 = PR #7898 (1d1d10461d), auto-merge ON.
 - 20:46 (real): instance step NOT enough: predicate hiding a separation still proves 7; also breaks true `ensures contains(r(0), *b)`. Lane 17 now builds the BLUNT rule first (no separate/contains about pointer-hiding resources) and tests whether it closes 318 + 228 even WITHOUT #7710 (1,516 lines).
+- 20:49 (real): check-in; next 21:50. #7893 in the queue build; 309 88771b1b cJSON 30/30, rerun on e9a1697a.
