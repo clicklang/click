@@ -364,6 +364,29 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
     }
 }
 
+// A store of a `T` writes all of its bytes. Taking it for eight bytes proved
+// that a wider value keeps its ninth.
+#[test]
+fn charon_a_store_through_a_type_parameter_reference_writes_the_whole_value() {
+    let p = Project::from_fixture("design/charon-trial/generic-refs");
+    let kept = "    ensures (slot as (uint8 *))[8] == old((slot as (uint8 *))[8]);\n";
+    let sidecar = format!(
+        "verifying \"refs.rs\";\nfn generic_refs::put<T: Copy>(slot: &mut T, value: T) {{\n    \
+         owns *slot;\n    requires 8u64 < sizeof(T);\n    ensures *slot == value;\n{kept}}}\n"
+    );
+    let valid = sidecar.replace(kept, "");
+    fs::write(p.root.join("borrow.click"), &valid).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&valid, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let error = ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+        .err()
+        .expect("the store may change the ninth byte");
+    let rendered = format!("{error:?} {error}");
+    let expected = claims::named_in_failure(&sidecar, &prepared, kept.trim());
+    assert!(rendered.contains(&expected), "{rendered}");
+}
+
 // Both native use_refs bodies retain the original two field-reference calls.
 // This is a search refusal, so bound deterministic work rather than wall time.
 #[test]
