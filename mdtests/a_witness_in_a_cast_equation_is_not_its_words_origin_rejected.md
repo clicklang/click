@@ -60,5 +60,5 @@ int32 run() {
 ```
 
 ```expect
-fail: missing resource fact `owns y[0]`
+fail: `ensures (x + 1) == y` failed
 ```

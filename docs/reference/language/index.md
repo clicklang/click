@@ -3129,6 +3129,14 @@ call whose contract transfers a resource, a lock, a thread's join, a loop, or a
 branch with an arm that folded it with another witness
 (`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
 
+Resources that bind a witness are separate instances even when their arguments
+are equal: each `r(0)` has its own pointer, and folding one inside another
+resource keeps it (`mdtests/two_instances_with_equal_arguments_each_keep_their_pointer.md`).
+Two of them never have equal witnesses by their arguments alone
+(`mdtests/two_instances_received_with_equal_arguments_hide_different_pointers_rejected.md`).
+`unfold(r(0))` opens the last one folded or received
+(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`).
+
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in
 `mdtests/rb_ascent_parent_link_guard.md` takes

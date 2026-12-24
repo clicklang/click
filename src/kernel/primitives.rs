@@ -12568,6 +12568,11 @@ impl std::fmt::Debug for PredicateCountPermissions {
 
 type ResourceEntryId = u64;
 type ResourceEntryIds = PersistentSet<ResourceEntryId>;
+
+/// Which held instances a run of clauses has taken: for each fact, the last
+/// entry taken. Entries are taken from the newest down.
+#[derive(Default)]
+pub struct TakenInstances(BTreeMap<ResourceFact, ResourceEntryId>);
 type ResourceOccurrenceIds = PersistentSet<ResourceOccurrenceId>;
 
 /// Identity of an owned resource occurrence, distinct from local entry IDs.

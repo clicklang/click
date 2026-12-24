@@ -2692,9 +2692,17 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     )?;
     let requested_quantity = abstract_resource.owned_quantity_stored().cloned();
     let assumptions = available_pure_facts.assumptions().clone();
-    if let Some(authority) = state
-        .resources()
-        .directly_supporting_fact(&abstract_resource, &assumptions)
+    // Of several held instances with these arguments, the last one folded or
+    // received is opened first.
+    if let Some(authority) = abstract_resource
+        .is_own()
+        .then(|| state.resources().held_instance_of(&abstract_resource))
+        .flatten()
+        .or_else(|| {
+            state
+                .resources()
+                .directly_supporting_fact(&abstract_resource, &assumptions)
+        })
         .or_else(|| {
             (!matches!(resource, ResourceClause::Quantified { .. }))
                 .then(|| {
@@ -4238,7 +4246,7 @@ fn fold_composite_resources_on_outcome_with_facts(
         };
         let mut written_contained = Vec::new();
         let mut folded_children = Vec::new();
-        let mut taken_instances = BTreeSet::new();
+        let mut taken_instances = crate::kernel::TakenInstances::default();
         for (clause, (source, mut lowered)) in contained_clauses.iter().zip(children).enumerate() {
             let written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
                 ClickError::new(format!(
@@ -4372,11 +4380,10 @@ fn fold_composite_resources_on_outcome_with_facts(
             if lowered.is_own()
                 && let Some(held) = post_state
                     .resources()
-                    .held_instance_of(&lowered, &taken_instances)
-                && let Some(instance) = held.owned_held_instance()
+                    .take_held_instance(&lowered, &mut taken_instances)
+                && held.owned_held_instance().is_some()
             {
                 lowered = held.clone();
-                taken_instances.insert(instance);
                 folded_children.push((clause, lowered.clone()));
             }
             lowered_contained.push(lowered);

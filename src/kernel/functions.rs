@@ -15983,7 +15983,7 @@ pub fn select_opened_instance(
     }
     let held = state
         .resources()
-        .held_instance_of(resource, &BTreeSet::new())
+        .held_instance_of(resource)
         .and_then(|held| held.instance_mark().identity);
     let hiding = hiding_definition(resource.resource(), definitions);
     let key = hiding

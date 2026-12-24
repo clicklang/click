@@ -3026,31 +3026,30 @@ impl ResourceContext {
     }
 
     /// The held fact `fact` means: the instance it was copied from, or the
-    /// last taken in of those with its arguments that is not in `taken`. The
-    /// choice between equal instances is free, and this one is made by index.
-    pub fn held_instance_of(
+    /// last taken in of those with its arguments. The choice between equal
+    /// instances is free, and this one is made by index.
+    pub fn held_instance_of(&self, fact: &ResourceFact) -> Option<&ResourceFact> {
+        self.take_held_instance(fact, &mut TakenInstances::default())
+    }
+
+    /// [`Self::held_instance_of`], for one fact after another: equal facts
+    /// take different instances, each found where the last search stopped.
+    pub fn take_held_instance(
         &self,
         fact: &ResourceFact,
-        taken: &BTreeSet<HeldInstance>,
+        taken: &mut TakenInstances,
     ) -> Option<&ResourceFact> {
+        crate::instrumentation::record_deterministic_work(1);
         if let Some(entry) = self.entry_of_instance(fact) {
             return Some(self.fact(entry));
         }
-        self.storage
-            .index
-            .exact
-            .get(fact)?
-            .iter()
-            .rev()
-            .map(|entry| {
-                crate::instrumentation::record_deterministic_work(1);
-                self.fact(*entry)
-            })
-            .find(|held| {
-                held.instance_mark()
-                    .identity
-                    .is_none_or(|instance| !taken.contains(&instance))
-            })
+        let entries = self.storage.index.exact.get(fact)?;
+        let entry = match taken.0.get(fact) {
+            Some(last) => *entries.get_less_than(last)?,
+            None => *entries.last()?,
+        };
+        taken.0.insert(fact.clone(), entry);
+        Some(self.fact(entry))
     }
 
     /// `fact` with the identity of the instance `occurrence` holds, or of the
@@ -3101,10 +3100,13 @@ impl ResourceContext {
         if let Some(before) = before.owned_held_instance() {
             storage.index.held_instances = storage.index.held_instances.without_key(&before);
         }
+        if before.is_own() {
+            storage.index.held_instances =
+                storage.index.held_instances.with_inserted(identity, entry);
+        }
         storage.facts = storage
             .facts
             .with_inserted(entry, before.with_instance_mark(mark));
-        storage.index.held_instances = storage.index.held_instances.with_inserted(identity, entry);
         storage.materialized = std::sync::OnceLock::new();
         self.storage = std::sync::Arc::new(storage);
     }
@@ -3113,23 +3115,22 @@ impl ResourceContext {
     /// composite made the instance that supplies it. Equal clauses are
     /// supplied by different instances.
     pub(in crate::kernel) fn supplied_by(mut self, held: &Self) -> Self {
-        let mut taken = BTreeSet::new();
-        let wanted = self
-            .storage
-            .index
-            .held_instances
-            .iter()
-            .map(|(_, entry)| *entry)
-            .collect::<Vec<_>>();
-        for entry in wanted {
+        let mut taken = TakenInstances::default();
+        for entry in self.composite_entries() {
             crate::instrumentation::record_deterministic_work(1);
             let clause = self.fact(entry).clone().without_held_instance();
-            if let Some(supplier) = held
-                .held_instance_of(&clause, &taken)
-                .and_then(ResourceFact::owned_held_instance)
+            let supplier = if clause.is_own() {
+                held.take_held_instance(&clause, &mut taken)
+            } else {
+                // A view takes nothing: it is supplied by a held view, or by
+                // the owner it reads.
+                held.held_instance_of(&clause).or_else(|| {
+                    held.held_instance_of(&ResourceFact::own(clause.resource().clone()))
+                })
+            };
+            if let Some(supplier) = supplier.and_then(|supplier| supplier.instance_mark().identity)
             {
-                taken.insert(supplier);
-                if self.fact(entry).owned_held_instance() == Some(supplier) {
+                if self.fact(entry).instance_mark().identity == Some(supplier) {
                     continue;
                 }
                 // A body expanded for the clause names the pointers of the
@@ -7889,19 +7890,21 @@ impl ResourceContext {
 
     /// Select folded composites without materializing unrelated memory facts.
     pub fn composite_facts(&self) -> impl Iterator<Item = &ResourceFact> {
-        let entries = self
-            .storage
+        self.composite_entries()
+            .into_iter()
+            .map(|entry| self.fact(entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    fn composite_entries(&self) -> BTreeSet<ResourceEntryId> {
+        self.storage
             .index
             .exact_shapes
             .iter()
             .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
             .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
             .flat_map(|(_, entries)| entries.iter().copied())
-            .collect::<BTreeSet<_>>();
-        entries
-            .into_iter()
-            .map(|entry| self.fact(entry))
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect::<BTreeSet<_>>()
     }
 
     /// Whether the context is a partition under `assumptions`, and the first
