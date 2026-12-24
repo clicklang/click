@@ -1828,3 +1828,4 @@ generated in resource bodies. Speed not measured.
 - 12:29 (real): row 302 981c14da: 7 of 9 Rust failures fixed, 2 remain (Adler expansion audits: expansion writes a local address the source did not); lane 20 on it. NOT READY.
 - 12:32 (real): HOLD #7865 (303): refuses linux-rbtree rbtree_insert.click __rb_insert (passes on master); made draft; lane 21 repairs, row 301 rebases on it. RULE: linux-rbtree too before merging anything that changes acceptance.
 - 12:34 (real): #7827 aa3cd84e attacked by lane 21 (540 programs): no new hole; ONE more correct form refused (view nested in a resource, read through equal pointer beside unrelated unwritten buffer); lane 5 asked to fix or document + rbtree.
+- 12:40 (real): #7771 repair NEW HEAD 31d2cd8e (second commit, +27 src lines, fixes snprintf_character_and_percent; total +116/-42 non-test); full checks ~13:45 UTC, then updated text replaces pr7771.md. DO NOT open f58c7a0b.
