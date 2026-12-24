@@ -171,11 +171,11 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
         {
             continue;
         }
-        if memory_range_is_initialized(memory, &state.memory_point(), range, runs, assumptions) {
-            continue;
-        }
         let Some(bytes) = range.constant_byte_count() else {
-            symbolic.push((segment, range));
+            let point = state.memory_point();
+            if !memory_range_is_initialized(memory, &point, range, runs, assumptions) {
+                symbolic.push((segment, range));
+            }
             continue;
         };
         recorded.extend(
@@ -197,6 +197,73 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
         })
         .collect();
     (state, facts)
+}
+
+/// `state` with the bytes its folded `owners` hold as `uninitialized(...)`
+/// recorded as unwritten. A call and a loop head give out resources whose
+/// bodies this function never opened, and every check that looks through a
+/// folded resource asks the memory. One level: a nested resource is recorded
+/// when it is opened. Cost is the clauses of those owners whose definition has
+/// such a clause.
+pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let mut unwritten = Vec::new();
+    for owner in owners.filter(|fact| fact.is_own()) {
+        let name = match owner.resource() {
+            Resource::Composite { name, .. } => name.as_str(),
+            Resource::Instance(instance) => instance.name(),
+            _ => continue,
+        };
+        let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name))
+        else {
+            continue;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        if !holds_unwritten_clause(&definitions[index]) {
+            continue;
+        }
+        let pieces = match owner.resource() {
+            Resource::Instance(instance) => {
+                let mut views =
+                    instance_arm_read_authority(instance, definitions, &state, assumptions);
+                views.extend(unmatched_instance_body_views(
+                    owner,
+                    definitions,
+                    &state,
+                    assumptions,
+                ));
+                views
+            }
+            _ => checked_one_level_frontier(owner, definitions, &state, assumptions)
+                .unwrap_or_default(),
+        };
+        unwritten.extend(
+            pieces
+                .iter()
+                .filter_map(ResourceFact::memory_range)
+                .filter(|range| range.promises_no_value)
+                .cloned(),
+        );
+    }
+    state.with_initialization_view(unwritten.iter(), [])
+}
+
+fn holds_unwritten_clause(definition: &CompositeResourceDefinition) -> bool {
+    let arms = definition.matched.iter().flat_map(|body| &body.arms);
+    definition
+        .contains()
+        .iter()
+        .chain(arms.flat_map(|arm| &arm.contains))
+        .any(|clause| {
+            clause
+                .term()
+                .memory_segment()
+                .is_some_and(MemorySegment::is_uninitialized)
+        })
 }
 
 /// Whether the unwritten marks a loop body added concern only memory it folded

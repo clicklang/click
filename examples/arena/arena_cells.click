@@ -20,6 +20,7 @@ import click::integer;
 resource preserved_cell(p: int32*) {
     field value: int32;
     owns *p;
+    fact defined(*p);
     fact *p == value;
 }
 
@@ -4646,6 +4647,10 @@ int32 arena_pipeline(
         close();
     }
     have second->arena->data[kept_start] == 22 by {
+        rewrite((kept_start as int32), ((second->start + 0) as int32));
+        close();
+    }
+    have defined(second->arena->data[kept_start]) by {
         rewrite((kept_start as int32), ((second->start + 0) as int32));
         close();
     }

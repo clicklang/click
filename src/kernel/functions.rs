@@ -5777,6 +5777,12 @@ fn execute_verified_function_applications_with_suspension(
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
+        return_state = with_folded_bodies_unwritten(
+            return_state,
+            output_resources.facts().iter(),
+            interface.composite_resource_definitions(),
+            return_assumptions,
+        );
         return_state.thread_ledger = post_state.thread_ledger.clone();
         return_state.mutex_ledger = post_state.mutex_ledger.clone();
         return_state.mutex_input_reservations = post_state.mutex_input_reservations.clone();
@@ -6301,6 +6307,7 @@ fn exceptional_direct_function_path(
 
     let post_assumptions = assumptions_with_path_context(effective_assumptions, &facts, &[]);
     let ContractReturnResources {
+        output_resources,
         return_resources,
         escrow_boundary,
         ensured_views,
@@ -6369,6 +6376,12 @@ fn exceptional_direct_function_path(
     throw_state.borrow_ledger = ledger;
     throw_state.borrow_participant = participant;
     throw_state = throw_state.with_borrow_bindings(bindings);
+    throw_state = with_folded_bodies_unwritten(
+        throw_state,
+        output_resources.facts().iter(),
+        interface.composite_resource_definitions(),
+        &post_assumptions,
+    );
     throw_state.next_local_frame = post_state.next_local_frame;
     throw_state.next_local_lifetime = post_state.next_local_lifetime;
     throw_state.restore_population_creation_after_call(
@@ -12383,6 +12396,27 @@ fn candidate_composite_view_adapter(
         budget,
         CompositeFactCheck::Assembly(&mut gap),
     )?;
+    // Whatever backs it, the view tells the callee that its plain pieces are
+    // written, as a plain clause does.
+    let written = lower_composite_resource_contained(
+        required.resource(),
+        definitions,
+        caller_state,
+        assumptions,
+    )
+    .and_then(|children| {
+        composite_body_unwritten_range(
+            required.resource(),
+            definitions,
+            &children,
+            caller_state,
+            assumptions,
+        )
+        .map(|unwritten| unwritten.is_none())
+    });
+    if written != Ok(true) {
+        return Ok(None);
+    }
     // A backing below is owned authority the view would be assembled from.
     // Where one exists but a body fact does not hold, the refusal names that
     // fact; a caller with no backing has nothing to assemble, and its
@@ -25490,8 +25524,10 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub(in crate::kernel) use call_initialization::new_marks_touch_only_folded_memory;
 pub use call_initialization::{memory_range_is_initialized, with_unwritten_range};
+pub(in crate::kernel) use call_initialization::{
+    new_marks_touch_only_folded_memory, with_folded_bodies_unwritten,
+};
 pub(in crate::kernel) use unwritten_overlap::{
     read_may_meet_unwritten_object, read_meets_unwritten_storage_through_an_alias,
 };

@@ -10081,6 +10081,9 @@ impl HeapMemory {
                     HashedOrdMapChange::Added(object) => {
                         !object.base.is_local_block() && !object.base.is_static_storage_block()
                     }
+                    // Writing bytes the head takes as unwritten returns more
+                    // than it asks.
+                    HashedOrdMapChange::Removed(_) => true,
                     _ => false,
                 })
             && self.zeroed_allocations == next.zeroed_allocations

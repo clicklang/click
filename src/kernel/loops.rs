@@ -5903,6 +5903,13 @@ pub(super) fn prepare_loop_top_state(
         );
         top_state = top_state.with_resource_context(refreshed);
     }
+    let held = top_state.resources().clone();
+    top_state = super::functions::with_folded_bodies_unwritten(
+        top_state,
+        held.facts().iter(),
+        definitions,
+        assumptions,
+    );
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
         &top_state,
