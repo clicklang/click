@@ -2035,3 +2035,4 @@ generated in resource bodies. Speed not measured.
 - 19:50 (real): row 315 new. ea46b27f + 309: Rust 561/569 (master's 8), cJSON 30/30, json-c 16/16, no slowdown (81.3 vs 88.0 s). 65335b23 next on lanes 1, 11.
 - 19:52 (real): COMBINATION 65335b23: 1,035 added/168 removed source lines (7827+repair 427, 303 344, 301 272), 75 new mdtests, 1 expected-message change, no .click edits. Lands as ONE PR. Lane 21's text (19:48 message) + lane 5's #7827 text to be combined.
 - 19:51 (real): lane 2: 7 of the 9 nightly failures already fixed today; nested_enum_match = test at fault (3 lines); extern one = #7892. Lane 2 prepares one branch: 3-line test fix + audit-deadline flake (+25/-2) + a doc sentence -> USER LIST.
+- 19:51 (real): 309 head 55a0a6b4 (366 lines, positive list; match in clauses not covered by the rule). Lane 11 to attack match; gate/clippy/charon running. Then ASK USER (366 + take rewording). Usability: match-payload fact not usable directly.
