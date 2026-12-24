@@ -1744,3 +1744,4 @@ generated in resource bodies. Speed not measured.
 - 09:07 (real): row 228 trial on master 52ff6477 (v96, #7710 draft): gate 10,966, clippy, scaling pass; raise-lower 74 vs 73 (lane 14 checks the new one); two small costs ("no source spelling" on refold; which of two equal resources opens first); Rust run 1-2 h.
 - 09:08 (real): row 228 trial 9a088fda: all 559 Rust tests same as master. Lane 17 row 72 head 970b230b (on master) in Rust tests now.
 - 09:10 (real): lane 19 on master 52ff6477: linux-rbtree 13/13, Bitcoin 15/18 same as before (3 in lane 2 run). RAISE-LOWER REGRESSED: 29 (Dec 22), 62 (Dec 23), ~73 now; expansion 3 claims -> 6+9 sessions on Dec 23 (partly #7771). Lane 19 groups the causes. json-c queue: row 72, 9b6fee7f, lane 9 73024857.
+- 09:12 (real): #7816 (51) at 99408f11 (master f0774139, v98): 25 false refused, 23 true verify; waits for CI, two audits (~25 min), lane 26 attack, then auto-merge.
