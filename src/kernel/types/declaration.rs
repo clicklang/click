@@ -395,7 +395,9 @@ impl DatatypeDeclarations {
                     parameters: source.parameters.to_vec(),
                     packable: match source.kind {
                         DeclarationKind::Model => Some(Vec::new()),
-                        DeclarationKind::Primitive if matches!(owner, "type" | "any") => {
+                        DeclarationKind::Primitive
+                            if AlgebraicType::spec_primitive_named(owner).is_some() =>
+                        {
                             Some(Vec::new())
                         }
                         _ => None,

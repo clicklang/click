@@ -144,7 +144,7 @@ refusal.
 | --- | --- | --- | --- |
 | Pointer identity (block and offset) | Supported: `mdtests/c_pointer_viewable_establishes_provenance.md` | Supported: `tests/cpp_import.rs::mutable_pointer_dereference_and_reference_address_verify_offline` | Supported: `examples/rust-split-at/` |
 | Pointer to integer and back | Partial: only a recorded address or zero converts back; `mdtests/cast_masked_word_uses_exact_address.md` | Not supported: nonzero integer-to-pointer casts are refused | Not supported |
-| Byte copies of pointers | Partial: `memcpy` keeps allocation identity, grants no authority or lifetime; `mdtests/ext_memcpy_allocation_authority.md` | Partial: `std::as_writable_bytes` keeps identity; `tests/bitcoin_core_money_range.rs::pinned_writable_byte_span_reference_preserves_view_offline` | Not supported |
+| Byte copies of pointers | Partial. A proved representation copy preserves allocation identity for complete cells. Access still requires authority and lifetime. See `mdtests/representation_loop.md` and `mdtests/ext_memcpy_allocation_authority.md`. | Partial: `std::as_writable_bytes` keeps identity; `tests/bitcoin_core_money_range.rs::pinned_writable_byte_span_reference_preserves_view_offline` | Not supported |
 
 See [Memory model](../concepts/memory-model.md) and
 [Byte representation](../internals/byte-representation.md).

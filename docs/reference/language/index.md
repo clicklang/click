@@ -1066,7 +1066,7 @@ test as a match on `unpack<T>(a)`, whose result is `Option<T>`. Only
 Use the built-in bound `T: Packable` when forming or matching a package at
 an arbitrary type parameter. The [unsigned bound](grammar.md#generic-calls)
 `T: uintn` also suffices. Machine numbers, mathematical integers,
-booleans, modeled data pointers, `type`, `any` and first-order
+booleans, modeled data pointers, `type`, `any`, `Representation` and first-order
 specification data are eligible. A list stores its element type, so even packing
 `List<T>::Nil` requires the bound on `T`. A parameter unused by any
 stored field contributes only to identity. Quoting a type needs no bound.
@@ -2433,7 +2433,7 @@ Top-level verification gets its resource context from the function's resource
 verbs, while function calls apply the callee's verified contract as one opaque
 execution step.
 
-### Uninitialized owned memory
+### Uninitialized memory
 
 A plain memory clause holds initialized bytes. `owns p[a..b]`, `views
 p[a..b]`, and `consumes p[a..b]` let the callee read the range, so its proof
@@ -2447,8 +2447,9 @@ a field's clause needs only the field's bytes, and a whole object `*s` only
 its fields' (`mdtests/a_struct_viewed_whole_needs_only_its_fields_initialized.md`).
 A range whose length is known only at the call needs every byte from its start
 to the end of a constant-size object written. A constructor's clauses on the
-object it constructs are exempt, since it runs on raw storage, and so is the
-source of `memcpy`, which carries each byte's initialization across.
+object it constructs are exempt, since it runs on raw storage. A callee
+that can accept unwritten bytes declares that explicitly with
+`uninitialized(...)`.
 
 `produces p[a..b]` hands the caller initialized bytes, so the function's proof
 is refused at a return that leaves a byte of it unwritten
@@ -2487,11 +2488,22 @@ unwritten, as it holds fresh `malloc` storage
 `consumes uninitialized(p[a..b])` takes a range whatever its bytes hold, such
 as a destination a loop fills before anything reads it
 (`mdtests/uninitialized_destination_beside_a_viewed_source.md`).
-A viewed range is only read, so `views uninitialized(...)` is refused
-(`mdtests/views_uninitialized_is_refused.md`), and only a function contract's
-`owns`, `consumes`, and `produces` clauses accept the form. The generated
+`views uninitialized(p[a..b])` admits a read-only range without promising
+that its bytes are initialized. The callee may observe its
+[representation](#object-representations) or pass it to another raw view.
+An ordinary load still needs evidence of initialization
+(`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
+`views`, `owns`, `consumes` and `produces` clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
+
+When a function borrows both a raw view and a raw writable range, it
+can copy unwritten bytes over initialized ones. A representation equality
+lets the caller track exactly which bytes were initialized. Without that
+guarantee a caller must treat the raw output as possibly unwritten, even
+if it had a value before the call
+(`mdtests/representation_weakened_output.md`). A function that only
+borrows a raw output still has to preserve prior initialization.
 
 A range with a symbolic length, or 64-bit bounds, is marked from its first
 byte onward. Another array parameter's memory is not in it: a read belongs to
@@ -4133,6 +4145,28 @@ does not establish increment safety: the count can still be `2147483647`.
 
 **Verified use:** [`authority_count_defined_through_control.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_count_defined_through_control.md)
 and [`authority_count_defined_at_max_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_count_defined_at_max_rejected.md).
+
+### Object representations
+
+**Declaration:** `type Representation;`
+
+**Declaration:** `function representation(data: uint8[], lo: uint64, hi: uint64) -> Representation;`
+
+`representation(p[lo..hi])` abbreviates `representation(p, lo, hi)`.
+The result is an opaque logical value that records the byte range in the
+array's selected memory state, including initialization and pointer
+fragments. Taking a snapshot performs no C loads. Use
+`old(representation(p[0..n]))` for the snapshot at function entry.
+
+Snapshots can be theorem parameters and fields of a `spec enum`.
+An equality between snapshots is an ordinary proposition. Use it in a
+postcondition, an invariant or a `have` step. A whole-range copy can
+preserve a complete pointer. Equal numbers alone cannot establish equal
+representations. Neither equality gives permission to access storage.
+See [byte representations](../../internals/byte-representation.md).
+
+**Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)
+and [a copying loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md).
 
 ### Allocation authority
 

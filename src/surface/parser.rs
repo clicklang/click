@@ -1,3 +1,4 @@
+use crate::languages::c::address_taken::mentioned_names;
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
 use crate::languages::interface::row_major_index_path;
@@ -968,6 +969,16 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The place `pointer` is the written address of: `i` for `&i` and for
+/// `(&i) as (T *)`.
+fn written_address(pointer: &ProgramExpression) -> Option<&ProgramExpression> {
+    match pointer {
+        ProgramExpression::Cast { expression, .. } => written_address(expression),
+        ProgramExpression::AddressOf(place) => Some(place),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Token {
     /// The input view carried into the loan of a generated shared pack.
@@ -1288,6 +1299,8 @@ struct Parser {
     /// their availability at the point of use.
     loop_proof_value_names: crate::persistent::PersistentSet<String>,
     resource_parameters: BTreeMap<String, usize>,
+    /// The declarations whose address the text read so far writes as a value.
+    addressed_names: Vec<crate::kernel::BindingName>,
     program_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     local_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
@@ -2522,6 +2535,7 @@ impl Parser {
             reference_binding_binders: BTreeMap::new(),
             reference_binding_function: None,
             program_object_names_by_function: BTreeMap::new(),
+            addressed_names: Vec::new(),
             local_object_names_by_function: BTreeMap::new(),
             c_library_names_by_function: BTreeMap::new(),
             c_library_names: None,
@@ -3280,6 +3294,9 @@ impl Parser {
                 termination_span,
                 declaration_owners: BTreeMap::new(),
                 entry_module: None,
+                addressed_names: std::mem::take(&mut self.addressed_names)
+                    .into_iter()
+                    .collect(),
                 source_spans: std::sync::Arc::new(SourceSpans {
                     proof_blocks: std::mem::take(&mut self.proof_block_spans),
                     proof_clauses: std::mem::take(&mut self.proof_clause_spans),
@@ -5494,6 +5511,7 @@ impl Parser {
         external: bool,
     ) -> Result<FunctionBlock, ClickError> {
         let previous_function_block = std::mem::replace(&mut self.in_function_block, true);
+        let first_addressed = self.addressed_names.len();
         if !self.in_contract_definition {
             self.contract_value_parameters.clear();
         }
@@ -6007,7 +6025,10 @@ impl Parser {
                     if self.value_binder_follows(true) {
                         return Err(self.value_binder_refusal(true));
                     }
-                    let resource = self.parse_resource_target(ResourceAccessMode::View)?;
+                    self.uninitialized_memory_allowed = true;
+                    let resource = self.parse_resource_target(ResourceAccessMode::View);
+                    self.uninitialized_memory_allowed = false;
+                    let resource = resource?;
                     if self.peek_ident() == Some("as") {
                         self.position += 1;
                         if !matches!(
@@ -6429,6 +6450,13 @@ impl Parser {
             previous_parameter_struct_casts,
         );
         self.in_function_block = previous_function_block;
+        if let Some(function) = &table_name
+            && !self.in_contract_definition
+            && !self.verifies_rust()
+            && !self.verifies_cpp()
+        {
+            self.name_addressed_declarations(first_addressed, function);
+        }
         self.names.end_declaration(block_scope);
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
@@ -8496,19 +8524,14 @@ impl Parser {
     }
 
     /// `uninitialized(p[a..b])`: memory held with no claim that its bytes
-    /// are initialized. A viewed range is read, so it is always initialized.
+    /// are initialized. A raw view authorizes a snapshot, never a load.
     fn parse_uninitialized_memory_target(
         &mut self,
         access: ResourceAccessMode,
     ) -> Result<ResourceClause, ClickError> {
-        if access == ResourceAccessMode::View {
-            return Err(self.error(
-                "a viewed range is read, so its bytes are initialized: write `views p[a..b]`; `uninitialized(p[a..b])` is for owned memory",
-            ));
-        }
         if !self.uninitialized_memory_allowed {
             return Err(self.error(
-                "`uninitialized(p[a..b])` is accepted only in a function contract's `owns`, `consumes`, or `produces` clause",
+                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause",
             ));
         }
         self.position += 2;
@@ -8523,12 +8546,14 @@ impl Parser {
         if segments.len() > 1 {
             return Ok(ResourceClause::MemoryAggregate { access, segments });
         }
-        Ok(ResourceClause::OwnMemory(
-            segments
-                .into_iter()
-                .next()
-                .expect("resource target parser returns at least one segment"),
-        ))
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("resource target parser returns at least one segment");
+        Ok(match access {
+            ResourceAccessMode::View => ResourceClause::ViewMemory(segment),
+            ResourceAccessMode::Own => ResourceClause::OwnMemory(segment),
+        })
     }
 
     fn parse_named_call_step(
@@ -10863,7 +10888,25 @@ impl Parser {
         } else {
             Box::default()
         };
-        let arguments = self.parse_call_argument_list()?;
+        // A byte span is shorthand for the three arguments of the ordinary
+        // snapshot function. In particular, old(...) scopes the entire call.
+        let arguments = if name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+            && matches!(
+                &self.tokens[self.position..],
+                [Token::LParen, Token::Ident(_), Token::LBracket, ..]
+            ) {
+            self.expect(Token::LParen)?;
+            let base = self.parse_contract_non_match_primary()?;
+            self.expect(Token::LBracket)?;
+            let lo = self.parse_contract_expression()?;
+            self.expect(Token::DotDot)?;
+            let hi = self.parse_contract_expression()?;
+            self.expect(Token::RBracket)?;
+            self.expect(Token::RParen)?;
+            vec![base, lo, hi]
+        } else {
+            self.parse_call_argument_list()?
+        };
         let arguments = self.observe_integer_arguments(&name, types, arguments)?;
         Ok((name, arguments))
     }
@@ -14050,11 +14093,21 @@ impl Parser {
             (expression, base)
         } else if self.peek() == Some(&Token::LParen) {
             self.position += 1;
+            let addressed = self.addressed_names.len();
             let expression = self.parse_contract_expression()?;
             self.expect(Token::RParen)?;
             let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
                 self.error("memory segment base must be a current C pointer expression")
             })?;
+            // The ranges `*(&i)` and `(&i)[0..1]` are `i`, as `memory(i)`
+            // writes it. A member or an element after the base can be an
+            // array, which is an address again.
+            if let Some(ProgramExpression::Variable(_)) = written_address(&base)
+                && !matches!(self.peek(), Some(Token::Arrow | Token::Dot))
+                && (self.peek() != Some(&Token::LBracket) || self.contract_bracket_is_range())
+            {
+                self.addressed_names.truncate(addressed);
+            }
             (expression, base)
         } else {
             self.parse_segment_primary()?
@@ -16010,6 +16063,57 @@ impl Parser {
         Ok(())
     }
 
+    /// Records the declaration `&place` is the address of, however the text
+    /// spells it. The address of `*p`, `p->f` or `p[n]` is computed from the
+    /// value of `p`, so only a written address in `p` counts there. An array
+    /// or a record is never a local the C leaves unaddressed.
+    fn record_address(&mut self, place: &ProgramExpression) {
+        match place {
+            ProgramExpression::Variable(name) => self.addressed_names.push(name.clone()),
+            ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+                if let Some(place) = written_address(pointer) {
+                    self.record_address(place);
+                }
+            }
+            ProgramExpression::Index(..) => {}
+            // No spelling: it could be any of them.
+            _ => self.addressed_names.push("".into()),
+        }
+    }
+
+    /// Replaces the plain names recorded since `first`, in the block of the C
+    /// function `function`, by its declarations of those names: a plain name
+    /// there is never another function's local, even at a point inside a
+    /// callee. A name it does not declare stays a name. One pass over the
+    /// function's declarations.
+    fn name_addressed_declarations(&mut self, first: usize, function: &str) {
+        let Some(sources) = self.local_bindings.owners.get(function) else {
+            return;
+        };
+        let (named, mut addressed): (Vec<_>, Vec<_>) = self
+            .addressed_names
+            .drain(first..)
+            .partition(|name| name.named().is_some());
+        let named = named.into_iter().collect::<BTreeSet<_>>();
+        let mut declared = BTreeSet::new();
+        for source in sources.iter().filter(|_| !named.is_empty()) {
+            let owner = crate::kernel::LocalFunctionId::new(source.clone(), function.to_string());
+            let start = crate::kernel::LocalBindingId::new(owner.clone(), false, 0, None);
+            for (id, _) in self.local_bindings.declarations.range(start..) {
+                if id.owner() != &owner {
+                    break;
+                }
+                let name = id.spelling().unwrap_or_default().into();
+                if named.contains(&name) {
+                    addressed.push(id.clone().into());
+                    declared.insert(name);
+                }
+            }
+        }
+        addressed.extend(named.difference(&declared).cloned());
+        self.addressed_names.extend(addressed);
+    }
+
     fn member_field_pointer(
         &self,
         base: ProgramExpression,
@@ -16527,6 +16631,7 @@ impl Parser {
         if self.peek() == Some(&Token::Star) {
             self.check_unary_nesting_limit(depth)?;
             self.position += 1;
+            let addressed = self.addressed_names.len();
             let pointer = self.parse_contract_unary_at_depth(depth + 1)?;
             // A struct's value is its fields' values, never the word at
             // its address.
@@ -16541,6 +16646,13 @@ impl Parser {
                     self.error("pointer dereference is only supported on current C fragments")
                 );
             };
+            // `*(&i)` is `i`: the address is not a value the proof keeps.
+            // Through a cast it could be an array, which is an address again.
+            if matches!(&pointer, ProgramExpression::AddressOf(place)
+                if matches!(place.as_ref(), ProgramExpression::Variable(_)))
+            {
+                self.addressed_names.truncate(addressed);
+            }
             return Ok(crate::surface::lowering::contract_c_unary(
                 source_pointer,
                 ProgramExpression::Load(Box::new(pointer)),
@@ -16670,6 +16782,7 @@ impl Parser {
             let Some(expression) = contract_expression_as_program_expression(&expression) else {
                 return Err(self.error("address-of is only supported on current C expressions"));
             };
+            self.record_address(&expression);
             return Ok(crate::surface::lowering::contract_c_unary(
                 source_expression,
                 ProgramExpression::AddressOf(Box::new(expression)),
@@ -17816,6 +17929,7 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
+            self.addressed_names.push(id.clone().into());
             return Ok(Some(SyntaxTerm::ProgramExpression(
                 ProgramExpression::value(ProgramValue::typed_pointer(
                     Address::new(
@@ -19356,9 +19470,11 @@ self.parse_tuple_components(|parser| {
         if self.peek() == Some(&Token::Amp) {
             self.check_unary_nesting_limit(depth)?;
             self.position += 1;
-            return Ok(CExpression::AddressOf(Box::new(
-                self.parse_ensure_unary_at_depth(depth + 1)?,
-            )));
+            let place = self.parse_ensure_unary_at_depth(depth + 1)?;
+            let mut names = BTreeSet::new();
+            mentioned_names(&place, &mut names);
+            self.addressed_names.extend(names);
+            return Ok(CExpression::AddressOf(Box::new(place)));
         }
 
         self.parse_ensure_postfix()

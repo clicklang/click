@@ -909,6 +909,14 @@ id = "language.type-value"
 path = "reference/language/index.md#type-values"
 
 [[item]]
+id = "primitive.type.Representation"
+path = "reference/language/index.md#object-representations"
+
+[[item]]
+id = "primitive.function.representation"
+path = "reference/language/index.md#object-representations"
+
+[[item]]
 id = "primitive.type.type"
 path = "reference/language/index.md#type-values"
 
@@ -2497,6 +2505,18 @@ path = "reference/library/index.md#bytesequal"
 [[item]]
 id = "library.predicate.bytes::same_content"
 path = "reference/library/index.md#bytessame_content"
+
+[[item]]
+id = "library.theorem.bytes::representation_empty"
+path = "reference/library/index.md#bytesrepresentation_empty"
+
+[[item]]
+id = "library.theorem.bytes::representation_slice"
+path = "reference/library/index.md#bytesrepresentation_slice"
+
+[[item]]
+id = "library.theorem.bytes::representation_join"
+path = "reference/library/index.md#bytesrepresentation_join"
 
 [[item]]
 id = "library.theorem.bytes::same_content_length"
