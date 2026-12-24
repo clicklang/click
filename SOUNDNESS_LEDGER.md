@@ -1851,3 +1851,4 @@ generated in resource bodies. Speed not measured.
 - 13:13 (real): cJSON 30/30 with b7eb421f: lane 26 8ce47501; #7868 0322bc5b; lane 16 c9a30ed5 + lane 8 96e6882c. ca96700d alone running, then {7866,62,12}. #7868 now only waits for master cJSON repair to merge (then final-head run).
 - 13:29 (real): #7827 7c7cb26a: Rust 560/560, json-c 8/8, rbtree 13/13, Bitcoin same. Left: cJSON (lane 1), attacks (21, 26).
 - 13:38 (real): cJSON: #7865 ca96700d alone PASSES 30/30 (not the cause). {7866 b8c02a55, 62 1d24327c, lane 12 2d4db4a4} FAILS 6; suspect #7866 (`*output_pointer++`), solo building; lane 3 looking. HOLD all three.
+- 13:41 (real): #7865 head 03ce366c77 pushed (still DRAFT), gate 10,978, rbtree ok; PR text updated. Needs json-c+rbtree (19), cJSON (1). Asked lane 21 about an alias landing mid-element. Row 301 now 7b50bc240c (checks running).
