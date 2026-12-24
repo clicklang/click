@@ -241,23 +241,24 @@ the trusted implementation settles that question.
 ### Built-in arithmetic theorems
 
 The machine-integer kernel standard theorems of `library/integer.click` are
-`int32_remainder_to_integer`; the `uint32` and `uint64` divide and remainder
-observation laws; the seven 16-bit packing
-laws; and `uint32_from_le_bytes`. Each is a kernel axiom built by a `prove_*`
-operation that constructs only the fixed implication documented in the
-standard library. Standard-library verification (`verify_standard_library`,
-run by the gate) checks each parsed declaration against its exact
-proposition. No certificate rule relates a machine `/` or `%` with a
-symbolic divisor to its `Integer` value, so those laws remain axioms. The
-eight `to_*_round_trip` laws are proved: `integer_cast_identity` reads
-`to_integer(to_T(z))` as `z` from `z`'s two bounds inside `T`'s range, once
-for every format (`conversion::integer_conversion`). The `int32` increment,
+`int32_remainder_to_integer`, the seven 16-bit packing laws and
+`uint32_from_le_bytes`. Each kernel builder constructs the fixed implication
+documented in the standard library. The gate runs `verify_standard_library`,
+which checks each parsed declaration against that proposition.
+
+For unsigned division and remainder, `check_uintn` can relate a machine
+operation to the corresponding truncating Integer operation. It checks
+the same ordered pair of operands and requires a positive divisor.
+The `uint32` and `uint64` laws apply these generic theorems.
+The eight `to_*_round_trip` laws use `integer_cast_identity`, which reads
+`to_integer(to_T(z))` as `z` given both bounds on `z` at each format
+(`conversion::integer_conversion`). The `int32` increment,
 predecessor, order and definedness lemmas, the in-range `+`, `-` and `*`
 observation laws, the `uint32` product-guard, remainder and
 wrapping-difference laws and the `uint64` order transitivities are proved
-library theorems instead, with pinned explicit proofs (the `uint32` product,
-guard and remainder laws apply the division observation axioms and the
-truncating-division lemmas), and add no kernel operation. The prelude and the kernel ship in one executable, so
+library theorems. The `uint32` product, guard and remainder proofs use
+the division observation theorems and truncating-division lemmas.
+The prelude and the kernel ship in one executable, so
 ordinary verifications apply these declarations as dependencies without
 re-checking them; expanded user proofs use the ordinary simple
 `apply(...)` tactic.
@@ -811,6 +812,15 @@ signed range `-32768..32767`; `uint16` occupies two bytes with range `0..65535`.
 Scalar `int64` and `uint64` retain their signedness through arithmetic,
 comparisons, shifts, and bitwise operations; both occupy eight bytes in the
 modeled LP64 ABI.
+
+An unsigned 64-bit shift in a C expression can have an `int64` count
+where a generic law uses a `uint64` count. For a literal in 0 through
+63 the equality graph relates the two results at the same operation
+and left operand. It keeps the original shift, the types of both
+counts and the source language's evaluation obligations. The rule
+in `equality_graph/terms/shared_machine.rs` checks only the count of
+the shift being registered. See `mdtests/uintn_word_operations.md`
+and `mdtests/unsigned_wide_narrowing.md`.
 
 `PureFactContext` reconstructs a conservative signed interval for a term over
 the term's own structure, using it to decide overflow and exact equality. A

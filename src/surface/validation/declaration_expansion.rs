@@ -3491,7 +3491,8 @@ fn expand_declared_resource_value(
         expression,
         resource_definitions,
         expected_integer,
-    );
+    )
+    .and_then(|term| resource_definitions.constructors.unsigned_operation(term));
     if let Some(scope) = outer {
         resource_definitions.constructors.restore(scope);
     }
@@ -3901,7 +3902,12 @@ fn expand_declared_resource_expression_children(
                     p.name()
                 )));
             }
-            SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
+            let inner = recurse(*value)?;
+            if matches!(&inner, SyntaxTerm::MachineContext(t, _) if *t == ty) {
+                inner
+            } else {
+                SyntaxTerm::MachineContext(ty, Box::new(inner))
+            }
         }
         SyntaxTerm::IntegerContext(value) => {
             // Explicit and inferred domains observe the same result positions

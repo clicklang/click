@@ -1709,6 +1709,14 @@ Split such proofs with `have`. For an exact conversion the expression
 itself still needs a proof of both bounds. See
 `mdtests/uintn_observations.md` and `mdtests/uintn_reject_uncited.md`.
 
+Bitwise equality can use up to six independent word inputs. For
+example, `check_uintn((a & b : T) == 0)` proves that `(a | b : T)`
+equals `(a + b : T)`. A word disequality alone cannot tell which bit
+differs. A shift requires a count below the bit width. A quotient or
+remainder law requires a positive divisor and refers to the same dividend
+and divisor in that order. [Unsigned word laws](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md)
+show the library forms.
+
 ### Simplification with selected premises
 
 **Form:** `deduce(P, ...)`

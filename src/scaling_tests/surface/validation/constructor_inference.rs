@@ -362,3 +362,58 @@ fn unsigned_calculations_retain_their_bound_in_a_saved_scope() {
         );
     }
 }
+
+#[test]
+fn unsigned_word_operators_use_each_prepared_child_once() {
+    use SyntaxTerm as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let types = ConstructorTypes::new([], [], [], []);
+    let ty = ClickType::Parameter("U".to_owned());
+    let mut work = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut bounds = TypeBounds::from([("U".to_owned(), TypeBound::Uintn)]);
+        for i in 0..size {
+            bounds.insert(format!("Unused{i}"), TypeBound::Packable);
+        }
+        types.enter_declaration([("x".to_owned(), ty.clone())], &bounds);
+        let cost = |length| {
+            let mut expression = T::Binding("x".into());
+            let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
+                for i in 0..length {
+                    let a = Box::new(std::mem::replace(&mut expression, T::ResourceWildcard));
+                    let b = Box::new(T::IntegerLiteral("1".into()));
+                    let term = match i % 4 {
+                        0 => T::BitwiseXor(a, b),
+                        1 => T::ShiftLeft(a, b),
+                        2 => T::Remainder(a, b),
+                        _ => T::BitwiseNot(a),
+                    };
+                    expression = types.unsigned_operation(term).unwrap();
+                    let T::MachineContext(word, value) = &expression else {
+                        panic!("missing word context");
+                    };
+                    assert_eq!(machine_context::lexical_type(*word), ty);
+                    machine_context::check(*word, value, |leaf| {
+                        if let T::MachineContext(_, inner) = leaf {
+                            assert!(!matches!(inner.as_ref(), T::MachineContext(..)));
+                        }
+                        let result = types.known_type(leaf);
+                        assert_eq!(result.as_ref(), Some(&ty));
+                        Ok(result)
+                    })
+                    .unwrap();
+                }
+            });
+            units
+        };
+        let _first = cost(4);
+        work.push((cost(4), cost(size)));
+    }
+    for pair in work.windows(2) {
+        assert_eq!(pair[0].0, pair[1].0, "{work:?}");
+        assert!(
+            pair[0].0 > 0 && pair[0].1 < pair[1].1 && pair[1].1 <= 5 * pair[0].1,
+            "{work:?}"
+        );
+    }
+}

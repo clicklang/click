@@ -1046,10 +1046,21 @@ impl ConstructorTypes {
         operator: ComparisonOperator,
         right: &mut SyntaxTerm,
     ) -> Result<(), ClickError> {
+        // A numeral beyond uint64 has no default C type. A fixed uint128
+        // operand can supply its type without narrowing another value or
+        // changing an exact comparison.
+        let large = |term: &SyntaxTerm| matches!(term, SyntaxTerm::IntegerLiteral(n) if n.parse::<u64>().is_err());
+        let wide = ClickType::Program(InterfaceType::UInt128);
+        if large(left) && self.word_operand_type(right).as_ref() == Some(&wide) {
+            return self.check_calculation(left, &wide);
+        }
+        if large(right) && self.word_operand_type(left).as_ref() == Some(&wide) {
+            return self.check_calculation(right, &wide);
+        }
         if self.variables.borrow().type_bounds.is_empty() {
             return Ok(());
         }
-        let bound = |value: &SyntaxTerm| match self.known_type(value) {
+        let bound = |value: &SyntaxTerm| match self.word_operand_type(value) {
             Some(ClickType::Parameter(name)) if self.is_unsigned_parameter(&name) => Some(name),
             _ => None,
         };
