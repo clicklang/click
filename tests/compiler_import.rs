@@ -2810,23 +2810,17 @@ int32 f(Buf* b, uint64 n, uint64 j) {
 }
 "#;
     fs::write(project.0.join("main.c"), c).unwrap();
-    let path = project.0.join("main.click");
-    fs::write(&path, proof).unwrap();
     create_lock(&project.config()).unwrap();
-    // The CLI replays the expanded claim with search disabled.
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
-        .current_dir(&project.0)
-        .args(["expand", "--claim"])
-        .arg(claims::location(&path, "have at(statement(3).exit"))
-        .args(["--in-place", "main.click"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_ne!(project.proof(), proof);
+    let imports = load_imports(&project.config()).unwrap();
+    let inputs = ProgramInputs::Prepared(&imports);
+    let label = claims::claim(proof, &inputs, "have at(statement(3).exit");
+    let expanded =
+        click::surface::expand_c_prepared_claim_source_by_label(proof, &imports, &label).unwrap();
+    assert_ne!(expanded, proof);
+    click::surface::without_implicit_solve_for_claim(&label, || {
+        verify_c_prepared_sources(&expanded, &imports).map_err(|error| error.report())
+    })
+    .unwrap();
 }
 
 #[test]
