@@ -1726,3 +1726,4 @@ generated in resource bodies. Speed not measured.
 - 08:30 (real): MERGED #7857 (row 298, version 90).
 - 08:32 (real): versions now: master 90; 91 row 62, 92 row 302, 93 #7827, 94 rows 151/160, 95 row 295, 96 row 228, 97 row 72. At merge time each takes max+1 if passed.
 - 08:33 (real): lane 2 nightly on f0e9bf2e: 3,260 of 3,276 nightly-only tests, 8,166 of 8,169 mdtests (3 = #7840, since merged), all examples pass. New: `step_with_written_obligation_proof_scales_near_linearly...` (fixture, #7833), `expanded_roundtrip_marginal...logarithmic` (+99 once, limit 5477, cause being checked). Lane 2 prepares repairs; ask the user.
+- 08:35 (real): lane 16 READY c9a30ed5 (clippy + gate pass), text pr7815b.md in scratchpad, title "Rejoin a local split at a named length"; waits only for the user yes, then open + auto-merge.
