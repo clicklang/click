@@ -1751,3 +1751,4 @@ generated in resource bodies. Speed not measured.
 - 09:18 (real): #7816 99408f11: CI green; fact-stability 0/0; raise-lower 71 vs 70 (3 new: rewritten distance prints in a form that lowers differently, 1 existing fixture; described in the PR). Only lane 26 attack left. cJSON next: 9b6fee7f, 73024857.
 - 09:20 (real): lane 26 clears #7816 (2,830 false "defined" claims, 0 accepted; true 393 vs 347 on master, 7 lost); auto-merge ON.
 - 09:22 (real): lane 12 "could not project folded resource facts" fix: 11 lines in src/kernel/loops.rs, local, checks running, merges cleanly with lane 5; needs the user yes (accepts more, no version raise). Its extern `wipe(h); return *h` = row 301, sent to lane 21.
+- 09:23 (real): row 72 head 970b230b: Rust suite 559/560, nothing regressed vs master (1 = lane 11 setup). Lane 11 now runs Rust on 9b6fee7f.
