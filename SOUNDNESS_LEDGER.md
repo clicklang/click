@@ -1885,3 +1885,4 @@ generated in resource bodies. Speed not measured.
 - 15:07 (real): #7827 037be70f Rust 560/560. Left cJSON (building), lane 26/21 attacks. Lane 11 next: 305 e2c0e29f, then f32f6aa4.
 - 15:28 (real): row 302 350cc333 last expansion check passed; ALL CHECKS DONE.
 - 15:30 (real): cJSON 30/30: #7827 037be70f (no slowdown), #7833 repair 717371db. Lane 1 running one combined build of all waiting heads.
+- 15:33 (real): lane 26: #7827 037be70f PASSES attack (0/6,201 random; 12 false hand programs left are rows 301/303, closed in combination). Lane 22 branch B READY 170d1f73, title "Print two kinds of pointer cast so that expanded proofs read back", text prcasts.md: SIXTEENTH item. Lane 22 "master 3a6637d6" does not exist on GitHub; master is 98b485c2. All 15 heads merge clean individually.
