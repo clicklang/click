@@ -1603,3 +1603,4 @@ generated in resource bodies. Speed not measured.
 - 04:48: struct-copy repair READY (item 4): 613a2ad26a on claude/soundness-05-struct-copy-defined-members, title "Let a struct copy read members a call promised `defined`", text scratchpad `prcopy.md`; C++ 28 and Rust 12 attacks clean; json-c/cJSON not run. #7827 slow reruns: 42 pass, 6 fail (all Adler, known on master), 8 left; update its body at the end.
 - 04:54: rows 130, 271, 278 OPENED as #7830 (lane 11, 416a6e2d, version 84), user-approved; auto-merge OFF until 52 Adler reruns (11) and cJSON (1).
 - 04:55: #7828: json-c 8/8, no slowdown; only cJSON left. #7654 repair (3c293100): gate passes; nightly unit tests queued. Struct copy 613a2ad2 json-c next at lane 19.
+- 04:58: #7746 Bitcoin repair OPENED as #7831 (lane 8, 12314048), user-approved, conditions met; auto-merge ON. Lane 23's 295 fix touches the same function and must merge it.
