@@ -465,9 +465,10 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
-Pointer subtraction and relational pointer comparison require their operands to
-belong to the same object. A written step can prove
-`same_allocation(left, right)` at the operation even when it is already known.
+Relational pointer comparison requires its operands to belong to the same
+object, and pointer subtraction also requires their distance to fit in
+`ptrdiff_t`. A written step can prove `same_allocation(left, right)` or
+`defined(left - right)` at the operation even when it is already known.
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
