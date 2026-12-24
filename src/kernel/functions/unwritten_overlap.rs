@@ -32,7 +32,7 @@ pub(super) fn range_may_meet_unwritten_object(
             .unwrap_or_else(|| {
                 object_may_meet(&inner.bases, range, object, size, assumptions)
                     // One written whole since is unwritten nowhere.
-                    && !bytes_are_written(memory, &[object.clone()], size, assumptions)
+                    && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
             })
     })
 }
