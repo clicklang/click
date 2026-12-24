@@ -3,10 +3,10 @@
 The caller owns `*node` as a `struct link` reached through a `uint8 *`
 view, which holds the bytes of the whole allocation. `peek`'s contract
 names the same cell as `node->rb.left`. Checking that resource argument at
-the call selects `node->rb` in the caller, where `node` has no entry clause
-that selected `rb`. A specification's member selection names an address and
-its read is checked against the memory held, so the selection is not
-refused as an access outside the subobject `node` designates.
+the call selects `node->rb` in the caller. The clause tells `peek` that `rb`
+lies in the object `node` designates, so the call shows it. Memory held
+through the cast does not bound `node` itself, so `call` states the
+requirement.
 
 The caller consumes the instance rather than owning it across the call:
 re-reading a pointer field of the whole-object holding after the call is
@@ -54,6 +54,7 @@ int32 peek(struct outer* node) {
 
 int32 call(struct outer* node) {
     requires node != 0;
+    requires defined(&node->rb);
     owns *(node as (uint8 *) as (struct link *));
     consumes l: opt((node as (uint8 *) as (struct link *))->left);
 } by {

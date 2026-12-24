@@ -77,6 +77,96 @@ impl Parser {
         self.finish_local_array_declaration(name, element_type, length, written, compact, constant)
     }
 
+    /// The initializers in one list are indeterminately sequenced (C11
+    /// 6.7.9p23), and lowering stores them in element order. Refuses a list
+    /// in which one element's update, or its call, may change a value another
+    /// element reads or updates. Two calls or statement expressions, whose
+    /// bodies may read anything, are accepted in element order.
+    pub(super) fn validate_initializer_order<'a>(
+        &self,
+        values: impl Iterator<Item = &'a CExpression>,
+    ) -> Result<(), CSyntaxError> {
+        // The elements with some property: whether there is one, and which it
+        // is when it is the only one.
+        #[derive(Default)]
+        struct Elements(Option<Option<usize>>);
+        impl Elements {
+            fn insert(&mut self, index: usize) {
+                self.0 = Some(match self.0 {
+                    None => Some(index),
+                    Some(only) => only.filter(|only| *only == index),
+                });
+            }
+            fn has_other_than(&self, index: usize) -> bool {
+                self.0.is_some_and(|only| only != Some(index))
+            }
+        }
+        let values = values.collect::<Vec<_>>();
+        let mut updaters = BTreeMap::<BindingName, Elements>::new();
+        let mut calls = Elements::default();
+        // Updates that a call or a read through a pointer may reach, and
+        // updates through a pointer.
+        let mut reachable = Elements::default();
+        let mut through_pointer = Elements::default();
+        let mut stores_through_pointer = BTreeSet::new();
+        for (index, value) in values.iter().enumerate() {
+            if first_embedded_call_position(value).is_some() {
+                calls.insert(index);
+            }
+            if first_assignment_position(value).is_none() {
+                continue;
+            }
+            let mut updated = Vec::new();
+            if !updated_names(value, &mut updated) {
+                through_pointer.insert(index);
+                stores_through_pointer.insert(index);
+                reachable.insert(index);
+            }
+            crate::instrumentation::record_deterministic_work(updated.len());
+            for name in updated {
+                if self.name_is_addressable(&name) {
+                    reachable.insert(index);
+                }
+                updaters.entry(name).or_default().insert(index);
+            }
+        }
+        if calls.0.is_none() && updaters.is_empty() && through_pointer.0.is_none() {
+            return Ok(());
+        }
+        for (index, value) in values.iter().enumerate() {
+            let mut names = BTreeSet::new();
+            crate::languages::c::address_taken::mentioned_names(value, &mut names);
+            crate::instrumentation::record_deterministic_work(names.len() + 1);
+            // `x++` reads only `x`, which no other element can change unless
+            // something may point to it.
+            let reads_changeable = match value {
+                CExpression::ScalarUpdate { name, .. } => self.name_is_addressable(name),
+                value => self.expression_reads_potentially_changed_value(value),
+            };
+            let calls_here = first_embedded_call_position(value).is_some();
+            let reads_memory =
+                expression_reads_runtime_value(value) && self.reread_storage_names(value).is_none();
+            if names.iter().any(|name| {
+                updaters
+                    .get(name)
+                    .is_some_and(|by| by.has_other_than(index))
+            }) || reads_changeable
+                && (calls.has_other_than(index) || through_pointer.has_other_than(index))
+                || (reads_memory || calls_here || stores_through_pointer.contains(&index))
+                    && reachable.has_other_than(index)
+            {
+                return Err(self.error_at_position(
+                    values.iter().find_map(|value| {
+                        first_embedded_call_position(value)
+                            .or_else(|| first_assignment_position(value))
+                    }),
+                    "a side effect and a value it may change in one initializer list are not supported",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn finish_local_array_declaration(
         &self,
         name: &BindingName,
@@ -86,6 +176,7 @@ impl Parser {
         compact: bool,
         constant: bool,
     ) -> Result<(Option<CZeroFill>, CStatement), CSyntaxError> {
+        self.validate_initializer_order(written.iter().map(|(_, value)| value))?;
         if !constant {
             return Ok(self.finish_local_array_initializer(
                 name,
@@ -221,6 +312,7 @@ impl Parser {
                 element_width,
                 false,
             )?;
+            self.validate_initializer_order(stored_values(&stores))?;
             if stores_do_not_read_the_object(name, &stores) {
                 let stores = zero_fill.without_its_own_stores(name, stores);
                 return Ok((Some(zero_fill), statement_sequence(stores)));
@@ -238,6 +330,7 @@ impl Parser {
             element_width,
             true,
         )?;
+        self.validate_initializer_order(stored_values(&stores))?;
         Ok((None, statement_sequence(stores)))
     }
 
@@ -1174,4 +1267,12 @@ fn dense_array_values(
     }
     values.resize(length as usize, zero);
     values
+}
+
+/// The initializer values an initializer list's stores write.
+pub(super) fn stored_values(stores: &[CStatement]) -> impl Iterator<Item = &CExpression> {
+    stores.iter().filter_map(|store| match store {
+        CStatement::Store { value, .. } => Some(value),
+        _ => None,
+    })
 }

@@ -178,7 +178,13 @@ pub(in crate::surface) fn decode_predicate_arguments(
                         parameter.name()
                     ));
                 };
-                default_point.get_or_insert(point);
+                // The body's own reads select their versions from the state.
+                let point = if point.is_whole_state_read() {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone()
+                };
+                default_point.get_or_insert_with(|| point.clone());
                 let element_type = parameter
                     .interface_type()
                     .to_kernel_type()
@@ -197,7 +203,7 @@ pub(in crate::surface) fn decode_predicate_arguments(
                 array_refs.insert(
                     parameter.name().to_string(),
                     ClickArrayRef {
-                        point: point.clone(),
+                        point,
                         pointer: pointer.address().clone(),
                         element_type,
                     },
@@ -217,7 +223,7 @@ pub(in crate::surface) fn decode_predicate_arguments(
         }
         let mut frame = state.as_ref().clone();
         if let Some(point) = default_point {
-            frame.set_memory_of(&ExecutionState::at_point(point));
+            frame.set_memory_of(&ExecutionState::at_point(&point));
         }
         return Ok((frame, values, array_refs));
     }

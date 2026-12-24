@@ -6,6 +6,8 @@ memory, write footprints, stack memory, and Click array refs.
 
 The memory model is central to Click. Many proof failures are aliasing or frame
 failures, not arithmetic failures.
+See [C model differences](c-model-differences.md) for pointer copies and
+comparisons on GCC and Clang.
 
 ## Version points
 
@@ -451,18 +453,22 @@ initializes each cell to the canonical null pointer until a store overwrites it.
 Initialization is recorded apart from values. Fresh heap bytes, automatic
 storage, and memory a contract holds as `uninitialized(p[a..b])` start
 uninitialized
-([uninitialized owned memory](../reference/language/index.md#uninitialized-owned-memory)),
+([uninitialized memory](../reference/language/index.md#uninitialized-memory)),
 and a plain `owns`, `views`, or `consumes` clause requires the caller to have
-initialized the bytes it lends. A store initializes its bytes. A recognized
-`memcpy` can transfer unwritten bytes over previously initialized storage. For a
-possibly unwritten source, the copy needs exact offsets and size and an automatic
-or heap destination. Only initialized source bytes make the corresponding
-destination bytes readable, and bytes outside that span keep their initialization.
-A store the
-facts cannot place (`a[u] = 7` where `u` may name several elements), a call or
-loop havoc, or a join forgets cached values, but the bytes those values
-occupied stay initialized, so a later read of them is an initialized value the
-facts may leave unknown rather than a read of uninitialized storage. A join,
+initialized the bytes it lends. A store initializes its bytes.
+
+A contract with a raw view and a raw writable borrow can move unwritten
+bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)
+such as the one in `memcpy`, each destination byte inherits the initialization
+of the corresponding source byte. Tracking this change needs exact offsets
+and size in automatic or heap storage. A wrapper can also copy into an
+unwritten raw output of its own contract. A weaker summary can leave the
+caller unable to prove initialization of any byte in the affected output.
+
+A store the facts cannot place (`a[u] = 7` where `u` may name several
+elements), ordinary call or loop havoc, or a join can forget cached values
+while keeping the bytes initialized. A later read can have an unknown value.
+A join,
 of a C `if` or of a proof `if` or `match`, keeps a value every incoming path
 holds for the same cell, since that is the cell's value whichever path was
 taken. It also preserves an uncached read when the recorded paths from every
@@ -734,11 +740,26 @@ The current `p` argument carries post-state memory. The `old(p)` argument
 carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
 
+Every read in a predicate body uses the state of the pointer it starts from.
+In `kept(old(p), p)` with the body `a->x == b->x`, `a->x` reads entry memory
+and `b->x` reads post-state memory
+(`mdtests/a_two_pointer_predicate_reads_each_field_in_its_own_state.md`).
+
 In such a predicate a `let` name for a pointer reads in that pointer's state:
 after `let c = b`, `c[0]` reads where `b[0]` does. A pointer of no known
 state, such as a match binding, a quantified pointer or a conditional whose
 branches are at different states, is refused there. Read through a parameter
 instead, or give every array at one state.
+
+A fact about a predicate that reads only its parameters' own blocks holds
+until one of those blocks is written. A body can also read other memory,
+through a loaded pointer such as `p[0][0]` or a cast of a `void*` parameter.
+A fact about such a predicate names the whole state, so any later write ends
+it at the current state; `P(at(point, p))` still names the earlier one
+(`mdtests/a_predicate_through_a_loaded_pointer_holds_where_it_was_proved.md`).
+When no parameter can carry a state, as when the only one is a `void*`, the
+predicate reads the state it is written in
+(`mdtests/a_predicate_over_a_void_pointer_alone_reads_the_current_state.md`).
 
 Freeing an allocation ends its lifetime only in the current and later states. A load
 inside `old(...)` remains a historical entry-state value. A proof term's load is

@@ -76,6 +76,7 @@ mod datatype_declarations;
 mod diagnostics;
 mod expansion;
 pub use call_arguments::CallArguments;
+mod bounds;
 mod generics;
 mod integer_conversions;
 mod integer_inference;
@@ -246,6 +247,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "auto",
     "back_edge",
     "both",
+    "bound",
     "branch",
     "outcomes",
     "by",
@@ -278,6 +280,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "execute_until",
     "exists",
     "exit",
+    "extends",
     "fact",
     "false",
     "field",
@@ -294,6 +297,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "in",
     "induct",
     "initialize",
+    "instance",
     "instantiate",
     "int32",
     "intro",
@@ -383,6 +387,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
 pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "algebraic-constructor",
     "algebraic-declaration",
+    "bound-declaration",
+    "bound-instance",
     "all",
     "and",
     "any",
@@ -483,7 +489,7 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any", "Representation"];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -920,6 +926,7 @@ pub struct ClickFile {
     /// Explicit trusted thread-runtime profile. Absent means ordinary C
     /// verification grants no create/join semantics.
     thread_runtime: crate::languages::c::thread_runtime::CThreadRuntime,
+    bounds: std::sync::Arc<bounds::Catalog>,
     algebraic_type_definitions: Vec<AlgebraicTypeDefinition>,
     predicate_definitions: Vec<PredicateDefinition>,
     click_function_definitions: Vec<ClickFunctionDefinition>,
@@ -946,6 +953,9 @@ pub struct ClickFile {
     /// Where the parser read the entry module's declarations and proofs, so
     /// a tool addresses the source through what the parser read.
     source_spans: std::sync::Arc<parser::SourceSpans>,
+    /// The declarations whose address this file or a module it imports writes,
+    /// however it spells it. A proof can instantiate a pointer there.
+    addressed_names: BTreeSet<crate::kernel::BindingName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1318,13 +1328,9 @@ pub struct AlgebraicMatchArm {
     body: SyntaxTerm,
 }
 
-/// Formation rules on lexical type parameters. Each bound implies
-/// Packable. Bounds never participate in the identity of an instance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TypeBound {
-    Packable,
-    Uintn,
-}
+/// Each binder has one slot per distinct requirement, including its
+/// declared parents. Evidence never participates in type identity.
+type TypeBound = BTreeSet<String>;
 
 type TypeBounds = BTreeMap<String, TypeBound>;
 
@@ -10505,6 +10511,31 @@ static NO_TYPE_BOUNDS: TypeBounds = TypeBounds::new();
 static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
+    /// See [`validation::predicates_reading_whole_state`].
+    fn predicates_reading_whole_state(self) -> &'a BTreeSet<String> {
+        self.predicates.whole_state.get_or_init(|| {
+            validation::predicates_reading_whole_state(&self.predicates.definitions, self.functions)
+        })
+    }
+
+    /// Whether the body of this predicate reads memory that no parameter
+    /// carries, so that its application stands at the whole state.
+    fn predicate_reads_whole_state(self, name: &str) -> bool {
+        self.predicates_reading_whole_state()
+            .contains(generic_instance_source_name(name))
+    }
+
+    /// Whether this predicate reads memory while no parameter of it can
+    /// carry a state. Its applications before and after a store would be
+    /// one fact, so each is inlined and reads where it is written.
+    fn predicate_reads_no_carried_state(self, definition: &PredicateDefinition) -> bool {
+        !definition
+            .parameters()
+            .iter()
+            .any(parameter_carries_click_memory_state)
+            && self.predicate_reads_whole_state(definition.name())
+    }
+
     /// Check the domain before instantiating an explicit or inferred call.
     fn check_type_arguments(
         self,
@@ -10518,6 +10549,7 @@ impl<'a> SpecDefinitions<'a> {
             bounds,
             substitution,
             self.functions.datatypes()?,
+            &self.functions.bounds,
             self.type_bounds,
         )
     }
@@ -10669,6 +10701,9 @@ struct PredicateEnvironment {
     contract_signatures: BTreeMap<String, InterfaceType>,
     contract_definitions: BTreeMap<String, ContractDefinition>,
     contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
+    /// See [`validation::predicates_reading_whole_state`]. Computed once,
+    /// from the definitions alone.
+    whole_state: std::sync::OnceLock<BTreeSet<String>>,
 }
 
 // Named argument maps print in the same declaration order used by lowering.
@@ -10701,6 +10736,7 @@ impl PredicateEnvironment {
             contract_signatures: BTreeMap::new(),
             contract_definitions: BTreeMap::new(),
             contract_value_parameters: None,
+            whole_state: std::sync::OnceLock::new(),
         }
     }
 
@@ -10786,6 +10822,7 @@ impl FunctionEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
+    bounds: std::sync::Arc<bounds::Catalog>,
     datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
     definitions: std::sync::Arc<BTreeMap<String, FunctionEntry>>,
     algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
@@ -10798,6 +10835,11 @@ struct ClickFunctionEnvironment {
 }
 
 impl ClickFunctionEnvironment {
+    fn with_bounds(mut self, file: &ClickFile) -> Self {
+        self.bounds = file.bounds.clone();
+        self
+    }
+
     fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
         self.datatypes.as_ref().as_ref().map_err(Clone::clone)
     }
@@ -10849,6 +10891,7 @@ impl ClickFunctionEnvironment {
                 MemoryScan::Conservative,
             )
             .into(),
+            bounds: Default::default(),
             theorem_callbacks: BTreeMap::new(),
             pointer_results: pointer_results.into(),
         };
@@ -10926,9 +10969,16 @@ fn memory_independent_click_functions(
         .map(|definition| definition.name())
         .collect::<BTreeSet<_>>();
     for definition in definitions {
-        // A library primitive operation has no body and reads no memory.
+        // An opaque operation may observe any array passed to it.
+        // With no body, there is no way to prove those inputs unused.
         let Some(body) = definition.body() else {
-            if mode == MemoryScan::Reads {
+            if definition
+                .parameters()
+                .iter()
+                .any(parameter_carries_click_memory_state)
+            {
+                dependent.push(definition.name());
+            } else if mode == MemoryScan::Reads {
                 candidates.insert(definition.name().to_string());
             }
             continue;

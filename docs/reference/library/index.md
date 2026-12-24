@@ -1178,7 +1178,11 @@ Both bounds are required, including when the final program result is in range.
 theorem uint32_add_to_integer(left: uint32, right: uint32) {
     requires to_integer(left) + to_integer(right) <= 4294967295;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint32>() by {
+            deduce(to_integer(left) + to_integer(right) <= 4294967295);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1194,6 +1198,7 @@ theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
     requires right <= left;
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1291,7 +1296,11 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
                 close();
             }
         }
+        have to_integer(left) * to_integer(right) < integer::modulus<uint32>() by {
+            deduce((to_integer(left) * to_integer(right)) <= 4294967295);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1340,7 +1349,11 @@ A mathematical product bound establishes the native checked-multiplication guard
 theorem uint64_add_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) + to_integer(right) <= 18446744073709551615;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) + to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1521,7 +1534,11 @@ and the incremented word remains at most the upper bound.
 theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
+        have to_integer(left) * to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) * to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1572,6 +1589,7 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
     requires to_integer(right) <= to_integer(left);
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -5235,6 +5253,50 @@ function count(bytes: uint8[], lo: int32, hi: int32, value: uint8) -> int32 {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+### `bytes::representation_empty`
+
+```click
+axiom representation_empty(a: uint8[], x: uint64, b: uint8[], y: uint64) {
+    ensures representation(a[x..x]) == representation(b[y..y]);
+}
+```
+
+All empty snapshots are equal, even at different positions in different arrays. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_slice`
+
+```click
+axiom representation_slice(a: uint8[], b: uint8[], lo: uint64, hi: uint64, start: uint64, end: uint64) {
+    requires lo <= start;
+    requires start <= end;
+    requires end <= hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures representation(a[start..end]) == representation(b[start..end]);
+}
+```
+
+Equal snapshots on an interval give equal snapshots on every subinterval of it. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_join`
+
+```click
+axiom representation_join(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[lo..mid]) == representation(b[lo..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]);
+}
+```
+
+Two adjacent intervals with equal representations give equality on their union. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `bytes::equal`
 
 ```click
@@ -7756,9 +7818,10 @@ Click does not verify an implementation of the external function.
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
     requires bytes == 0u64 implies source != 0;
-    views source[0..bytes];
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
@@ -7771,13 +7834,19 @@ destination is refused
 ([`mdtests/byte_representation_overlapping_copy_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_overlapping_copy_rejected.md)),
 and `viewable` alone, which grants no read authority, does not lend the
 source
-([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). This exact
-standard-library declaration also carries the checked representation-copy
-effect: after the call, each initialized typed cell whose complete byte
+([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). The
+`representation` postcondition also preserves typed cells. After the call,
+each initialized typed cell whose complete byte
 representation lies in the copied range is established at the mapped
 destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
-effect is bound to this declaration, not to the name `memcpy`.
+same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
+can be verified on a
+[wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+loops. The loops need an initialized source for their C loads. The library
+accepts a raw view so it can also transfer unwritten padding.
 
 Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
 `-O2` deletes a later null test of either one

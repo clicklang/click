@@ -618,7 +618,8 @@ fn verify_click_file_theorems_with_environment(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(file)?,
-    );
+    )
+    .with_bounds(file);
     let function_source_registry = Arc::new(
         FunctionSourceRegistry::from_function_blocks(&combined_external_function_blocks(file)?)?
             .with_reference_bindings(&file.binding_contracts.written),
@@ -739,7 +740,8 @@ fn verify_click_file_theorem_context(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
-    );
+    )
+    .with_bounds(&file);
     let resource_environment =
         ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let spec_definitions = SpecDefinitions::of_file(
@@ -1045,6 +1047,28 @@ pub(in crate::surface) fn proof_unit_erased_click_file(
     file
 }
 
+/// Whether the addresses two versions of a sidecar write leave different
+/// locals unaddressed. Every proof in the file relies on that set, whichever
+/// proof writes the address. An array or a record is never in it.
+fn protected_locals_changed(
+    baseline: &ClickFile,
+    rewritten: &ClickFile,
+    sources: &ProgramSourceContext<'_>,
+) -> Result<bool, ClickError> {
+    if baseline.addressed_names == rewritten.addressed_names {
+        return Ok(false);
+    }
+    let parsed = parse_verified_sources_context(rewritten, sources)?;
+    let protected = |names| {
+        let mut summary = crate::languages::c::address_taken::summarize_address_taken(
+            parsed.values().map(|(_, function)| function),
+        );
+        summary.take_written(names);
+        summary.never_taken()
+    };
+    Ok(protected(&baseline.addressed_names) != protected(&rewritten.addressed_names))
+}
+
 /// Whether `rewritten` differs from `baseline` outside the proof of
 /// `target`. Expansion also adds the `import click::...;` lines its written
 /// citations need; a library import only lets a proof cite that module's
@@ -1055,6 +1079,10 @@ fn changed_outside_proof_unit(
     target: &VerificationTarget,
 ) -> bool {
     let mut rewritten = proof_unit_erased_click_file(rewritten, target);
+    // Compared by the locals they leave protected, `protected_locals_changed`.
+    rewritten
+        .addressed_names
+        .clone_from(&baseline.addressed_names);
     // Import locations are diagnostic metadata. Expansion may prepend a
     // library import, moving an unchanged file import to another line.
     // Preserve the ordered paths as part of the semantic boundary.
@@ -1546,6 +1574,7 @@ pub fn c_incremental_selection(
         c_library_values,
         c_target,
         thread_runtime,
+        bounds,
         algebraic_type_definitions,
         predicate_definitions,
         click_function_definitions,
@@ -1557,6 +1586,7 @@ pub fn c_incremental_selection(
         binding_contracts,
         termination_proof,
         tactic_definitions,
+        addressed_names,
         // Compared by function below, with the parsed C bodies.
         function_blocks: _,
         verifying_sources: _,
@@ -1580,6 +1610,7 @@ pub fn c_incremental_selection(
         || *verify_interfaces != baseline_file.verify_interfaces
         || *c_library_values != baseline_file.c_library_values
         || *c_target != baseline_file.c_target
+        || *bounds != baseline_file.bounds
         || *thread_runtime != baseline_file.thread_runtime
         || *algebraic_type_definitions != baseline_file.algebraic_type_definitions
         || *predicate_definitions != baseline_file.predicate_definitions
@@ -1591,13 +1622,14 @@ pub fn c_incremental_selection(
         || *override_contracts != baseline_file.override_contracts
         || *binding_contracts != baseline_file.binding_contracts
         || *termination_proof != baseline_file.termination_proof
-        || *tactic_definitions != baseline_file.tactic_definitions;
+        || *tactic_definitions != baseline_file.tactic_definitions
+        || *addressed_names != baseline_file.addressed_names;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, or struct sizes changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the locals whose address a proof writes changed"
                     .to_string(),
             ],
             full_rebuild: true,
@@ -2076,7 +2108,9 @@ impl ProgramVerificationSession {
                 "rewritten source location resolves to a proof unit absent from the baseline",
             ));
         }
-        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
+        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target)
+            || protected_locals_changed(&self.baseline_file, &rewritten_file, sources)?
+        {
             return Err(ClickError::new(
                 "rewritten sidecar changed source outside the selected proof unit",
             ));
@@ -2266,7 +2300,7 @@ fn verify_program_in_context(
         super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
         let (file, parsed_sources) =
             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
-        record_never_address_taken_locals(&parsed_sources, session_is_fresh);
+        record_never_address_taken_locals(&parsed_sources, &file.addressed_names, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
         }
@@ -2429,7 +2463,8 @@ fn verify_program_in_context(
         let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
-        );
+        )
+        .with_bounds(&file);
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
@@ -5477,6 +5512,11 @@ pub(in crate::surface) fn parse_verified_sources(
 /// So a name that survives the pass cannot be addressed by anything that runs
 /// here.
 ///
+/// A proof is not limited to the pointers the program computes: it can
+/// instantiate a quantified pointer at `&i`, so what is proved of every
+/// pointer must allow for `i`. A name whose address the proofs write counts
+/// as one the program addresses.
+///
 /// A verification that joins an enclosing session (it continues from an
 /// earlier one's environment) must not raise the answer, because the memo
 /// tables may already hold one. It can only lower it, by withdrawing a name
@@ -5485,11 +5525,13 @@ pub(in crate::surface) fn parse_verified_sources(
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    addressed_names: &BTreeSet<crate::kernel::BindingName>,
     session_is_fresh: bool,
 ) {
-    let summary = crate::languages::c::address_taken::summarize_address_taken(
+    let mut summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
+    summary.take_written(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
         return;
@@ -6306,7 +6348,7 @@ pub(in crate::surface) fn build_function_environment(
             spec_definitions,
             resource_environment,
         )?;
-        let mut rule =
+        let rule =
             crate::kernel::program_external_function_rule(function.clone()).ok_or_else(|| {
                 crate::surface::lowering::opaque_contract_refusal(
                     name,
@@ -6328,16 +6370,6 @@ pub(in crate::surface) fn build_function_environment(
                 )
             })?;
             environment = environment.with_function_contract(contract);
-        }
-        // Bind the representation-copy effect to the exact standard-library
-        // declaration, never to the spelling. A user function that shadows the
-        // name with a different declaration keeps the plain external contract.
-        if is_recognized_representation_copy_block(function_block)? {
-            rule = rule.with_representation_copy(crate::kernel::RepresentationCopyEffect {
-                destination_argument: 0,
-                source_argument: 1,
-                bytes_argument: 2,
-            });
         }
         environment = environment
             .with_function(function)
@@ -6909,19 +6941,6 @@ fn check_trait_method_implementations(
         }
     }
     Ok(())
-}
-
-/// Whether `function_block` is the standard-library declaration that carries
-/// the checked byte-copy effect. Its argument positions are fixed by that
-/// declaration's parameter order.
-fn is_recognized_representation_copy_block(
-    function_block: &FunctionBlock,
-) -> Result<bool, ClickError> {
-    let name = function_block.signature().name();
-    if name != "memcpy" {
-        return Ok(false);
-    }
-    Ok(standard_library_function_block(name)?.as_ref() == Some(function_block))
 }
 
 /// An exact lowered range names one input clause, or records that multiple
@@ -7948,35 +7967,27 @@ fn resource_clause_to_resource_spec_with_metadata(
             )
             .map_err(|error| ClickError::new(error.to_string()))
         }
-        ResourceClause::ViewMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::View,
-            role,
-            retained_state,
-        )),
-        ResourceClause::OwnMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_uninitialized(segment.is_uninitialized())
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::Own,
-            role,
-            retained_state,
-        )),
+        ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
+            Ok(ResourceSpec::memory(
+                MemorySegment::new(
+                    segment.base.clone(),
+                    segment.start.clone(),
+                    segment.end.clone(),
+                )
+                .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
+                .with_uninitialized(segment.is_uninitialized())
+                .with_value_runs(
+                    crate::surface::lowering::contract_segment_value_runs(parameters, segment),
+                ),
+                if matches!(resource, ResourceClause::ViewMemory(_)) {
+                    KernelResourceAccessMode::View
+                } else {
+                    KernelResourceAccessMode::Own
+                },
+                role,
+                retained_state,
+            ))
+        }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
             "aggregate resource clauses must be expanded before one resource spec is required",
         )),

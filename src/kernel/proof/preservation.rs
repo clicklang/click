@@ -18,6 +18,9 @@ pub fn observation_resource(
             fp.before_resources.owned_instance(f.identity)?.clone(),
         ));
     }
+    if let Some(range) = snapshot_observation(fp, result) {
+        return Some(Resource::Memory(range));
+    }
     let (address, extent) = if let Proposition::MemoryReadDefined {
         pointer,
         value_type,
@@ -239,6 +242,60 @@ fn separated_memory(
     }
 }
 
+/// A snapshot observes an interval, not a scalar at its first address.
+/// Select the same array versions as ordinary expression lowering and require
+/// the entire interval, at both endpoints, to be the separated resource.
+fn snapshot_observation(
+    footprint: &crate::kernel::RegionFootprint,
+    goal: &Proposition,
+) -> Option<MemoryRange> {
+    use crate::kernel::{ExecutionValue, KernelTermNode, StoredAlgebraicTerm};
+    fn parts(
+        term: &StoredAlgebraicTerm,
+    ) -> Option<(&ProgramPoint, &KernelTerm, &KernelTerm, &KernelTerm)> {
+        let KernelTermNode::AlgebraicCall(call) = term.root()?.node() else {
+            return None;
+        };
+        let [array, start, end] = call.arguments.as_slice() else {
+            return None;
+        };
+        let KernelTermNode::ArrayReference {
+            point: Some(point),
+            pointer,
+        } = array.node()
+        else {
+            return None;
+        };
+        (call.name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+            && array.ty() == &crate::kernel::KernelType::ArrayRef(ProgramType::UInt8)
+            && term.algebraic_type() == &crate::kernel::AlgebraicType::representation())
+            .then_some((point, pointer, start, end))
+    }
+
+    let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = goal else {
+        return None;
+    };
+    let (x, pointer, start, end) = parts(left)?;
+    let (y, other, lo, hi) = parts(right)?;
+    if (pointer, start, end) != (other, lo, hi) {
+        return None;
+    }
+    let value = ExecutionValue::Shared(pointer.clone());
+    let base = value.pointer()?;
+    let version = |point| crate::kernel::spec::array_ref_read_point(point, &base.address().base);
+    let before = version(&footprint.before_point);
+    let after = version(&footprint.after_point);
+    if (x, y) != (&before, &after) && (y, x) != (&before, &after) {
+        return None;
+    }
+    MemoryRange::from_retained_bounds(
+        base,
+        ExecutionValue::Shared(start.clone()),
+        ExecutionValue::Shared(end.clone()),
+        1,
+    )
+}
+
 fn preserve_footprint(
     separation: &Proposition,
     comparison: ReadType,
@@ -247,6 +304,9 @@ fn preserve_footprint(
 ) -> Result<Proposition, String> {
     let (footprint, range) = separated_memory(separation)
         .ok_or("preserve requires a region footprint separated from a memory range")?;
+    if snapshot_observation(footprint, result).as_ref() == Some(range) {
+        return Ok(result.clone());
+    }
     let kind = observation_type(comparison, u32::MAX, result)
         .ok_or("preserve requires the goal to compare one typed read at both endpoints")?;
     if let Some(AccessExtent::Object(parameter)) = observation_extent(kind, result) {

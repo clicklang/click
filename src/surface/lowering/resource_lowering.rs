@@ -870,7 +870,7 @@ fn materialize_symbolic_access_resource_cells(
     Ok(memory)
 }
 
-/// `owns uninitialized(p[a..b])` holds bytes the caller makes no claim to have
+/// An uninitialized ownership clause or view holds bytes the caller makes no claim to have
 /// initialized, so the proof starts with them unwritten: a read needs a store
 /// or `defined` evidence first, as for a fresh local.
 fn mark_uninitialized_resource_memory(
@@ -886,7 +886,9 @@ fn mark_uninitialized_resource_memory(
             continue;
         };
         let segments = match resource {
-            ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+            ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                std::slice::from_ref(segment)
+            }
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };
@@ -904,12 +906,18 @@ fn mark_uninitialized_resource_memory(
                             end.operand_view().written_input_view().written_word32(),
                         ) {
                             (Some(start), Some(end)) => {
+                                // Bounds are signed: `p[-2..0]` holds two cells.
+                                let (start, end) = (start as i32, end as i32);
                                 if end <= start {
                                     continue;
                                 }
-                                (end - start).checked_mul(element_width).ok_or_else(|| {
-                                    ClickError::new("`uninitialized` segment overflows byte count")
-                                })?
+                                end.abs_diff(start)
+                                    .checked_mul(element_width)
+                                    .ok_or_else(|| {
+                                        ClickError::new(
+                                            "`uninitialized` segment overflows byte count",
+                                        )
+                                    })?
                             }
                             _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
                         };
@@ -2774,6 +2782,26 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
     }
 }
 
+/// Whether the segment's base is `q + n` or `q - n` for a struct pointer `q`,
+/// or a place inside the struct there. Clause bases are evaluated without
+/// struct sizes, so such a step has no width.
+fn steps_a_record_pointer(segment: &ContractSegment) -> bool {
+    let mut base = &segment.base;
+    let mut in_record = !matches!(segment.surface, ContractSegmentSurface::Range { .. });
+    loop {
+        base = match base {
+            ProgramExpression::PointerOffsetBytes { pointer, .. } => {
+                in_record = true;
+                pointer
+            }
+            ProgramExpression::AddressOf(place) => place,
+            ProgramExpression::TypedLoad { pointer, .. } => pointer,
+            ProgramExpression::Add(..) | ProgramExpression::Subtract(..) => return in_record,
+            _ => return false,
+        };
+    }
+}
+
 fn lower_resource_segment_with_values(
     resource_name: &str,
     segment: &ContractSegment,
@@ -2834,6 +2862,13 @@ fn lower_resource_segment_with_values(
                 "could not lower `{resource_name}` resource: `{name}` alone names the variable itself, which a contract cannot own; write `*{name}` for the object it points at"
             ))
             .with_proof_refusal(crate::surface::ProofRefusal::Contract);
+        }
+        if steps_a_record_pointer(segment) {
+            return ClickError::new(format!(
+                "`{}` steps a struct pointer by `+` or `-`, which a resource clause does not support; write the element as a range, as in `q[1..2]` for `*(q + 1)`",
+                super::super::diagnostics::describe_contract_segment(segment)
+            ))
+            .with_kind(crate::surface::ClickErrorKind::Type);
         }
         ClickError::new(format!(
             "could not lower `{resource_name}` resource: {} (segment {})",
