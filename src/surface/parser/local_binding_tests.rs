@@ -22,7 +22,7 @@ fn binding_parser(text: &str, source: &str) -> Parser {
 
 #[test]
 fn addressed_names_are_those_whose_own_address_is_written() {
-    let source = "int f(int *p, int x) { int i = 1; { int i = 2; } return i; }";
+    let source = "struct s { int a; int arr[2]; }; int f(int *p, int x) { struct s *r = 0; int i = 1; { int i = 2; } return i; }";
     let names = |text: &str| {
         let mut parser = binding_parser(text, source);
         parser
@@ -30,54 +30,52 @@ fn addressed_names_are_those_whose_own_address_is_written() {
             .insert("u".into(), "bindings.c".into());
         parser.parse_contract_expression().expect(text);
         assert!(parser.peek().is_none(), "{text}");
-        parser.addressed_names
+        parser
+            .addressed_names
+            .iter()
+            .map(|name| name.source_name().to_string())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
     };
     for text in [
         "&i",
         "&(i)",
         "&*&i",
         "*(&i + 1)",
-        "&f.local(0)",
-        "&(f.local(1))",
-        "&\"bindings.c\"::f.local(0)",
-        "&u::f.local(0)",
-        "&f.statement(0).local(i)",
-        "&(&i)[0]",
-        "&load<int32>(&i)",
-        "&*(f.local(0).storage(implicit) as (int32 *))",
-        "&*byte_offset(&i, 0)",
+        "&f.local(1)",
+        "&(f.local(2))",
+        "&\"bindings.c\"::f.local(1)",
+        "&u::f.local(1)",
+        "&f.statement(1).local(i)",
+        "(f.local(1).storage(implicit) as (int32 *))",
+        "(&i)[0]",
+        "load<int32>(&i)",
         "byte_offset(&i, 0)",
-        "(&i + 1)[0]",
-        "p[*(&i + 1)]",
-        "(f.local(0).storage(implicit) as (int32 *))",
+        "*((&i) as (int32 *))",
+        "&((&i) as (struct s *))[0].a",
+        "((&i) as (struct s *))[0].arr",
+        "((&i) as (struct s *))->arr",
+        "(byte_offset(&i, 0) as (struct s *))[0].arr",
+        "(f.local(1).storage(implicit) as (struct s *))[0].arr",
     ] {
         assert_eq!(names(text), ["i"], "{text}");
     }
     assert_eq!(names("&f.parameter(1)"), ["x"]);
     for text in [
         "i",
-        "f.local(0)",
+        "f.local(1)",
         "*&i",
         "*(&i)",
-        "(&i)[0]",
-        "((&i) as (int32 *))[0]",
-        "load<int32>(&i)",
-        "load<int32>(byte_offset(&i, 0))",
-        "*(f.local(0).storage(implicit) as (int32 *))",
         "&p[i]",
         "&*p",
         "&f.parameter(0)[0]",
     ] {
         assert!(names(text).is_empty(), "{text}");
     }
-    for text in [
-        "((&i) as (uint8 *))[0..4]",
-        "(byte_offset(&i, 0) as (int32 *))[0..1]",
-    ] {
-        let mut parser = binding_parser(text, source);
-        parser.parse_current_contract_segment().unwrap();
-        assert!(parser.addressed_names.is_empty(), "{text}");
-    }
+    let mut parser = binding_parser("((&i) as (uint8 *))[0..4]", source);
+    parser.parse_current_contract_segment().unwrap();
+    assert!(parser.addressed_names.is_empty());
 }
 
 #[test]

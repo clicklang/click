@@ -1,4 +1,4 @@
-use crate::languages::c::address_taken::{EVERY_LOCAL, mentioned_names};
+use crate::languages::c::address_taken::mentioned_names;
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
 use crate::languages::interface::row_major_index_path;
@@ -967,27 +967,13 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The variable whose storage `pointer` is written as an address in: `i` for
-/// `&i`, `(&i) as (T *)`, `byte_offset(&i, 4)` and `f.local(0).storage(..)`.
-/// Reading through it names the variable.
-fn addressed_variable(pointer: &ProgramExpression) -> Option<&str> {
+/// The place `pointer` is the written address of: `i` for `&i` and for
+/// `(&i) as (T *)`.
+fn written_address(pointer: &ProgramExpression) -> Option<&ProgramExpression> {
     match pointer {
-        ProgramExpression::Cast {
-            expression: pointer,
-            ..
-        }
-        | ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => addressed_variable(pointer),
-        ProgramExpression::AddressOf(place) => match place.as_ref() {
-            ProgramExpression::Variable(name) => Some(name.source_name()),
-            _ => None,
-        },
-        _ => match &pointer.pointer_literal()?.address().base {
-            crate::kernel::AddressBase::AutomaticLocal { binding, .. } => {
-                Some(binding.spelling().unwrap_or_default())
-            }
-            _ => None,
-        },
+        ProgramExpression::Cast { expression, .. } => written_address(expression),
+        ProgramExpression::AddressOf(place) => Some(place),
+        _ => None,
     }
 }
 
@@ -1311,9 +1297,8 @@ struct Parser {
     /// their availability at the point of use.
     loop_proof_value_names: crate::persistent::PersistentSet<String>,
     resource_parameters: BTreeMap<String, usize>,
-    /// The declarations whose address the text read so far writes as a value,
-    /// by source name.
-    addressed_names: Vec<String>,
+    /// The declarations whose address the text read so far writes as a value.
+    addressed_names: Vec<crate::kernel::BindingName>,
     program_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     local_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
@@ -13818,7 +13803,14 @@ impl Parser {
             let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
                 self.error("memory segment base must be a current C pointer expression")
             })?;
-            self.read_through(&base, addressed);
+            // The range of `(&i)[0..1]` is `i`, as `memory(i)` writes it. An
+            // element `(&i)[0]` can be an array, which is an address again.
+            if let Some(ProgramExpression::Variable(_)) = written_address(&base)
+                && self.peek() == Some(&Token::LBracket)
+                && self.contract_bracket_is_range()
+            {
+                self.addressed_names.truncate(addressed);
+            }
             (expression, base)
         } else {
             self.parse_segment_primary()?
@@ -15768,32 +15760,16 @@ impl Parser {
     /// or a record is never a local the C leaves unaddressed.
     fn record_address(&mut self, place: &ProgramExpression) {
         match place {
-            ProgramExpression::Variable(name) => self.record_addressed(name.source_name()),
-            ProgramExpression::Load(pointer)
-            | ProgramExpression::TypedLoad { pointer, .. }
-            | ProgramExpression::Index(pointer, _) => {
-                if let Some(name) = addressed_variable(pointer) {
-                    self.record_addressed(name);
+            ProgramExpression::Variable(name) => self.addressed_names.push(name.clone()),
+            ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+                if let Some(place) = written_address(pointer) {
+                    self.record_address(place);
                 }
             }
-            _ => self.record_addressed(EVERY_LOCAL),
+            ProgramExpression::Index(..) => {}
+            // No spelling: it could be any of them.
+            _ => self.addressed_names.push("".into()),
         }
-    }
-
-    /// Forgets the address `pointer` when the text only reads through it:
-    /// `*(&i)`, `(&i)[0]`, `load<T>(&i)` and the range `(&i)[0..1]` are `i`,
-    /// not a pointer the proof keeps. `addressed` is how many addresses were
-    /// recorded before `pointer`.
-    fn read_through(&mut self, pointer: &ProgramExpression, addressed: usize) {
-        if addressed_variable(pointer).is_some() {
-            self.addressed_names.truncate(addressed);
-        }
-    }
-
-    fn record_addressed(&mut self, name: &str) {
-        // A declaration without a spelling could be any of them.
-        let name = if name.is_empty() { EVERY_LOCAL } else { name };
-        self.addressed_names.push(name.to_string());
     }
 
     fn member_field_pointer(
@@ -16284,7 +16260,13 @@ impl Parser {
                     self.error("pointer dereference is only supported on current C fragments")
                 );
             };
-            self.read_through(&pointer, addressed);
+            // `*(&i)` is `i`: the address is not a value the proof keeps.
+            // Through a cast it could be an array, which is an address again.
+            if matches!(&pointer, ProgramExpression::AddressOf(place)
+                if matches!(place.as_ref(), ProgramExpression::Variable(_)))
+            {
+                self.addressed_names.truncate(addressed);
+            }
             return Ok(crate::surface::lowering::contract_c_unary(
                 source_pointer,
                 ProgramExpression::Load(Box::new(pointer)),
@@ -16425,15 +16407,7 @@ impl Parser {
     }
 
     fn parse_contract_postfix(&mut self) -> Result<SyntaxTerm, ClickError> {
-        let addressed = self.addressed_names.len();
         let expression = self.parse_contract_primary()?;
-        if self.addressed_names.len() > addressed
-            && self.peek() == Some(&Token::LBracket)
-            && !self.contract_bracket_is_range()
-            && let Some(pointer) = contract_expression_as_program_expression(&expression)
-        {
-            self.read_through(&pointer, addressed);
-        }
         self.parse_contract_postfix_suffix(expression)
     }
 
@@ -17562,7 +17536,7 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
-            self.record_addressed(id.spelling().unwrap_or_default());
+            self.addressed_names.push(id.clone().into());
             return Ok(Some(SyntaxTerm::ProgramExpression(
                 ProgramExpression::value(ProgramValue::typed_pointer(
                     Address::new(
@@ -18129,12 +18103,10 @@ impl Parser {
         }) = self.take_typed_load_head()?
         {
             self.expect(Token::LParen)?;
-            let addressed = self.addressed_names.len();
             let pointer = self.parse_contract_expression()?;
             self.expect(Token::RParen)?;
             let source_pointer = pointer.clone();
             if let Some(pointer) = contract_expression_as_program_expression(&pointer) {
-                self.read_through(&pointer, addressed);
                 return Ok(crate::surface::lowering::contract_c_unary(
                     source_pointer,
                     ProgramExpression::TypedLoad {
@@ -19108,9 +19080,7 @@ self.parse_tuple_components(|parser| {
             let place = self.parse_ensure_unary_at_depth(depth + 1)?;
             let mut names = BTreeSet::new();
             mentioned_names(&place, &mut names);
-            for name in names {
-                self.record_addressed(name.source_name());
-            }
+            self.addressed_names.extend(names);
             return Ok(CExpression::AddressOf(Box::new(place)));
         }
 

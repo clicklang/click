@@ -1054,7 +1054,7 @@ fn protected_locals_changed(
         let mut summary = crate::languages::c::address_taken::summarize_address_taken(
             parsed.values().map(|(_, function)| function),
         );
-        summary.take_names(names);
+        summary.take_written(names);
         summary.never_taken()
     };
     Ok(protected(&baseline.addressed_names) != protected(&rewritten.addressed_names))
@@ -5507,13 +5507,13 @@ pub(in crate::surface) fn parse_verified_sources(
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
-    addressed_names: &BTreeSet<String>,
+    addressed_names: &BTreeSet<crate::kernel::BindingName>,
     session_is_fresh: bool,
 ) {
     let mut summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
-    summary.take_names(addressed_names);
+    summary.take_written(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
         return;

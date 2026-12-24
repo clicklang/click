@@ -25,9 +25,6 @@ use super::syntax::{
 
 mod lowered;
 
-/// Stands among the names a proof addresses for every local. No C name can.
-pub const EVERY_LOCAL: &str = "*";
-
 /// What one pass learned about one bundle of parsed function bodies.
 pub struct AddressTakenSummary {
     /// Every name declared as an automatic object with a scalar or pointer
@@ -48,15 +45,25 @@ impl AddressTakenSummary {
             .collect()
     }
 
-    /// Counts the declarations whose address a proof's text writes, given by
-    /// source name, as addressed here.
-    pub fn take_names(&mut self, names: &BTreeSet<String>) {
-        let every = names.contains(EVERY_LOCAL);
-        let taken = self
+    /// Counts the declarations whose address a proof's text writes as
+    /// addressed here. `f.local(0)` is that declaration only. A plain name
+    /// does not say whose it is, so it is every declaration spelled so, and
+    /// one without a spelling is every declaration.
+    pub fn take_written(&mut self, written: &BTreeSet<crate::kernel::BindingName>) {
+        let (exact, named): (Vec<_>, Vec<_>) = written.iter().partition(|name| {
+            name.named().is_none()
+                && (self.scalar_declarations.contains(*name) || self.taken.contains(*name))
+        });
+        let named: BTreeSet<_> = named.iter().map(|name| name.source_name()).collect();
+        let every = named.contains("");
+        let spelled = self
             .scalar_declarations
             .iter()
-            .filter(|declaration| every || names.contains(declaration.source_name()));
-        self.taken.extend(taken.cloned());
+            .filter(|declaration| every || named.contains(declaration.source_name()))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.taken.extend(spelled);
+        self.taken.extend(exact.into_iter().cloned());
     }
 
     /// The names this bundle shows to be addressable. A name absent from both
