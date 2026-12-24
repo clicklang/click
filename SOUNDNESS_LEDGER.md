@@ -2047,3 +2047,4 @@ generated in resource bodies. Speed not measured.
 - 20:04 (real): 181(a) = PR #7893 at f9edcbe1 v108, auto-merge ON (rbtree 13/13, json-c 8/8, cJSON ok). #7886 becomes 109 after it. 317: lane 4 checks overlap with row 139 (lane 29 8b58c05e).
 - 20:08 (real): row 317 is a DUPLICATE of 139 (memcpy over a struct with _Bool). Holes 311, closed 274.
 - 20:05 (real): lane 3: #7808 attack DONE, no false program from its own rules (C only; C++/Rust/threads untried). Padding find = row 155.
+- 20:06 (real): row 312 fixed by lane 28 829fe14e (+89/-33, no contract edits), gate+scaling ok; standing approval confirmed by lane; push + PR after 5 reruns.
