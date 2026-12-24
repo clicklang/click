@@ -790,6 +790,7 @@ mod tests {
             &PureFactContext::new(),
             None,
         )
+        .is_ok()
     }
 
     #[test]
