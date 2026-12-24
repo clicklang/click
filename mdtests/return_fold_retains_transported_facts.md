@@ -236,16 +236,35 @@ void arena_write(struct region* region, int32 index, int32 value) {
         close();
     }
     have arena == region->arena by { close(); }
-    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data[0..arena->capacity])) by {
+    have arena->data == old(region->arena->data) by {
         rewrite(arena, region->arena);
+        close();
+    }
+    have arena->occupied == old(region->arena->occupied) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    have arena->capacity == old(region->arena->capacity) by {
+        rewrite(arena, region->arena);
+        close();
+    }
+    have arena == old(region->arena) by { close(); }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data[0..arena->capacity])) by {
+        rewrite(arena->data, old(region->arena->data));
+        rewrite(arena->occupied, old(region->arena->occupied));
+        rewrite(arena->capacity, old(region->arena->capacity));
         close();
     }
     have separate(memory(*arena), memory(arena->data[0..arena->capacity])) by {
-        rewrite(arena, region->arena);
+        rewrite(arena->data, old(region->arena->data));
+        rewrite(arena->capacity, old(region->arena->capacity));
+        rewrite(arena, old(region->arena));
         close();
     }
     have separate(memory(*arena), memory(arena->occupied[0..arena->capacity])) by {
-        rewrite(arena, region->arena);
+        rewrite(arena->occupied, old(region->arena->occupied));
+        rewrite(arena->capacity, old(region->arena->capacity));
+        rewrite(arena, old(region->arena));
         close();
     }
     let st = fold(arena_state(arena), { live: n, capacity: c });
