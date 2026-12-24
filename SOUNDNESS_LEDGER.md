@@ -2187,3 +2187,4 @@ generated in resource bodies. Speed not measured.
 - 23:15 (real): #7902 NEW HEAD 01911842fe (v114; +1225/-188 by lane 21). Asked 3, 26, 24, 1, 19, 11 to rerun by ~00:15. New known losses: returning a global while (1) another param's unwritten range has variable length, (2) unwritten memory got from a call was given away again. Gate due before 00:00.
 - 23:17 (real): #7902 Rust suite on e000a97a CLEAN (559/570, 11 same as master). New head: lane 11 499 programs ~23:30, Rust subset ~23:50; then #7752 full suite ~00:15. Lane 24 found 2 more of the same family on old head, refused by the new one.
 - 23:19 (real): 295 lane 23: two Rust regressions fixed locally (no test edits), #7905 merged; equal-parameters loss still open; then gate, audit, trial merge.
+- 23:19 (real): cJSON 30/30 on joint master+7902(old head)+321+7903(08ec4fad). Row 321 cJSON done. New 7902 head building.
