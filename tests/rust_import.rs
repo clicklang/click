@@ -6398,6 +6398,37 @@ fn borrow::f() -> u32 {
         let report = error.report();
         assert!(report.contains(expected), "{report}");
     }
+
+    // Where the source does have the bound, it does not lift the rule.
+    fs::write(
+        p.root.join("borrow.rs"),
+        "pub fn g<T: Copy>(x: T, y: &mut u32) -> T { *y = 0; x }\n\
+         pub fn f() -> u32 { let mut b = 5u32; let _r = g(1u32, &mut b); b }",
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T: Copy>(x: T, y: &mut u32) -> T {
+    ensures *y == 0u32;
+}
+fn borrow::f() -> u32 { ensures result == 0u32; }
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let invalid = source.replace(
+        "ensures *y == 0u32;",
+        "ensures forall (v: T) { v == old(v) };",
+    );
+    let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("a `Copy` bound does not lift the rule");
+    let report = error.report();
+    assert!(
+        report.contains("reads a quantified value at another program point"),
+        "{report}"
+    );
 }
 
 // A call can drop the value `*p` held, and the allocator can give its address
