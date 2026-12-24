@@ -1843,3 +1843,4 @@ generated in resource bodies. Speed not measured.
 - 13:25 (real): SIX waiting heads merged (62 1d24327c, 16 c9a30ed5, 12 2d4db4a4, 8 96e6882c, 26 8ce47501, 1 b7eb421f): rbtree 13/13, json-c 8/8, Bitcoin same. cJSON split still pending. #7827 7c7cb26a clippy clean, sweep 1,333/1,334 (debug stack overflow same as master).
 - 13:27 (real): row 302 6e5f045a CLEARED by lane 24 (C, Rust, C++). Now gate/nightly, lane 11 Rust, lane 19 integrations, expansion check; then ask user (two costs).
 - 13:30 (real): row 302 head 960f2c81 (175 src; narrowing 44 lines: `&i` in a C function proof counts only for that function); lanes 11, 19, 24 test it; fallback 6e5f045a (cleared).
+- 13:33 (real): row 72 READY FOR THE LIST: 6854c863 (v105), +2,155/-84, verifier +1,395/-61, 10 proofs edited, 18 false refused, 2 true programs lost, k6 needs row 160; open: cJSON, expansion/raise-lower audits, rbtree; text requested.
