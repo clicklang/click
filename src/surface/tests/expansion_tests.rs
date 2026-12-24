@@ -27239,11 +27239,11 @@ fn element_address_disequality_variants_expand_and_replay() {
             &[
                 (
                     "words",
-                    "    requires 1u64 <= j;\n    ensures result == 0;\n} ‸by",
+                    "    requires 1u64 <= j and j <= 1000u64;\n    ensures result == 0;\n} ‸by",
                 ),
                 (
                     "longs",
-                    "    requires j < 0;\n    ensures result == 0;\n} ‸by",
+                    "    requires -1000 <= j and j < 0;\n    ensures result == 0;\n} ‸by",
                 ),
                 (
                     "last64",
@@ -28703,6 +28703,47 @@ fn returned_branch_closers_replay_from_retained_decisions() {
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));
     }
+}
+
+/// A parameter's `Integer` type is not a written annotation. Expansion
+/// prints an argument as the proof wrote it, so a second expansion gives the
+/// same text.
+#[test]
+fn expansion_keeps_the_spelling_of_integer_arguments() {
+    let source = r#"
+function twice(n: Integer) -> Integer { n + n }
+theorem grow(n: Integer, m: Integer) {
+    requires n >= 0;
+    ensures n + m >= m by { close(); }
+}
+theorem bare() {
+    ensures twice(3 + 4) == 14 by {
+        apply(grow(1, 2 + 3));
+        reveal(twice(3 + 4));
+        close();
+    }
+}
+theorem written() {
+    ensures true by { apply(grow((1 : Integer), 2)); close(); }
+}
+"#;
+    let expand = |source: &str| {
+        ["ensures twice(3 + 4) == 14 by {", "ensures true by {"]
+            .into_iter()
+            .fold(source.to_owned(), |source, label| {
+                crate::surface::claim_labels::expand_claim(&source, &[], label)
+            })
+    };
+    let expanded = expand(source);
+    for application in [
+        "apply(grow(1, (2 + 3)));",
+        "reveal(twice((3 + 4)));",
+        "apply(grow((1 : Integer), 2));",
+    ] {
+        assert!(expanded.contains(application), "{application}\n{expanded}");
+    }
+    verify_c_sources(&expanded, &[]).expect("the expansion checks independently");
+    assert_eq!(expand(&expanded), expanded);
 }
 
 #[test]

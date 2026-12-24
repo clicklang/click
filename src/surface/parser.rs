@@ -470,6 +470,7 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) rust_trait_instances: BTreeMap<String, BTreeSet<Vec<String>>>,
     /// The type of each crate enum a Rust import's signatures take or
     /// return, by its name: a sidecar signature names it as Rust does.
+    pub(in crate::surface) rust_enums: crate::languages::rust::EnumInstances,
     pub(in crate::surface) rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
     /// Each C++ function's calls of methods on a receiver that may be an
     /// object of a derived class, by sidecar names: the function called, and
@@ -905,6 +906,7 @@ pub(super) fn parse_file_items_for_module(
         }
     }
     for definition in imported_algebraic_types {
+        parser.index_variant_parameters(definition);
         for variant in definition.variants() {
             parser.algebraic_variant_fields.insert(
                 (definition.name().to_string(), variant.name().to_string()),
@@ -1342,6 +1344,9 @@ struct Parser {
     in_resource_definition: bool,
     /// The fields of each resource declared so far, hidden ones included.
     declared_resource_fields: BTreeMap<String, Vec<ResourceFieldDefinition>>,
+    /// Look up the declared type of a matched model field while parsing
+    /// proof arms. Only the complete schema pass binds the access itself.
+    resource_field_indices: BTreeMap<(String, String), usize>,
     /// The named child slots of each resource declared so far, across its
     /// unmatched body and every match arm, with the resource each owns when
     /// the arms agree ([`CompositeResourceBody::child_slot_resources`]). A
@@ -1518,6 +1523,8 @@ struct Parser {
     /// declared above or below the resource: declaration order does not create
     /// scope.
     algebraic_variant_fields: BTreeMap<(String, String), Vec<AlgebraicFieldType>>,
+    /// Parameter positions of each datatype, shared by all of its variants.
+    variant_parameters: BTreeMap<String, BTreeMap<String, usize>>,
     /// Whether specification comparisons with arithmetic are Integer
     /// comparisons: in every file, except inside a native rule result such
     /// as `unsigned_sum_bound`'s.
@@ -1919,6 +1926,28 @@ struct ResolvedField {
     slot_end_bytes: u32,
 }
 
+/// Build the same field place during proof synthesis as when parsing
+/// `memory(p.field)`. A symbolic layout has no padded concrete slot.
+pub(super) fn symbolic_field_segment(
+    base: ProgramExpression,
+    surface_base: SyntaxTerm,
+    name: &str,
+    field: &crate::languages::interface::RecordField,
+) -> ContractSegment {
+    Parser::field_segment_from_metadata(
+        base,
+        Some(surface_base),
+        name,
+        &ResolvedField {
+            interface_type: field.interface_type(),
+            pointee_constant: field.pointee_is_constant(),
+            offset: field.offset(),
+            byte_width: field.byte_width(),
+            slot_end_bytes: 0,
+        },
+    )
+}
+
 impl ResolvedField {
     fn is_flat_array(&self) -> bool {
         self.interface_type
@@ -2158,6 +2187,7 @@ impl Parser {
                 positions,
                 written,
                 &parser.struct_layouts,
+                &layouts.rust_enums,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
@@ -2412,6 +2442,7 @@ impl Parser {
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
             declared_resource_fields: BTreeMap::new(),
+            resource_field_indices: BTreeMap::new(),
             declared_resource_child_slots: BTreeMap::new(),
             declared_resource_witnesses: BTreeMap::new(),
             language,
@@ -2495,6 +2526,7 @@ impl Parser {
             address_terms: std::collections::HashSet::new(),
             bool_value_context: false,
             algebraic_variant_fields: BTreeMap::new(),
+            variant_parameters: BTreeMap::new(),
             integer_arithmetic,
             quantifier_binders: Vec::new(),
             callee_resource_binders: BTreeMap::new(),
@@ -2540,6 +2572,21 @@ impl Parser {
         Ok(file)
     }
 
+    fn index_variant_parameters(&mut self, definition: &AlgebraicTypeDefinition) {
+        if !definition.type_parameters().is_empty() {
+            self.variant_parameters
+                .entry(definition.name().to_string())
+                .or_insert_with(|| {
+                    definition
+                        .type_parameters()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| (name.clone(), i))
+                        .collect()
+                });
+        }
+    }
+
     /// Records each `spec enum` variant's declared field types before any item
     /// is parsed, so a resource's match arm can type its constructor bindings
     /// against a datatype declared anywhere in the file. The scan visits the
@@ -2575,6 +2622,7 @@ impl Parser {
                     // loop, which reports it in source order.
                     self.position = declaration.at - 2;
                     if let Ok(definition) = self.parse_algebraic_type_definition() {
+                        self.index_variant_parameters(&definition);
                         for variant in definition.variants() {
                             self.algebraic_variant_fields
                                 .entry((definition.name().to_string(), variant.name().to_string()))
@@ -4166,7 +4214,13 @@ impl Parser {
                 return Err(self
                     .error("a resource without a body must be declared with `abstract resource`"));
             }
-            Some(Token::LBrace) if !is_abstract => Some(self.parse_composite_resource_body(&name)?),
+            Some(Token::LBrace) if !is_abstract => {
+                let mut body = self.parse_composite_resource_body(&name)?;
+                if self.verifies_rust() && body.fields.is_empty() && body.matched.is_some() {
+                    rust_type_resources::guard_payload(&parameters, &mut body)?;
+                }
+                Some(body)
+            }
             // An abstract resource may declare fields, and nothing else: its
             // instances carry them, but it has no body to fold or unfold.
             Some(Token::LBrace) => {
@@ -4216,23 +4270,74 @@ impl Parser {
         })
     }
 
+    /// A scrutinee's declared type in the same vocabulary as a constructor
+    /// field. Keep applications intact for matches on a nested binding.
+    fn pattern_type(ty: &ClickType) -> Option<AlgebraicFieldType> {
+        Some(match ty {
+            ClickType::Program(ty) => AlgebraicFieldType::C {
+                interface_type: *ty,
+                object_class: ty.pointer_object_class(),
+            },
+            ClickType::Integer => AlgebraicFieldType::Integer,
+            ClickType::Parameter(name) => AlgebraicFieldType::Parameter(name.clone()),
+            ClickType::Algebraic(application) => AlgebraicFieldType::Algebraic {
+                name: application.name.clone(),
+                arguments: application
+                    .arguments
+                    .iter()
+                    .map(Self::pattern_type)
+                    .collect::<Option<_>>()?,
+            },
+            _ => return None,
+        })
+    }
+
     /// Types a match arm's constructor bindings from the indexed datatype.
-    /// Each C binding keeps its declared type for resolving member access.
-    /// Other bindings can still be diagnosed by their declared type. A
-    /// pattern this index cannot resolve, because the datatype or the arity is
-    /// wrong, is left to the validation that reports exactly that.
-    fn bind_arm_binding_types(&mut self, type_name: &str, variant: &str, bindings: &[String]) {
+    /// Substitute the model's arguments throughout each selected field, so
+    /// matching the tail of a recursive model preserves its pointer type.
+    /// Validation diagnoses an unknown datatype or an incorrect arity.
+    fn bind_arm_binding_types(
+        &mut self,
+        type_name: &str,
+        variant: &str,
+        bindings: &[String],
+        model: Option<&AlgebraicFieldType>,
+    ) {
         let Some(fields) = self
             .algebraic_variant_fields
             .get(&(type_name.to_string(), variant.to_string()))
             .filter(|fields| fields.len() == bindings.len())
-            .cloned()
         else {
             return;
         };
-        for (binding, field) in bindings.iter().zip(fields) {
-            // The binding shadows any enclosing name for the arm, so an outer
-            // struct parameter must not keep lending it a layout.
+        let instance = match model {
+            Some(AlgebraicFieldType::Algebraic { name, arguments }) if name == type_name => self
+                .variant_parameters
+                .get(name)
+                .map(|params| (params, arguments)),
+            _ => None,
+        };
+        for (binding, mut field) in bindings.iter().zip(fields.iter().cloned()) {
+            if let Some((parameters, arguments)) = instance {
+                let mut pending = vec![&mut field];
+                while let Some(ty) = pending.pop() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match ty {
+                        AlgebraicFieldType::Parameter(parameter) => {
+                            if let Some(actual) = parameters
+                                .get(parameter)
+                                .and_then(|&index| arguments.get(index))
+                            {
+                                *ty = actual.clone();
+                            }
+                        }
+                        AlgebraicFieldType::Algebraic { arguments, .. } => {
+                            pending.extend(arguments)
+                        }
+                        _ => {}
+                    }
+                }
+            }
             self.names.bind_arm_type(binding.clone(), field);
         }
     }
@@ -4370,6 +4475,17 @@ impl Parser {
         }
         let previous_resource_fields = self.names.resource_fields.clone();
         if !fields.is_empty() {
+            // A pointer field is bound by name while folding or unfolding
+            // the body. Layout of *p and p.field needs its declared pointee.
+            for field in &fields {
+                if let Some(ty) = field
+                    .click_type
+                    .interface_type()
+                    .filter(|ty| ty.is_thin_pointer())
+                {
+                    self.names.set_scoped_spec_type(&field.name, Some(ty));
+                }
+            }
             self.names.resource_fields = fields
                 .iter()
                 .enumerate()
@@ -4399,6 +4515,12 @@ impl Parser {
             }
             self.position += 1;
             let field = self.expect_ident("resource model field")?;
+            let model = self
+                .names
+                .resource_fields
+                .get(&field)
+                .and_then(|field| field.click_type.as_ref())
+                .and_then(Self::pattern_type);
             self.expect(Token::LBrace)?;
             let mut arms = Vec::new();
             while self.peek() != Some(&Token::RBrace) {
@@ -4424,7 +4546,7 @@ impl Parser {
                     self.names.set_scoped(NameKind::ContractBinding, name, true);
                 }
                 self.match_nesting += 1;
-                self.bind_arm_binding_types(&type_name, &variant, &bindings);
+                self.bind_arm_binding_types(&type_name, &variant, &bindings, model.as_ref());
                 let body = self.parse_composite_resource_body(resource_name);
                 self.names.end(scope);
                 self.match_nesting -= 1;
@@ -4821,7 +4943,14 @@ impl Parser {
                 }
                 self.expect(Token::Colon)?;
                 {
-                    let (click_type, parsed_c_type) = self.parse_click_type()?;
+                    let (click_type, parsed_c_type) = if allow_resources
+                        && self.verifies_rust()
+                        && let Some(parsed) = self.rust_enum_parameter()?
+                    {
+                        (ClickType::Program(parsed.interface_type), Some(parsed))
+                    } else {
+                        self.parse_click_type()?
+                    };
                     if click_type == ClickType::Proposition
                         || (!allow_functions && matches!(click_type, ClickType::Function { .. }))
                     {
@@ -8199,7 +8328,7 @@ impl Parser {
         }
         let name = self.expect_reference_name("resource subject name")?;
         let values = self.parse_call_argument_list()?;
-        let arguments = self.observe_integer_arguments(&name, &[], values)?.into();
+        let arguments = self.observe_integer_arguments(&name, Box::default(), values)?;
         let whole_iterated = self.peek() == Some(&Token::LBracket);
         if whole_iterated {
             self.position += 1;
@@ -9296,12 +9425,27 @@ impl Parser {
 
     fn quantified_resource_target_follows(&self) -> bool {
         let mut depth = 0usize;
-        for token in &self.tokens[self.position..] {
+        let target = &self.tokens[self.position..];
+        for (index, token) in target.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
             match token {
                 Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                // An `of` in another clause or argument does not quantify
+                // this target. A field or first identifier can itself be `of`.
+                Token::Semicolon | Token::Comma if depth == 0 => break,
                 Token::RParen | Token::RBracket | Token::RBrace if depth == 0 => break,
                 Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
-                Token::Ident(name) if depth == 0 && name == "of" => return true,
+                Token::Ident(name)
+                    if depth == 0
+                        && name == "of"
+                        && index > 0
+                        && !matches!(
+                            target[index - 1],
+                            Token::Dot | Token::Arrow | Token::ColonColon
+                        ) =>
+                {
+                    return true;
+                }
                 _ => {}
             }
         }
@@ -9519,18 +9663,17 @@ impl Parser {
             }
             return Ok(target);
         }
-        let start = self.position;
-        if let Ok(quantity) = self.parse_contract_expression()
-            && self.peek_ident() == Some("of")
-        {
-            self.position += 1;
+        // Parsing a nested type can split >>. Look ahead for a
+        // quantity before reading the target so its type is read once.
+        if self.quantified_resource_target_follows() {
+            let quantity = self.parse_contract_expression()?;
+            self.expect_ident_spelling("of")?;
             let resource = self.parse_resource_target(ResourceAccessMode::Own)?;
             return Ok(ResourceClause::Quantified {
                 quantity,
                 resource: Box::new(resource),
             });
         }
-        self.position = start;
         self.parse_resource_target(ResourceAccessMode::Own)
     }
 
@@ -10028,7 +10171,7 @@ impl Parser {
             self.position += 1;
             self.expect(Token::LParen)?;
             let pointer = self.parse_contract_expression()?;
-            let Some(pointer) = contract_expression_as_program_expression(&pointer) else {
+            let Some(pointer) = resource_body_program_expression(&pointer) else {
                 return Err(self.error("aligned expects a current C pointer expression"));
             };
             self.expect(Token::Comma)?;
@@ -10305,6 +10448,7 @@ impl Parser {
             previous_integer_context: bool,
             /// Where the bindings this binder makes and hides start.
             names: NameScope,
+            shadowed_rust_type: Option<rust_reference_authority::DeclaredRustType>,
             operand: spec_arithmetic::ShadowedLet,
         }
 
@@ -10365,6 +10509,7 @@ impl Parser {
                             ));
                         }
                         self.expect(Token::Colon)?;
+                        let type_start = self.position;
                         let (click_type, parsed_type) = self.parse_click_type()?;
                         if let Some(parsed_type) = &parsed_type
                             && parsed_type.interface_type.struct_name().is_some()
@@ -10415,9 +10560,22 @@ impl Parser {
                             }
                         }
                         let operand = self.bind_let_operand(&name, Some(&click_type), None);
+                        // A Rust binder keeps its written type across the
+                        // body. In particular, equality with old(v) for a
+                        // quantified owner compares its entry cells too.
+                        let shadowed_rust_type = if self.verifies_rust()
+                            && let Some(bound) = name.written()
+                        {
+                            let previous = self.rust_declared_values.remove(bound);
+                            self.record_rust_declared_value(bound, type_start);
+                            previous
+                        } else {
+                            None
+                        };
                         self.quantifier_binders.push(name.clone());
                         scopes.push(Scope {
                             forall,
+                            shadowed_rust_type,
                             operand,
                             click_type,
                             name,
@@ -10487,6 +10645,15 @@ impl Parser {
                     }
                     let mut scope = scopes.pop().expect("quantifier scope marker has a scope");
                     self.quantifier_binders.pop();
+                    if self.verifies_rust()
+                        && let Some(bound) = scope.name.written()
+                    {
+                        self.rust_declared_values.remove(bound);
+                        if let Some(previous) = scope.shadowed_rust_type {
+                            self.rust_declared_values
+                                .insert(bound.to_string(), previous);
+                        }
+                    }
                     self.names.end(scope.names);
                     self.unbind_let_operands(vec![scope.operand]);
                     self.integer_literal_context = scope.previous_integer_context;
@@ -10621,8 +10788,8 @@ impl Parser {
             Box::default()
         };
         let arguments = self.parse_call_argument_list()?;
-        let values = self.observe_integer_arguments(&name, &types, arguments)?;
-        Ok((name, CallArguments { types, values }))
+        let arguments = self.observe_integer_arguments(&name, types, arguments)?;
+        Ok((name, arguments))
     }
 
     fn parse_call_argument_list(&mut self) -> Result<Vec<SyntaxTerm>, ClickError> {
@@ -11119,6 +11286,10 @@ impl Parser {
     }
 
     fn record_resource_outputs(&mut self, family: &str, body: &CompositeResourceBody) {
+        for (index, field) in body.fields.iter().enumerate() {
+            self.resource_field_indices
+                .insert((family.to_string(), field.name.clone()), index);
+        }
         self.declared_resource_child_slots
             .insert(family.to_owned(), body.child_slot_resources());
         self.declared_resource_witnesses.insert(
@@ -12030,6 +12201,24 @@ impl Parser {
             if self.starts_package_pattern() {
                 return self.parse_package_proof(scrutinee, ensuring);
             }
+            let model = match &scrutinee {
+                SyntaxTerm::ResourceField(access) if access.children.is_empty() => self
+                    .resource_field_indices
+                    .get(&(access.resource_name.clone(), access.field.clone()))
+                    .and_then(|&index| {
+                        self.declared_resource_fields
+                            .get(&access.resource_name)?
+                            .get(index)
+                    })
+                    .and_then(|field| Self::pattern_type(&field.click_type)),
+                SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+                    self.names.arm_binding_types.get(name).cloned()
+                }
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) => self.names.arm_binding_types.get(name.as_str()).cloned(),
+                _ => None,
+            };
             let mut arms = Vec::new();
             while self.peek() != Some(&Token::RBrace) {
                 // A tuple pattern, `(a, b) => { ... }` (`design/tuples.md`).
@@ -12076,7 +12265,12 @@ impl Parser {
                 for binding in &bindings {
                     self.bind_proof_name(binding, false)?;
                 }
-                self.bind_arm_binding_types(&type_name, &variant, &bindings);
+                self.bind_arm_binding_types(&type_name, &variant, &bindings, model.as_ref());
+                self.bind_program_payloads(
+                    &scrutinee,
+                    &variant,
+                    bindings.iter().map(|name| Some(name.as_str())),
+                );
                 let tactics = self.parse_possibly_empty_tactic_block();
                 self.names.end(scope);
                 self.loop_proof_value_names = value_scope;
@@ -15561,6 +15755,18 @@ impl Parser {
                     )
                 }
             }
+            SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer))
+                if let ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) =
+                    pointer.as_ref() =>
+            {
+                self.named_operand_type(name)?.pointee()
+            }
+            SyntaxTerm::ResourceField(access)
+                if access.identity == crate::kernel::InstanceRef::Body
+                    && access.children.is_empty() =>
+            {
+                access.click_type.as_ref()?.interface_type()
+            }
             _ => self.machine_operand_type(expression).or_else(|| {
                 if let SyntaxTerm::ArrayIndex { array_type, .. } = expression {
                     return array_type.indexed_leaf_type().map(InterfaceType::from);
@@ -15947,7 +16153,12 @@ impl Parser {
         if volatile {
             self.position += 1;
         }
-        let parsed = self.parse_type()?;
+        // Expansion spells the held contents of a generic object as
+        // exact(load<T>(p)). Resolve T in the same scope as its binder.
+        let parsed = match self.parse_rust_click_type()? {
+            Some(rust) => rust,
+            None => self.parse_type()?,
+        };
         if parsed.reference {
             return Err(self.error("`load<T>` reads an object; `T` cannot be a reference"));
         }
@@ -16014,6 +16225,19 @@ impl Parser {
         cast: StructPointerCast,
         source_operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
+        // A typed null does not select a layout for any parameter. This
+        // is also the spelling of a Rust `0 as *mut S` in a certificate.
+        if crate::surface::lowering::argument_is_null_pointer_constant(
+            &source_operand,
+            InterfaceType::struct_type(&cast.struct_name).ptr(),
+        ) {
+            return self.lower_qualified_click_cast(
+                ProgramType::struct_type(&cast.struct_name).ptr(),
+                cast.pointee_constant,
+                false,
+                source_operand,
+            );
+        }
         // A load written at `Pointer` carries the object's address and
         // provenance. Its cast restores the declared pointee. Keep the
         // Surface load, including `exact`, at its point of observation.
@@ -16511,7 +16735,7 @@ impl Parser {
             || (matches!(&expression, SyntaxTerm::RegionResult(_))
                 && self.peek() == Some(&Token::Dot))
         {
-            return self.parse_region_parameter_suffix(expression);
+            return self.parse_call_value_suffix(expression);
         }
         expression = self.resolve_reference_parameter(expression)?;
         // Plain bindings do not need any field or array layout queries.
@@ -16822,7 +17046,11 @@ impl Parser {
                     }
                 }
                 Some(Token::Arrow | Token::Dot) => {
-                    if let SyntaxTerm::ResourceField(access) = &mut expression {
+                    // A pointer model field in a definition is a program value.
+                    // Its members are the record's fields, not child resources.
+                    if let SyntaxTerm::ResourceField(access) = &mut expression
+                        && !place_type.is_some_and(|ty| ty.is_thin_pointer())
+                    {
                         if self.peek() != Some(&Token::Dot) {
                             return Err(self.error("resource children use `.`, not `->`"));
                         }
@@ -16953,7 +17181,7 @@ impl Parser {
                         | SyntaxTerm::At {
                             expression: inner, ..
                         } => contract_expression_as_program_expression(inner),
-                        _ => contract_expression_as_program_expression(&expression),
+                        _ => resource_body_program_expression(&expression),
                     }
                     .ok_or_else(|| self.error("field access requires a C pointer expression"))?;
                     let base = if std::mem::take(&mut box_reference) {
@@ -17016,11 +17244,9 @@ impl Parser {
         }
     }
 
-    /// The fields and elements read through `R.parameter(name)`. The
-    /// parameter's layout is the one the call binds, so its fields are
-    /// resolved when the read is lowered at the call's parameter point; the
-    /// chain keeps them by name ([`SyntaxTerm::region_parameter_field`]).
-    fn parse_region_parameter_suffix(
+    /// Keep fields read through `R.parameter(name)` or `R.result` by
+    /// name until the layout at the call is known ([`SyntaxTerm::call_field`]).
+    fn parse_call_value_suffix(
         &mut self,
         mut expression: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
@@ -17029,7 +17255,7 @@ impl Parser {
                 Some(Token::Dot) => {
                     self.position += 1;
                     let field = self.expect_field_name()?;
-                    expression = SyntaxTerm::region_parameter_field(expression, field);
+                    expression = SyntaxTerm::call_field(expression, field);
                 }
                 Some(Token::LBracket) => {
                     self.position += 1;
@@ -17132,6 +17358,11 @@ impl Parser {
             for binding in &bindings {
                 self.names.shadow_outer_value(binding);
             }
+            self.bind_program_payloads(
+                &scrutinee,
+                &variant,
+                bindings.iter().map(|binding| binding.written()),
+            );
             let body = self.parse_branch_value(bool_arms);
             self.names.end(names);
             for binding in newly_bound {

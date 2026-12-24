@@ -2508,15 +2508,22 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             arguments,
             whole_iterated,
             ..
-        } => format!(
-            "{name}({}){}",
-            arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>()
-                .join(", "),
-            if *whole_iterated { "[..]" } else { "" }
-        ),
+        } => {
+            // A separated resource uses the same type application as a fold.
+            let instance = rust_spelling()
+                .then(|| crate::languages::rust::names::resource_instance_display(name))
+                .flatten();
+            format!(
+                "{}({}){}",
+                instance.as_deref().unwrap_or(name),
+                arguments
+                    .iter()
+                    .map(describe_contract_expression)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if *whole_iterated { "[..]" } else { "" }
+            )
+        }
         ResourceSubject::Authority(protected) => match protected.as_ref() {
             crate::surface::ResourceClause::Declared { name, .. } => format!(
                 "authority({name}({}))",
@@ -5024,6 +5031,11 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
         let Some(layout) = layout else {
             continue;
         };
+        // A layout that depends on a type parameter has no field at a known
+        // byte.
+        if layout.symbolic_layout().is_some() {
+            continue;
+        }
         let Some(base) = argument.pointer_literal() else {
             continue;
         };
@@ -7450,8 +7462,33 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         ProgramExpression::Negate(expression) | ProgramExpression::FloatNegate(expression) => {
             format!("-{}", describe_program_expression(expression))
         }
-        ProgramExpression::Pack { value, .. } => {
-            format!("pack({})", describe_program_expression(value))
+        ProgramExpression::Pack { observation, value } => {
+            let text = describe_program_expression(value);
+            // `pack` gives its operand no type, so a bare number would read
+            // back as an `Integer` and bare arithmetic would be ambiguous.
+            // Every other C argument carries its own machine type.
+            let flexible = match value.as_ref() {
+                ProgramExpression::Value(_) => {
+                    let magnitude = text.strip_prefix('-').unwrap_or(&text);
+                    magnitude.bytes().all(|digit| digit.is_ascii_digit())
+                }
+                ProgramExpression::Negate(_)
+                | ProgramExpression::Add(..)
+                | ProgramExpression::Subtract(..)
+                | ProgramExpression::Multiply(..)
+                | ProgramExpression::Ternary { .. } => true,
+                _ => false,
+            };
+            match observation.arguments() {
+                [crate::kernel::AlgebraicValueType::Program(ty)]
+                    if flexible
+                        && crate::kernel::MachineIntegerType::from_program_type(*ty).is_some() =>
+                {
+                    let ty = describe_let_type(&machine_context::lexical_type((*ty).into()));
+                    format!("pack(({text} : {ty}))")
+                }
+                _ => format!("pack({text})"),
+            }
         }
         ProgramExpression::EnumConstruct {
             enum_type,
@@ -9122,10 +9159,7 @@ fn describe_expression_in_context(
         }
         SyntaxTerm::Call { name, arguments } => {
             let suffix = arguments.type_suffix();
-            let arguments = arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>();
+            let arguments = arguments.spellings().collect::<Vec<_>>();
             let name = lambdas::callback_source_name(name).unwrap_or(name);
             if !suffix.is_empty() {
                 return format!("{name}{suffix}({})", arguments.join(", "));
@@ -9473,7 +9507,12 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 SourcePathStep::Statement(index) => format!("statement({index})"),
                 SourcePathStep::Loop(index) => format!("loop({index})"),
                 SourcePathStep::Region(index) => format!("region({index})"),
-                SourcePathStep::Call(function, index) => format!("call({function}, {index})"),
+                SourcePathStep::Call(function, index) => {
+                    let path = rust_spelling()
+                        .then(|| crate::languages::rust::names::rust_display_name(function))
+                        .flatten();
+                    format!("call({}, {index})", path.as_deref().unwrap_or(function))
+                }
                 SourcePathStep::AnyCall(index) => format!("call({index})"),
                 SourcePathStep::ClosureArgument(index) => format!("argument({index})"),
                 SourcePathStep::ClosureInitializer => "initializer".to_owned(),

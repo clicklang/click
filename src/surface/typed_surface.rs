@@ -229,7 +229,7 @@ pub(crate) enum SurfaceTerm {
     /// the function's execution.
     RegionResultField {
         region: super::CodeRegionRef,
-        offset_bytes: u32,
+        offset_bytes: crate::kernel::LayoutOffset,
         value_type: super::ProgramType,
         through_pointer: bool,
     },
