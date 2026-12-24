@@ -1818,6 +1818,12 @@ impl ProgramFunction {
         storage
     }
 
+    /// A storage-only function that holds `string_literals`.
+    pub fn string_literal_storage(name: &str, string_literals: Vec<StringLiteral>) -> Self {
+        ProgramFunction::new(ProgramType::Void, name, vec![], ProgramStatement::Skip)
+            .with_string_literals(string_literals)
+    }
+
     /// This storage-only function without the globals and literals `owner`
     /// declares, which `owner`'s entry installs itself; none when nothing is
     /// left.

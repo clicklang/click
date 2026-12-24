@@ -690,6 +690,7 @@ mod tests {
             moves_in: Default::default(),
             moves_out: Default::default(),
             iterated_views: Vec::new(),
+            named_string_literals: Default::default(),
             ensure_source_clauses: Vec::new(),
             grouped_proof: None,
         }
