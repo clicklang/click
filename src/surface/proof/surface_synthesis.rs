@@ -2542,6 +2542,17 @@ fn synthesize_viewable_segment(
         return Some(saved);
     }
     if !wide
+        && let Some(range) = synthesize_model_field_viewable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some(range);
+    }
+    if !wide
         && let Some(segment) =
             synthesize_struct_range_viewable(base, bytes, parameter_binding, state, bound_variables)
     {
@@ -2600,6 +2611,38 @@ fn synthesize_viewable_segment(
             state,
             bound_variables,
         )
+    })
+}
+
+/// `viewable(d[a..b])` for a range that starts `a` elements past the pointer a
+/// resource field `d` holds. The address and the byte count both retain `a`.
+fn synthesize_model_field_viewable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let OffsetView::Int32Scaled { index, byte_width } = base.offset.view() else {
+        return None;
+    };
+    let (start, end, width) = loadable_range_ends(bytes)?;
+    if i64::from(width) != byte_width
+        || !crate::kernel::machine_operand_syntax_cmp(index.operand_view(), start).is_eq()
+    {
+        return None;
+    }
+    let (field, field_type) = synthesize_displaced_model_field(base, state)?;
+    if field_type.pointee_width() != Some(width) {
+        return None;
+    }
+    let raise = |operand| raise_written_word(operand, parameter_binding, state, bound_variables);
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
+            base: field,
+            start: raise(start)?,
+            end: Some(raise(end)?),
+        },
     })
 }
 
@@ -16867,6 +16910,9 @@ fn synthesize_surface_pointer_expression_routes(
         let base = synthesize_observation_operand(base, stride_type)?;
         Some(SyntaxTerm::Add(Box::new(base), Box::new(index)))
     };
+    if let Some((field, field_type)) = synthesize_displaced_model_field(pointer, state) {
+        return raise_displaced_base(field, field_type);
+    }
     // A string literal names its storage directly. Keep an index
     // containing a proof function in the surface expression: converting
     // it to a program expression would discard the call.
@@ -17463,6 +17509,35 @@ fn synthesize_pointer_model_field(
             point_scope: crate::surface::PointScope::Lexical,
         }))
     })
+}
+
+/// The resource field holding the pointer that `address` is displaced from,
+/// with the field's declared type. An undisplaced address is the field itself
+/// (`synthesize_pointer_model_field`).
+fn synthesize_displaced_model_field(
+    address: &Address,
+    state: &ExecutionState,
+) -> Option<(SyntaxTerm, ProgramType)> {
+    if !matches!(address.base, AddressBase::Symbolic(_))
+        || matches!(address.offset.view(), OffsetView::Constant(0))
+    {
+        return None;
+    }
+    let origin = address.with_offset(AddressOffset::constant(0));
+    let field = synthesize_pointer_model_field(&origin, None, state)?;
+    let mut access = &field;
+    while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = access {
+        access = expression;
+    }
+    let SyntaxTerm::ResourceField(ResourceFieldAccess {
+        click_type: Some(ClickType::Program(field_type)),
+        ..
+    }) = access
+    else {
+        return None;
+    };
+    let field_type = field_type.to_kernel_type();
+    Some((field, field_type))
 }
 
 /// The source spelling of an Integer model-field variable, as for a scalar
