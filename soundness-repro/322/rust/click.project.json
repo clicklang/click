@@ -1,0 +1,1 @@
+{"units":{"vb":{"language":"rust","sources":{"vecs.rs":{}},"crate":{"name":"vb","edition":"2021","features":[],"roots":["vb::bump","vb::go","vb::plain"],"files":["vecs.rs"]}}}}
