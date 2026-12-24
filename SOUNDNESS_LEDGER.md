@@ -1855,3 +1855,4 @@ generated in resource bodies. Speed not measured.
 - 13:43 (real): #7865 03ce366c INCOMPLETE: an equality landing mid-element (`z == (uint8*)p + 2`, z unwritten) still opens; master accepts it too. Lane 21 fixing where spellings are computed. Draft stays. Lanes 1, 19 wait for the new head.
 - 13:44 (real): trial merge of b7eb421f, 1d24327c, c9a30ed5, 2d4db4a4, 96e6882c, 8ce47501, b8c02a55, 0322bc5b on 98b485c2: Rust 560/560.
 - 13:45 (real): row 302 new head 350cc333 (176 src): 960f2c81 broke rbtree_erase_color_flips_red_all nightly (40 tests), one-condition fix; lanes 11, 19, 24 on it; gate+nightly restarted.
+- 13:47 (real): lane 22 historical-pointer-casts 2nd commit fixes memcpy expansion (~45 lines smart_closures.rs); checks queued. NEW regression from #7833: first statement passes &(64-bit param) to memcpy -> "internal error: could not express the requirement"; assigned to lane 2.
