@@ -76,6 +76,7 @@ mod datatype_declarations;
 mod diagnostics;
 mod expansion;
 pub use call_arguments::CallArguments;
+mod bounds;
 mod generics;
 mod integer_conversions;
 mod integer_inference;
@@ -246,6 +247,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "auto",
     "back_edge",
     "both",
+    "bound",
     "branch",
     "outcomes",
     "by",
@@ -278,6 +280,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "execute_until",
     "exists",
     "exit",
+    "extends",
     "fact",
     "false",
     "field",
@@ -294,6 +297,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "in",
     "induct",
     "initialize",
+    "instance",
     "instantiate",
     "int32",
     "intro",
@@ -306,6 +310,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "match",
     "memory",
     "mode",
+    "moves_in",
+    "moves_out",
     "normalize",
     "not",
     "object",
@@ -383,6 +389,9 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
 pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "algebraic-constructor",
     "algebraic-declaration",
+    "bound-declaration",
+    "bound-instance",
+    "bound-operation",
     "all",
     "and",
     "any",
@@ -920,6 +929,7 @@ pub struct ClickFile {
     /// Explicit trusted thread-runtime profile. Absent means ordinary C
     /// verification grants no create/join semantics.
     thread_runtime: crate::languages::c::thread_runtime::CThreadRuntime,
+    bounds: std::sync::Arc<bounds::Catalog>,
     algebraic_type_definitions: Vec<AlgebraicTypeDefinition>,
     predicate_definitions: Vec<PredicateDefinition>,
     click_function_definitions: Vec<ClickFunctionDefinition>,
@@ -1321,13 +1331,9 @@ pub struct AlgebraicMatchArm {
     body: SyntaxTerm,
 }
 
-/// Formation rules on lexical type parameters. Each bound implies
-/// Packable. Bounds never participate in the identity of an instance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TypeBound {
-    Packable,
-    Uintn,
-}
+/// Each binder has one slot per distinct requirement, including its
+/// declared parents. Evidence never participates in type identity.
+type TypeBound = BTreeSet<String>;
 
 type TypeBounds = BTreeMap<String, TypeBound>;
 
@@ -1879,6 +1885,10 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
+    /// Source clauses of an assumed interface that transfer a resource
+    /// intact. Indices precede expansion, as for the diagnostic positions.
+    moves_in: BTreeSet<usize>,
+    moves_out: BTreeSet<usize>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
@@ -5110,6 +5120,17 @@ impl RecordedStates {
             .is_some_and(lowering::SourceExecutionLayout::snapshots_step_results)
     }
 
+    fn result_uses_snapshot(&self, index: usize) -> bool {
+        self.records_call_snapshots()
+            && self.source_layout.as_ref().is_some_and(|layout| {
+                layout.call_number(index).is_some()
+                    || layout
+                        .call_result_local(index)
+                        .and_then(crate::kernel::BindingName::local_id)
+                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            })
+    }
+
     fn region_result_value_at(
         &self,
         region: &CodeRegionRef,
@@ -5135,14 +5156,7 @@ impl RecordedStates {
         }
         let index = self.result_region_index(region)?;
         if let Some(selector) = selector
-            && self.records_call_snapshots()
-            && self.source_layout.as_ref().is_some_and(|layout| {
-                layout.call_number(index).is_some()
-                    || layout
-                        .call_result_local(index)
-                        .and_then(crate::kernel::BindingName::local_id)
-                        .is_some_and(crate::kernel::LocalBindingId::is_return_place)
-            })
+            && self.result_uses_snapshot(index)
         {
             return self
                 .call_results_at(selector)
@@ -10563,6 +10577,7 @@ impl<'a> SpecDefinitions<'a> {
             bounds,
             substitution,
             self.functions.datatypes()?,
+            &self.functions.bounds,
             self.type_bounds,
         )
     }
@@ -10835,6 +10850,7 @@ impl FunctionEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
+    bounds: std::sync::Arc<bounds::Catalog>,
     datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
     definitions: std::sync::Arc<BTreeMap<String, FunctionEntry>>,
     algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
@@ -10847,6 +10863,11 @@ struct ClickFunctionEnvironment {
 }
 
 impl ClickFunctionEnvironment {
+    fn with_bounds(mut self, file: &ClickFile) -> Self {
+        self.bounds = file.bounds.clone();
+        self
+    }
+
     fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
         self.datatypes.as_ref().as_ref().map_err(Clone::clone)
     }
@@ -10898,6 +10919,7 @@ impl ClickFunctionEnvironment {
                 MemoryScan::Conservative,
             )
             .into(),
+            bounds: Default::default(),
             theorem_callbacks: BTreeMap::new(),
             pointer_results: pointer_results.into(),
         };

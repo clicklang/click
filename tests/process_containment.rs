@@ -98,10 +98,33 @@ fn audit_run_deadline_prints_summary_and_resume() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stdout.contains("SUMMARY:"), "{stdout}\n{stderr}");
         assert!(stdout.contains("RESUME:"), "{stdout}\n{stderr}");
+        let resumes = |audit: &str| {
+            let command = format!("click audit {audit} ");
+            stdout
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.starts_with(&command))
+                .collect::<Vec<_>>()
+        };
+        // The expansion audit stops before it has a site to resume from, so
+        // it repeats the cursor it was given and names none of its own.
+        let expansion = resumes("expansion");
+        assert_eq!(expansion.len(), 1, "{stdout}\n{stderr}");
         if let Some(cursor) = cursor {
-            assert!(stdout.contains(&format!("--start-at {cursor}")), "{stdout}");
+            let start_at = format!("--start-at {cursor} ");
+            assert!(expansion[0].contains(&start_at), "{stdout}");
         } else {
-            assert!(!stdout.contains("--start-at"), "{stdout}");
+            assert!(!expansion[0].contains("--start-at"), "{stdout}");
+        }
+        // Whether the deadline comes before a lowering audit starts its one
+        // container depends on the machine. If it does, that container is the
+        // place to resume.
+        for audit in ["raise-lower", "fact-stability"] {
+            let resume = resumes(audit);
+            assert!(resume.len() <= 1, "{stdout}\n{stderr}");
+            for line in resume {
+                assert!(line.contains("--start-at unit.click:1:1 "), "{stdout}");
+            }
         }
         assert!(stderr.contains("audit stopped at its"), "{stderr}");
         assert!(

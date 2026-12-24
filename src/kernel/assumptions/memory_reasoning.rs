@@ -5166,9 +5166,9 @@ impl PureFactContext {
         let Proposition::Predicate { arguments, .. } = claim else {
             return false;
         };
-        let Some(ProgramValue::Pointer(origin)) = arguments
+        let Some(origin) = arguments
             .first()
-            .and_then(|argument| argument.program_value_native())
+            .and_then(|argument| argument.pointer_value())
         else {
             return false;
         };
@@ -5203,9 +5203,7 @@ impl PureFactContext {
                 let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
                     return false;
                 };
-                let (Some(ProgramValue::Pointer(source)),) =
-                    (term_source_0.program_value_native(),)
-                else {
+                let Some(source) = term_source_0.pointer_value() else {
                     return false;
                 };
                 if !self.bounds_owners_equal(origin, source.address()) {

@@ -8521,7 +8521,7 @@ fn algebraic_kernel_type_arguments(
         .collect()
 }
 
-fn click_type_to_algebraic_value_type(
+pub(in crate::surface) fn click_type_to_algebraic_value_type(
     click_type: &ClickType,
 ) -> Result<AlgebraicValueType, String> {
     match click_type {
