@@ -4799,20 +4799,20 @@ impl<'a> TermRewrite<'a> {
         let rewritten = self.term(argument);
         if let Term::ProgramValue(value) = &rewritten
             && let Some((destination, root)) = value.value().machine()
-            && let KernelTermNode::MachineBinary { format: source, .. } = root.node()
-            && matches!(
-                (*source, destination),
-                (MachineIntegerType::UInt32, MachineIntegerType::Int32)
-                    | (MachineIntegerType::Int32, MachineIntegerType::UInt32)
-            )
-            && &rewritten != argument
         {
-            // A word substitution can change the operation's signedness while
-            // the predicate parameter still reads the bits in its declared type.
-            // Retain the conversion applied when that argument is written again.
-            let operand = root.with_machine_observation_type(*source);
-            let cast = operand.checking_machine_cast_preserving_sign_pairs(*source, destination);
-            return Term::ProgramValue(ExecutionValue::Shared(cast).into());
+            // A comparison can supply an int32 literal for a uint32 slot.
+            // Rebuild the word at the predicate parameter's declared type,
+            // just as for a substitution that changes an operation's sign.
+            let source = match root.node() {
+                KernelTermNode::MachineLiteral(literal) => literal.written_bits().0,
+                KernelTermNode::MachineBinary { format, .. } => *format,
+                _ => return rewritten,
+            };
+            if crate::kernel::is_sign_cast32(source, destination) && &rewritten != argument {
+                let operand = root.with_machine_observation_type(source);
+                let cast = operand.checking_machine_cast_preserving_sign_pairs(source, destination);
+                return Term::ProgramValue(ExecutionValue::Shared(cast).into());
+            }
         }
         rewritten
     }

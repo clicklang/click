@@ -193,9 +193,10 @@ impl Adapter<'_> {
         name
     }
 
-    /// Scalar Option and Result share the unwrap family. The library
-    /// contract requires Some or Ok for unwrap and expect, so the panic
-    /// message and Result's Debug bound need no runtime argument.
+    /// Option and Result share the unwrap family. The library contract
+    /// requires Some or Ok for unwrap and expect, so the panic message and
+    /// Result's Debug bound need no runtime argument. Preserve the actual
+    /// type argument so a by-value result also transfers its resource.
     pub(super) fn unwrap_method_call(
         &self,
         callee: &a::FunDecl,
@@ -251,8 +252,7 @@ impl Adapter<'_> {
                 a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str))),
             _ => false,
         };
-        if !payload.is_scalar()
-            || error.as_ref().is_some_and(|ty| !ty.is_scalar())
+        if error.as_ref().is_some_and(|ty| !ty.is_scalar())
             || callee.signature.is_unsafe
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
@@ -270,7 +270,9 @@ impl Adapter<'_> {
         for argument in std::iter::once(&payload).chain(error.as_ref()) {
             super::super::names::push_type_argument(
                 &mut function,
-                argument.scalar_name().expect("a scalar"),
+                &self
+                    .library_argument_spelling(argument)
+                    .ok_or_else(refused)?,
             );
         }
         let (default, specification) = if method == "unwrap_or" {
@@ -284,38 +286,53 @@ impl Adapter<'_> {
         Ok(Some(function))
     }
 
-    /// The external function a call of `Option::<T>::take` on an option
-    /// of a scalar calls, declared once per payload type: the library's
-    /// `Option::take<T>`, which takes the option through its reference and
-    /// leaves `None`.
+    /// Resolve the library method at its actual payload. Keep the call
+    /// through the mutable reference, including when the payload owns data.
     pub(super) fn option_take_method_call(
         &self,
         callee: &a::FunDecl,
         pointer: &a::FnPtr,
         call: &a::Call,
     ) -> Result<Option<String>, String> {
-        let identity = !callee.item_meta.is_local
-            && matches!(callee.src, a::FunSource::Normal)
-            && matches!(callee.item_meta.name.name.as_slice(), [
-                a::PathElem::Ident(core, _),
-                a::PathElem::Ident(option, _),
-                a::PathElem::Impl(a::ImplElem::Ty(_)),
-                a::PathElem::Ident(method, d),
-            ] if core == "core" && option == "option" && method == "take"
-                && *d == a::Disambiguator::ZERO);
-        if !identity {
+        let [
+            a::PathElem::Ident(core, d0),
+            a::PathElem::Ident(module, d1),
+            a::PathElem::Impl(a::ImplElem::Ty(implemented)),
+            a::PathElem::Ident(method, d2),
+        ] = callee.item_meta.name.name.as_slice()
+        else {
+            return Ok(None);
+        };
+        if core != "core" || module != "option" || method != "take" {
             return Ok(None);
         }
         let refused = || unsupported("core method `Option::take` signature");
+        let option_of_parameter = |ty: &a::Ty| self.option_of(ty, protocol::variable);
+        if !d0.is_zero()
+            || !d1.is_zero()
+            || !d2.is_zero()
+            || callee.item_meta.is_local
+            || !protocol::safe_rust_call(callee, call)
+            || !matches!(callee.src, a::FunSource::Normal)
+            || !option_of_parameter(&implemented.skip_binder)
+            || callee.generics.types.len() != 1
+            || !callee.generics.const_generics.is_empty()
+            || !pointer.generics.const_generics.is_empty()
+            || !matches!(callee.signature.inputs.as_slice(), [input]
+                if matches!(input.kind(), a::TyKind::Ref(_, pointee, a::RefKind::Mut)
+                    if option_of_parameter(pointee)))
+            || !option_of_parameter(&callee.signature.output)
+        {
+            return Err(refused());
+        }
         let [payload] = pointer.generics.types.as_raw_slice() else {
             return Err(refused());
         };
         let payload = self.ty(payload)?;
-        if !payload.is_scalar() {
-            return Ok(None);
-        }
-        let option = self.option_enum(payload.clone())?;
-        let type_name = payload.scalar_name().expect("a scalar");
+        let type_name = self
+            .library_argument_spelling(&payload)
+            .ok_or_else(refused)?;
+        let option = self.option_enum(payload)?;
         let reference = Type::Reference {
             mutable: true,
             pointee: Box::new(option.clone()),
@@ -323,16 +340,11 @@ impl Adapter<'_> {
         let [argument] = call.args.as_slice() else {
             return Err(refused());
         };
-        if callee.signature.is_unsafe
-            || call.safety == a::CallSafety::Unsafe
-            || !pointer.generics.const_generics.is_empty()
-            || self.ty(argument.ty())? != reference
-            || self.ty(&call.dest.ty)? != option
-        {
+        if self.ty(argument.ty())? != reference || self.ty(&call.dest.ty)? != option {
             return Err(refused());
         }
         let mut function = super::super::names::qualified_name(["Option", "take"]);
-        super::super::names::push_type_argument(&mut function, type_name);
+        super::super::names::push_type_argument(&mut function, &type_name);
         let function = self.register_core_method(
             callee,
             function,

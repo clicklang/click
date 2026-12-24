@@ -1243,6 +1243,19 @@ pub(in crate::surface) fn holds_spec_value(name: crate::kernel::TypeParameterNam
     name.is_enum() || name.primitive_instance().is_some()
 }
 
+/// A program `T` has a rigid algebraic sort. Its occurrences in a program
+/// constructor such as `Some(x)` still have the program value representation,
+/// both under a quantifier and after a proof opens it.
+fn program_parameter_variable(
+    algebraic_type: crate::kernel::AlgebraicType,
+    variable: crate::kernel::Variable,
+) -> ProgramValue {
+    ProgramValue::Parameter(Box::new(crate::kernel::AlgebraicTerm {
+        algebraic_type,
+        node: crate::kernel::AlgebraicTermNode::Variable(variable),
+    }))
+}
+
 impl AlgebraicTypeApplication {
     pub(crate) fn concrete(name: impl Into<String>) -> Self {
         Self {
@@ -5335,18 +5348,31 @@ impl RecordedStates {
         }
     }
 
-    /// Some transition certificates expose the return value separately
-    /// from the state recorded at the call's exit.
-    fn record_call_transition_result(&mut self, index: usize, value: RetainedProgramValue) {
+    /// The result of a contract call is already a value at its effect
+    /// point. The caller's local bindings still have their entry values
+    /// there, so the call itself is the name of the result storage.
+    fn record_result_at_call_point(
+        &mut self,
+        index: usize,
+        kind: ProgramPointKind,
+        value: &RetainedProgramValue,
+    ) {
         if self.records_call_snapshots() {
-            let exit = ProgramPointSelector::from(ProgramPointRef {
+            let point = ProgramPointSelector::from(ProgramPointRef {
                 region: CodeRegionRef::Region(index),
-                kind: ProgramPointKind::Exit,
+                kind,
             });
-            if let Some(results) = self.call_result_snapshots.get_mut(&exit) {
+            if let Some(results) = self.call_result_snapshots.get_mut(&point) {
                 results.insert(index, value.clone());
             }
         }
+    }
+
+    /// Some transition certificates expose the return value separately
+    /// from the state recorded at the call's exit.
+    fn record_call_transition_result(&mut self, index: usize, value: RetainedProgramValue) {
+        self.record_result_at_call_point(index, ProgramPointKind::Effect, &value);
+        self.record_result_at_call_point(index, ProgramPointKind::Exit, &value);
         self.record_retained_call_result(index, Some(value));
     }
 
@@ -6919,6 +6945,9 @@ impl RecordedStates {
                             )))
                         }
                     });
+            if let Some(value) = &result {
+                self.record_result_at_call_point(*index, ProgramPointKind::Effect, value);
+            }
             self.record_retained_call_result(*index, result);
         }
         if self.records_call_snapshots() {
@@ -12864,6 +12893,19 @@ impl FunctionSignature {
         &self,
     ) -> &std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]> {
         &self.rust_spelling.loop_iterators
+    }
+
+    /// An allocating contract for a Rust type owning its cell returns
+    /// an object of the cell type. The source type carries this guarantee
+    /// even when its direct part is represented by a pointer.
+    pub(in crate::surface) fn allocated_object_class(
+        &self,
+    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+        self.rust_declared_values()
+            .get("result")?
+            .owns_its_cell()
+            .then(|| self.return_type().pointer_object_class())
+            .flatten()
     }
 
     /// The Rust type a signature written in Rust syntax declares for each

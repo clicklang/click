@@ -15236,6 +15236,43 @@ mod cell_label_tests {
     }
 
     #[test]
+    fn automatic_owner_of_a_symbolic_aggregate_must_cover_its_exact_layout() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = SymbolicMemory::local_pointer("local_symbolic_owner");
+        let layout = LayoutSize::Of(crate::kernel::SymbolicLayoutName::intern(
+            "LocalStorageOwner",
+            vec![("byte".into(), ProgramType::UInt8)],
+        ));
+        let memory = SymbolicMemory::new().with_block(base.base.clone(), layout);
+        let range = memory.automatic_owner_range(&base).unwrap();
+        let declared = MemoryRange::object(base.clone(), layout);
+        let mut state = ExecutionState::new();
+        state.set_memory(memory);
+        let end = |state: &mut ExecutionState| {
+            crate::kernel::eval::retire_automatic_storage_owner(
+                state,
+                &"aggregate",
+                &range,
+                &PureFactContext::new(),
+            )
+        };
+        let piece = MemoryRange::access(base, ProgramType::UInt8);
+        state.resources =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(piece));
+        assert!(matches!(
+            end(&mut state),
+            Err(RuntimeError::AutomaticStorageOwnerMissing { .. })
+        ));
+        state.resources =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(declared));
+        end(&mut state).unwrap();
+        assert!(matches!(
+            end(&mut state),
+            Err(RuntimeError::AutomaticStorageOwnerMissing { .. })
+        ));
+    }
+
+    #[test]
     fn ending_a_local_lifetime_does_not_export_its_stored_read() {
         let _session = crate::kernel::VerificationSession::enter();
         let target = SymbolicMemory::local_pointer("expiring_retained_read");

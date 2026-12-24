@@ -9892,8 +9892,8 @@ impl AllocationSize {
     }
 
     /// The block's complete byte range, `base[0..bytes]`.
-    /// Automatic storage uses Int32 byte indices even for a symbolic
-    /// layout query. Match the range installed when the local was declared.
+    /// For operations on Int32 byte slices. A symbolic aggregate's
+    /// owner uses the allocation's own index width (see `byte_range`).
     pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,

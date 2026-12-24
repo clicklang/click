@@ -221,7 +221,7 @@ impl Elaborator<'_> {
                             crate::surface::diagnostics::describe_contract_expression(expression)
                         ),
                     }
-                } else if let Some(operand) = self.native_operand(expression, typing) {
+                } else if let Some(operand) = self.program_operand(expression, typing) {
                     SurfaceProposition::Defined { operand }
                 } else if algebraic_value(expression) {
                     // Lowering reads the operand as a C value, which an
@@ -2456,6 +2456,45 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    fn lower_declared_resource_argument(
+        &mut self,
+        argument: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let SurfaceTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            fields,
+        } = argument
+        else {
+            return self.lower_surface_native(argument, environment);
+        };
+        // In a resource indexed by a program enum, Some(p) has the same
+        // carrier as a local holding Some(p). Keep the original program
+        // inputs of its fields, including a recorded call's result.
+        let fields = fields
+            .iter()
+            .map(
+                |field| match self.lower_surface_field(field, environment)? {
+                    SpecAlgebraicValue::Program(SpecExpression::Value(value)) => {
+                        Ok(ProgramExpression::Value(value))
+                    }
+                    SpecAlgebraicValue::Program(SpecExpression::ProgramExpression(expression)) => {
+                        Ok(expression)
+                    }
+                    _ => Err("a program enum field needs a program value".to_string()),
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(SpecExpression::ProgramExpression(
+            ProgramExpression::EnumConstruct {
+                enum_type: crate::kernel::TypeParameterName::of(algebraic_type),
+                variant: variant.clone(),
+                fields,
+            },
+        ))
+    }
+
     /// Lower an elaborated resource subject.
     fn lower_surface_resource(
         &mut self,
@@ -2636,7 +2675,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let arguments = arguments
                     .iter()
-                    .map(|argument| self.lower_surface_native(argument, environment))
+                    .map(|argument| self.lower_declared_resource_argument(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
                 // A footprint read from memory is described in the state this
                 // spelling is read in.
@@ -4723,12 +4762,17 @@ impl Elaborator<'_> {
         click_type: Option<&ClickType>,
         typing: &TypingEnvironment<'_>,
     ) -> Option<(crate::surface::SurfaceLetValue, Option<ClickType>)> {
-        if contract_expression_is_algebraic(
-            value,
-            self.definitions.functions,
-            typing,
-            &mut Vec::new(),
-        ) {
+        // A defining equation binds its arguments at the function's
+        // parameter types. An enum slot supplies its logical value here
+        // even if the syntax names a program variable.
+        if matches!(click_type, Some(ClickType::Algebraic(_)))
+            || contract_expression_is_algebraic(
+                value,
+                self.definitions.functions,
+                typing,
+                &mut Vec::new(),
+            )
+        {
             // The body sees the name at its stated algebraic type, or else
             // at the type of its value, as an algebraic body's `let` does.
             let declared = self.let_algebraic_type(value, click_type, typing);
@@ -5894,7 +5938,24 @@ impl Elaborator<'_> {
                 whole_iterated: *whole_iterated,
                 arguments: arguments
                     .iter()
-                    .map(|argument| self.native_operand(argument, typing))
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        if matches!(argument, SyntaxTerm::AlgebraicConstructor { .. }) {
+                            // A constructed argument has a program carrier only
+                            // at the enum type the resource actually declares.
+                            let definition = self.definitions.resources?.get(name)?;
+                            let parameter = definition.parameters().get(index)?;
+                            let InterfaceType::Parameter(ty) = parameter.click_type().interface_type()? else {
+                                return None;
+                            };
+                            let term = self.algebraic_surface_term(argument.clone(), typing);
+                            if ty.is_enum() && matches!(&term, SurfaceTerm::AlgebraicConstructor { algebraic_type, .. } if algebraic_type == &ty.algebraic_type()) {
+                                return Some(term);
+                            }
+                            return None;
+                        }
+                        self.program_operand(argument, typing)
+                    })
                     .collect::<Option<Vec<_>>>()?,
             },
             ResourceSubject::Authority(protected) => {
@@ -6882,6 +6943,21 @@ impl Elaborator<'_> {
             && arguments.len() == definition.parameters().len()
             && definition.return_type().interface_type().is_none())
         .then(|| format!("function `{name}` does not return a C value"))
+    }
+
+    /// A program enum has a native carrier as well as a logical value.
+    /// A resource argument and the operand of `defined` use the carrier,
+    /// including when the enum is read from an aggregate.
+    pub(super) fn program_operand(
+        &self,
+        expression: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
+        if self.enum_program_value_type(expression, typing).is_some() {
+            Some(self.native_surface_term(expression.clone(), typing))
+        } else {
+            self.native_operand(expression, typing)
+        }
     }
 
     pub(super) fn native_operand(

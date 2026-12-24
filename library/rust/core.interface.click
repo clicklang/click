@@ -78,15 +78,22 @@ fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
 
 // `Option::unwrap(o)` and `Option::expect(o, message)`: Rust panics unless
 // `o` is `Some`, whose payload is the result. `expect`'s message serves the
-// panic alone and is not passed.
+// panic alone and is not passed. The successful call moves the option's
+// active payload to the result, including its type resource.
 fn Option::unwrap<T>(o: Option<T>) -> T {
+    consumes Option<T>(o);
+    produces T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 
 fn Option::expect<T>(o: Option<T>) -> T {
+    consumes Option<T>(o);
+    produces T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 
 // `Option::take(o)` is `mem::replace(o, None)`: the option moves out and
@@ -97,26 +104,43 @@ fn Option::take<T>(o: &mut Option<T>) -> Option<T> {
     ensures *o == Option<T>::None;
 }
 
-// `Option::unwrap_or(o, d)` is the library's `option::unwrap_or`.
+// `Option::unwrap_or(o, d)` takes both arguments. It returns the payload
+// or the default, dropping the unused default in the first case.
 fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
+    consumes Option<T>(o);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::option::unwrap_or(o, d);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
+    ensures o == Option<T>::None implies result == d;
 }
 
 // `Result::unwrap(r)` and `Result::expect(r, message)`: Rust panics unless
 // `r` is `Ok`, whose payload is the result.
 fn Result::unwrap<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 
 fn Result::expect<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 
 // `Result::unwrap_or(r, d)` is the library's `result::unwrap_or`.
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
+    consumes Result<T, E>(r);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::result::unwrap_or(r, d);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
+    ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
 }
 
 // What holding a `Box<T>` holds: its allocation, `sizeof(T)` bytes, the `T`
