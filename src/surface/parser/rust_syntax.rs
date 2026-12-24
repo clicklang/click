@@ -2590,6 +2590,39 @@ mod call_selector_tests {
     }
 
     #[test]
+    fn a_call_field_keeps_its_identity_when_replayed_with_rust_spelling() {
+        use crate::surface::diagnostics::{CapturedRustSpelling, enter_rust_spelling};
+
+        let parse_field = |source: &str| {
+            let mut parser = Parser::new(source).unwrap();
+            parser.language = SourceLanguage::Rust;
+            let expression = parser.parse_contract_expression().unwrap();
+            assert_eq!(parser.peek(), None);
+            assert!(contract_expression_as_program_expression(&expression).is_none());
+            expression
+        };
+        let file = crate::surface::parser::parse(
+            r#"verifying "boxes.rs"; fn read(x: u32) -> u32 { ensures result == x; }"#,
+        )
+        .unwrap();
+        let saved = CapturedRustSpelling::capture();
+        let read = "call(Box::new<boxed::Cell>, 0).result.value";
+        enter_rust_spelling(None);
+        let original = parse_field(read);
+        enter_rust_spelling(Some(file.function_blocks()[0].signature()));
+        assert_eq!(original, parse_field(read));
+        assert_ne!(
+            original,
+            parse_field("call(Box::new<boxed::Cell>, 1).result.value")
+        );
+        assert_ne!(
+            original,
+            parse_field("call(Box::new<boxed::Cell>, 0).result.other")
+        );
+        saved.install();
+    }
+
+    #[test]
     fn a_rust_call_selector_names_its_function_as_the_importer_does() {
         let cell = names::qualified_name(["box_fields", "Cell"]);
         let mut drop = names::qualified_name(["Box", "drop"]);

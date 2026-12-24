@@ -17566,7 +17566,7 @@ fn spell_model_field_at_mint(
                 let field = match (view, field) {
                     // As the parser reads `R.parameter(s).field`.
                     (Some((region, name)), SyntaxTerm::ResourceField(access)) => {
-                        SyntaxTerm::region_parameter_field(
+                        SyntaxTerm::call_field(
                             SyntaxTerm::RegionParameter { region, name },
                             access.field,
                         )

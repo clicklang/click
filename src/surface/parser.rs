@@ -16735,7 +16735,7 @@ impl Parser {
             || (matches!(&expression, SyntaxTerm::RegionResult(_))
                 && self.peek() == Some(&Token::Dot))
         {
-            return self.parse_region_parameter_suffix(expression);
+            return self.parse_call_value_suffix(expression);
         }
         expression = self.resolve_reference_parameter(expression)?;
         // Plain bindings do not need any field or array layout queries.
@@ -17244,11 +17244,9 @@ impl Parser {
         }
     }
 
-    /// The fields and elements read through `R.parameter(name)`. The
-    /// parameter's layout is the one the call binds, so its fields are
-    /// resolved when the read is lowered at the call's parameter point; the
-    /// chain keeps them by name ([`SyntaxTerm::region_parameter_field`]).
-    fn parse_region_parameter_suffix(
+    /// Keep fields read through `R.parameter(name)` or `R.result` by
+    /// name until the layout at the call is known ([`SyntaxTerm::call_field`]).
+    fn parse_call_value_suffix(
         &mut self,
         mut expression: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
@@ -17257,7 +17255,7 @@ impl Parser {
                 Some(Token::Dot) => {
                     self.position += 1;
                     let field = self.expect_field_name()?;
-                    expression = SyntaxTerm::region_parameter_field(expression, field);
+                    expression = SyntaxTerm::call_field(expression, field);
                 }
                 Some(Token::LBracket) => {
                     self.position += 1;

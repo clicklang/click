@@ -3712,6 +3712,20 @@ pub(in crate::surface) fn contract_expression_has_explicit_program_result_base(
     }
 }
 
+/// A call parameter or result and its field/index projections require the
+/// recorded call layout. No cached C fragment can stand in for that read.
+fn has_call_value_base(mut expression: &SyntaxTerm) -> bool {
+    loop {
+        match expression {
+            SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResult(_) => return true,
+            SyntaxTerm::Field { base, .. }
+            | SyntaxTerm::ArrayIndex { base, .. }
+            | SyntaxTerm::Index(base, _) => expression = base,
+            _ => return false,
+        }
+    }
+}
+
 pub(in crate::surface) fn substitute_contract_expression_in(
     expression: &SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
@@ -4044,17 +4058,10 @@ fn substitute_contract_expression_node(
             // SymbolicMemory state field lowering uses the Surface base and only the
             // operation/type shape of `lowered`. An `old(...)` base cannot
             // be embedded in the cached C fragment.
-            // A call's parameter object is read at that call's parameter
-            // point, from its own layout, when the read is lowered.
             let state_base = matches!(
                 &substituted_base,
-                SyntaxTerm::Old(_)
-                    | SyntaxTerm::At { .. }
-                    | SyntaxTerm::Exact(_)
-                    | SyntaxTerm::RegionParameter { .. }
-                    | SyntaxTerm::RegionResult(_)
-            ) || super::annotations::region_parameter_read(&substituted_base)
-                .is_some();
+                SyntaxTerm::Old(_) | SyntaxTerm::At { .. } | SyntaxTerm::Exact(_)
+            ) || has_call_value_base(&substituted_base);
             Ok(SyntaxTerm::Field {
                 base: Box::new(substituted_base),
                 field: field.clone(),
@@ -4760,12 +4767,8 @@ fn convert_program_expression(
             *volatile,
             *pointee_constant,
         )),
-        // Reads rooted at a copied argument need the recorded parameter
-        // point, which the cached C fragment cannot represent.
         SyntaxTerm::Field { lowered, .. } | SyntaxTerm::ArrayIndex { lowered, .. } => {
-            super::annotations::region_parameter_read(expression)
-                .is_none()
-                .then(|| lowered.clone())
+            (!has_call_value_base(expression)).then(|| lowered.clone())
         }
         SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
             Some(ProgramExpression::Variable((name.clone()).into()))

@@ -3548,8 +3548,9 @@ fn charon_boxes_allocate_read_write_and_free_their_struct() {
     let p = Project::from_fixture("design/charon-trial/boxes");
     fs::write(p.root.join("borrow.click"), BOX_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
-    ProgramVerificationSession::new_program_prepared(BOX_SIDECAR, &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // Expanding `boxed` leaves `maybe`'s named call-result field intact
+    // even when the original and replay parse use different spellings.
+    verify_and_replay_rust_contract(BOX_SIDECAR, &prepared, "ensures result == x + 1;\n} ‸by {");
     // A box parameter's and a box result's type grant what these clauses
     // state, so the contracts verify without them.
     let derived = BOX_SIDECAR
@@ -6366,6 +6367,8 @@ fn verify_and_replay_rust_contract(
     prepared: &click::languages::rust::PreparedRustImport,
     site: &str,
 ) {
+    let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
     let claim = claims::claim_prepared(source, prepared, site);
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
@@ -6375,8 +6378,6 @@ fn verify_and_replay_rust_contract(
         "expanded proof exposed importer names: {expanded}"
     );
     let (line, column) = claims::position(&expanded, site);
-    let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
-        .unwrap_or_else(|error| panic!("{}", error.report()));
     click::surface::without_proof_search_for_claim(&claim, || {
         session
             .verify_at_prepared(&expanded, line, column)
