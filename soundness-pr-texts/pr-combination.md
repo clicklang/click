@@ -30,12 +30,17 @@ These land together: the first alone makes programs reachable that the second mu
 - Unwritten bytes folded into a plain clause and handed on, including a function that returns `owns box(p)` over them. A separate fix is in progress.
 - An equality at a variable offset: with `k == 2` and `z == x + k`, the byte is not found.
 - A returned pointer displaced from its argument, such as `result == a + 2`.
+- A call lent bytes through a pointer that equals the unwritten buffer only through pointers read from memory (`pp[0] == p`, `qq == pp`, `z == qq[0]`).
+
+**Cost.** A range written in several pieces is checked byte by byte, up to 4,096 bytes: about 25 to 35 ms at that size, not measurable at 256.
 
 **Newly refused.** `master` accepts these correct programs.
 - After a call that consumes a list and returns bytes unwritten: a read of other memory that began unwritten and was written since, once the caller no longer knows its value. No mdtest or example contract does this.
 - Bytes written through separate equal pointers, then read as one wider value through a pointer that was folded.
 - A byte written again through its own pointer after a call un-wrote it through an equal one, then read as part of a `short`.
 - One byte written through a variable index, such as `z[k] = 1` with `k == 3`, then the whole element read through its own pointer. #7827's branch already refuses it.
+- A copy with a `representation(...)` postcondition whose source came back unwritten from a call and was only partly written since. `master` also accepts it with nothing written since, and already refuses a partly written local array there.
+
 A count over generated programs is being run on this head.
 
 **Tests.** 87 mdtests: 52 must fail and 35 must pass. Scaling tests cover the equality lookups and the forgetting. `RESOURCE_SEMANTICS_VERSION` rises. No checked-in proof changes.
