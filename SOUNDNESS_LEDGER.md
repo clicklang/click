@@ -1982,3 +1982,4 @@ generated in resource bodies. Speed not measured.
 - 18:59 (real): lane 21: 303 combination ea46b27fa8 (344 lines on 76febbda), 28/29 correct, 26/26 false refused, 20/20 byte-by-byte back; not gated. SUSPECT for the 301 regression: 8ce475016f = #7880 (merged today): trusts a record under the read's own name first. Unconfirmed.
 - 19:00 (real): cJSON 30/30 on 76febbda + 8fdab2fb. #7710 then only needs lane 14's gate + Rust; #7827 the 20 false programs + Rust. Lane 1 next: ea46b27fa8 (303).
 - 19:01 (real): lane 8 fix ready: claude/soundness-08-rust-call-selector 95694d39 (~66 code lines + tests): all 8 failing Rust tests from #7869 pass; merges master + audits, then USER LIST.
+- 19:01 (real): row 309 new head 8f76f196: both bypasses closed, still 300 lines; rule narrower: also refuses old(p[0]), old(p.v) (no rewording), v == old(v) for Copy. TOLD USER. Possible new row: sidecar T: Copy never compared with the Rust (lane 11 checks harm).
