@@ -4089,3 +4089,27 @@ fn a_read_across_a_call_from_a_viewed_point_is_kept() {
     assert!(kept_call_read_equality_work_from(2, 2, true, true).0);
     assert!(!kept_call_read_equality_work_from(2, 2, false, true).0);
 }
+
+#[test]
+fn a_stored_heap_byte_is_defined_without_checking_other_allocations() {
+    let mut samples = Vec::new();
+    for size in HEAP_SIZES {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = memory_with_unrelated_allocations(size);
+        let byte = heap_cell(TARGET_HEAP, 4);
+        assert!(!memory.indexed_read_is_defined(&byte, ProgramType::UInt8));
+        let memory = memory.store(
+            byte.clone(),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(10)),
+        );
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&byte, ProgramType::UInt8));
+            assert!(!memory.indexed_read_is_defined(&byte, ProgramType::UInt32));
+            assert!(
+                !memory.indexed_read_is_defined(&heap_cell(TARGET_HEAP, 5), ProgramType::UInt8)
+            );
+        });
+        samples.push((size, work));
+    }
+    assert_constant_plus_log_growth("heap cell definedness", &samples, 32.0);
+}

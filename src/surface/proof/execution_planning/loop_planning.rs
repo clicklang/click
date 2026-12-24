@@ -1208,6 +1208,17 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     })?;
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
+    // The generated maintenance proof is written in the original loop
+    // scope. Keep names introduced by obtain instead of printing the
+    // resolved witness as an anonymous kernel value.
+    let declared_invariant_surfaces: Vec<_> = environment
+        .function_block
+        .structural_clauses()
+        .for_loop(loop_index)
+        .into_iter()
+        .flat_map(StructuralClause::items)
+        .map(|item| item.proposition().clone())
+        .collect();
     let frontier = loop_preservation_frontier(
         loop_index,
         loop_body_statement_index,
@@ -1245,14 +1256,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             structural_measure: structural_measure.map(str::to_string),
             // Generated back-edge proofs use the invariant's written
             // bindings from the loop's lexical scope.
-            declared_invariant_surfaces: environment
-                .function_block
-                .structural_clauses()
-                .for_loop(loop_index)
-                .into_iter()
-                .flat_map(StructuralClause::items)
-                .map(|item| item.proposition().clone())
-                .collect(),
+            declared_invariant_surfaces: declared_invariant_surfaces.clone(),
             loop_head_premises: Vec::new(),
             binders: preservation.binders().to_vec(),
             binder_names: Arc::new({
@@ -1401,8 +1405,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         &mut unfinished,
         None,
     )?;
-    let invariant_surfaces =
-        loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let invariant_premise_surfaces = invariant_surfaces
         .iter()
         .map(|surface| {
@@ -1573,12 +1575,12 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         if is_terminal_return_exit || is_early_exit {
             // Nothing is closed on an exit path, so nothing is planned here.
         } else if !has_retained_invariant_body && region_solve.is_some() {
-            if invariant_surfaces.len() != invariant_checks.len() {
+            if declared_invariant_surfaces.len() != invariant_checks.len() {
                 return Err(leaf.step_error(
                     "surface invariants do not align with the lowered invariant bundle",
                 ));
             }
-            for (index, invariant) in invariant_surfaces.iter().enumerate() {
+            for (index, invariant) in declared_invariant_surfaces.iter().enumerate() {
                 let scope = leaf.driver().open_have(invariant.clone())?;
                 let Some(proved) = (scope)
                     .driver()
