@@ -1964,3 +1964,4 @@ generated in resource bodies. Speed not measured.
 - 18:24 (real): MERGED 7868 (v104). 7882 re-merged as v105, auto-merge on.
 - 18:28 (real): lane 2 full nightly on old combination: 15,161/15,169; 4 machine setup; new: #7866 breaks rbtree_erase_refuses_a_skipped_left_child_parent_color (test's mutated C is itself unsequenced; lane 3 fixes on the branch), 7827 message line (known), 037be70f limit test (fixed), audit_run_deadline flake under load (lane 2 prepares, user list). Next full nightly after the queue lands.
 - 18:29 (real): USER YES TO ALL THREE: (1) #7827 with lane 5's 23-line fix, merge; (2) #309 option 1 (lane 20's (d)), open + merge; (3) #7710 at +1,516, merge. Each only once GitHub CI, cJSON, json-c, rbtree and Rust pass.
+- 18:30 (real): rows 306+244 Rust: 558/566, exactly master's 8 failures: OK. Left: 306 cJSON (1); 244 cJSON (1), json-c+rbtree (19).
