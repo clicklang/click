@@ -1831,3 +1831,4 @@ generated in resource bodies. Speed not measured.
 - 12:40 (real): #7771 repair NEW HEAD 31d2cd8e (second commit, +27 src lines, fixes snprintf_character_and_percent; total +116/-42 non-test); full checks ~13:45 UTC, then updated text replaces pr7771.md. DO NOT open f58c7a0b.
 - 12:42 (real): #7865 repair found: checks for really-unwritten cells first, else master route; rbtree_insert 28/28; new head after 13 rbtree files + gate; then row 301 rebases.
 - 12:44 (real): #7866 b8c02a55 json-c 8/8, rbtree 13/13, Bitcoin same; only cJSON left.
+- 12:47 (real): HOLD: combined cJSON of eight heads + repair fails 6 of 30, all parse_string (5x "recorded tactic requirement does not round-trip" for separate(memory(output_pointer..)), 1x close() budget). Lane 1 splits: {7865,7866,62,lane12} {26} {304} {16,8}; ~13:30. cJSON repair head now b7eb421f (format only).
