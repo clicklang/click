@@ -2284,7 +2284,10 @@ base, `&q[j] != &q[0]`, whose indices have one width and format (`int32`, or
 `have j != 0` (written from the index words, as the store search writes its
 fact: `((m - 1) as int32) != 0`, `j != 0u64`) and proves it by `close()`.
 Then `apply(click::separation::distinct_elements(q, j, 0))` adds the address
-disequality as a fact, and `close()` discharges the goal from it.
+disequality as a fact, and `close()` discharges the goal from it. The law also
+needs both elements within one 2^64-byte span: `int32` indices and one-byte
+elements always are, and for other 64-bit indices `close()` proves it from their
+bounds, or misses.
 Expansion writes the `have`, the `apply`, and the final `close()`. Where the
 indices may be equal, the nested `close()` misses and the goal's ordinary
 refusal stands

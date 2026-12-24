@@ -162,8 +162,10 @@ checks each one, in one of two ways; the gate runs it
   `separation::distinct_elements` are generic over their index type, which
   has no rigid C form, so each is checked at each index type its builder
   admits: `int32`, `int64` and `uint64`. `distinct_elements` concludes
-  `&p[i] != &p[j]` from `i != j` over the exact scaled offsets that memory
-  resolution already reads as equal exactly when the indices are.
+  `&p[i] != &p[j]` from `i != j` over exact scaled offsets, and an address is its
+  offset modulo 2^64, so both laws also require the two elements to lie within
+  one 2^64-byte span. Their `sizeof(T)` is each use's own element size, which
+  the builder's width is too.
 
 For `T: uintn`, the kernel interprets the five bodyless unsigned queries
 and conversions from `library/integer.click`, mathematical observation
