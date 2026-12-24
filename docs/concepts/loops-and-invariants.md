@@ -628,6 +628,13 @@ Write `owns` for the memory in the resource body, or take it as a `views` input
 of the function
 (`mdtests/a_loop_body_may_not_store_a_view_the_loop_does_not_declare.md`).
 
+At the back edge, a resource the loop holds covers what its body reads there,
+not what it read at the head. With `owns d[0..*n]` in the body of `vec(n, d)`, a
+loop that stores a larger `*n` must hold the added cells to end its pass with
+`vec(n, d)`, and one that stores a smaller `*n` still holds the cells left over
+(`mdtests/a_loop_that_lengthens_a_resource_does_not_reach_its_head.md`,
+`mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md`).
+
 A loop that declares a resource havocs all memory the resource owns, so the
 cells such a loop never writes keep their values only through a frame
 invariant, for example
