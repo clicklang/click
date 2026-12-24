@@ -30,7 +30,9 @@
           "owned_vectors::marker",
           "owned_vectors::wrap",
           "owned_vectors::relay",
-          "owned_vectors::double_vec"
+          "owned_vectors::double_vec",
+          "owned_vectors::move_one",
+          "owned_vectors::same_contents"
         ],
         "files": [
           "vecs.rs"

@@ -1646,8 +1646,8 @@ impl Adapter<'_> {
             ty if ty.is_str_ref() => "&str".to_owned(),
             _ => payload.resource_type_name().ok_or_else(|| {
                 unsupported(
-                    "Option of a type other than a type parameter, a crate enum, \
-                     a box, &str or a supported scalar",
+                    "Option of a type other than a type parameter, a supported enum, \
+                     a vector, a box, &str or a supported scalar",
                 )
             })?,
         };
@@ -1663,8 +1663,8 @@ impl Adapter<'_> {
         let spell = |payload: &Type| {
             payload.resource_type_name().ok_or_else(|| {
                 unsupported(
-                    "Result of a type other than a type parameter, a crate enum, \
-                     a box or a supported scalar",
+                    "Result of a type other than a type parameter, a supported enum, \
+                     a vector, a box or a supported scalar",
                 )
             })
         };

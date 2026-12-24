@@ -6507,6 +6507,7 @@ fn charon_vector_proofs_expand_and_replay() {
             "boxed",
             "owners",
             "pop_wrap",
+            "move_one",
         ],
     );
     // Expanding a single claim attaches its proof to the clause. The

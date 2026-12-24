@@ -282,3 +282,38 @@ fn owned_vectors::double_vec<T>(x: Vec<T>) -> Vec<T> {
     have statement(2).call(0).result != Option<Vec<T>>::None;
     step_until(function.exit);
 }
+
+// Rust borrows the receiver before the two inner calls. Show that the
+// push leaves the source alone using the three resources handed to it.
+fn owned_vectors::move_one<T>(from: &mut Vec<Option<Box<T>>>, into: &mut Vec<Option<Box<T>>>) {
+    requires 0u64 < from.len();
+    requires into.len() < 18446744073709551615u64;
+    ensures from.len() == old(from.len()) - 1;
+    ensures into.len() == old(into.len()) + 1;
+    ensures into[old(into.len())] == old(from[from.len() - 1]);
+} by {
+    step_until(statement(0).call(0).entry);
+    have 0u64 < vec::len(*from);
+    step();
+    have vec::len(*from) == vec::len(old(*from)) - 1;
+    have statement(0).call(0).result == Option<Option<Box<T>>>::Some(vec::get(old(*from), vec::len(*from)));
+    step_until(statement(0).call(2).entry);
+    have statement(0).call(1).result == vec::get(old(*from), vec::len(*from));
+    have vec::len(*into) == vec::len(old(*into));
+    have separate(memory(*into), memory(*from));
+    have separate(Vec<Option<Box<T>>>(*into), memory(*from));
+    have separate(Option<Box<T>>(statement(0).call(1).result), memory(*from));
+    step();
+    have separate(statement(0).call(2).footprint, memory(*from));
+    have *from == at(statement(0).call(2).entry, *from);
+    have vec::len(*from) == vec::len(old(*from)) - 1;
+    have vec::get(*into, vec::len(old(*into))) == statement(0).call(1).result;
+    step_until(function.exit);
+}
+
+// The same contents in two distinct live owners. Dropping the first
+// leaves the second available to the caller.
+fn owned_vectors::same_contents<T>() -> Vec<Option<Box<T>>> {
+    ensures result.len() == 1u64;
+    ensures result[0u64] == Option<Box<T>>::None;
+}

@@ -1765,6 +1765,7 @@ fn resolve(
     resolved: &mut BTreeMap<MirLocalId, Option<E>>,
     visiting: &mut BTreeSet<MirLocalId>,
 ) -> Option<E> {
+    crate::instrumentation::record_deterministic_work(1);
     if let Some(value) = resolved.get(name) {
         return value.clone();
     }
@@ -1787,14 +1788,16 @@ fn resolve(
     put_back(&mut value, &inner);
     visiting.remove(name);
     let temporary_type = types.get(name).copied();
-    // A reborrow of an unchanged record reference carries the same object
-    // through the call. The original parameter can name that reference.
+    // An unchanged reference to a record or algebraic value names the same
+    // place across calls, including the receiver of dst.push(src.pop()...).
+    // Only the address is invariant. Read the contents at the call itself.
     if let E::Borrow { place, value_type } = &value
         && let E::Deref {
             reference,
-            value_type: record @ Type::Record { .. },
+            value_type: object,
         } = place.as_ref()
-        && matches!(value_type, Type::Reference { pointee, .. } if pointee.as_ref() == record)
+        && (matches!(object, Type::Record { .. }) || object.is_algebraic_value())
+        && matches!(value_type, Type::Reference { pointee, .. } if pointee.as_ref() == object)
         && let E::Local { name: source } = reference.as_ref()
         && temporary_type == Some(value_type)
         && types.get(source).copied() == Some(value_type)
@@ -6049,13 +6052,19 @@ mod tests {
     }
 
     #[test]
-    fn a_record_reborrow_uses_only_an_unchanged_matching_parameter() {
-        let record = Type::Record {
+    fn a_reborrow_uses_only_an_unchanged_matching_parameter() {
+        check_reborrow(Type::Record {
             name: "Slot".into(),
-        };
+        });
+        check_reborrow(Type::Vec {
+            element: Box::new(Type::U32),
+        });
+    }
+
+    fn check_reborrow(object: Type) {
         let reference = |mutable| Type::Reference {
             mutable,
-            pointee: Box::new(record.clone()),
+            pointee: Box::new(object.clone()),
         };
         let parameters = BTreeMap::from([("slot".into(), reference(true))]);
         for (mutable, rebind, folded) in [
@@ -6067,7 +6076,7 @@ mod tests {
             let reborrow = E::Borrow {
                 place: Box::new(E::Deref {
                     reference: Box::new(local("slot")),
-                    value_type: record.clone(),
+                    value_type: object.clone(),
                 }),
                 value_type: value_type.clone(),
             };
@@ -6390,5 +6399,9 @@ mod tests {
             [S::Assign { value: E::SliceLength { slice }, .. }]
                 if matches!(slice.as_ref(), E::ArrayToSlice { .. })
         ));
+    }
+
+    mod scaling_tests {
+        include!("../../../scaling_tests/languages/rust/charon/temporaries/tests.rs");
     }
 }

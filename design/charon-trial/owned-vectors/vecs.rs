@@ -121,3 +121,16 @@ pub fn double_vec<T>(x: Vec<T>) -> Vec<T> {
     v.push(x);
     v.pop().unwrap()
 }
+
+pub fn move_one<T>(from: &mut Vec<Option<Box<T>>>, into: &mut Vec<Option<Box<T>>>) {
+    into.push(from.pop().unwrap());
+}
+
+pub fn same_contents<T>() -> Vec<Option<Box<T>>> {
+    let mut left: Vec<Option<Box<T>>> = Vec::new();
+    let mut right: Vec<Option<Box<T>>> = Vec::new();
+    left.push(None);
+    right.push(None);
+    drop(left);
+    right
+}

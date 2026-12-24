@@ -2603,9 +2603,13 @@ and compiler-generated drop glue for its fields
 
 ## Option values
 
-A Rust `Option<T>` of `&str`, `i32`, `u8`, `u16`, `u32`, `usize`, `bool`, a
-[box](#type-resources) or a function's own type parameter is a value of the library's [`spec enum Option<T>`](library/index.md#clickoption) at `T`,
-imported like a crate enum (see [Enums and `match`](#enums-and-match)): `Some(x)`
+A Rust `Option<T>` is a value of the library's
+[`spec enum Option<T>`](library/index.md#clickoption) at `T`. Its payload
+can be a supported scalar, `&str`, a function's type parameter, a
+[box](#type-resources), an imported enum or a [vector](#vec-values).
+In particular, popping a `Vec<Option<Box<T>>>` yields
+`Option<Option<Box<T>>>`. Popping a `Vec<Vec<T>>` yields `Option<Vec<T>>`.
+Click imports the option like a [crate enum](#enums-and-match). `Some(x)`
 and `None` construct it, and `match`, `if let` and `matches!` on it step and
 split as on any enum. A sidecar writes the type as Rust does, `Option<u32>`,
 and a parameter or `result` of that type is an `Option` value: compare it with
@@ -2680,14 +2684,14 @@ a variable. The same fixture borrows a local of a type parameter in
 
 ## Result values
 
-A Rust `Result<T, E>` whose `T` and `E` are each `i32`, `u8`, `u16`, `u32`,
-`usize` or `bool`, a non-generic enum of the selected file, or in generic code
-the function's own type parameters, is a value of the library's
-[`spec enum Result<T, E>`](library/index.md#clickresult):
+A Rust `Result<T, E>` is a value of the library's
+[`spec enum Result<T, E>`](library/index.md#clickresult). Each argument
+can name a supported scalar, an imported enum, a [box](#type-resources),
+a [vector](#vec-values) or one of the function's type parameters.
 `Ok(x)` and `Err(e)` construct it, and `match`, `if let` and `matches!` on it
 step and split as on any enum. A sidecar writes the type as Rust does,
 `Result<u32, u8>`, and constructs `Result<u32, u8>::Ok(x)`; a pattern is
-`Result::Ok(v)`. A `Result` of another type, such as a record, is refused by
+`Result::Ok(v)`. An unsupported payload such as `[u8; 2]` is refused by
 name.
 
 A crate enum payload is that enum's own `spec enum`: `Result<u32, ParseError>`
@@ -2788,6 +2792,12 @@ owner to read through it. `pop_match` uses a nested pattern in place of
 the two unwraps. `owners` pops one of two boxes and drops the other
 with the vector. `double_vec` shows that the payload of the popped
 option can itself be a vector.
+
+`move_one` transfers an element between two borrowed vectors in one
+statement, `into.push(from.pop().unwrap())`. The proof uses separation
+of the source slot from the push's footprint to retain the source's
+new length. `same_contents` drops one of two vectors containing `None`
+and returns the other with its owner.
 
 `push_into` mutates a by-value vector parameter. The entry value
 remains available as `old(v)` in the proof. `twice<C: Copy>` can push

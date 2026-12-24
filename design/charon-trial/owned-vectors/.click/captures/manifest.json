@@ -18,22 +18,22 @@
             "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
           },
           "schema": 9,
-          "source": "0efffaecf82fba471e3f14a5491209235f3f70f0c46dd4d8d3a584a683b0ef35"
+          "source": "d255f6a3272c69eee4e35a5e394748dd8a9546fa1f5bb34fc90abce91e4ea4b1"
         },
         "sources": {
           "vecs.rs": {
             "artifact": {
-              "bytes": 406812,
+              "bytes": 428167,
               "path": ".click/captures/owned_vectors/vecs.rs.ullbc",
-              "sha256": "86ee22131bd4168f15c860a95e114fcf4a24da29ac30378b23e3a0329f332ea2"
+              "sha256": "a66d2356db7f87bee465b50c1659760594b674bbe07b18b00ec3fd529c304b68"
             },
-            "identity": "293ee6f1f27dc9e2cc492677cf12ca0ec0a433a4cc81b79fb8b73454e662d1f0",
+            "identity": "c061bbbe0d225e9f1863436c9895c7461a80008400d73d53cef510c4b7afd323",
             "inputs": {
-              "vecs.rs": "dbdcfe11b2e2b8aecd40bcb343a2b3a4a9073229d33171b55bcec901cdb95650"
+              "vecs.rs": "a6e3c95663c745a6cb0e74a700517971b06b0bc7d764745d0b20af832a82bcd9"
             }
           }
         },
-        "unit": "17972ade9eab03a31f7776cf6c1614fbf9f7b05a6a6181fe4b6292c9035228e8"
+        "unit": "cdd9f963137ccddc05318e02e378c57f2b777eed199ad0ee69c1521bee1b41d8"
       }
     }
   }
