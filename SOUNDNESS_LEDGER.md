@@ -1701,3 +1701,4 @@ generated in resource bodies. Speed not measured.
 - 07:31 (real): row 299 OPENED as #7861 ee49c443 (lane 26, v87); all checks but GitHub's done; auto-merge after #7842 merges (version line), lane 26 then merges master. Order: 7842, 299, 7857.
 - 07:33 (real): CORRECTION rows 46/95: lane 13 prototype a7ad6b95 still accepts 4 false programs (views assembled by a call; a folded `uninitialized` backing a written view); fixing; numbers above are too low; update by 20:00 UTC.
 - 07:37 (real): lane 17's "new" predicate hole = row 160 (approved fix 3b41a690 in lane 28, waiting for the user to allow its push); lane 28 runs the new forms. Lane 17's row 72 route through it closes with 160 too.
+- 07:38 (real): row 62 trial merged head ca7b7a3b (master f0e9bf2e): gate and clippy pass; cJSON left. #7861 green, waits for #7842.
