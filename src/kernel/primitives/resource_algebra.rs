@@ -3533,6 +3533,10 @@ impl ResourceContext {
             observable_projection_source: None,
             materialized: std::sync::OnceLock::new(),
         });
+        // A cached expansion changes this storage's identity and journal
+        // position even when no owner moved. Publish that delta here, so
+        // a later boundary query never has to catch up on old expansions.
+        self.advance_published_resource_entries();
     }
 
     /// Rebuild only the canonical cache keys for one support fact. Removing

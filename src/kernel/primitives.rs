@@ -194,6 +194,9 @@ impl Hash for RetainedMachineVariable {
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+/// The byte distance between two pointers of different origins fits in
+/// `ptrdiff_t`: what `defined(q - p)` states beyond `same_allocation(q, p)`.
+pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
@@ -207,6 +210,7 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
+        POINTER_DISTANCE_PREDICATE_NAME => Some("defined"),
         _ => FunctionContract::surface_name_from_predicate(name)
             .or_else(|| (!name.starts_with("__click_")).then_some(name)),
     }
@@ -9875,8 +9879,8 @@ impl AllocationSize {
     }
 
     /// The block's complete byte range, `base[0..bytes]`.
-    /// Automatic storage uses Int32 byte indices even for a symbolic
-    /// layout query. Match the range installed when the local was declared.
+    /// For operations on Int32 byte slices. A symbolic aggregate's
+    /// owner uses the allocation's own index width (see `byte_range`).
     pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,

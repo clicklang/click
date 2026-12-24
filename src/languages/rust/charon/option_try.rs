@@ -69,8 +69,7 @@ impl Adapter<'_> {
                     .option_control_flow(destination)
                     .ok_or_else(|| unsupported("`?` destination type"))?;
                 Ok(self.option_of(source, |p| p == payload)
-                    && (self.option_payload(source).is_some()
-                        || self.option_box_payload(source).is_some()))
+                    && self.option_payload(source).is_some())
             },
         )?;
         if flows.is_empty() {

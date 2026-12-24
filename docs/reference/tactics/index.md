@@ -465,9 +465,10 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
-Pointer subtraction and relational pointer comparison require their operands to
-belong to the same object. A written step can prove
-`same_allocation(left, right)` at the operation even when it is already known.
+Relational pointer comparison requires its operands to belong to the same
+object, and pointer subtraction also requires their distance to fit in
+`ptrdiff_t`. A written step can prove `same_allocation(left, right)` or
+`defined(left - right)` at the operation even when it is already known.
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
@@ -2588,6 +2589,12 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   as `x as int64`; and in memory-resource ranges. Native equalities preserve
   signed and unsigned comparison kinds and widths, including full-width
   64-bit order.
+- A native integer equality also rewrites predicate arguments at their
+  declared types. Given `x == (2147483667 : uint32)`, rewriting `x` in
+  `same<uint32>(x, 2147483667)` leaves two equal unsigned arguments.
+  Replacing the operand of `~x` with an unsigned literal computes its
+  complement at that word's width
+  ([`uintn_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/uintn_rewrite.md)).
 - An `Integer` equality also rewrites a native comparison goal through its
   operands' exact observations: `to_integer(x) == to_integer(y)` and the goal
   `x < n` give `y < n`. It substitutes exact occurrences inside products,
