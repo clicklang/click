@@ -3354,6 +3354,22 @@ pub(crate) const RUST_STR_AS_PTR: &str = "click::rust::str::as_ptr";
 pub(crate) const RUST_STR_AS_BYTES: &str = "click::rust::str::as_bytes";
 pub(crate) const RUST_STR_FROM_UTF8_UNCHECKED: &str = "click::rust::str::from_utf8_unchecked";
 
+/// Whether `name` is one of the slice operations above. Each computes with
+/// the slice's data pointer and length alone and reads no byte behind it.
+fn is_slice_component_operation(name: &str) -> bool {
+    matches!(
+        name,
+        RUST_SLICE_LEN
+            | RUST_SLICE_AS_PTR
+            | RUST_SLICE_FROM_RAW_PARTS
+            | RUST_SUBSLICE
+            | RUST_STR_LEN
+            | RUST_STR_AS_PTR
+            | RUST_STR_AS_BYTES
+            | RUST_STR_FROM_UTF8_UNCHECKED
+    )
+}
+
 impl SyntaxTerm {
     /// A scalar reference names the first element behind its carrier.
     fn reference_read(carrier: crate::kernel::BindingName) -> Self {
@@ -10981,12 +10997,14 @@ fn memory_independent_click_functions(
         .collect::<BTreeSet<_>>();
     for definition in definitions {
         // An opaque operation may observe any array passed to it.
-        // With no body, there is no way to prove those inputs unused.
+        // With no body, there is no way to prove those inputs unused,
+        // except for the built-in operations on a slice's own components.
         let Some(body) = definition.body() else {
-            if definition
-                .parameters()
-                .iter()
-                .any(parameter_carries_click_memory_state)
+            if !is_slice_component_operation(definition.name())
+                && definition
+                    .parameters()
+                    .iter()
+                    .any(parameter_carries_click_memory_state)
             {
                 dependent.push(definition.name());
             } else if mode == MemoryScan::Reads {

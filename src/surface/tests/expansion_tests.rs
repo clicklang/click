@@ -27628,6 +27628,46 @@ fn loop_owned_view_call_expands_and_replays() {
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
+/// After `p` is reassigned, its earlier value is written `old(p)`, and an
+/// array argument written `old(p)` is read at entry. Bytes read after a store
+/// name the point they are read at, with `p` as it was there.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
+fn an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point() {
+    let sources = [(
+        "f.c",
+        "int f(unsigned char *p) { int i = 0; while (i < 3) { p[1] = 7; i = i + 1; } p = p + 1; return i; }",
+    )];
+    let source = r#"verifying "f.c";
+        function first(p: uint8[]) -> Integer { to_integer(p[0]) }
+        int32 f(uint8* p) {
+            owns p[0..2];
+            requires first(p) == 5;
+            ensures result == 3;
+        } by {
+            step_until(loop(0).entry);
+            loop {
+                decreases 3 - i;
+                invariant 0 <= i and i <= 3;
+                invariant p == old(p);
+                invariant p[0] == 5u8;
+                initialize by { have p[0] == 5u8 by { reveal(first(p)); close(); } close(); }
+            }
+            let after = statement(2).entry;
+            have first(p) == 5 by { reveal(first(p)); close(); }
+            step();
+            have at(after, first(p)) + 1 == 6;
+            step_until(function.exit);
+            close();
+        }"#;
+    let expanded = expand_function_proof_source(source, &sources, "f").unwrap();
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_87")]
 fn structural_invariant_bundles_expand_as_ordered_member_haves() {
@@ -28583,6 +28623,7 @@ test_batches! {
     ],
     expansion_batch_87: [
         saved_word_equality_expansion_cold_replay,
+        an_array_argument_of_a_reassigned_pointer_expands_at_its_own_point,
         structural_invariant_bundles_expand_as_ordered_member_haves,
         explicit_and_implicit_existential_requirements_expand_without_search,
     ],
