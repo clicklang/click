@@ -868,10 +868,11 @@ another `bool`; its integer value is written `flag as int32`.
 
 Boolean objects use Click's one-byte LP64 layout. A store writes the byte
 `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
-Nothing else writes a `bool` object's byte: a pointer of another type to one
-and a byte copy into one are refused
-(`mdtests/a_bool_cell_is_not_written_through_another_type.md`,
-`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). Pointers to boolean
+A `memcpy` straight into a `bool` object is refused
+(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
+over a struct can leave any byte in a `bool` member, so a read owes that the
+byte is 0 or 1
+([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
 objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements

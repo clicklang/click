@@ -1830,6 +1830,114 @@ fn owe_initialized_read(
     );
 }
 
+/// A C read of a `_Bool` owes that its byte is 0 or 1: any other byte is no
+/// value of the type (C23 6.2.6.1p5). A read answered by a `_Bool` store in
+/// this function owes nothing, since such a store writes 0 or 1. The facts
+/// only discharge the obligation; the value read is the same either way.
+pub(super) fn owe_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    paths: &mut [ExecutionValuePath],
+    assumptions: &PureFactContext,
+) {
+    for path in paths {
+        let ExpressionOutcome::Value(value) = &path.outcome else {
+            continue;
+        };
+        if !owe_boolean_value(point, pointer, value, &mut path.obligations, assumptions) {
+            path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
+        }
+    }
+}
+
+/// What a struct copy stores for the `_Bool` member `value` it reads at
+/// `pointer`: the byte itself, unless a `_Bool` store wrote it. A copy is
+/// defined whatever the member holds (C23 6.2.6.1p6), so it owes nothing, and
+/// a later read of the copied member owes the byte it carried.
+pub(in crate::kernel) fn copied_boolean_member(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: ExecutionValue,
+) -> ExecutionValue {
+    unchecked_boolean_byte(point, pointer, &value)
+        .and_then(|word| crate::kernel::wrap_machine_root(MachineIntegerType::UInt8, &word))
+        .map_or(value, ExecutionValue::from)
+}
+
+/// Owe that the byte behind `value`, a `_Bool` read of `pointer` at `point`,
+/// is 0 or 1. False when the facts already show it is neither.
+fn owe_boolean_value(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: &ExecutionValue,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
+        return true;
+    };
+    let byte = MachineIntegerType::UInt8;
+    let one = crate::kernel::KernelMachineLiteral::constant_term(
+        crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
+    );
+    let valid = KernelTerm::boolean_comparison_raw(
+        byte,
+        crate::kernel::CompareRelation::LessEqual,
+        [word, one],
+    );
+    add_proof_obligation_with_context(
+        obligations,
+        assumptions,
+        Proposition::condition_is(
+            StoredConditionTerm::from_root(valid).expect("byte comparison"),
+            true,
+        ),
+        Some("undefined behavior: read of a `_Bool` whose byte may not be 0 or 1"),
+    )
+    .is_some()
+}
+
+/// The byte behind `value`, a `_Bool` read of `pointer` at `point`, unless a
+/// `_Bool` store of this function wrote it.
+fn unchecked_boolean_byte(
+    point: &ProgramPoint,
+    pointer: &Address,
+    value: &ExecutionValue,
+) -> Option<KernelTerm> {
+    if point
+        .indexed_typed_version(pointer, ProgramType::Bool)
+        .is_some_and(|version| version.indexed_stored_value().is_some())
+    {
+        return None;
+    }
+    let read =
+        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
+    if value.native().as_ref() == &ProgramValue::of_stored_bool(read) {
+        let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
+        word.machine().map(|(_, word)| word.clone())
+    } else {
+        // A value kept from an earlier point is still that point's byte test.
+        value
+            .boolean()
+            .and_then(|truth| tested_boolean_byte(&truth))
+    }
+}
+
+/// The byte `word` of a truth value written `word != 0`.
+pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<KernelTerm> {
+    let [guard, no, yes] = BooleanOperandView::Shared(truth).conditional()?;
+    if no.constant() != Some(false) || yes.constant() != Some(true) {
+        return None;
+    }
+    let (MachineIntegerType::UInt8, crate::kernel::CompareRelation::Equal, [word, _]) =
+        guard.comparison()?
+    else {
+        return None;
+    };
+    let MachineOperandView::Shared(word) = word;
+    Some(word.clone())
+}
+
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
 /// this memory decides, with the distinct case of an undecided cell left in
 /// `distinct_case` for the caller. `written` is the memory the load was read
