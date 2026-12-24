@@ -2125,3 +2125,4 @@ generated in resource bodies. Speed not measured.
 - 21:50 (real): check-in; next ~22:45.
 - 21:52 (real): opened draft #7907 (295) v114; lanes 11,19,1,3,24 on edc5ed91.
 - 21:52 (real): lane 11: Rust suite on a9274537 clean (555/566, 11 failures all among master 110ffca7 17; 6 now pass incl five adler2 tools_recheck -> tell lane 8). Row 319 false program + true twin in lane 11 message 21:52. #7902 remaining: lane 21 gate/rbtree/sweep, 26 count, 19 timing, 5, 24.
+- 21:54 (real): opened #7908 (rbtree 14 retypings, 30->38 of 45), auto-merge ON. 7 older failures: 3 causes, lane 17 bisects after 72. Combination: gate 11,022 on c275680e, lane 5 1,229 clean; left: 26 count, 19 timing, 21 rbtree/sweep, 24. Row 72 local mdtests/examples pass.
