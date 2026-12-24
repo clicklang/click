@@ -904,10 +904,10 @@ fn check_macro_tests(
     Ok(())
 }
 
-/// Refuses a source that asks `__has_include` for a `<...>` header the capture
-/// has nowhere: Click supplies only the C11 and POSIX ones, so the answer "no"
-/// says nothing about the program's own build. A quoted header may be a
-/// project's optional one, whose absence the project decides.
+/// Refuses a source that asks `__has_include` for a header the capture has
+/// nowhere: Click supplies only the C11 and POSIX ones, so the answer "no"
+/// says nothing about the program's own build. That holds for a quoted header
+/// too, which GCC seeks in the system directories last.
 fn check_header_tests(
     context: &Context<'_>,
     source: &UnitSource,
@@ -920,27 +920,45 @@ fn check_header_tests(
         return Ok(());
     }
     let refuse = |problem: String| Err(format!("preprocess {}: {problem}", source.path));
-    let mut asked = BTreeSet::new();
+    let working_directory = Path::new(&context.config.working_directory);
+    let mut quote_directories = Vec::new();
+    let mut words = source.args.iter();
+    while let Some(word) = words.next() {
+        if let Some(joined) = word.strip_prefix("-iquote") {
+            let directory = if joined.is_empty() {
+                words.next().map_or("", String::as_str)
+            } else {
+                joined
+            };
+            quote_directories.push(working_directory.join(directory));
+        }
+    }
+    // A `-D` can define another name for the operator.
+    let mut texts = vec![(source_path, source.args.join("\n"))];
     for path in dependencies.keys().map(Path::new).chain([source_path]) {
         let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        for test in header_tests(&String::from_utf8_lossy(&bytes)) {
-            match test {
-                HeaderTest::Angle { name, next } => {
-                    // The next header after a project's own is not what a
-                    // fresh search finds; Click's are last in the order.
-                    if next && !context.click_headers.kinds.contains_key(name.as_str()) {
-                        return refuse(format!(
-                            "`__has_include_next` cannot test <{name}>, which Click does not supply"
-                        ));
-                    }
-                    asked.insert(name);
-                }
-                HeaderTest::Unnamed => {
-                    return refuse(format!(
-                        "`__has_include` in {} must name its header there, as in `__has_include(<stdio.h>)`",
-                        path.display()
-                    ));
-                }
+        texts.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+    }
+    let mut asked = BTreeSet::new();
+    for (path, text) in &texts {
+        for test in header_tests(text) {
+            let HeaderTest::Named { name, quoted, next } = test else {
+                return refuse(format!(
+                    "`__has_include` in {} must name its header there, as in `__has_include(<stdio.h>)`",
+                    path.display()
+                ));
+            };
+            // The next header after a project's own is not what a fresh
+            // search finds; Click's are last in the order.
+            if next && !context.click_headers.kinds.contains_key(name.as_str()) {
+                return refuse(format!(
+                    "`__has_include_next` cannot test <{name}>, which Click does not supply"
+                ));
+            }
+            let beside = path.parent().into_iter();
+            let mut quote_only = beside.chain(quote_directories.iter().map(PathBuf::as_path));
+            if !quoted || !quote_only.any(|directory| directory.join(&name).is_file()) {
+                asked.insert(name);
             }
         }
     }
@@ -961,7 +979,7 @@ fn check_header_tests(
     match run_compiler(
         &context.config.compiler,
         &args,
-        Path::new(&context.config.working_directory),
+        working_directory,
         &context.config.unit.environment,
         limits(),
     ) {
@@ -971,7 +989,7 @@ fn check_header_tests(
             .find(|name| error.contains(&format!("no <{name}>")))
         {
             Some(name) => refuse(format!(
-                "`__has_include` cannot test <{name}>: Click does not supply it and no -I or -isystem directory has it, but the program's own build may"
+                "`__has_include` cannot test <{name}>: Click does not supply it and the project does not have it, but the program's own build may"
             )),
             None => refuse(error),
         },
@@ -980,8 +998,9 @@ fn check_header_tests(
 
 #[derive(Debug, Eq, PartialEq)]
 enum HeaderTest {
-    Angle {
+    Named {
         name: String,
+        quoted: bool,
         next: bool,
     },
     /// The operand is not written at the test: a macro names the header, or
@@ -989,7 +1008,7 @@ enum HeaderTest {
     Unnamed,
 }
 
-/// The `<...>` headers `text` asks `__has_include` for, wherever it says so.
+/// The headers `text` asks `__has_include` for, wherever it says so.
 fn header_tests(text: &str) -> Vec<HeaderTest> {
     const OPERATOR: &str = "__has_include";
     let text = text.replace("\\\r\n", "").replace("\\\n", "");
@@ -1017,16 +1036,19 @@ fn header_tests(text: &str) -> Vec<HeaderTest> {
             continue;
         };
         let operand = operand.trim_start_matches([' ', '\t']);
-        if let Some((name, _)) = operand
-            .strip_prefix('<')
-            .and_then(|rest| rest.split_once('>'))
-            .filter(|(name, _)| !name.contains('\n'))
-        {
-            let name = name.to_string();
-            tests.push(HeaderTest::Angle { name, next });
-        } else if !operand.starts_with('"') {
-            tests.push(HeaderTest::Unnamed);
-        }
+        let quoted = operand.starts_with('"');
+        let named = operand
+            .strip_prefix(['<', '"'])
+            .and_then(|rest| rest.split_once(if quoted { '"' } else { '>' }))
+            .filter(|(name, _)| !name.contains('\n'));
+        tests.push(match named {
+            Some((name, _)) => HeaderTest::Named {
+                name: name.to_string(),
+                quoted,
+                next,
+            },
+            None => HeaderTest::Unnamed,
+        });
     }
     tests
 }

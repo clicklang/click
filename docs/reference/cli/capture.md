@@ -444,12 +444,13 @@ in neither set, such as `<openssl/ssl.h>`, is missing; the compiler's
 Click supplies for the target. The kernel target supplies only its four
 freestanding headers, since a kernel build has no C library.
 
-On the user-space target, `__has_include(<...>)` for a header found nowhere,
-such as `<sys/epoll.h>`, is refused by name: the program's own build may have
-it. The header must be written at the test, not through a macro, and
-`__has_include_next` can test only a header Click supplies. A quoted header
-that is missing counts as the project's own optional header, so the answer is
-no even when the program's build would find it in a system directory.
+On the user-space target, `__has_include` for a header found nowhere, such as
+`<sys/epoll.h>`, is refused by name: the program's own build may have it. A
+quoted header is no different, since GCC looks in the system directories after
+the project's, so a test for an optional project header needs that header to
+exist. The header must be written at the test, not through a macro, and
+`__has_include_next` can test only a header Click supplies. The operator is
+found in the text, so one built by token pasting is not noticed.
 
 A conditional cannot test a standard macro that Click's version of an included
 header omits, such as `PATH_MAX` after `<limits.h>`: GCC, reading Click's

@@ -1636,8 +1636,19 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
             ("main.c", ""),
             ("opt/vendor.h", "\n"),
             ("opt/tests.h", "#if __has_include(<sys/epoll.h>)\n#endif\n"),
+            (
+                "opt/beside.h",
+                "#if __has_include(\"sub/near.h\")\n#define NEAR 1\n#endif\n",
+            ),
+            ("opt/sub/near.h", "\n"),
+            ("quote/only.h", "\n"),
         ],
-        &["-Iopt"],
+        &[
+            "-Iopt",
+            "-iquote",
+            "quote",
+            "-DSUPPLIED=__has_include(<stdio.h>)",
+        ],
     );
     let config = project.path().join("main.import-description.json");
     let capture = |source: &str| {
@@ -1659,6 +1670,15 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
         ),
         ("#include <tests.h>\n", "cannot test <sys/epoll.h>"),
         (
+            "#if __has_include(\"sys/epoll.h\")\n#endif\n",
+            "cannot test <sys/epoll.h>",
+        ),
+        // Only a quoted search reads an `-iquote` directory.
+        (
+            "#if __has_include(<only.h>)\n#endif\n",
+            "cannot test <only.h>",
+        ),
+        (
             "#if __has_include_next(<vendor.h>)\n#endif\n",
             "cannot test <vendor.h>",
         ),
@@ -1679,12 +1699,13 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
         assert!(error.contains(message), "{source}: {error}");
     }
 
-    // Click has these, the project has them, or a missing one is the project's.
+    // Click or the project has each of these.
     let imports = capture(
         "#if defined(__has_include) && __has_include(<stdio.h>) && __has_include(<limits.h>) \\\n\
-         && __has_include(<vendor.h>) && !__has_include(\"optional.h\")\n\
+         && __has_include(<vendor.h>) && __has_include(\"only.h\") \\\n\
+         && __has_include(\"vendor.h\") && __has_include(\"stdio.h\") && SUPPLIED\n\
          #define V 1\n#else\n#define V 2\n#endif\n\
-         #ifdef __has_include\n#define W 0\n#endif\n\
+         #include \"beside.h\"\n#if defined __has_include && NEAR\n#define W 0\n#endif\n\
          int f(void) { return V + W; }\n",
     )
     .unwrap();
@@ -1696,6 +1717,14 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
     };
     claim(1).expect("the compiled result");
     claim(2).expect_err("the branch no compiler takes");
+
+    // A command-line macro can stand for the operator.
+    let project = userspace_import(
+        &[("main.c", "#if HAS(<sys/epoll.h>)\n#endif\nint x;\n")],
+        &["-DHAS=__has_include"],
+    );
+    let error = create_lock(&project.path().join("main.import-description.json")).unwrap_err();
+    assert!(error.contains("must name its header there"), "{error}");
 }
 
 const LABEL_SOURCE: &str = r#"#include <stdint.h>
