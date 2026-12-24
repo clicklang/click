@@ -1795,3 +1795,4 @@ generated in resource bodies. Speed not measured.
 - 10:55 (real): row 181(a) READY for the list: 771b5241 `claude/soundness-04-rcu-assign` (+74/-12, v104), gate, integrations pass; text pr181.md in lane 4 scratchpad (ask it). Recommended.
 - 10:58 (real): row 244 trial 73024857: json-c 8/8, rbtree 13/13, Bitcoin same. ONLY lane 9 final merge with master + text left -> list.
 - 11:00 (real): row 302 14099684: recording at name resolution instead of a token scan; open: resource-field break, 9 Rust replay failures. Not for this list.
+- 11:02 (real): MASTER BROKEN ON cJSON (lane 28): 9f9771bf fails cjson-byte-cursors.click line 56, owes `defined((b - a))`; likely #7816 + user #7856. Lane 1 repairs, user decides. cJSON checks for 304/303/#7827 etc must compare against this known failure. Rows 151/160 at 599da0cd (v100, not pushed): gate 10,976, json-c, rbtree pass.
