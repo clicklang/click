@@ -7365,6 +7365,11 @@ impl SymbolicMemory {
                     copy,
                 );
             }
+            Some(CallInitialization::Written { destination, bytes }) => {
+                std::sync::Arc::make_mut(&mut self.heap)
+                    .initialized
+                    .record(destination, *bytes);
+            }
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
                     self.forget_initialized_bytes(start, *bytes);
