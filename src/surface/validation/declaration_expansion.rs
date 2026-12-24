@@ -1215,27 +1215,30 @@ fn expand_declarations(
         .drain(..)
         .map(|definition| {
             resource_definitions.begin_declaration();
-            resource_definitions
-                .constructors
-                .enter_declaration(declaration_parameter_types(definition.parameters()));
+            resource_definitions.constructors.enter_declaration(
+                declaration_parameter_types(definition.parameters()),
+                &NO_TYPE_BOUNDS,
+            );
             expand_declared_resource_definition(definition, &resource_definitions)
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     for predicate in &mut file.predicate_definitions {
         resource_definitions.begin_declaration();
-        resource_definitions
-            .constructors
-            .enter_declaration(declaration_parameter_types(predicate.parameters()));
+        resource_definitions.constructors.enter_declaration(
+            declaration_parameter_types(predicate.parameters()),
+            &predicate.type_bounds,
+        );
         predicate.body =
             expand_declared_resource_proposition(predicate.body.clone(), &resource_definitions)?;
     }
 
     for function in &mut file.click_function_definitions {
         resource_definitions.begin_declaration();
-        resource_definitions
-            .constructors
-            .enter_declaration(declaration_parameter_types(function.parameters()));
+        resource_definitions.constructors.enter_declaration(
+            declaration_parameter_types(function.parameters()),
+            &function.type_bounds,
+        );
         // The return type fixes the constructors in the body's result
         // positions before their arguments are read, so an argument that
         // converts to a field exactly does not fix a narrower type argument.
@@ -1301,9 +1304,10 @@ fn expand_declarations(
 
     for theorem in &mut file.theorem_definitions {
         resource_definitions.begin_declaration();
-        resource_definitions
-            .constructors
-            .enter_declaration(declaration_parameter_types(theorem.parameters()));
+        resource_definitions.constructors.enter_declaration(
+            declaration_parameter_types(theorem.parameters()),
+            &theorem.type_bounds,
+        );
         crate::surface::enter_ambient_declaration(theorem.name());
         theorem.requires = theorem
             .requires
@@ -3247,6 +3251,9 @@ fn expand_declared_resource_proposition_one(
                 resource_definitions
                     .constructors
                     .observe_generic_comparison(&mut left, &mut right);
+                resource_definitions
+                    .constructors
+                    .unsigned_comparison(&mut left, operator, &mut right)?;
             }
             Ok(SyntaxProposition::Comparison {
                 left,
@@ -3521,7 +3528,17 @@ fn expand_let_value(
         click_type == Some(&ClickType::Integer),
     )?;
     if let Some(click_type) = click_type {
-        constructors.push_expected(&mut value, click_type)?;
+        // A bare alias or a generic call carries no concrete scalar
+        // format. Preserve the declared word type on the initializer
+        // just as for a calculation in the same binding.
+        if let ClickType::Parameter(parameter) = click_type
+            && constructors.is_unsigned_parameter(parameter)
+            && !matches!(value, SyntaxTerm::MachineContext(..))
+        {
+            constructors.check_calculation(&mut value, click_type)?;
+        } else {
+            constructors.push_expected(&mut value, click_type)?;
+        }
     } else {
         value = constructors.standalone(value, Site::Let(&name))?;
     }
@@ -3867,6 +3884,16 @@ fn expand_declared_resource_expression_children(
                 .standalone(recurse(*value)?, Site::TypeOf)?,
         )),
         SyntaxTerm::MachineContext(ty, value) => {
+            if let InterfaceType::Parameter(p) = ty
+                && !resource_definitions
+                    .constructors
+                    .is_unsigned_parameter(p.name())
+            {
+                return Err(ClickError::new(format!(
+                    "an unsigned arithmetic context requires the bound `{}: uintn`",
+                    p.name()
+                )));
+            }
             SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
         }
         SyntaxTerm::IntegerContext(value) => {

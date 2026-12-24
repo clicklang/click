@@ -44,6 +44,17 @@ It also verifies the static `parse_string` for these cases.
   tag, advances to offset four and returns a three-byte allocation with
   the decoded byte followed by NUL. Failure advances to offset one and
   preserves the item's type and string pointer.
+- [Prefixed simple escape](cjson-parse-string-prefixed-escape.click) checks
+  a literal byte followed by any of the eight simple escapes at offset zero.
+  It checks both output bytes, the terminator, the cursor and allocation failure.
+- [Prefixed Unicode escape](cjson-parse-string-prefixed-unicode.click) checks
+  one literal byte followed by a Unicode escape encoding one byte. The proof
+  checks the copied byte, decoded byte and terminator at their writes, and
+  guarantees both bytes, the terminator, cursor and allocation on success.
+- [Truncated Unicode escape](cjson-parse-string-unicode-truncated.click) checks
+  a quoted `\u` followed by zero to three bytes other than quotes or backslashes
+  at offset zero. Parsing fails at offset one, preserves the item and frees
+  the buffer if allocation succeeded.
 - [Unicode escape](cjson-parse-string-unicode.click) covers the quoted
   `\u0041` escape at offset zero. Success sets the string tag, advances to
   offset eight and returns a seven-byte allocation beginning with `A` and

@@ -235,10 +235,10 @@ the difference. With `a = 255` and `b = 1`, the comparison
 | Domain | Contract for the four arithmetic operators |
 | --- | --- |
 | `Integer` | Exact, unbounded |
-| Unsigned 8, 16, 32 and 64 | Reduce modulo 2 raised to the width |
+| Unsigned 8, 16, 32, 64 and 128 | Reduce modulo 2 raised to the width |
 | Signed 8 and 16 | Preserve Click's native narrow modular operators |
 | Signed 32 and 64 | Preserve the signed range obligation on each operation |
-| Signed and unsigned 128 | Support type identity and existing operations. Refuse missing arithmetic until implemented and tested. |
+| Signed 128 | Support type identity and existing operations. Refuse missing arithmetic until implemented and tested. |
 
 This preserves a real asymmetry. In particular, `(x + 1 : int32)` at
 `INT_MAX` owes a false range condition. It cannot implement signed
@@ -316,11 +316,10 @@ formation check analogous to `Packable`. Every unsigned format is packable.
 No user implementations or overload search are involved.
 
 Keep membership separate from operation availability. In particular,
-`uint128` is an unsigned integer. Ship addition for the full bound before publishing
-the generic definition. Until then, keep the pilot internal and use
-concrete type contexts in released code. A temporary bound that lists
-today's supported widths would leak an implementation gap into public
-signatures. Check subtraction and multiplication independently.
+`uint128` is an unsigned integer. The [width matrix](../src/surface/tests/width_uniformity.rs)
+checks addition, subtraction and multiplication at all five widths. A
+temporary bound naming a subset would leak an implementation gap into
+public signatures.
 
 Check the generic body once under rigid parameters. A closed numeric
 literal used as `T` must fit every member, so `1` works for unsigned
@@ -415,7 +414,101 @@ scaling tests, expansion replay, raise-lower and before and after
 `scripts/audit.sh fact-stability`. Track diagnostic differences, refusals
 and path counts separately.
 
-Keep signed overflow policy, 128-bit operations and generic integer bounds
-separate. The generator and both red-black tree proofs now use concrete
-machine expressions. Revisit a bounded definition when an algorithm actually
-abstracts over widths.
+The generator and both red-black tree proofs now use concrete machine
+expressions. Keep signed overflow policy separate from the unsigned laws.
+
+## Unsigned parameters and proofs
+
+### Design check
+
+- **Part and reason** — Fast declaration checking, instantiation, evaluation
+  and proof checking assign and preserve the meaning of each operation.
+  Smart tactics may select a law or its premises in the slow part.
+- **Fast** — Index declared bounds by lexical type parameter and resolve
+  applications by declaration and ordered type arguments. Check only the
+  written expression, selected proof terms and cited evidence. Never search
+  for an implementation, walk the fact store or enumerate the product of
+  argument formats. Measure deterministic work with 4, 16, 64 and 256
+  unrelated declarations and with increasingly long argument lists.
+- **Slow** — Reuse the existing 2,000,000-unit smart budget. Expansion must
+  state the selected law, premises and arithmetic contexts so the explicit
+  proof checks without search. Retain the smart budget diagnostic on
+  exhaustion.
+- **Fact stability** — Type formation and operator selection read no proof
+  facts. Proving a range can justify an exact reading of a modular operation.
+  The producer stays modular. Compare raise/lower, path counts and refusals
+  in the two forks.
+- **Failure** — Distinguish an unsatisfied bound, a literal outside the
+  domain, mismatched operands, a missing arithmetic context and an unpaid
+  proof obligation. A failed proof cannot silently restrict the domain.
+
+### Domain
+
+`T: uintn` quantifies over `uint8`, `uint16`, `uint32`, `uint64` and
+`uint128`. The bound supplies no default width, conversion or runtime tag.
+Each occurrence of `T` denotes the same type. Two independent parameters
+may be equal or different. The bound implies `Packable`. It does not
+authorize access through a pointer, fix a pointer stride or imply a
+relationship with a source language's promotion rules.
+
+For a fixed but arbitrary member let `W` be its bit count and `M = 2^W`.
+The proposed queries `integer::bits<T>()`, `integer::modulus<T>()` and
+`integer::max<T>()` return the mathematical integers `W`, `M` and
+`M - 1`. The modulus itself never fits in `T`. Each word has a unique
+observation `X = to_integer(x)` in `0 <= X < M`. Equality and ordering
+agree with the observations. In the other direction, an exact conversion
+requires a value in range. A wrapping conversion gives the least
+nonnegative residue, including for negative inputs.
+
+| Operation at T | Reading |
+| --- | --- |
+| `+`, `-`, `*`, unary negation | Reduce modulo M after each operation. |
+| `&`, `\|`, `^`, `~` | Operate on W bits. Complement is M − 1 − X. |
+| Left and right shift by k | Require 0 ≤ k < W. Left shift multiplies by 2^k modulo M. Right shift divides by 2^k rounding down. |
+| `/`, `%` | With Y > 0, quotient and remainder satisfy X = QY + R and 0 ≤ R < Y. Preserve Click's opaque specification result at zero. Program definedness still requires a nonzero divisor. |
+
+A closed literal used at `T` must be in 0 through 255. An unsuffixed
+`256` may still be an exact Integer or an argument at a concrete
+`uint16` call. The exact expression `x + 1 > x` and the wrapping
+`(x + 1 : T) > x` differ at the maximum. The latter needs a premise.
+Preserve the distinction in a typed binding, a static query, a package,
+an argument and a proof.
+
+### Proof obligations
+
+Check generic declarations even when unused. Check the proof with a rigid
+parameter and only the operations and properties supplied by its bound.
+At an application, check the substitution and premises and instantiate the
+verified statement. Reuse the existing instance identity and the ordinary
+concrete operators. A test of each width is a coverage check. Observing
+only the instantiations used by a project cannot establish a general law.
+
+- Modular polynomial identities can be proved without computing W. For
+  example, `((x + y) - y : T) == x` follows by additive cancellation
+  modulo M. Multiplication by two cannot be cancelled. At eight bits,
+  zero and 128 have the same double.
+- To prove `(x + 1 : T) > x` from `X < M - 1`, show `X + 1 < M`,
+  identify the result's observation with the exact sum, then use order.
+  This argument only needs the range of X and the symbolic upper bound.
+- For `s = (x + y : T)`, the exact sum lies in `[0, 2M - 2]`.
+  It has at most one carry. If `X + Y < M`, the observation of s is
+  `X + Y >= X`. Otherwise it is `X + Y - M < X`. Thus `s < x` detects
+  precisely the carry.
+- A bitwise law must hold on all bit positions. A division or shift law
+  must name or prove its domain. Preserve the original proof context
+  and exact operands of every cited fact. Reject unproved claims even if
+  the nearest library declaration has a similar name.
+
+### Delivery order
+
+1. Close the unsigned ring gap in the width matrix, including the top bit
+   and wraparound at 128 bits. Preserve the separate signed policy.
+2. Check bounds at declaration and application, including forwarding,
+   packaging, explicit and inferred arguments, and literal refusal.
+3. Carry the selected arithmetic through generic definitions and calls.
+4. Add symbolic bounds, checked modular identities and range reasoning.
+5. Use the generic laws in the library and in caller proofs. Retain the
+   old entry points and test their existing expansions.
+6. Extend the operation matrix and checked laws to bitwise operations,
+   shifts, division and remainder. Test each domain boundary and its
+   deliberately false twin.

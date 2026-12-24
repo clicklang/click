@@ -454,6 +454,10 @@ states about its own match binders are not exported, because the proof after
 the loop cannot name them. Restate them about the loop's binders in an
 `otherwise` block, which runs at that exit
 (`mdtests/do_while_otherwise_restates_exit_facts.md`).
+A `loop ensuring` fact that only the last pass establishes needs the same block,
+and its refusal says so
+(`mdtests/loop_ensuring_after_a_do_while_needs_otherwise.md`,
+`mdtests/loop_ensuring_after_a_do_while_uses_otherwise.md`).
 
 ### Exits that reach different states
 

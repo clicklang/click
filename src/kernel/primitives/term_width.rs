@@ -265,8 +265,8 @@ fn fold_width([start, end, initial, body]: [MachineOperandView<'_>; 4]) -> Width
     unify("RangeFold value", term_width(initial)?, term_width(body)?)
 }
 
-/// The non-32-bit operator formats are the 64-bit formats
-/// and the 8- and 16-bit formats' native sign-free operators
+/// The non-32-bit operator formats include the 64-bit formats, the
+/// native unsigned 128-bit operations and the narrow sign-free operators
 /// (`+ - * & | ^ <<` and `~`, [`is_native_narrow_operator`]). A node at any
 /// other format, or a narrow node of another operator, is malformed, and is
 /// reported as a 64-bit operator meeting the format's width.
@@ -274,9 +274,11 @@ fn machine_operator_width(
     site: &'static str,
     format: MachineIntegerType,
     narrow_operator: bool,
+    unsigned_wide_operator: bool,
 ) -> Result<CarrierWidth, WidthMismatch> {
     match format {
         MachineIntegerType::Int64 | MachineIntegerType::UInt64 => Ok(CarrierWidth::Bits64),
+        MachineIntegerType::UInt128 if unsigned_wide_operator => Ok(CarrierWidth::Bits128),
         MachineIntegerType::Int8
         | MachineIntegerType::UInt8
         | MachineIntegerType::Int16
@@ -406,6 +408,7 @@ pub(in crate::kernel) fn retained_word64_width_mismatch(
                         "format-carrying binary operator",
                         *format,
                         is_native_narrow_operator(*operator),
+                        operator.is_uint128_operator(),
                     ) {
                         Ok(width) => width,
                         Err(mismatch) => return Some(Some(mismatch)),
@@ -414,6 +417,7 @@ pub(in crate::kernel) fn retained_word64_width_mismatch(
                 let operand_site = match width {
                     Bits32 => "32-bit operator",
                     Bits64 => "64-bit operator",
+                    CarrierWidth::Bits128 => "128-bit operator",
                     _ => "narrow operator",
                 };
                 pending.extend([(right, width, operand_site), (left, width, operand_site)]);
@@ -733,8 +737,11 @@ fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
             "format-carrying binary operator",
             format,
             is_native_narrow_operator(op),
+            op.is_uint128_operator(),
         )?;
-        let (site, shift_site) = if width == Bits64 {
+        let (site, shift_site) = if width == CarrierWidth::Bits128 {
+            ("128-bit operator", "128-bit shift")
+        } else if width == Bits64 {
             ("64-bit operator", "64-bit shift")
         } else {
             ("narrow operator", "narrow shift")
@@ -761,6 +768,7 @@ fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
             "format-carrying unary operator",
             format,
             op == crate::kernel::MachineUnaryOp::BitwiseNot,
+            false,
         )?;
         (
             width,
