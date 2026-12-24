@@ -1,4 +1,4 @@
-From dc609282fd306d960655fe6b88ae8dceed5bd266 Mon Sep 17 00:00:00 2001
+From dc8fc4b346d5dd3bb328b1c1c7e695659e629ca7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 20:13:55 +0000
 Subject: [PATCH] Owe a byte of 0 or 1 at each `_Bool` read
@@ -17,6 +17,7 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  ..._after_a_representation_copy_is_refused.md |  41 +++++
  .../a_bool_read_owes_a_byte_of_zero_or_one.md | 156 ++++++++++++++++++
  ...ruct_copy_of_a_bad_bool_byte_is_refused.md |  34 ++++
+ ...y_memcpy_owes_its_bool_byte_to_a_reader.md |  38 +++++
  src/kernel/eval.rs                            |   3 +-
  src/kernel/eval/expression.rs                 |   4 +
  src/kernel/eval/memory_loads.rs               | 108 ++++++++++++
@@ -30,12 +31,13 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  src/surface/parser/name_table.rs              |   2 +
  .../validation/definition_validation.rs       |   4 +-
  src/surface/verification/c_frontend.rs        |  19 +++
- 24 files changed, 757 insertions(+), 16 deletions(-)
+ 25 files changed, 795 insertions(+), 16 deletions(-)
  create mode 100644 mdtests/a_bool_read_after_a_byte_write_is_refused.md
  create mode 100644 mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
  create mode 100644 mdtests/a_bool_read_after_a_representation_copy_is_refused.md
  create mode 100644 mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md
  create mode 100644 mdtests/a_struct_copy_of_a_bad_bool_byte_is_refused.md
+ create mode 100644 mdtests/a_struct_filled_by_memcpy_owes_its_bool_byte_to_a_reader.md
 
 diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
 index 76738b02..8743ab7f 100644
@@ -93,7 +95,7 @@ index 19ad270a..5ff470ab 100644
  
  The kernel represents a conditional with one `KernelTermNode::If`. Its
 diff --git a/docs/reference/language/c.md b/docs/reference/language/c.md
-index e8238c74..fc32d652 100644
+index 2d23dd39..995e050b 100644
 --- a/docs/reference/language/c.md
 +++ b/docs/reference/language/c.md
 @@ -868,10 +868,11 @@ another `bool`; its integer value is written `flag as int32`.
@@ -538,6 +540,50 @@ index 00000000..da55e224
 +```expect
 +fail: undefined behavior: read of a `_Bool` whose byte may not be 0 or 1
 +```
+diff --git a/mdtests/a_struct_filled_by_memcpy_owes_its_bool_byte_to_a_reader.md b/mdtests/a_struct_filled_by_memcpy_owes_its_bool_byte_to_a_reader.md
+new file mode 100644
+index 00000000..35449c78
+--- /dev/null
++++ b/mdtests/a_struct_filled_by_memcpy_owes_its_bool_byte_to_a_reader.md
+@@ -0,0 +1,38 @@
++# A struct filled by `memcpy` owes its `_Bool` byte to a reader
++
++`get` views the struct, so its caller proves that the flag's byte is 0 or 1.
++The copy leaves a 2 there. GCC at `-O0` returns 0 from `f`.
++
++```c filename=flag_get.c
++#include <string.h>
++
++struct s { int a; _Bool b; };
++
++int get(struct s *v) { return v->b; }
++
++int f(void) {
++    unsigned char x[8] = {2, 2, 2, 2, 2, 2, 2, 2};
++    struct s v;
++    memcpy(&v, x, 8);
++    int r = get(&v);
++    return r == 0 || r == 1;
++}
++```
++
++```click
++verifying "flag_get.c";
++
++int32 get(struct s* v) {
++    views *v;
++    ensures 0 <= result;
++    ensures result <= 1;
++}
++
++int32 f() {
++    ensures result == 1;
++}
++```
++
++```expect
++fail: `step()` requires an explicit prerequisite proof (precondition clause 3 of `get`)
++```
 diff --git a/src/kernel/eval.rs b/src/kernel/eval.rs
 index cb02afd1..abe327ad 100644
 --- a/src/kernel/eval.rs
@@ -735,15 +781,15 @@ index 6e3c9286..11cc18b7 100644
  /// 64-bit word that is itself a read keeps the pointer its bytes represent, as
  /// reading the field and storing it does.
 diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
-index 677efe30..bde94fad 100644
+index 08d11400..2e2afd81 100644
 --- a/src/kernel/mod.rs
 +++ b/src/kernel/mod.rs
 @@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
  /// artifacts.  This is deliberately separate from source and compiler
  /// identities: changing the authority interpretation must invalidate an old
  /// certificate even when its inputs are byte-identical.
--pub const RESOURCE_SEMANTICS_VERSION: u32 = 107;
-+pub const RESOURCE_SEMANTICS_VERSION: u32 = 108;
+-pub const RESOURCE_SEMANTICS_VERSION: u32 = 110;
++pub const RESOURCE_SEMANTICS_VERSION: u32 = 111;
  
  pub mod assumptions;
  mod difference_graph;
@@ -925,10 +971,10 @@ index fdbfdf3e..531444eb 100644
 +    );
 +}
 diff --git a/src/surface/parser.rs b/src/surface/parser.rs
-index 5e2c764a..d75c7223 100644
+index d7fc85c6..e8c8f719 100644
 --- a/src/surface/parser.rs
 +++ b/src/surface/parser.rs
-@@ -416,6 +416,8 @@ pub(in crate::surface) struct ProgramLayouts {
+@@ -417,6 +417,8 @@ pub(in crate::surface) struct ProgramLayouts {
      pub(in crate::surface) struct_layouts:
          BTreeMap<String, crate::languages::interface::RecordLayout>,
      pub(in crate::surface) union_layouts: BTreeMap<String, syntax::CUnionLayout>,
@@ -937,7 +983,7 @@ index 5e2c764a..d75c7223 100644
      /// Declared record and array storage addressable in each function.
      pub(in crate::surface) object_declarations:
          BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
-@@ -1487,6 +1489,8 @@ struct Parser {
+@@ -1501,6 +1503,8 @@ struct Parser {
      rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
      union_layouts: BTreeMap<String, syntax::CUnionLayout>,
      object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
@@ -946,15 +992,15 @@ index 5e2c764a..d75c7223 100644
      /// The signature takes precedence over body locals of the same name.
      locals_by_function: BTreeMap<String, FunctionLocals>,
      /// An unnamed introduction gets its binder from the focused goal
-@@ -2115,6 +2119,7 @@ impl Parser {
-         parser.rust_enum_types = layouts.rust_enum_types;
+@@ -2130,6 +2134,7 @@ impl Parser {
+         parser.rust_copy_parameters = layouts.rust_copy_parameters;
          parser.rust_bodies = layouts.rust_bodies;
          parser.recursion_peers_by_function = layouts.recursion_peers;
 +        parser.boolean_objects_by_function = layouts.boolean_objects;
          parser
              .implied_library_modules
              .extend(layouts.library_modules);
-@@ -2526,6 +2531,7 @@ impl Parser {
+@@ -2544,6 +2549,7 @@ impl Parser {
              library_primitives,
              symbols,
              object_declarations_by_function,
@@ -962,7 +1008,7 @@ index 5e2c764a..d75c7223 100644
              locals_by_function: BTreeMap::new(),
              implicit_intro: false,
              current_result_interface_type: None,
-@@ -5682,6 +5688,16 @@ impl Parser {
+@@ -5714,6 +5720,16 @@ impl Parser {
              .map(|(name, declaration)| (name.clone(), *declaration))
              .collect();
          let previous_objects = std::mem::replace(&mut self.names.object_declarations, objects);
@@ -979,7 +1025,7 @@ index 5e2c764a..d75c7223 100644
          let previous_reference_params = self
              .names
              .replace(NameKind::ReferenceParameter, reference_params);
-@@ -6387,6 +6403,7 @@ impl Parser {
+@@ -6419,6 +6435,7 @@ impl Parser {
          self.names.resource_bindings = previous_resource_bindings;
          self.names.resource_targets = previous_resource_targets;
          self.names.object_declarations = previous_objects;
@@ -987,7 +1033,7 @@ index 5e2c764a..d75c7223 100644
          self.names
              .replace(NameKind::ReferenceParameter, previous_reference_params);
          self.names
-@@ -6429,6 +6446,22 @@ impl Parser {
+@@ -6461,6 +6478,22 @@ impl Parser {
          let mut object_alignment_facts = Vec::new();
          for requirement in &requires {
              requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
@@ -1010,7 +1056,7 @@ index 5e2c764a..d75c7223 100644
          }
          let mut requires = requires;
          requires.extend(
-@@ -12654,6 +12687,14 @@ impl Parser {
+@@ -12702,6 +12735,14 @@ impl Parser {
                  return Err(self
                      .error("`loop` block must contain at least one item or a `decreases` clause"));
              }
@@ -1025,7 +1071,7 @@ index 5e2c764a..d75c7223 100644
              self.loop_name_context = enclosing_name_context;
              self.loop_block_depth -= 1;
              if !iterations_was_bound {
-@@ -14724,6 +14765,15 @@ impl Parser {
+@@ -14772,6 +14813,15 @@ impl Parser {
                      "`{name}` alone names the variable that holds the pointer, which a contract cannot own; write `*{name}` for the object it points at"
                  )));
              }
@@ -1041,7 +1087,7 @@ index 5e2c764a..d75c7223 100644
              let base = match base {
                  ProgramExpression::TypedLoad { pointer, .. } => *pointer,
                  ProgramExpression::Value(literal_value)
-@@ -14765,7 +14815,7 @@ impl Parser {
+@@ -14813,7 +14863,7 @@ impl Parser {
                  _ => SyntaxTerm::ProgramExpression(address),
              };
              return Ok(vec![ContractSegment {
@@ -1050,7 +1096,7 @@ index 5e2c764a..d75c7223 100644
                  uninitialized: false,
                  state: ContractSegmentState::Current,
                  base,
-@@ -20464,6 +20514,61 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
+@@ -20512,6 +20562,61 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
      }
  }
  
@@ -1126,10 +1172,10 @@ index 435eabbe..035f744b 100644
      /// The C names (parameters, locals and file-scope objects) visible to the
      /// C function block being parsed. `true` and `false` are specification
 diff --git a/src/surface/validation/definition_validation.rs b/src/surface/validation/definition_validation.rs
-index 534a5c25..5f5abed0 100644
+index e6db9427..b40f51d8 100644
 --- a/src/surface/validation/definition_validation.rs
 +++ b/src/surface/validation/definition_validation.rs
-@@ -3798,7 +3798,9 @@ fn constant_segment_covers_index(
+@@ -3801,7 +3801,9 @@ fn constant_segment_covers_index(
      start <= index && index < end
  }
  
