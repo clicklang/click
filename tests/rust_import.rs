@@ -6298,6 +6298,76 @@ fn borrow::f(a: &mut Box<u32>, x: Box<u32>, n: u32) -> Box<u32> {
     );
 }
 
+// An arm's `==` compares a box by address, so a generic clause may match on an
+// option the call drops. If that `==` ever compared contents, the caller below
+// would learn them, and the clause would need the rule for quantified values.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon capture of a generic caller"]
+fn charon_a_match_on_a_dropped_option_gives_a_caller_no_contents() {
+    let p = Project::new(
+        "pub fn g<T>(o: Option<T>, n: u32) -> Box<u32> { drop(o); Box::new(n) }\n\
+         pub fn f(o: Option<Box<u32>>, n: u32) -> Box<u32> { g(o, n) }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "borrow", "edition": "2021", "features": [],
+                      "roots": ["borrow::g", "borrow::f"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let source = r#"verifying "borrow.rs";
+fn borrow::g<T>(o: Option<T>, n: u32) -> Box<u32> {
+    consumes Option<T>(o);
+    produces Box<u32>(result);
+    ensures *result == n;
+    ensures match o { Option::None => true, Option::Some(v) => (v == old(v)) };
+}
+fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
+    consumes Option<Box<u32>>(o);
+    produces Box<u32>(result);
+    ensures *result == n;
+} by {
+    match o {
+        Option::None => { step_until(function.exit); close(); },
+        Option::Some(b) => {
+            step_until(statement(0).call(0).entry);
+            step();
+            have match Option<Box<u32>>::Some(b) {
+                Option::None => true,
+                Option::Some(v) => (v == at(statement(0).call(0).entry, v))
+            };
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+"#;
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let fact = "at(statement(0).call(0).entry, v))\n            };";
+    let invalid = source.replace(
+        fact,
+        &format!(
+            "{fact}\n            have *b == at(statement(0).call(0).entry, *b) by {{\n\
+             if *b == at(statement(0).call(0).entry, *b) {{ close(); }} else {{ close(); }}\n}}"
+        ),
+    );
+    assert_ne!(invalid, source);
+    let report = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+        .err()
+        .expect("the box was dropped")
+        .report();
+    assert!(
+        report.contains("could not establish") && report.contains("*b == at("),
+        "{report}"
+    );
+}
+
 // The value a clause reads at another point needs an origin in the entry
 // state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
 // clause does not read the value itself, which the call may have dropped.
@@ -6335,6 +6405,7 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         "forall (v: U) { v == old(v) }",
         "forall (v: U) { v == at(function.entry, v) }",
         "forall (v: U) { v != old(v) implies false }",
+        "forall (p: Box<U>) { representation((p as (uint8*)), 0u64, 4u64) == old(representation((p as (uint8*)), 0u64, 4u64)) }",
         "forall (v: Option<U>) { v == old(v) }",
         // The call may drop a value it took, and a new box have its address.
         "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",

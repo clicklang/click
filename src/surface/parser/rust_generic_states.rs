@@ -15,6 +15,9 @@
 //! says where it came from, and `old(v)` in a comparison. Any other is refused:
 //! the call may have dropped `v`, and a new box may have its address, so the
 //! clause reads no `v` at its own point, and none by `at`.
+//!
+//! A `match` arm outside such a clause needs no rule while its `==` compares a
+//! box by address alone; if it comes to compare contents, it needs this one.
 use crate::kernel::{BindingName, ProgramExpression};
 use crate::surface::lowering::{
     collect_click_proposition_referenced_bindings, collect_contract_expression_referenced_bindings,

@@ -314,7 +314,10 @@ A generic proof uses only facts true at every instantiation:
   Such a clause never reads `v` itself, nor reads it by `at`: the call may have
   dropped it, and a new box may have its address. The rule does not trust a
   sidecar's `T: Copy`. The parser refuses any other read, and one inside a
-  generic predicate, where the contract does not show it;
+  generic predicate, where the contract does not show it. A `match` arm in a
+  clause that quantifies no such value, `Option::Some(v) => (v == old(v))`, is
+  allowed because its `==` compares a box by address alone; if it ever compares
+  contents, it needs the same rule;
 - a declared type's value is its direct part and its owned cells' values,
   so `==` stays true equality at every instantiation.
 
