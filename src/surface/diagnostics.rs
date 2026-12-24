@@ -6591,6 +6591,12 @@ fn describe_written_machine_literal(format: MachineIntegerType, bits: u128) -> S
         T::Int64 => format!("{value}i64"),
         T::UInt64 => format!("{value}u64"),
         T::Int128 => format!("{value}i128"),
+        // `u128` is a type in Rust sidecars, but is not a literal suffix
+        // in the proof language. Emit the same checked context as the parser.
+        T::UInt128 if PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) => {
+            let name = describe_let_type(&ClickType::Program(InterfaceType::UInt128));
+            format!("({value} : {name})")
+        }
         T::UInt128 => format!("{value}u128"),
     }
 }

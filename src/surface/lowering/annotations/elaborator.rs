@@ -1293,7 +1293,7 @@ impl Elaborator<'_> {
             typing,
         )?;
         self.definitions
-            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
+            .check_type_arguments(&definition.type_bounds, &substitution)?;
         Ok(substitution)
     }
 
@@ -1317,7 +1317,7 @@ impl Elaborator<'_> {
             typing,
         )?;
         self.definitions
-            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
+            .check_type_arguments(&definition.type_bounds, &substitution)?;
         generics::instantiate_predicate(definition, &substitution)
     }
 

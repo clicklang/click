@@ -1505,6 +1505,10 @@ An external function may call the virtual methods of any object its parameters
 reach, so an override that hands such an object to one that could
 call it back is refused too
 (`mdtests/cpp_external_calls_back_through_a_virtual_method_rejected.md`).
+So may a virtual method declared `extern` that is not pure, since its body is
+not seen (`mdtests/cpp_virtual_method_with_an_unseen_body_calls_back_rejected.md`).
+A call to a pure one reaches only its overrides: the qualified call
+`Base::put(...)`, which would run a definition of its own, is not supported.
 
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
@@ -1905,8 +1909,8 @@ ordinary, static or virtual method with external linkage that names its
 parameters; a constructor or destructor defined elsewhere is refused, and so
 is a compiler builtin. A virtual method's proof in its defining source, or its
 `extern` contract, must keep the interface it overrides. An `extern` override
-may call its own object's methods back, so a function that may run it needs
-`diverges`
+may call its own object's methods back, so a function that may run it is
+refused: nothing shows that it returns, and a verified C++ function must
 (`linked_cpp_sources_take_an_override_from_the_source_that_defines_it` in
 `tests/cpp_import.rs`).
 
