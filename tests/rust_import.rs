@@ -6538,7 +6538,9 @@ fn replay_rust_functions(
         let location = if source[end..].starts_with(" by {") {
             by.clone()
         } else {
-            format!("fn ‸{module}::{function}")
+            // An implicit group is anchored at the closing brace. Its
+            // individual clauses need not cover the declaration's name.
+            format!("{}‸}}", &source[start..end - 1])
         };
         let claim = claims::claim_prepared(source, &prepared, &location);
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
