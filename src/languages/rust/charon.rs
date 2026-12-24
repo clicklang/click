@@ -73,11 +73,10 @@ pub struct ExtractionArtifact {
     )]
     instance_layouts: value_layouts::InstanceLayouts,
     /// The field offsets of the instances of the crate's generic structs.
-    #[serde(
-        default,
-        skip_serializing_if = "value_layouts::InstanceOffsets::is_empty"
-    )]
-    instance_offsets: value_layouts::InstanceOffsets,
+    /// `None` when the crate has none, and in a capture made before Click
+    /// recorded them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance_offsets: Option<value_layouts::InstanceOffsets>,
     pub data: charon_lib::export::CrateData,
 }
 
@@ -302,7 +301,8 @@ pub(super) fn extract_crate(
         let instances = translate(&args)?.translated;
         (
             value_layouts::InstanceLayouts::of(&instances),
-            value_layouts::InstanceOffsets::of(&instances),
+            value_layouts::declares_generic_struct(&data.translated)
+                .then(|| value_layouts::InstanceOffsets::of(&instances)),
         )
     } else {
         Default::default()
@@ -633,7 +633,9 @@ fn core_declaration<'a>(
 impl Adapter<'_> {
     fn with_callable_parameters<R>(&self, types: Vec<Option<Type>>, read: impl FnOnce() -> R) -> R {
         let previous = self.callable_parameters.replace(types);
+        let spellings = self.parameter_spellings.take();
         let result = read();
+        self.parameter_spellings.replace(spellings);
         self.callable_parameters.replace(previous);
         result
     }
@@ -952,6 +954,10 @@ fn restricted_scalar(ty: &Type) -> bool {
     )
 }
 
+/// An instance of a generic struct: the struct, its type arguments and how
+/// the recorded instances spell those.
+type RecordInstance = (a::TypeDeclId, Vec<Type>, Vec<Option<String>>);
+
 /// How a generic struct's instance name spells type argument `ty`: a type
 /// parameter by its name, a scalar by its Rust name.
 fn record_argument_spelling(ty: &Type) -> Option<String> {
@@ -1032,6 +1038,9 @@ struct Adapter<'a> {
     /// The callable type of each type parameter of the function being
     /// adapted, `F: Fn(i32) -> i32`, by its index; `None` for one that is not.
     callable_parameters: std::cell::RefCell<Vec<Option<Type>>>,
+    /// How the recorded instances spell those types, while the fields of a
+    /// generic struct's instance are read.
+    parameter_spellings: std::cell::RefCell<Vec<Option<String>>>,
     /// The type parameters of the function being imported bound by `Copy`,
     /// whose values have no drop.
     copy_parameters: std::cell::RefCell<BTreeSet<String>>,
@@ -1053,8 +1062,8 @@ struct Adapter<'a> {
     /// The crate's generic structs, `struct Cell<T>`, by their names.
     generic_records: BTreeMap<a::TypeDeclId, String>,
     /// Each instance of a generic struct a type names, `Cell<T>` or
-    /// `Cell<i32>`, by its name: the struct and its type arguments.
-    record_instances: std::cell::RefCell<BTreeMap<String, (a::TypeDeclId, Vec<Type>)>>,
+    /// `Cell<i32>`, by its name.
+    record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
     /// Each instance of a generic library enum the functions named, by the
     /// name of its type: `Option<u32>`, with the arguments it is at.
     enum_instances: std::cell::RefCell<BTreeMap<String, (String, Vec<Type>)>>,
@@ -1063,7 +1072,7 @@ struct Adapter<'a> {
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
     /// The compiler's layouts of generic instances.
     instance_layouts: &'a value_layouts::InstanceLayouts,
-    instance_offsets: &'a value_layouts::InstanceOffsets,
+    instance_offsets: Option<&'a value_layouts::InstanceOffsets>,
     /// The layout of each generic struct's instance rustc states one for, by
     /// its name.
     record_layouts: std::cell::RefCell<BTreeMap<String, value_layouts::RecordLayout>>,
@@ -1384,9 +1393,10 @@ impl Adapter<'_> {
                     );
                 }
                 self.record_struct_layout(t, id, &name);
+                let spellings = self.argument_spellings(&r.generics.types);
                 self.record_instances
                     .borrow_mut()
-                    .insert(name.clone(), (id, arguments));
+                    .insert(name.clone(), (id, arguments, spellings));
                 Type::Record { name }
             }
             a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => Type::Enum {
@@ -3803,6 +3813,7 @@ pub(super) fn decode_with_interfaces(
         user_iterator_nexts: BTreeSet::new(),
         closure_captures: BTreeMap::new(),
         callable_parameters: std::cell::RefCell::new(Vec::new()),
+        parameter_spellings: std::cell::RefCell::default(),
         copy_parameters: std::cell::RefCell::new(BTreeSet::new()),
         trait_impl_methods: BTreeMap::new(),
         trait_instances: std::cell::RefCell::default(),
@@ -3813,7 +3824,7 @@ pub(super) fn decode_with_interfaces(
         enum_instances: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
         instance_layouts: &instance_layouts,
-        instance_offsets: &instance_offsets,
+        instance_offsets: instance_offsets.as_ref(),
         record_layouts: std::cell::RefCell::default(),
         value_layouts: std::cell::RefCell::default(),
     };
@@ -4859,13 +4870,15 @@ pub(super) fn decode_with_interfaces(
     let mut laid_out = BTreeSet::new();
     // Translating fields may enqueue another batch, including recursive references.
     while !adapter.record_instances.borrow().is_empty() {
-        for (name, (id, arguments)) in adapter.record_instances.take() {
+        for (name, (id, arguments, spellings)) in adapter.record_instances.take() {
             if !laid_out.insert(name.clone()) {
                 continue;
             }
             let declarations = adapter.fields(id)?;
             let instance = arguments.into_iter().map(Some).collect();
+            let concrete = spellings.iter().all(Option::is_some);
             let field_types = adapter.with_callable_parameters(instance, || {
+                adapter.parameter_spellings.replace(spellings);
                 declarations
                     .iter()
                     .map(|field| adapter.ty(&field.ty))
@@ -4880,6 +4893,12 @@ pub(super) fn decode_with_interfaces(
             }
             let layout = adapter.record_layouts.borrow_mut().remove(&name);
             let symbolic = layout.is_none();
+            if symbolic && concrete && adapter.instance_offsets.is_none() {
+                return Err(format!(
+                    "this capture has no field offsets for `{name}`: it was made before Click \
+                     recorded them. Capture the source again with `click capture`"
+                ));
+            }
             let layout = layout.unwrap_or_else(|| value_layouts::RecordLayout {
                 size: 0,
                 alignment: least,

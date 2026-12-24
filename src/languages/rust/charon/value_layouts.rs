@@ -31,10 +31,6 @@ impl InstanceLayouts {
 pub(super) struct InstanceOffsets(BTreeMap<String, Vec<u32>>);
 
 impl InstanceOffsets {
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// The instances a monomorphic translation declares.
     pub(super) fn of(krate: &a::TranslatedCrate) -> Self {
         Self(
@@ -87,6 +83,15 @@ pub(super) fn uses_instances(krate: &a::TranslatedCrate) -> bool {
         .type_decls
         .iter()
         .any(|decl| !decl.generics.types.is_empty())
+}
+
+/// Whether the crate itself declares a generic struct.
+pub(super) fn declares_generic_struct(krate: &a::TranslatedCrate) -> bool {
+    krate.type_decls.iter().any(|decl| {
+        decl.item_meta.is_local
+            && !decl.generics.types.is_empty()
+            && matches!(decl.kind, a::TypeDeclKind::Struct(_))
+    })
 }
 
 fn declared_layout(decl: &a::TypeDecl) -> Option<(u32, u32)> {
@@ -177,17 +182,12 @@ impl Adapter<'_> {
         {
             return;
         }
-        // The function's own type parameter, at the scalar this instance
-        // takes for it.
-        let parameter = |index: usize| {
-            let parameters = self.callable_parameters.borrow();
-            scalar_spelling(parameters.get(index)?.as_ref()?)
-        };
         let layout = match t.kind() {
             a::TyKind::Adt(r) if r.generics.types.is_empty() => {
                 self.krate.type_decls.get(r.id).and_then(declared_layout)
             }
-            _ => spelling(self.krate, t, &parameter)
+            _ => self
+                .instance_spelling(t)
                 .and_then(|name| self.instance_layouts.0.get(&name).copied()),
         }
         // Rust fixes the size of an optional box, that of the box, for every
@@ -201,6 +201,27 @@ impl Adapter<'_> {
         }
     }
 
+    /// [`spelling`] of `t`, with each type parameter in scope at the type
+    /// this instance takes for it. `None` at an abstract one.
+    fn instance_spelling(&self, t: &a::Ty) -> Option<String> {
+        spelling(self.krate, t, &|index| {
+            if let Some(Some(name)) = self.parameter_spellings.borrow().get(index) {
+                return Some(name.clone());
+            }
+            scalar_spelling(self.callable_parameters.borrow().get(index)?.as_ref()?)
+        })
+    }
+
+    pub(super) fn argument_spellings(
+        &self,
+        arguments: &a::IndexVec<a::TypeVarId, a::Ty>,
+    ) -> Vec<Option<String>> {
+        arguments
+            .iter()
+            .map(|argument| self.instance_spelling(argument))
+            .collect()
+    }
+
     /// Keep the layout of `t`, an instance of the crate's generic struct
     /// `id` named `name`: the one its declaration has at every argument, or
     /// the instance's own. An instance with neither is laid out in terms.
@@ -212,13 +233,10 @@ impl Adapter<'_> {
         let layout = decl
             .and_then(|decl| Some((declared_layout(decl)?, declared_offsets(decl)?)))
             .or_else(|| {
-                let parameters = self.callable_parameters.borrow();
-                let instance = spelling(self.krate, t, &|index| {
-                    scalar_spelling(parameters.get(index)?.as_ref()?)
-                })?;
+                let instance = self.instance_spelling(t)?;
                 Some((
                     *self.instance_layouts.0.get(&instance)?,
-                    self.instance_offsets.0.get(&instance)?.clone(),
+                    self.instance_offsets?.0.get(&instance)?.clone(),
                 ))
             });
         if let Some(((size, alignment), offsets)) = layout {
