@@ -9470,7 +9470,10 @@ fn forget_produced_memory(
         .with_caller_before_transfer(caller_state.resources())
         .keeping_cells()
     });
-    let held = |cell: &Address, bytes| kept.member_holding(cell, bytes, assumptions).is_some();
+    let held = |cell: &Address| {
+        kept.member_holding(cell, crate::kernel::C_POINTER_BYTE_WIDTH, assumptions)
+            .is_some()
+    };
     let mut at_effect = post_state.clone();
     at_effect.complete_staged_memory();
     let mut clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
@@ -9487,14 +9490,7 @@ fn forget_produced_memory(
     } else {
         Vec::new()
     };
-    let mut settled = clauses.clone();
-    settle_loaded_ranges(
-        &mut settled,
-        &known,
-        &transfer.memory_effects,
-        &held,
-        assumptions,
-    );
+    settle_loaded_ranges(&mut clauses, &known, &held);
     let known = known
         .iter()
         .flat_map(|(_, ranges)| ranges)
@@ -9505,12 +9501,6 @@ fn forget_produced_memory(
             !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range.base()))
         })
     };
-    // An output whose place is unknown may hold the cell a pointer was read
-    // from, so no pointer is known to be unchanged beside one.
-    let all_placed = settled.iter().all(|(_, ranges)| placed(ranges));
-    if all_placed {
-        clauses = settled;
-    }
     let anywhere = || vec![MemoryRange::unnamed_footprint()];
     let mut produced = BTreeSet::new();
     for (plain, ranges) in &clauses {
@@ -9559,10 +9549,7 @@ fn forget_produced_memory(
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
         let mut reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
-        if all_placed {
-            let written = [transfer.memory_effects.as_slice(), &produced].concat();
-            settle_loaded_ranges(&mut reread, &clauses, &written, &held, assumptions);
-        }
+        settle_loaded_ranges(&mut reread, &clauses, &held);
         if clauses
             .iter()
             .zip(&reread)
@@ -9578,50 +9565,26 @@ fn forget_produced_memory(
     Ok((forgotten, produced))
 }
 
-/// Gives each range of `after` whose base was loaded from a cell outside
-/// `written`, or in memory the caller `held` through the call, the base
-/// `before` has: nothing wrote the cell between the two reads, so they are
-/// one pointer. Both lists hold the same clauses. A field of a class passed
-/// by value is such a cell, since the parameter is an object.
+/// Gives each range of `after` whose base was loaded from a cell the caller
+/// `held` through the call the base `before` has: the call could not write
+/// the cell, so both reads give one pointer. Both lists hold the same
+/// clauses. A field of a class passed by value is such a cell, since the
+/// parameter is an object of the caller's. That a cell lies outside the
+/// places the outputs had before is no evidence, because an output moves
+/// with the pointer it is named by.
 fn settle_loaded_ranges(
     after: &mut [(bool, Vec<MemoryRange>)],
     before: &[(bool, Vec<MemoryRange>)],
-    written: &[MemoryRange],
-    held: &dyn Fn(&Address, u32) -> bool,
-    assumptions: &PureFactContext,
+    held: &dyn Fn(&Address) -> bool,
 ) {
-    let unwritten = |cell: &Address, bytes| {
-        held(cell, bytes)
-            || written.iter().all(|range| {
-                let aliases = local_alias_ranges(std::slice::from_ref(range), assumptions);
-                let named = std::slice::from_ref(range);
-                [named, &aliases].into_iter().flatten().any(|range| {
-                    assumptions.ranges_directly_disjoint_from_access(
-                        std::slice::from_ref(range),
-                        cell,
-                        bytes,
-                    )
-                })
-            })
-    };
     for ((_, after), (_, before)) in after.iter_mut().zip(before) {
         for (after, before) in after.iter_mut().zip(before) {
             let (now, then) = (after.base(), before.base());
-            let cell = match (&now.base, &then.base) {
-                (AddressBase::Load(now), AddressBase::Load(then)) if now.cell() == then.cell() => {
-                    Some((then.cell(), crate::kernel::C_POINTER_BYTE_WIDTH))
-                }
-                (AddressBase::SliceData(now), AddressBase::SliceData(then))
-                    if now.cell() == then.cell() =>
-                {
-                    Some((then.cell(), 2 * crate::kernel::C_POINTER_BYTE_WIDTH))
-                }
-                _ => None,
-            };
-            if let Some((cell, bytes)) = cell
-                && now != then
+            if let (AddressBase::Load(load), AddressBase::Load(earlier)) = (&now.base, &then.base)
+                && load != earlier
+                && load.cell() == earlier.cell()
                 && now.offset == then.offset
-                && unwritten(cell, bytes)
+                && held(load.cell())
             {
                 *after = after.with_base(then.clone());
             }

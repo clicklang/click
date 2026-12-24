@@ -253,6 +253,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probev",
       "name": "probe",
       "parameter_type_spellings": [],
       "parameters": [],
@@ -491,6 +492,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4fill4View",
       "name": "fill",
       "parameter_type_spellings": [
         "View"

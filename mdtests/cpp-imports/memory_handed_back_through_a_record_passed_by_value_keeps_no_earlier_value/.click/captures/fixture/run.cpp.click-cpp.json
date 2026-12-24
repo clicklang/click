@@ -328,6 +328,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probev",
       "name": "probe",
       "parameter_type_spellings": [],
       "parameters": [],
@@ -396,6 +397,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4takePi",
       "name": "take",
       "parameter_type_spellings": [
         "int *"
@@ -615,6 +617,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4give4View",
       "name": "give",
       "parameter_type_spellings": [
         "View"
