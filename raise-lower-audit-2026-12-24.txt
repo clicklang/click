@@ -12,7 +12,7 @@ through those tests.
 
 The causes and sizes are judged from the audit's output, not from reading the code.
 "PR" is the pull request that added the test, not necessarily the cause.
-Fact-stability on the same commit: 0 failures of 919,085. Expansion: not finished.
+Fact-stability on the same commit: 0 failures of 919,085. Expansion: see expansion-audit-2026-12-24.txt.
 
 
 1. Integer signs: 13

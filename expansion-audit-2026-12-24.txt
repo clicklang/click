@@ -1,0 +1,57 @@
+Expansion audit on master 52ff6477, 2026-12-24
+=============================================
+
+32,504 sites passed; 0 site failures; 10 claim failures; 0 session failures.
+None of the failures in the nightlies of Dec 22 and Dec 23 is left. Four of the ten
+are regressions in older files; the other six are in tests the hunt added.
+
+
+examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23
+    REGRESSION: passes at c93806a2, fails at a754d77a
+    error: expanded source: could not locate `rbtree-augmented/rbtree_size_propagate.click:38:3` in the rewritten sidecar: rbtree-augmented/rbtree_size_propagate.click:184: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value
+    run:   click audit expansion --claim examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23 examples/rbtree/rbtree-augmented/rbtree_size_propagate.click
+
+mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1
+    test added by the hunt; fails on every commit tried that has it
+    error: retained replay: `a_call_reads_a_written_range_at_an_offset.md:30:3 (in prefix)` proof step tactic 0: `requires 0 <= 0 and 0 < (to_integer(n) - to_integer(i))` matches no obligation this step leaves open: it does not require it; it leaves open `0 <= i and i <= m`, `(to_integer(n) - to_integer(i)) <= 2147483647 and (to_integer(n) - to_integer(i)) >= -2147483648`, `0 <= 0 and 0 < (n - i)`
+    run:   click audit expansion --claim mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1 mdtests/a_call_reads_a_written_range_at_an_offset.md
+
+mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1
+    test added by the hunt; fails on every commit tried that has it
+    error: retained replay: `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)` tactic 6: `have` failed for `result == 3`: `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)` proof step tactic 6 > have body tactic 1: `close()` failed for `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)`: could not establish `result == 3`
+    run:   click audit expansion --claim mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1 mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md
+
+mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5
+    test added by the hunt; fails on every commit tried that has it
+    error: retained replay: `a_pointer_into_a_returned_struct_reads_its_values.md:41:5 (in f)` tactic 10: `have` failed for `(to_integer(first) * 10) <= 2147483647 and (to_integer(first) * 10) >= -2147483648`: `a_pointer_into_a_returned_struct_reads_its_values.md:41:5 (in f)` proof step tactic 10 > have body tactic 1 > conjunct 1 arm tactic 1: `rewrite` requires its equality to be an exact available fact
+    run:   click audit expansion --claim mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md
+
+mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5
+    test added by the hunt; fails on every commit tried that has it
+    error: retained replay: `a_signed_sum_over_a_narrowed_long_is_stated.md:21:5 (in scaled)` proof step tactic 0: `requires (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) <= 2147483647 and (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) >= -2147483648` matches no obligation this step leaves open: it does not require it; it leaves open `(to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) <= 2147483647 and (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) >= -2147483648`, `(1 + to_integer((((load<uint64>(p) as int32) * 1000) as int32))) <= 2147483647 and (1 + to_integer((((load<uint64>(p) as int32) * 1000) as int32))) >= -2147483648`
+    run:   click audit expansion --claim mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5 mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md
+
+mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5
+    test added by the hunt; fails on every commit tried that has it
+    error: retained replay: `a_signed_sum_over_a_narrowed_long_is_stated.md:28:5 (in nested)` proof step tactic 0: `requires (3 + to_integer(((load<uint64>(p) as uint32) as int32))) <= 2147483647 and (3 + to_integer(((load<uint64>(p) as uint32) as int32))) >= -2147483648` matches no obligation this step leaves open: it does not require it; it leaves open `(3 + to_integer(((load<uint64>(p) as uint32) as int32))) <= 2147483647 and (3 + to_integer(((load<uint64>(p) as uint32) as int32))) >= -2147483648`, `(to_integer(((3 + load<uint64>(p) as int32) as int32)) * 2) <= 2147483647 and (to_integer(((3 + load<uint64>(p) as int32) as int32)) * 2) >= -2147483648`, `(2 + to_integer((((3 + load<uint64>(p) as int32) * 2) as int32))) <= 2147483647 and (2 + to_integer((((3 + load<uint64>(p) as int32) * 2) as int32))) >= -2147483648`, `(to_integer(((2 + (3 + load<uint64>(p) as int32) * 2) as int32)) * 2) <= 2147483647 and (to_integer(((2 + (3 + load<uint64>(p) as int32) * 2) as int32)) * 2) >= -2147483648`, `(1 + to_integer((((2 + (3 + load<uint64>(p) as int32) * 2) * 2) as int32))) <= 2147483647 and (1 + to_integer((((2 + (3 + load<uint64>(p) as int32) * 2) * 2) as int32))) >= -2147483648`
+    run:   click audit expansion --claim mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5 mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md
+
+mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5
+    test added by the hunt; passes at 1b441d63, fails at c93806a2
+    error: expanded source: could not locate `a_struct_copy_in_a_loop_keeps_its_source.md:56:3` in the rewritten sidecar: a_struct_copy_in_a_loop_keeps_its_source.md:87: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value
+    run:   click audit expansion --claim mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5 mdtests/a_struct_copy_in_a_loop_keeps_its_source.md
+
+mdtests/memcpy_record_pointer_parameter.md:29:5
+    REGRESSION: passes at 8e462aa1, fails at 46ab8ca2 (#7833 or #7830)
+    error: retained replay: `memcpy_record_pointer_parameter.md:29:5 (in copied_key)` proof step tactic 1: could not lower `requires` entry: local `copy` has no value at this frontier; the execution has not run its assignment yet
+    run:   click audit expansion --claim mdtests/memcpy_record_pointer_parameter.md:29:5 mdtests/memcpy_record_pointer_parameter.md
+
+mdtests/memcpy_record_pointer_parameter.md:34:5
+    REGRESSION: passes at 8e462aa1, fails at 46ab8ca2 (#7833 or #7830)
+    error: retained replay: `memcpy_record_pointer_parameter.md:34:5 (in replaced_key)` proof step tactic 0: could not lower `requires` entry: native byte-view cast expects a scalar object pointer operand
+    run:   click audit expansion --claim mdtests/memcpy_record_pointer_parameter.md:34:5 mdtests/memcpy_record_pointer_parameter.md
+
+mdtests/snprintf_character_and_percent.md:31:9
+    REGRESSION: from #7771 (passes at its parent 28b3df53)
+    error: retained replay: `snprintf_character_and_percent.md:27:3 (in run)` proof step tactic 6: `requires plan() == click::c::stdio::buffer_fields(("out.c"::run.string_literal(0) as (int8 *)), 0u64, (4u64 as int32), List<VarArg>::Cons(VarArg::Arg(CArgType::Int(), pack((321 : Integer))), List<VarArg>::Nil()), List<uint64>::Nil(), 0, false, 0u64, 0u64)` matches no obligation this step leaves open: it does not require it; it leaves open `4u64 <= 2147483647u64`, `plan() == click::c::stdio::buffer_fields("out.c"::run.string_literal(0), 0u64, (4u64 as int32), List<VarArg>::Cons(VarArg::Arg(CArgType::Int(), pack(321)), List<VarArg>::Nil()), List<uint64>::Nil(), 0, false, 0u64, 0u64)`, `click::c::stdio::output_size(plan()) <= 2147483647u64`
+    run:   click audit expansion --claim mdtests/snprintf_character_and_percent.md:31:9 mdtests/snprintf_character_and_percent.md
