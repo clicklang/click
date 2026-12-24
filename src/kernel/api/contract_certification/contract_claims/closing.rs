@@ -92,7 +92,8 @@ fn forwards_representation(
         }
         matches!(argument,ProgramExpression::Variable(name) if name==parameter.binding_name())
     };
-    forwards(copy.destination_argument, expected.destination_argument)
+    (!copy.requires_initialized || expected.requires_initialized)
+        && forwards(copy.destination_argument, expected.destination_argument)
         && forwards(copy.source_argument, expected.source_argument)
         && forwards(copy.bytes_argument, expected.bytes_argument)
 }
@@ -556,10 +557,14 @@ impl ContractExitObligations {
                 if let Some(effect) = function.contract_interface().representation_copy
                     && !outcome.is_exceptional
                     && !forwards_representation(function, &execution.environment, effect)
+                    && function.representation_prefix(effect).is_none()
                 {
                     return Err(ContractClosingRefusal::Incomplete(
-                        "representation equality requires a forwarding call on the declared ranges"
-                            .into(),
+                        if effect.requires_initialized {
+                            "loop does not preserve the source fragment at each destination index and no forwarding call establishes the representation equality"
+                        } else {
+                            "representation equality requires a forwarding call on the declared ranges without a stronger initialization requirement, or an initialized source for a byte loop"
+                        }.into(),
                     ));
                 }
                 let receipts_closed = !self.context.complete_boundary

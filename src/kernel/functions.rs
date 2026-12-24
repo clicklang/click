@@ -3425,6 +3425,11 @@ fn representation_copy_initialization(
     ) {
         return Ok(None);
     }
+    if effect.requires_initialized {
+        return Err(RuntimeError::FunctionContract(
+            "representation copy requires an initialized source range".into(),
+        ));
+    }
     if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
         return Err(refusal());
     }
@@ -3451,9 +3456,8 @@ fn representation_copy_initialization(
 /// source range moves, and only when both endpoints are constant so the offset
 /// mapping and the alignment test are exact. A cell the copy would split, a
 /// symbolic range, or a misaligned destination is left alone: the destination
-/// keeps its post-havoc state, so the transfer can only add observations the
-/// copy's `click::bytes::equal` guarantee already justified. An untyped source has no
-/// cells, so a raw byte copy still establishes nothing typed.
+/// keeps its post-havoc state. The representation equality justifies the
+/// transferred observations. Numeric byte equality alone cannot supply them.
 pub(in crate::kernel) fn transfer_representation_copy_cells(
     entry_memory: &SymbolicMemory,
     argument_values: &[ProgramValue],
@@ -7873,6 +7877,7 @@ fn prepare_verified_function_call<'a>(
             .chain(&transfer.consumed_inputs),
         contract_interface
             .representation_copy
+            .filter(|effect| !effect.requires_initialized)
             .map(|effect| effect.source_input),
         &call_entry_assumptions,
         application.name == application.interface_name

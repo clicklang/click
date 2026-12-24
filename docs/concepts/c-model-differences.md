@@ -65,15 +65,16 @@ store through the copied pointer was visible through `q` in this probe.
 | Compare pointer representations with `memcmp` | Compares unsigned characters (§7.24.4.1). | Equal | Equal | Individual pointer bytes are opaque. Address equality grants no bounds. |
 | Store through `a + 1` after the bytes matched (mode 0) | Undefined (§6.5.6p8). | Returned 1, stored 2 | Returned 1, stored 2 | Refuses the one-past store. |
 | Copy `q` into `p` with `memcpy` (mode 1) | Copies the object representation (§6.2.6.1p4, §7.24.2.1). | 2 | 2 | Preserves complete pointer cells for supported copies. |
-| Copy each `unsigned char` directly (mode 2) | Character access and representation copying are supported (§6.5p6–7, §6.2.6.1p4). | 2 | 2 | Refuses a byte load from a pointer cell. |
-| Copy with `s[i] ^ 0` (mode 3) | Preserves the number (§6.5.11). C11 gives no explicit provenance rule for XOR. | 2 | 2 | Same byte-load refusal. |
-| Skip stores where bytes already match (mode 4) | Equal final byte values alone do not specify how to combine pointer origins. | 2 | 2 | Same byte-load refusal. |
+| Copy each `unsigned char` directly (mode 2) | Character access and representation copying are supported (§6.5p6–7, §6.2.6.1p4). | 2 | 2 | Verifies the initialized byte loop. A numeric read of a pointer byte still fails. |
+| Copy with `s[i] ^ 0` (mode 3) | Preserves the number (§6.5.11). C11 gives no explicit provenance rule for XOR. | 2 | 2 | No representation proof for XOR. |
+| Skip stores where bytes already match (mode 4) | Equal final byte values alone do not specify how to combine pointer origins. | 2 | 2 | No representation proof for a skipped store. |
 
 Click's column describes the relevant operations in isolation. See the
 regressions for [adjacency](https://github.com/clicklang/click/blob/master/mdtests/a_one_past_the_end_pointer_is_not_compared_with_another_object.md),
 [access after comparison](https://github.com/clicklang/click/blob/master/mdtests/address_equality_does_not_grant_access_to_a_one_past_pointer.md),
 [one-past stores](https://github.com/clicklang/click/blob/master/mdtests/a_store_one_past_an_owned_global_array_is_refused.md),
-[complete copies](https://github.com/clicklang/click/blob/master/mdtests/memcpy_record_pointer_parameter.md)
+[complete copies](https://github.com/clicklang/click/blob/master/mdtests/memcpy_record_pointer_parameter.md),
+[handwritten copies](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
 and [pointer byte reads](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_pointer_bytes_refused.md).
 
 ### Why byte equality alone cannot restore a pointer

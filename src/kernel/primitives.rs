@@ -7615,6 +7615,7 @@ impl Ord for FunctionContract {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
     pub(super) source_input: usize,
+    pub(super) requires_initialized: bool,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).

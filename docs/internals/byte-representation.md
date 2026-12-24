@@ -81,15 +81,42 @@ memory. Only the selected source may contain unwritten bytes. The
 and assumed calls use the same transfer. Neither the spelling of the
 function nor matching the library declaration supplies the effect.
 
-Body certification currently supports a single direct forwarding call
+One way to certify the body is a single direct forwarding call
 with plain arguments and an optional simple return. The call supplies the
 actual copied ranges. Closing the contract checks these against the
 parameters at entry. Restricting the body prevents an intervening write or
 a read of unwritten source bytes. See
 [`representation_wrapper.md`](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
 and [the no-op control](https://github.com/clicklang/click/blob/master/mdtests/representation_noop.md).
-Arbitrary expressions over snapshots and handwritten loops remain outside
-this subset.
+A wrapper forwarding to a contract that requires initialization must retain
+that requirement.
+
+### Handwritten byte loops
+
+[The checked loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+adds `requires initialized(s[0..n]);` to the contract. This requires the
+entire source span to be initialized, including any padding it covers.
+The caller can supply a live pointer cell without exposing a numeric
+value for any individual byte. The precondition is currently available
+only for the source range of a representation copy.
+
+The loop can state
+`invariant representation(d[0..i]) == representation(s[0..i]);`.
+The kernel checks this induction on the lowered C statements. The prefix
+starts empty. The guard is `i < n` and the update increments the
+`uint64` index by one. A store of `s[i]` to `d[i]`, optionally through
+one unchanged byte local, preserves the previous prefix and the disjoint
+source. This extends the prefix by one. At exit it covers the requested
+range. The ordinary loop proof checks access and termination.
+
+Closing the contract proves the induction even when the invariant is
+implicit. This rule needs constant space in the number of
+bytes. It does not unroll the loop or retain earlier stores. Arithmetic
+on the byte, a skipped store or an additional write falls outside the
+rule. Partial calls cannot establish a complete pointer cell. General
+snapshot expressions and combining fragments across calls remain open.
+
+### Typed observations after a call
 
 After the call invalidates the destination range,
 `transfer_representation_copy_cells` in `src/kernel/functions.rs` copies
@@ -352,6 +379,9 @@ The regressions measure deterministic work at four or more sizes, under the
 - `src/scaling_tests/kernel/tests/byte_view_tests.rs`:
   `containing_cell_lookup_work_is_independent_of_unrelated_cells` and
   `declared_word_read_representation_ignores_unrelated_memory`;
+- `representation_prefix_step` in the surface scaling tests varies the
+  prefix length from 8 to 512 for a successful copy, a missing store and
+  an overwrite. Each proof checks one symbolic iteration.
 - `src/scaling_tests/surface/tests/scaling_tests.rs` (all nightly): the frozen round trip
   with the marginal work of one extra copy beside 2, 4, 8, and 16 unrelated
   live allocations

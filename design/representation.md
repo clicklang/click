@@ -3,8 +3,8 @@
 ## Design check
 
 - **Part** — Fast. Surface lowering, call application, memory and explicit
-  proof steps. Direct forwarding is implemented for C. The sequence
-  operations and loop proof remain proposed.
+  proof steps. C supports direct forwarding and a restricted initialized byte loop.
+  General sequence operations remain proposed.
 - **Why this part** — An expanded proof must still know what a call promises
   and which value a store preserves. No search is needed to select the source.
 - **Fast** — Resolve each range against the contract's exact input ranges
@@ -12,8 +12,8 @@
   by block and offset interval, the destination declaration by block and
   initialization by the selected range. Index proof observations by memory
   version and range. See [cost checks](#cost-checks) for growth tests.
-- **Slow** — No new search or search budget. Expansion prints the equality
-  and the explicit slice and join steps below. A missing premise fails locally.
+- **Slow** — No new search or search budget. Expansion preserves the written
+  prefix invariant. Explicit slice and join steps remain proposed.
 - **Fact-stable** — Operands, memory versions and C operations determine
   terms. Facts may discharge extent, separation and access obligations.
   Numeric equality never chooses a different representation.
@@ -184,13 +184,15 @@ declaration without making arbitrary C reads of pointer bytes legal.
 
 ## Second proof target: a handwritten loop
 
-Start with initialized storage, including complete live pointer values.
-Use a stronger source precondition for this proof than for libc. A view alone
-does not establish initialization. A test for initialization must allow
-opaque initialized fragments without requiring a numeric read. Confirm that
-the chosen specification operation has this meaning before using it.
-Leave a loop over padding or unwritten bytes unverified until its C load
-semantics are settled.
+[The implemented proof](../docs/internals/byte-representation.md#handwritten-byte-loops)
+uses `requires initialized(src[0..n]);` and checks one symbolic iteration
+at contract closing. The singleton join is internal to that rule.
+
+The source precondition is stronger than libc's. A view alone can cover
+unwritten bytes in a representation copy. The loop requires initialization
+across the whole span, checked from storage metadata. This admits complete
+live pointer values without requiring a numeric read. The verifier refuses
+a loop over unwritten bytes, including uninitialized padding.
 
 ```c
 void copy(unsigned char *dst, const unsigned char *src, size_t n) {
@@ -199,7 +201,7 @@ void copy(unsigned char *dst, const unsigned char *src, size_t n) {
 }
 ```
 
-Under disjoint ownership and a stable source view the proposed invariant is
+Under disjoint ownership and a stable source view the supported invariant is
 
 ```click
 loop {
@@ -265,9 +267,10 @@ Add deterministic work tests using `instrumentation::measure_deterministic_work`
   same-block cells outside the span over 8, 32, 128 and 512, including misses.
 - `representation_copy_span` varies complete cells transferred over 4, 8,
   16, 32 and 64. Include partial endpoints and sparse ranges.
-- `representation_prefix_step` measures one join, one missing premise and
-  one overwritten-fragment refusal after 8, 32, 128 and 512 earlier stores.
-  Measure the full loop separately to catch repeated prefix traversal.
+- `representation_prefix_step` measures the whole symbolic loop with counts
+  of 8, 32, 128 and 512 for a direct copy through a temporary, a missing
+  store and an overwrite. The induction stores no history. If individual
+  fragment updates are added, measure each step after unrelated stores too.
 
 Run the fact-stability audit before and after implementing lowering. Keep
 existing scan boundaries unchanged. The [verifier design](../docs/internals/verifier-design.md)

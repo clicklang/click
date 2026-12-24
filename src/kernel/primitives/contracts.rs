@@ -1821,6 +1821,7 @@ impl ProgramFunction {
     pub fn with_representation_copy(
         mut self,
         [dst, src, len]: [usize; 3],
+        requires_initialized: bool,
     ) -> Result<Self, &'static str> {
         let interface = Arc::make_mut(&mut self.contract_interface);
         let parameters = &interface.parameters;
@@ -1884,6 +1885,7 @@ impl ProgramFunction {
             destination_argument: dst,
             source_argument: src,
             bytes_argument: len,
+            requires_initialized,
             source_input: source_input.ok_or("representation copy needs an exact source view")?,
         });
         Ok(self)

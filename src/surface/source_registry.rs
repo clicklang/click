@@ -647,6 +647,7 @@ mod tests {
     ) -> FunctionBlock {
         FunctionBlock {
             representation_copy: None,
+            representation_initialized: false,
             body: Default::default(),
             program_object_names: Default::default(),
             local_object_names: Default::default(),

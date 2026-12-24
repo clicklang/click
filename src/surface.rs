@@ -1826,6 +1826,7 @@ impl ClickFunctionParameterType {
 pub struct FunctionBlock {
     /// Final and entry byte spans, in signature parameter order.
     representation_copy: Option<[usize; 3]>,
+    representation_initialized: bool,
     /// Where the parser read this block's clauses.
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.
@@ -2227,6 +2228,7 @@ impl std::fmt::Debug for StructuralClause {
             .field("scope", &data.scope)
             .field("resources", &data.resources)
             .field("initialize_proof", &data.initialize_proof)
+            .field("representation_prefix", &data.representation_prefix)
             .field("preserve_proof", &data.preserve_proof)
             .field("otherwise_proof", &data.otherwise_proof)
             .field("ensuring", &data.ensuring)
@@ -2245,6 +2247,7 @@ pub struct StructuralClauseData {
     /// It excludes a `decreases` clause and requires the enclosing function
     /// to be declared `diverges` too.
     diverges: bool,
+    representation_prefix: Option<[String; 3]>,
     items: Vec<StructuralItem>,
     /// The proof locals in scope where a frontier loop clause was written: a
     /// proof `match` arm's bindings, `let { ... } = unfold(...)` names, call-result

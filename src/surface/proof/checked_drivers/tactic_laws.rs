@@ -327,6 +327,11 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             ))
         })?;
 
+    if let Some(prefix) = &loop_template.representation_prefix {
+        annotated
+            .select_representation_prefix(&current_loop, prefix)
+            .map_err(|message| ClickError::new(message.to_string()))?;
+    }
     let loop_certificates = std::cell::RefCell::new(LoopProofCertificates::default());
     let loop_source = FrontierLoopProofSource::new(
         loop_template,

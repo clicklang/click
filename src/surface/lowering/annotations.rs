@@ -1877,7 +1877,7 @@ impl FunctionBlock {
             return Ok(function);
         };
         function
-            .with_representation_copy(indices)
+            .with_representation_copy(indices, self.representation_initialized)
             .map_err(|message| {
                 resource_fact_type_error(message.to_string())
                     .at_declaration(self.signature().name())

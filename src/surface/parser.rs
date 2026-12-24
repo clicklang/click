@@ -5444,6 +5444,7 @@ impl Parser {
         // its claim label counts it among.
         let mut allocates_result = false;
         let mut representation_copy = None;
+        let mut initialized_range = None;
         let mut ensure_kinds = Vec::new();
         let mut clause_positions = Vec::new();
         let mut exceptional_ensures = Vec::new();
@@ -5595,6 +5596,17 @@ impl Parser {
                         continue;
                     }
                     self.push_contract_let(&mut contract_lets, binding);
+                }
+                Some("requires") if self.starts_byte_range("initialized") => {
+                    if initialized_range.is_some() || self.in_contract_definition {
+                        return Err(self.error(
+                            "expected one initialized source on a direct representation contract",
+                        ));
+                    }
+                    self.position += 1;
+                    let (_, base, count) = self.byte_range("initialized")?;
+                    self.expect(Token::Semicolon)?;
+                    initialized_range = Some((base, count));
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
@@ -6005,7 +6017,7 @@ impl Parser {
                             .map_err(|message| self.error(message))?,
                     );
                 }
-                Some("ensures") if self.starts_representation_equality() => {
+                Some("ensures") if self.starts_byte_range("representation") => {
                     if representation_copy.is_some() || self.in_contract_definition {
                         return Err(self.error("expected a single representation equality on a direct function contract"));
                     }
@@ -6166,6 +6178,15 @@ impl Parser {
                 "`{}` is declared `diverges` and cannot also carry a function-level `decreases` clause",
                 signature.name()
             )));
+        }
+        if let Some((source, count)) = &initialized_range
+            && !representation_copy.is_some_and(|[_, s, n]| {
+                &parameter_names_in_order[s] == source && &parameter_names_in_order[n] == count
+            })
+        {
+            return Err(
+                self.error("initialized range must match the source of a representation equality")
+            );
         }
         if !signature.diverges() {
             let mut loop_clauses = Vec::new();
@@ -6343,6 +6364,7 @@ impl Parser {
         }
         Ok(FunctionBlock {
             representation_copy,
+            representation_initialized: initialized_range.is_some(),
             body: DeclarationBody {
                 name: name_position,
                 grouped_proof: grouped_proof.as_ref().and(grouped_proof_position),
@@ -9557,25 +9579,23 @@ impl Parser {
         }
     }
 
-    fn starts_representation_equality(&self) -> bool {
+    fn starts_byte_range(&self, operation: &str) -> bool {
         let mut tokens = &self.tokens[self.position + 1..];
-        if matches!(tokens, [Token::Ident(name), Token::LParen, ..] if name=="old") {
+        if matches!(tokens, [Token::Ident(name), Token::LParen, ..] if name=="old" && operation=="representation")
+        {
             tokens = &tokens[2..];
         }
         matches!(tokens, [Token::Ident(name), Token::LParen, Token::Ident(_), Token::LBracket,
-            Token::Number(_) | Token::UInt64Number(_), Token::DotDot, ..] if name == "representation")
+            Token::Number(_) | Token::UInt64Number(_), Token::DotDot, ..] if name == operation)
     }
 
-    fn representation_span(
-        &mut self,
-        parameters: &[String],
-    ) -> Result<(bool, usize, usize), ClickError> {
+    fn byte_range(&mut self, operation: &str) -> Result<(bool, String, String), ClickError> {
         let old = self.peek_ident() == Some("old");
         if old {
             self.position += 1;
             self.expect(Token::LParen)?;
         }
-        self.expect_ident_spelling("representation")?;
+        self.expect_ident_spelling(operation)?;
         self.expect(Token::LParen)?;
         let base = self.expect_ident("byte pointer parameter")?;
         self.expect(Token::LBracket)?;
@@ -9591,6 +9611,14 @@ impl Parser {
         if old {
             self.expect(Token::RParen)?;
         }
+        Ok((old, base, count))
+    }
+
+    fn representation_span(
+        &mut self,
+        parameters: &[String],
+    ) -> Result<(bool, usize, usize), ClickError> {
+        let (old, base, count) = self.byte_range("representation")?;
         let index = |name: &str| {
             parameters.iter().position(|p| p == name).ok_or_else(|| {
                 self.error(format!(
@@ -12294,6 +12322,7 @@ impl Parser {
             let mut decreases = None;
             let mut initialize_proof = None;
             let mut preserve_proof = None;
+            let mut representation_prefix = None;
             let mut otherwise_proof = None;
             let enclosing_name_context = self.loop_name_context.take();
             // The loop's pass count, an Integer, is in scope in its clauses
@@ -12421,6 +12450,25 @@ impl Parser {
                     self.skip_redundant_semicolon();
                     continue;
                 }
+                if self.peek_ident() == Some("invariant")
+                    && self.starts_byte_range("representation")
+                {
+                    self.position += 1;
+                    let (old, left, i) = self.byte_range("representation")?;
+                    self.expect(Token::EqualEqual)?;
+                    let (other_old, right, j) = self.byte_range("representation")?;
+                    self.expect(Token::Semicolon)?;
+                    if representation_prefix.is_some()
+                        || old
+                        || other_old
+                        || i != j
+                        || left == right
+                    {
+                        return Err(self.error("expected one representation invariant on distinct current ranges with the same endpoint"));
+                    }
+                    representation_prefix = Some([left, right, i]);
+                    continue;
+                }
                 items.extend(self.parse_region_proof_items()?);
             }
             self.expect(Token::RBrace)?;
@@ -12446,6 +12494,7 @@ impl Parser {
                     label,
                     decreases,
                     diverges,
+                    representation_prefix,
                     items,
                     resources,
                     initialize_proof,
