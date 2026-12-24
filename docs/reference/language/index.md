@@ -3137,7 +3137,11 @@ resource keeps it (`mdtests/two_instances_with_equal_arguments_each_keep_their_p
 Two of them never have equal witnesses by their arguments alone
 (`mdtests/two_instances_received_with_equal_arguments_hide_different_pointers_rejected.md`).
 `unfold(r(0))` opens the last one folded or received
-(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`).
+(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`), and a contract
+that names them, `consumes s: r(0); consumes t: r(0);`, lets the proof choose
+(`mdtests/a_name_chooses_which_of_two_equal_instances_opens.md`). The same holds
+for a resource whose body owns one that binds a witness, at any depth
+(`mdtests/two_equal_resources_keep_the_pointers_nested_in_them.md`).
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in

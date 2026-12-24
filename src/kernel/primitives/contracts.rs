@@ -2355,6 +2355,7 @@ impl CompositeResourceDefinition {
             contains_mutex_authority: false,
             has_a_view: false,
             nests_a_view: false,
+            hides_pointer: false,
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
@@ -6072,18 +6073,28 @@ pub struct PreparedCompositeResourceDefinitions {
     need_entry_cases: bool,
 }
 
-/// Whether `clause` names a resource of `definitions`, sorted by name, whose
-/// body hides a pointer.
+/// Whether `name` is a resource of `definitions`, sorted by name, that hides a
+/// pointer, in its body or in a resource its body owns.
+pub fn declared_resource_hides_pointer(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    definitions
+        .binary_search_by(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name().cmp(name)
+        })
+        .is_ok_and(|index| definitions[index].hides_pointer)
+}
+
 fn clause_hides_pointer(
     clause: &ResourceSpec,
     definitions: &[CompositeResourceDefinition],
 ) -> bool {
     clause.family() == ResourceFamily::Composite
-        && clause.declared_name().is_some_and(|name| {
-            definitions
-                .binary_search_by(|definition| definition.name().cmp(name))
-                .is_ok_and(|index| !definitions[index].witnesses().is_empty())
-        })
+        && clause
+            .declared_name()
+            .is_some_and(|name| declared_resource_hides_pointer(name, definitions))
 }
 
 /// Mark the `clauses` that name a resource of `definitions`, sorted by name,

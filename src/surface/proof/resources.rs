@@ -3616,12 +3616,17 @@ fn fold_composite_resources_on_outcome_with_facts(
                 || current
                     .resources()
                     .satisfies_fact(&target, pure_facts.assumptions())
-                    && (composite_body.witnesses().is_empty()
-                        || matches!(
-                            target.resource(),
-                            Resource::Composite { name, arguments }
-                                if current.population_body_is_open(name, arguments)
-                        ));
+                    && (!crate::kernel::resource_hides_pointer(
+                        target.resource(),
+                        crate::surface::verification::compiled_composite_resource_definitions(
+                            resource_environment,
+                            spec_definitions,
+                        )?,
+                    ) || matches!(
+                        target.resource(),
+                        Resource::Composite { name, arguments }
+                            if current.population_body_is_open(name, arguments)
+                    ));
             if held_beside_its_body {
                 // The folded resource was held while its body was open, so
                 // nothing named before it closes speaks of the body.

@@ -15953,6 +15953,19 @@ fn witness_key(definition: &CompositeResourceDefinition, arguments: &ResourceArg
     hasher.finish()
 }
 
+/// Whether `resource` hides a pointer, in its body or in a resource its body
+/// owns.
+pub fn resource_hides_pointer(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    matches!(
+        resource,
+        Resource::Composite { name, .. }
+            if crate::kernel::declared_resource_hides_pointer(name, definitions)
+    )
+}
+
 /// The definition of `resource`, when its body hides a pointer.
 fn hiding_definition<'d>(
     resource: &Resource,
@@ -16001,7 +16014,7 @@ pub fn select_opened_instance(
     });
     let opened = resource.clone().with_instance_mark(InstanceMark {
         identity: Some(identity),
-        hides_pointer: hiding.is_some(),
+        hides_pointer: resource_hides_pointer(resource.resource(), definitions),
     });
     if let (Some((definition, arguments)), Some(key)) = (hiding, key) {
         state.select_instance(key, identity);
@@ -16080,7 +16093,7 @@ pub fn choose_fold_witnesses(
     let identity = HeldInstance::fresh();
     let folded = composite.clone().with_instance_mark(InstanceMark {
         identity: Some(identity),
-        hides_pointer: hiding.is_some(),
+        hides_pointer: resource_hides_pointer(composite.resource(), definitions),
     });
     let Some((definition, arguments)) = hiding else {
         return Some(folded);

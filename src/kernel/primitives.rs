@@ -232,9 +232,9 @@ mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
 pub use contracts::PreparedCompositeResourceDefinitions;
-pub use contracts::mark_clauses_hiding_pointers;
 pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
+pub use contracts::{declared_resource_hides_pointer, mark_clauses_hiding_pointers};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
@@ -7023,6 +7023,11 @@ pub struct CompositeResourceDefinition {
     /// depth. The body's own `views` clauses do not count. Computed when
     /// definitions are installed.
     pub(super) nests_a_view: bool,
+    /// Whether the body binds a pointer its arguments do not say, or owns a
+    /// resource that does, at any depth. Two such resources with equal
+    /// arguments are different instances. Computed when definitions are
+    /// installed.
+    pub(super) hides_pointer: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
