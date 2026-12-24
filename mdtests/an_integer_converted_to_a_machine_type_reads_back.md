@@ -6,10 +6,9 @@ conversion is the count: `integer_cast_identity` reads
 `to_integer(to_uint64(z))` as `z` from `z`'s two bounds inside `uint64`'s
 range, stated once for every format, and the omitted proof plans it with no
 library law in scope. The second theorem converts at `int8` and the third at
-`uint128`, which has no operations but has the conversion. The last is
-refused before any proof: without the upper bound, `to_uint8(z)` owes `z`'s
-range where it is stated, so the identity is never read for a `z` outside
-it.
+`uint128`. The last is refused before any proof. Without the upper bound,
+`to_uint8(z)` owes `z`'s range where it is stated, so the identity is
+never read for a `z` outside it.
 
 ```c filename=bytes.c
 #include <stdint.h>

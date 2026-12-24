@@ -15,7 +15,7 @@ use super::*;
 /// record alone: per-element `defined` evidence is looked up only for ranges
 /// this small, so the work stays proportional to the clause, not to a large
 /// array.
-const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
+pub(super) const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
 /// proof obligation when their initialization records are insufficient.
