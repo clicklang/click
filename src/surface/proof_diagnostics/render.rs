@@ -30,8 +30,8 @@ pub(in crate::surface) use surface::source_click_call;
 pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
-// pack(0) already means an int32. A constructor can infer the type of
-// a null pointer from its field but a package must spell the cast.
+// A constructor can take a null pointer's type from its field. A
+// package must spell the cast since pack(0) holds an Integer.
 fn packed_null_pointer(option: &crate::kernel::AlgebraicType) -> Option<String> {
     let [key @ AlgebraicValueType::Program(ty)] = option.arguments() else {
         return None;

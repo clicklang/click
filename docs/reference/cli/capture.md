@@ -201,6 +201,13 @@ The lock records the pinned front end, not the build that ran: its front-end
 was packaged. Every exporter that passes the handshake therefore writes the
 same lock and artifacts for the same inputs, on any machine.
 
+Loading a C++ unit compares the recorded front end with the pinned one and
+refuses any other with ``run `click capture` to prepare it again``, even when
+no input changed: an exporter decides what C++ Click accepts, so a capture by
+an earlier one may hold a program the current one refuses. Ordinary
+`click verify` refreshes such a capture; `click verify --locked` fails
+(`a_capture_by_another_front_end_is_refused` in `src/languages/cpp/import.rs`).
+
 ### C++ unit arguments
 
 For both C and C++, a separate option value or translation unit name must
@@ -649,8 +656,13 @@ That refuses `weak`, whose definition the linker may replace, `alias` and
 `ifunc`, and `target` and `target_clones`, whose call runs the version the
 processor selects. An `asm` label and `#pragma redefine_extname`, which make a
 call run the function another symbol names, are refused on any function outside
-a system header's own declarations, and so is file-scope assembly outside system
-headers. Any other kind of namespace-scope declaration the exporter does not
+a system header's own declarations, and so is assembly, at file scope or in any
+function, selected or not. A file found in a system include directory may
+contain assembly that only runs instructions, with no directive but `.globl`, no
+`=` and no named label; a line marker or `#pragma GCC system_header` does not
+make another file one. No function or variable the unit defines may have an
+`asm` label, except a `register` variable, and a label or section name may hold
+only a name. Any other kind of namespace-scope declaration the exporter does not
 know, such as `#pragma comment`, is refused by name
 (`source_meaning_the_artifact_cannot_record_is_refused`). A function declared in
 a system header is an axiom whose contract Click supplies, so the attributes

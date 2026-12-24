@@ -290,13 +290,51 @@ pub(super) fn checked_access_mode_refinement_adapter(
     else {
         return Ok(Some(false));
     };
-    Ok(Some(resource_context_definitionally_contains(
-        &recovered,
-        &promised,
-        &[],
-        &contract_post.program_point(),
-        assumptions,
-    )))
+    Ok(Some(
+        resource_context_after_supplying(
+            &recovered,
+            &promised,
+            &[],
+            &contract_post.program_point(),
+            assumptions,
+        )
+        .is_some_and(|unclaimed| {
+            unclaimed_owner(&unclaimed, [contract, function], assumptions).is_none()
+        }),
+    ))
+}
+
+/// Whether a caller may lose this resource without notice, as a function may
+/// at its own exit: memory, abstract resources and folded resources over
+/// memory, but not an allocation or a counted member.
+fn may_be_given_up(resource: &Resource, interfaces: [&FunctionContractInterface; 2]) -> bool {
+    match resource {
+        Resource::Memory(_) => true,
+        Resource::Composite { name, .. } => interfaces
+            .iter()
+            .find_map(|interface| interface.composite_resource_definition(name))
+            .is_some_and(|body| !body.may_own_allocation() && !body.reaches_population()),
+        Resource::Token { name, .. } => interfaces
+            .iter()
+            .any(|interface| interface.is_ordinary_abstract_family(name)),
+        _ => false,
+    }
+}
+
+/// A resource the implementation leaves that the target does not return, and
+/// that its caller would have to know about.
+fn unclaimed_owner<'a>(
+    unclaimed: &'a ResourceContext,
+    interfaces: [&FunctionContractInterface; 2],
+    assumptions: &PureFactContext,
+) -> Option<&'a ResourceFact> {
+    unclaimed.facts().iter().find(|fact| {
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(fact, ResourceFact::Own(resource, _) if !may_be_given_up(resource, interfaces))
+            && !fact.owned_quantity_stored().is_some_and(|quantity| {
+                crate::kernel::stored_quantity_is_zero(quantity, assumptions)
+            })
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -320,7 +358,7 @@ pub(super) fn exact_resource_interfaces_match(
         .iter()
         .zip(function.resource_requires())
     {
-        let contract_resource = match evaluate_function_resource_spec_with_entry(
+        let contract_fact = match evaluate_function_resource_spec_with_entry(
             contract_entry,
             contract_entry,
             contract_resource,
@@ -330,7 +368,7 @@ pub(super) fn exact_resource_interfaces_match(
             Ok(resource) => resource,
             Err(_) => return Ok(false),
         };
-        let function_resource = match evaluate_function_resource_spec_with_entry(
+        let function_fact = match evaluate_function_resource_spec_with_entry(
             function_entry,
             function_entry,
             function_resource,
@@ -340,10 +378,36 @@ pub(super) fn exact_resource_interfaces_match(
             Ok(resource) => resource,
             Err(_) => return Ok(false),
         };
-        if contract_resource != function_resource {
+        if contract_fact != function_fact
+            || !clause_fits(
+                &contract_fact,
+                [contract, function],
+                (contract_resource, contract_entry, contract_entry),
+                (function_resource, function_entry, function_entry),
+                assumptions,
+                budget,
+            )?
+        {
             return Ok(false);
         }
     }
+    // The clauses left are read where the implementation has returned, so its
+    // guarantees may relate their guards. They say nothing about its inputs.
+    let mut returned = assumptions.clone();
+    if function
+        .resource_ensures()
+        .iter()
+        .any(|resource| resource.guard().is_some())
+    {
+        assume_contract_propositions(
+            function_post,
+            function_entry,
+            function.contract_ensures(),
+            &mut returned,
+            budget,
+        )?;
+    }
+    let assumptions = &returned;
     for (contract_resource, function_resource) in contract
         .resource_ensures()
         .iter()
@@ -353,7 +417,7 @@ pub(super) fn exact_resource_interfaces_match(
             ResourceStateSource::Entry => contract_entry,
             ResourceStateSource::Current | ResourceStateSource::Post => contract_post,
         };
-        let contract_resource = match evaluate_function_resource_spec_with_entry(
+        let contract_fact = match evaluate_function_resource_spec_with_entry(
             contract_entry,
             contract_state,
             contract_resource,
@@ -367,7 +431,7 @@ pub(super) fn exact_resource_interfaces_match(
             ResourceStateSource::Entry => function_entry,
             ResourceStateSource::Current | ResourceStateSource::Post => function_post,
         };
-        let function_resource = match evaluate_function_resource_spec_with_entry(
+        let function_fact = match evaluate_function_resource_spec_with_entry(
             function_entry,
             function_state,
             function_resource,
@@ -377,11 +441,96 @@ pub(super) fn exact_resource_interfaces_match(
             Ok(resource) => resource,
             Err(_) => return Ok(false),
         };
-        if contract_resource != function_resource {
+        if contract_fact != function_fact
+            || !clause_fits(
+                &contract_fact,
+                [contract, function],
+                (function_resource, function_entry, function_state),
+                (contract_resource, contract_entry, contract_state),
+                assumptions,
+                budget,
+            )?
+        {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether `supplier` gives `fact` wherever `receiver` takes it. Where it
+/// gives more, the rest must be a resource a caller may lose.
+fn clause_fits(
+    fact: &ResourceFact,
+    interfaces: [&FunctionContractInterface; 2],
+    supplier: (&ResourceSpec, &ExecutionState, &ExecutionState),
+    receiver: (&ResourceSpec, &ExecutionState, &ExecutionState),
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    if !clause_supplies(supplier, receiver, assumptions, budget)? {
+        return Ok(false);
+    }
+    match fact {
+        ResourceFact::Own(resource, _) if !may_be_given_up(resource, interfaces) => {
+            clause_supplies(receiver, supplier, assumptions, budget)
+        }
+        _ => Ok(true),
+    }
+}
+
+/// Whether `supplier` applies wherever `receiver` does, for two clauses over
+/// the same resource. A clause with no `if` always applies. Each side is the
+/// clause with its entry and evaluation states. The guards may be written
+/// differently: the supplier's is decided once, under the receiver's.
+fn clause_supplies(
+    supplier: (&ResourceSpec, &ExecutionState, &ExecutionState),
+    receiver: (&ResourceSpec, &ExecutionState, &ExecutionState),
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    let Some(supplier_guard) = supplier.0.guard() else {
+        return Ok(true);
+    };
+    let mut lower = |guard, entry, state| {
+        lower_spec_proposition_at_state_with_loop_entry(
+            state,
+            guard,
+            Some(entry),
+            assumptions,
+            budget,
+        )
+    };
+    let supplied = lower(supplier_guard, supplier.1, supplier.2)?;
+    let [supplied] = supplied.as_slice() else {
+        return Ok(false);
+    };
+    let mut where_received = assumptions.clone();
+    if let Some(receiver_guard) = receiver.0.guard() {
+        let received = lower(receiver_guard, receiver.1, receiver.2)?;
+        if let [received] = received.as_slice() {
+            if supplied.proposition == received.proposition {
+                return Ok(true);
+            }
+            assume_contract_proposition(&mut where_received, received.proposition.clone());
+        }
+        if evaluate_guarded_contract_condition_with_loop_entry(
+            receiver_guard,
+            receiver.2,
+            Some(receiver.1),
+            assumptions,
+            budget,
+        ) == Some(false)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(evaluate_guarded_contract_condition_with_loop_entry(
+        supplier_guard,
+        supplier.2,
+        Some(supplier.1),
+        &where_received,
+        budget,
+    ) == Some(true))
 }
 
 fn resource_fact_supports_framed_refinement(resource: &ResourceFact) -> bool {
@@ -525,15 +674,20 @@ fn framed_resource_transition_refines(
             ));
         }
     };
-    if !resource_context_definitionally_contains(
+    let Some(unclaimed) = resource_context_after_supplying(
         &concrete_output,
         &contract_ensures,
         &[],
         &contract_post.program_point(),
         assumptions,
-    ) {
+    ) else {
         return Err(Incompatible(
             "the source contract does not return the resources promised by the target contract",
+        ));
+    };
+    if unclaimed_owner(&unclaimed, [contract, function], assumptions).is_some() {
+        return Err(Incompatible(
+            "the source contract leaves a resource that the target contract does not return",
         ));
     }
     Ok(())

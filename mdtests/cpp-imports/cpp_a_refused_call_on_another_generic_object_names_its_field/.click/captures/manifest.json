@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "box.cpp": {
+              "compilation_database_sha256": "5446b7113507b62d34a5c7a07f485f1482bf373f4030cc65e6a3d520b2dd48da",
+              "dependencies": {},
+              "logical_source_sha256": "73f802151c1da23e413f23ccef20518440ee2fe68ae848ce5d93a5f0bb6c2554",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "box.cpp",
+                  "-o",
+                  "box.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "box.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "73f802151c1da23e413f23ccef20518440ee2fe68ae848ce5d93a5f0bb6c2554"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
+          "name": "clang"
+        },
+        "sources": {
+          "box.cpp": {
+            "artifact": {
+              "bytes": 14647,
+              "path": ".click/captures/fixture/box.cpp.click-cpp.json",
+              "sha256": "5c9686fbe73aed66b906ed10eb9ce3dfe563880f2d6b59287df5c3a41831ee8e"
+            },
+            "identity": "3122f8d6c590062f4e3cfd3b1a1795fb140b774070c7c6f4cf0b04e2e2cd48fb",
+            "inputs": {
+              "$unit/box.cpp": "73f802151c1da23e413f23ccef20518440ee2fe68ae848ce5d93a5f0bb6c2554"
+            }
+          }
+        },
+        "unit": "784572b9962753e35285819a6ffa3bb6bcad57fcd1da87d759bce9965c3a1f76"
+      }
+    }
+  }
+}

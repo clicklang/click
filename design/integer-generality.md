@@ -2,9 +2,8 @@
 
 The inference cleanup started at `e85f9533c7`, after arithmetic inference
 in generic calls and type observations, inline type contexts and the
-[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). Steps 1 through 4
-of the [cleanup](#inference-cleanup-and-acceptance) are implemented.
-The change to unconstrained literal defaults remains a proposal.
+[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). All five steps
+of the [inference cleanup](#inference-cleanup-and-acceptance) are implemented.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
 describes the current rules.
 
@@ -164,11 +163,15 @@ widens its operand first. Separation proofs in the string examples and
 memory fixtures keep their `int32` index calculations. A signed sum still
 owes its intermediate range checks when evaluated.
 
-The separate literal-default migration remains open. Today
-`let n = 1 + 2;` gives `Integer` and `type_of(1 + 2)` gives `type(int32)`.
-Changing a package tag can select another match arm. Inventory and pin
-observable type identities first, for example with `let n: int32 = 1;`
-followed by `pack(n)` for today's `pack(1)`.
+The [literal migration](../mdtests/generic_arithmetic_defaults.md)
+gives `let n = 1;`, `identity(1)`, `type_of(1)` and `pack(1)` the same
+`Integer` domain. The rule includes literal-only calculations of any size.
+For example, `pack(2147483647 + 1)` holds the exact value 2147483648.
+The [package match](../mdtests/generic_arithmetic_literal_values.md)
+distinguishes `pack(1)` from `pack((1 : int32))`. The latter spelling
+preserves the original tag, including for an `int` argument of a variadic
+C call. Use `identity<int32>(1)` or `let n: int32 = 1;` to preserve that
+machine type at other sites.
 
 ### One rule for checking a calculation
 
@@ -194,9 +197,10 @@ types. It introduces no extra evaluation or program point.
    force the surrounding comparison to wrap.
 5. Without a domain, a variable or a resolved call already has its type.
    A bare unsuffixed numeral or a sum of unsuffixed numerals takes
-   its default only after constraint collection. Step 5 proposes a
-   shared `Integer` default. An expression involving
-   an `Integer` operand and integer arithmetic can only be exact.
+   the `Integer` default only after constraint collection. A default
+   cannot resolve an [ambiguous sibling](../mdtests/generic_arithmetic_literal_ambiguity.md).
+   An expression involving an `Integer` operand and integer arithmetic
+   can only be exact.
    If machine arithmetic and exact arithmetic are both possible, require
    the author to choose. Use this rule consistently for an untyped
    initializer, an unconstrained generic argument, `pack` and `type_of`.
@@ -399,8 +403,10 @@ right place to test proof coverage across formats.
    Keep [literal range checks](../mdtests/generic_arithmetic_inferred_range.md)
    and [evaluation obligations](../mdtests/generic_arithmetic_inferred_overflow.md).
 5. **Standardize literal defaults.** Default unconstrained literals and
-   literal-only sums to `Integer`. Migrate observable package tags and type
-   identities explicitly and test them before and after.
+   literal-only sums to `Integer`. Pin existing [package tags](../mdtests/any_package.md)
+   and [generic instances](../mdtests/generic_arithmetic.md) before changing
+   inference. Compare [inferred and written types](../mdtests/generic_arithmetic_defaults.md)
+   and [evaluated payloads](../mdtests/generic_arithmetic_literal_values.md).
 
 For each semantic change compare accepted inputs and obligations, including
 the [exact refusal](../mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md)

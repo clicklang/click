@@ -51,22 +51,22 @@ void clear_data(struct region* region) {
     have separate(memory(arena->data[0..arena->capacity]), memory(*arena)) by { close(); }
     have contains(memory(arena->data[0..arena->capacity]), memory(arena->data[0..arena->capacity])) by { apply(click::separation::contains_refl(memory(arena->data[0..arena->capacity]))); }
     have contains(memory(*arena), memory(arena->data)) by {
-        apply(click::separation::contains_subrange(arena as (int32*), 0, 6, 0, 2));
+        apply(click::separation::contains_subrange(arena as (int32*), (0 : int32), 6, 0, 2));
     }
     have separate(memory(arena->data[0..arena->capacity]), memory(arena->data)) by {
         apply(click::separation::separate_restrict(memory(arena->data[0..arena->capacity]), memory(*arena), memory(arena->data[0..arena->capacity]), memory(arena->data)));
     }
     have contains(memory(*arena), memory(region->arena->occupied)) by {
-        apply(click::separation::contains_subrange(arena as (int32*), 0, 6, 2, 4));
+        apply(click::separation::contains_subrange(arena as (int32*), (0 : int32), 6, 2, 4));
     }
     have separate(memory(arena->data[0..arena->capacity]), memory(region->arena->occupied)) by {
         apply(click::separation::separate_restrict(memory(arena->data[0..arena->capacity]), memory(*arena), memory(arena->data[0..arena->capacity]), memory(region->arena->occupied)));
     }
     have contains(memory(*arena), memory((arena as (int32*))[4..5])) by {
-        apply(click::separation::contains_subrange(arena as (int32*), 0, 6, 4, 5));
+        apply(click::separation::contains_subrange(arena as (int32*), (0 : int32), 6, 4, 5));
     }
     have contains(memory((arena as (int32*))[4..5]), memory((&arena->capacity)[0..1])) by {
-        apply(click::separation::contains_rebase(arena as (int32*), 4, 5));
+        apply(click::separation::contains_rebase(arena as (int32*), (4 : int32), 5));
     }
     have contains(memory(*arena), memory((&arena->capacity)[0..1])) by {
         apply(click::separation::contains_trans(memory(*arena), memory((arena as (int32*))[4..5]), memory((&arena->capacity)[0..1])));

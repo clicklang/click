@@ -58,6 +58,11 @@ It is useful inside predicate-like positions, especially composite resource
 fact viewable(data[0..len]);
 ```
 
+The body must itself own or view the whole range a fact claims viewable.
+Memory it does not hold could be freed while the resource is folded, and
+unfolding would then state the claim about freed memory
+(`mdtests/a_folded_viewable_claim_does_not_survive_a_free_rejected.md`).
+
 ## Ranges
 
 `viewable` uses half-open ranges:

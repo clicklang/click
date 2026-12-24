@@ -5,12 +5,19 @@
 use super::*;
 use typing_environment::{PointInputs, TypeScope};
 
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub(super) struct PredicateScope<'a> {
-    pub(super) parameters: &'a [FunctionParameter],
+    parameters: BTreeMap<&'a str, &'a FunctionParameter>,
 }
 
-impl PredicateScope<'_> {
+impl<'a> PredicateScope<'a> {
+    pub(super) fn new(parameters: &'a [FunctionParameter]) -> Self {
+        crate::instrumentation::record_deterministic_work(parameters.len());
+        Self {
+            parameters: parameters.iter().map(|p| (p.name(), p)).collect(),
+        }
+    }
+
     /// The parameter `name` spells, if any.
     fn parameter(
         &self,
@@ -19,9 +26,8 @@ impl PredicateScope<'_> {
         let crate::surface::binders::BinderKeyRef::Written(spelling) = name.binder_key()? else {
             return None;
         };
-        self.parameters
-            .iter()
-            .find(|parameter| parameter.name() == spelling)
+        crate::instrumentation::record_deterministic_work(1);
+        self.parameters.get(spelling).copied()
     }
 
     /// A parameter bound to a value, rather than to an array reference or
@@ -42,8 +48,7 @@ impl TypeScope for PredicateScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ClickType> {
-        self.algebraic_binding_click_type(name)
-            .or_else(|| self.program_binding_click_type(name))
+        self.parameter(name).map(|p| p.click_type().clone())
     }
     fn algebraic_binding_click_type(
         &self,
@@ -54,8 +59,9 @@ impl TypeScope for PredicateScope<'_> {
             .filter(|click_type| matches!(click_type, ClickType::Algebraic(_)))
             .cloned()
     }
-    fn is_integer_binding(&self, _: &dyn crate::surface::binders::BinderKey) -> bool {
-        false
+    fn is_integer_binding(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
+        self.parameter(name)
+            .is_some_and(|p| p.click_type() == &ClickType::Integer)
     }
     fn binding_is_algebraic(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
         self.algebraic_binding_click_type(name).is_some()
@@ -115,7 +121,7 @@ impl TypeScope for PredicateScope<'_> {
     /// The body binds no state of its own: a name read at another point is
     /// not one of its parameters.
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
-        Ok(Box::new(PredicateScope { parameters: &[] }))
+        Ok(Box::new(PredicateScope::default()))
     }
     fn at_point(
         &self,

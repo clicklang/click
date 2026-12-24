@@ -288,6 +288,8 @@ fn export(
         arguments.extend(["--layout-free-library-record".into(), (*record).into()]);
     }
     arguments.extend([
+        "--compiler-builtins".into(),
+        crate::languages::c::syntax::compiler_builtins::signed_names(),
         "--source".into(),
         source.to_string_lossy().into_owned(),
         "--dependency-root".into(),
@@ -1539,6 +1541,14 @@ pub(crate) fn load_unit<'a>(
 ) -> Result<Vec<PreparedCppImport>, String> {
     let parsed = std::cell::LazyCell::new(|| -> Result<_, String> {
         let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
+        // The exporter decides what C++ it refuses, so a capture by an earlier
+        // one is read again even when no input changed.
+        if entry.frontend.identity != super::schema::frontend_profile_identity() {
+            return Err(format!(
+                "the project lock for unit `{}` was captured by a C++ front end other than this Click's; run `click capture` to prepare it again",
+                unit.unit_name
+            ));
+        }
         let section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
             .map_err(|error| format!("parse the C++ lock section: {error}"))?;
         let matches_unit = entry.unit == unit.unit_digest || entry.unit == unit.capture_digest();
@@ -1640,6 +1650,69 @@ mod unit_tests {
                 (body.name() == "counter_limit").then_some(body)
             );
         }
+    }
+
+    /// A lock another front end wrote agrees with itself, so only comparing
+    /// its front end with the current one refuses it.
+    #[test]
+    fn a_capture_by_another_front_end_is_refused() {
+        use crate::project::Project;
+
+        let example = crate::workspace_root().join("examples/multifile-cpp");
+        let base = tempfile::tempdir().unwrap();
+        let mut pending = vec![PathBuf::new()];
+        while let Some(directory) = pending.pop() {
+            fs::create_dir_all(base.path().join(&directory)).unwrap();
+            for entry in fs::read_dir(example.join(&directory)).unwrap() {
+                let entry = entry.unwrap();
+                let relative = directory.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(relative);
+                } else {
+                    fs::copy(entry.path(), base.path().join(relative)).unwrap();
+                }
+            }
+        }
+        let load = || {
+            let project = Project::load(&base.path().join(crate::project::FILE_NAME)).unwrap();
+            let source = ("client.cpp".into(), Some(base.path().join("client.cpp")));
+            project.prepared_sources(&[source]).map(|_| ())
+        };
+        let manifest = base.path().join(".click/captures/manifest.json");
+        let captured_by = |identity: String| {
+            let mut lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+            for (name, unit) in lock["units"].as_object_mut().unwrap() {
+                let entry = Entry::parse(LANGUAGE_NAME, name, &unit["lock"]).unwrap();
+                let section = entry.section(LANGUAGE_NAME).unwrap().clone();
+                let sources = entry
+                    .sources
+                    .iter()
+                    .map(|(name, source)| {
+                        let parts = SourceParts {
+                            inputs: source.inputs.clone(),
+                            artifact: source.artifact.clone(),
+                        };
+                        (name.clone(), parts)
+                    })
+                    .collect();
+                let frontend = envelope::Frontend {
+                    name: entry.frontend.name.clone(),
+                    identity: identity.clone(),
+                };
+                let entry = Entry::new(LANGUAGE_NAME, entry.unit, frontend, sources, section);
+                unit["lock"] = serde_json::to_value(entry).unwrap();
+            }
+            fs::write(&manifest, serde_json::to_vec(&lock).unwrap()).unwrap();
+        };
+        captured_by(super::super::schema::frontend_profile_identity());
+        load().unwrap();
+        captured_by(hex_digest(b"an earlier exporter"));
+        let error = load().unwrap_err();
+        assert!(
+            error.contains("captured by a C++ front end other than this Click's"),
+            "{error}"
+        );
     }
 
     #[test]

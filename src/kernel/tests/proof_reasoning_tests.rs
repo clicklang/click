@@ -7873,6 +7873,7 @@ fn lazy_finite_forall_certificates_require_exact_complete_instance_tables() {
     let instances = context
         .finite_forall_instantiations(&goal)
         .map(|instance| {
+            let instance = instance.expect("instance within the work budget");
             crate::kernel::search::ProofSearch::derive_proposition(&(context), &instance)
                 .expect("explicit indexed instance")
         })

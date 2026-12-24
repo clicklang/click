@@ -318,7 +318,7 @@ pub(in crate::surface) struct FunctionLocals {
     pub(in crate::surface) types: std::sync::Arc<BTreeMap<String, InterfaceType>>,
     /// The locals of reference type, which a proof names by their referent
     /// as it names a reference parameter.
-    pub(in crate::surface) references: BTreeSet<String>,
+    pub(in crate::surface) references: std::sync::Arc<BTreeSet<String>>,
     /// For a Rust function, the iterator each loop advances, by loop index.
     pub(in crate::surface) loop_iterators:
         Vec<Option<crate::languages::interface::RustLoopIterator>>,
@@ -1468,6 +1468,10 @@ struct Parser {
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
     current_reference_result: bool,
+    /// An unnamed introduction gets its binder from the focused goal
+    /// during declaration expansion. Keep bare reference names lexical
+    /// until then. Explicit addresses still name their pointer carriers.
+    implicit_intro: bool,
     /// The C type of the current function's `result`, which keeps its C
     /// meaning in a comparison when it is a pointer or a float.
     current_result_interface_type: Option<InterfaceType>,
@@ -2475,6 +2479,7 @@ impl Parser {
             object_declarations_by_function,
             locals_by_function: BTreeMap::new(),
             current_reference_result: false,
+            implicit_intro: false,
             current_result_interface_type: None,
             names: NameTable::default(),
             entry_resource_targets: ResourceTargets::default(),
@@ -2598,7 +2603,6 @@ impl Parser {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
-                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(name.clone(), positions);
@@ -2608,7 +2612,6 @@ impl Parser {
                     if let Some(positions) = spec_arithmetic::written_integer_parameters(
                         &self.tokens,
                         declaration.at + 1,
-                        declaration.kind,
                     ) {
                         self.integer_parameter_positions
                             .insert(declaration.name, positions);
@@ -5387,7 +5390,7 @@ impl Parser {
             .as_ref()
             .and_then(|name| self.locals_by_function.get(name))
             .into_iter()
-            .flat_map(|locals| &locals.references)
+            .flat_map(|locals| locals.references.iter())
         {
             if !signature
                 .parameters()
@@ -6419,8 +6422,12 @@ impl Parser {
                             )
                         },
                     )?;
-                    if click_type == Some(ClickType::Integer) {
-                        self.at_integer_position(value)
+                    if click_type == Some(ClickType::Integer)
+                        && !matches!(value, SyntaxTerm::IntegerContext(_))
+                    {
+                        // Retain the inferred type on the value as well as
+                        // its name, including through old, at and nested lets.
+                        self.integer_type_context(value, ClickType::Integer)?
                     } else {
                         value
                     }
@@ -10641,8 +10648,9 @@ impl Parser {
     /// Whether `expression` is a value of a Click type whose methods the
     /// parser cannot place, because its type is known only once types are
     /// inferred: a binder, a pure function's result, a constructed value, a
-    /// method's result, or one of those at another point. A C object or a
-    /// resource instance is not: the parser resolves its fields.
+    /// method's result, a slice declaration's selector, or one of those at
+    /// another point. A C object or a resource instance is not: the parser
+    /// resolves its fields.
     fn is_click_valued_receiver(&self, expression: &SyntaxTerm) -> bool {
         match expression {
             SyntaxTerm::Binding(name) => {
@@ -10653,6 +10661,10 @@ impl Parser {
             | SyntaxTerm::AlgebraicConstructor { .. }
             | SyntaxTerm::MethodCall { .. }
             | SyntaxTerm::Call { .. } => true,
+            // A slice declaration named by its selector.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Local(_),
+            )) => name.program_type().is_some_and(|ty| ty.is_slice_pointer()),
             SyntaxTerm::Old(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
@@ -12413,12 +12425,15 @@ impl Parser {
         }
         let scope = self.names.scope();
         let old_names = self.names.take(NameKind::ProofBinder);
+        let old_implicit = self.implicit_intro;
+        self.implicit_intro |= binder.is_none();
         let body = (|| {
             if let Some(name) = binder.as_ref() {
                 self.named_intro(name.clone())?;
             }
             self.parse_possibly_empty_tactic_block()
         })();
+        self.implicit_intro = old_implicit;
         self.names.end(scope);
         self.names.replace(NameKind::ProofBinder, old_names);
         Ok(ProofTactic::IntroBlock {
@@ -12848,7 +12863,7 @@ impl Parser {
             self.skip_redundant_semicolon();
             return Ok(ProofTactic::StepProved {
                 step: Box::new(step),
-                proof: StepProof::By(body),
+                proof: StepProof::By(body.into()),
             });
         }
         if self.peek() == Some(&Token::LBrace) {
@@ -16386,17 +16401,19 @@ impl Parser {
                     "`{name}` is a struct reference; name a field as `{name}.field`, or its address as `&{name}`"
                 )));
             }
-            expression = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier));
-            if !is_struct {
+            if is_struct {
+                expression = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier));
+            } else {
                 if self.peek() == Some(&Token::LBracket) {
                     return Err(self.error(format!(
                         "`{name}` is a reference and names the value it refers to, so it takes no index; write `{name}`"
                     )));
                 }
-                expression = SyntaxTerm::Index(
-                    Box::new(expression),
-                    Box::new(SyntaxTerm::IntegerLiteral("0".to_string())),
-                );
+                expression = if self.implicit_intro && carrier.reference_referent().is_some() {
+                    SyntaxTerm::Binding(name)
+                } else {
+                    SyntaxTerm::reference_read(carrier)
+                };
             }
         }
         Ok(expression)
@@ -16428,6 +16445,23 @@ impl Parser {
         // Plain bindings do not need any field or array layout queries.
         if !self.has_contract_postfix() {
             return Ok(expression);
+        }
+        // Replay names a shadowed slice by its declaration, e.g.
+        // f.local(5).as_ptr(). Keep that exact binding when projecting it.
+        if let SyntaxTerm::ProgramExpression(
+            slice @ ProgramExpression::Variable(binding @ crate::kernel::BindingName::Local(_)),
+        ) = &expression
+            && binding
+                .program_type()
+                .is_some_and(ProgramType::is_slice_pointer)
+            && let Some(length) = self.take_slice_projection()
+        {
+            let slice = Box::new(slice.clone());
+            expression = SyntaxTerm::ProgramExpression(if length {
+                ProgramExpression::SliceLength(slice)
+            } else {
+                ProgramExpression::SliceData(slice)
+            });
         }
         let mut place_type = self.contract_place_type(&expression);
         let mut box_reference = if let Some(boxed) = self.rust_boxed_record(&expression) {

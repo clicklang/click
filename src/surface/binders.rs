@@ -454,10 +454,6 @@ impl<V> ScopedBinders<V> {
             shadowed: Vec::new(),
         }
     }
-    pub fn reset<N: Into<SurfaceBinder>>(&mut self, values: impl IntoIterator<Item = (N, V)>) {
-        self.names = values.into_iter().collect();
-        self.shadowed.clear();
-    }
     pub fn scope(&self) -> crate::surface::scoped_names::Scope {
         crate::surface::scoped_names::Scope(self.shadowed.len())
     }
