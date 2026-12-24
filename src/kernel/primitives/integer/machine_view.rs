@@ -1723,9 +1723,13 @@ impl<'a> MachineOperandView<'a> {
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
-            // Wide calls retain their declared type. Never reinterpret a
-            // narrower or signed result as the operand of a wide sum.
-            if ty.bits() == 128 && !self.unsigned_wide_operation(ty) {
+            // Both wide formats have an exact Integer observation. Check
+            // the producer's declaration before imposing an observation
+            // type. Only the unsigned format admits wide arithmetic.
+            if ty.bits() == 128
+                && (term.ty() != &KernelType::Program(ty.program_type())
+                    || term.declared_result().get() != Some(term.ty()))
+            {
                 return None;
             }
             return Some(IntegerTerm::Machine(
