@@ -11,3 +11,7 @@ Checked with `claude/soundness-17-resource-moments` at dc2de94b.
 - `k4*`: refused on master too, for an unrelated loop-head obligation.
 - `che9`: `che8` with the missing `decreases`; its loop calls a function that
   takes and returns the resource, so the plain invariant is refused.
+
+`interface-join/`: branches joined with `ensuring`. `p*T` are true and verify;
+`q*F` claim a separation after a change and are refused; `q*C` are the same
+programs without the claim and verify.
