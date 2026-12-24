@@ -2917,6 +2917,10 @@ impl AlgebraicValidator<'_> {
             )) => Ok(variables.get(name).and_then(|interface_type| {
                 AlgebraicTypeApplication::of_enum_interface_type(*interface_type)
             })),
+            SyntaxTerm::Field {
+                field_type: Some(ty),
+                ..
+            } => Ok(AlgebraicTypeApplication::of_enum_interface_type(*ty)),
             // So does `*r` for a reference `r` to one.
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer))
                 if matches!(pointer.as_ref(), ProgramExpression::Variable(name)
@@ -3937,6 +3941,13 @@ pub(in crate::surface) fn instantiate_field_type(
     match field {
         AlgebraicFieldType::Integer => Ok(ClickType::Integer),
         AlgebraicFieldType::C { interface_type, .. } => {
+            // Reading an enum field and constructing the enclosing record
+            // use the same instantiated datatype, including its arguments.
+            if let Some(application) =
+                AlgebraicTypeApplication::of_enum_interface_type(*interface_type)
+            {
+                return Ok(ClickType::Algebraic(application));
+            }
             let Some(name) = definition.field_parameter(*interface_type) else {
                 return Ok(ClickType::Program(*interface_type));
             };

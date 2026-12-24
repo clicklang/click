@@ -10,11 +10,13 @@
 //!   inherent method's `&mut self` and `&self` likewise;
 //! - `x: &mut [T]` and `x: &[T]` own or view `x[0..x.len()]`, and
 //!   `x: &[T; N]` views `x[0..N]`;
-//! - a value moved in whose type the library declares a type resource for,
-//!   `b: Box<R>` with `type Box<T> { owns allocation(self, sizeof(T)); owns
-//!   *self; }`, consumes the type resource's clauses at `b`,
-//!   `allocation(b, sizeof(R))` and `*b`; one moved out, `-> Box<R>`,
-//!   produces them of `result`.
+//! - an enum passed by value transfers what the selected variant owns.
+//!   A reference grants the corresponding access to the variant's contents
+//!   in addition to the slot. Scalar-only variants add no resource.
+//! - for a record `R` of scalars, a value `b: Box<R>` moved in consumes
+//!   `allocation(b, sizeof(R))` and `*b` from the library's `type Box<T>`.
+//!   The record's own resource `R(*b)` is empty. A box moved out produces
+//!   the corresponding resources at `result`.
 //!
 //! The derived clause is exactly the one a sidecar would write, so the callee
 //! is still checked against it and every caller still has to hold it.
@@ -26,10 +28,10 @@
 //! write. A clause that exceeds the type is refused: `owns` through a shared
 //! reference claims more than `&T` gives.
 //!
-//! Trait methods and their implementations (whose object the trait-object
-//! rule holds), generic functions and their instances, `extern` and
-//! `contract` declarations, options of boxes, structs holding boxes,
-//! pointers or arrays, and other types keep their written clauses only.
+//! Derive the same authority for a generic function and its instantiated
+//! signature. Library instances retain their explicit interfaces. Trait
+//! methods and their implementations use the trait-object rule. Explicit
+//! `extern` and `contract` declarations keep their written clauses.
 
 use super::rust_trait_objects::{Spanned, at, error_at, ident, is_ident, matching, split_clauses};
 use super::*;
@@ -40,6 +42,8 @@ use crate::languages::interface::RecordLayout;
 enum Referent {
     /// One value, `*x`.
     Value,
+    /// One enum slot and the type resource of its contents.
+    Enum(Vec<Token>),
     /// A slice's elements, `x[0..x.len()]`.
     Slice,
     /// A fixed array's elements, `x[0..N]`, with the length's tokens.
@@ -193,6 +197,16 @@ impl DeclaredRustType {
         Some(Self { name, arguments })
     }
 
+    /// The type retained by a record field after substituting the
+    /// containing record's parameters.
+    pub(super) fn of_instance(name: &str) -> Self {
+        let (name, arguments) = super::rust_type_resources::split_type(name);
+        Self {
+            name,
+            arguments: arguments.iter().map(|ty| Self::of_instance(ty)).collect(),
+        }
+    }
+
     /// The type tokens `name` names in a type declaration's clause, with
     /// the declaration's parameters bound to this type's arguments.
     fn substituted(&self, parameters: &[String], name: &str) -> Option<Self> {
@@ -314,18 +328,31 @@ pub(in crate::surface) fn declared_type_of(
 /// Whether `term` is, or reads through, a parameter by name rather than
 /// `result`: its value is the one the parameter held at entry.
 pub(in crate::surface) fn names_parameter(term: &SyntaxTerm) -> bool {
+    parameter_name(term).is_some()
+}
+
+pub(super) fn parameter_name(term: &SyntaxTerm) -> Option<&str> {
     let mut expression = match term {
         SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
-            return name != "result";
+            return (name != "result").then_some(name.as_str());
         }
         SyntaxTerm::ProgramExpression(expression) => expression,
-        SyntaxTerm::CUnary { operand, .. } => return names_parameter(operand),
-        _ => return false,
+        SyntaxTerm::CUnary { operand, .. } | SyntaxTerm::Field { base: operand, .. } => {
+            return parameter_name(operand);
+        }
+        _ => return None,
     };
     while let ProgramExpression::Load(inner) = expression {
         expression = inner;
     }
-    matches!(expression, ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) if name != "result")
+    match expression {
+        ProgramExpression::Variable(crate::kernel::BindingName::Named(name))
+            if name != "result" =>
+        {
+            Some(name.as_str())
+        }
+        _ => None,
+    }
 }
 
 /// The type both sides of `left == right` declare, where it owns a cell
@@ -425,7 +452,7 @@ pub(super) fn derive_reference_authority(
     // The written instances' `fn` tokens, at their indices in the output:
     // derived clauses shift every later token.
     let mut moved = BTreeSet::new();
-    let mut copy = |output: &mut Vec<Spanned>, at: usize| {
+    let copy = |output: &mut Vec<Spanned>, moved: &mut BTreeSet<usize>, at: usize| {
         if written.contains(&at) {
             moved.insert(output.len());
         }
@@ -449,7 +476,7 @@ pub(super) fn derive_reference_authority(
                 .collect();
             receiver = Some((path, close));
             for at in index..=open {
-                copy(&mut output, at);
+                copy(&mut output, &mut moved, at);
             }
             index = open + 1;
             continue;
@@ -464,7 +491,7 @@ pub(super) fn derive_reference_authority(
             && let Some(close) = matching(&source, open)
         {
             for at in index..=close {
-                copy(&mut output, at);
+                copy(&mut output, &mut moved, at);
             }
             index = close + 1;
             continue;
@@ -472,11 +499,16 @@ pub(super) fn derive_reference_authority(
         let declared_elsewhere = index > 0
             && (is_ident(source.get(index - 1), "extern")
                 || is_ident(source.get(index - 1), "contract"));
+        // Written crate instances are checked at the generic declaration.
+        // Their substituted signatures grant the same authority to callers.
+        let instance = written.contains(&index);
+        let start = output.len();
         if is_ident(source.get(index), "fn")
-            && !declared_elsewhere
+            && (!declared_elsewhere || instance)
             && let Some(next) = rewrite_function(
                 &source,
                 index,
+                instance,
                 Types {
                     structs: struct_layouts,
                     enums: enum_types,
@@ -485,10 +517,13 @@ pub(super) fn derive_reference_authority(
                 &mut output,
             )?
         {
+            if instance {
+                moved.insert(start);
+            }
             index = next;
             continue;
         }
-        copy(&mut output, index);
+        copy(&mut output, &mut moved, index);
         index += 1;
     }
     let (tokens, positions) = output.into_iter().unzip();
@@ -519,6 +554,7 @@ pub(super) fn inherent_impl_at(source: &[Spanned], index: usize) -> bool {
 fn rewrite_function(
     source: &[Spanned],
     index: usize,
+    instance: bool,
     types: Types<'_>,
     output: &mut Vec<Spanned>,
 ) -> Result<Option<usize>, ClickError> {
@@ -534,6 +570,19 @@ fn rewrite_function(
             return Ok(None);
         }
         after_name += 2;
+    }
+    if instance {
+        // Library instances have their own explicit interface. In particular
+        // a slot operation may transfer the value without opening its payload.
+        let path = source[index + 1..after_name]
+            .iter()
+            .map(|(token, _)| token.clone())
+            .collect::<Vec<_>>();
+        if path_type_name(&path)
+            .is_some_and(|name| crate::languages::rust::standard_library::is_library_generic(&name))
+        {
+            return Ok(None);
+        }
     }
     let mut callable_type_parameters = BTreeSet::new();
     if source.get(after_name).map(|(token, _)| token) == Some(&Token::LessThan) {
@@ -680,6 +729,7 @@ fn reference_parameters(
         match token {
             Token::LParen | Token::LBracket | Token::LessThan => depth += 1,
             Token::RParen | Token::RBracket | Token::GreaterThan => depth -= 1,
+            Token::ShiftRight => depth -= 2,
             Token::Comma if depth == 0 => {
                 parameters.extend(reference_parameter(
                     &list[start..at],
@@ -771,6 +821,9 @@ fn reference_parameter(
             (Token::RBracket, _),
         ] if rust_syntax::rust_scalar_type(scalar).is_some() && !length.is_empty() => {
             Referent::Array(length.iter().map(|(token, _)| token.clone()).collect())
+        }
+        ty if imported_enum(ty, types) => {
+            Referent::Enum(ty.iter().map(|(token, _)| token.clone()).collect())
         }
         // An option of a scalar is one value of the library's `Option<T>`.
         [
@@ -872,13 +925,23 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
     })
 }
 
-/// A value of a type parameter, `T`: one name that is no crate type or
-/// scalar, written as Rust writes type parameters.
+fn imported_enum(tokens: &[Spanned], types: Types<'_>) -> bool {
+    super::rust_type_resources::signature_type(tokens)
+        .and_then(|name| types.enums.get(&name))
+        .is_some_and(|ty| ty.is_enum())
+}
+
+/// A value that moves its type resource into or out of the function.
 fn owned_value(
     tokens: &[Spanned],
     types: Types<'_>,
     callable_type_parameters: &BTreeSet<String>,
 ) -> Option<Grant> {
+    if imported_enum(tokens, types) {
+        return Some(Grant::Owned {
+            owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
+        });
+    }
     // An instance of a generic crate struct, `m::Wrap<T>`: a path, then its
     // type arguments.
     if let [(Token::Ident(_), _), (Token::ColonColon, _), ..] = tokens
@@ -1033,6 +1096,19 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
             tokens.push(ident(if *mutable { "owns" } else { "views" }));
             match referent {
                 Referent::Value => tokens.extend([Token::Star, name()]),
+                Referent::Enum(owner) => {
+                    tokens.extend([Token::Star, name()]);
+                    let accesses: &[_] = if *mutable {
+                        &["consumes", "produces"]
+                    } else {
+                        &["views"]
+                    };
+                    for access in accesses {
+                        tokens.extend([Token::Semicolon, ident(access)]);
+                        tokens.extend(owner.iter().cloned());
+                        tokens.extend([Token::LParen, Token::Star, name(), Token::RParen]);
+                    }
+                }
                 Referent::Slice => tokens.extend([
                     name(),
                     Token::LBracket,

@@ -533,8 +533,14 @@ impl Elaborator<'_> {
             SyntaxTerm::MemoryLoad {
                 value_type: ProgramType::Parameter(ty),
                 ..
+            }
+            | SyntaxTerm::Field {
+                field_type: Some(InterfaceType::Parameter(ty)),
+                ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
-            SyntaxTerm::Old(inner) => self.enum_program_value_type(inner, typing),
+            SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
+                self.enum_program_value_type(inner, typing)
+            }
             // The enum value a call returned.
             SyntaxTerm::RegionResult(region) => {
                 match self
