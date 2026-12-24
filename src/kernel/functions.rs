@@ -12449,7 +12449,7 @@ fn candidate_composite_view_adapter(
     // Whatever backs it, the view tells the callee that its plain pieces are
     // written, as a plain clause does. A body fact that does not hold is
     // the refusal below.
-    let written = || lower_composite_resource_contained(
+    let pieces_are_written = || lower_composite_resource_contained(
         required.resource(),
         definitions,
         caller_state,
@@ -12465,7 +12465,7 @@ fn candidate_composite_view_adapter(
         )
         .map(|unwritten| unwritten.is_none())
     });
-    if facts_hold && written() != Ok(true) {
+    if facts_hold && pieces_are_written() != Ok(true) {
         return Ok(None);
     }
     // A backing below is owned authority the view would be assembled from.

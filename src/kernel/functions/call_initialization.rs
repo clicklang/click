@@ -245,6 +245,7 @@ pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
                 views
             }
             _ => checked_one_level_frontier(owner, definitions, &state, assumptions)
+                .map(|(_, written)| written)
                 .unwrap_or_default(),
         };
         unwritten.extend(
