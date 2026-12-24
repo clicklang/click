@@ -647,6 +647,10 @@ id = "language.word.check_termination_callbacks"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.check_uintn"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.decreases"
 path = "reference/language/grammar.md#word-index"
 
@@ -1382,6 +1386,10 @@ id = "tactic.check_termination_callbacks"
 path = "reference/tactics/index.md#termination-checks"
 
 [[item]]
+id = "tactic.check_uintn"
+path = "reference/tactics/index.md#unsigned-comparisons"
+
+[[item]]
 id = "tactic.close"
 path = "reference/tactics/index.md#proposition-reasoning"
 
@@ -1605,6 +1613,10 @@ path = "reference/tactics/index.md#termination-checks"
 [[item]]
 id = "tactic-form.check-termination-callbacks"
 path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic-form.check-uintn"
+path = "reference/tactics/index.md#unsigned-comparisons"
 
 [[item]]
 id = "tactic-form.close"
@@ -2110,6 +2122,26 @@ path = "reference/cli/audit.md#checks"
 [[item]]
 id = "cli.behavior.audit.check.performance"
 path = "reference/cli/audit.md#checks"
+
+[[item]]
+id = "library.function.integer::bits"
+path = "reference/library/index.md#integerbits"
+
+[[item]]
+id = "library.function.integer::modulus"
+path = "reference/library/index.md#integermodulus"
+
+[[item]]
+id = "library.function.integer::max"
+path = "reference/library/index.md#integermax"
+
+[[item]]
+id = "library.function.integer::from_integer"
+path = "reference/library/index.md#integerfrom_integer"
+
+[[item]]
+id = "library.function.integer::wrapping_from"
+path = "reference/library/index.md#integerwrapping_from"
 
 [[item]]
 id = "library.function.integer::uint32_wrapping_add"

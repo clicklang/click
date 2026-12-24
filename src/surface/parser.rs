@@ -12587,7 +12587,7 @@ impl Parser {
                 self.expect_empty_tactic_args(&name)?;
                 ProofTactic::Finish
             }
-            "deduce" => {
+            "deduce" | "check_uintn" => {
                 self.expect(Token::LParen)?;
                 let mut premises = Vec::new();
                 while self.peek() != Some(&Token::RParen) {
@@ -12598,7 +12598,11 @@ impl Parser {
                     self.position += 1;
                 }
                 self.expect(Token::RParen)?;
-                ProofTactic::Deduce(ProofDeduce { premises })
+                if name == "check_uintn" {
+                    ProofTactic::CheckUintn(premises)
+                } else {
+                    ProofTactic::Deduce(ProofDeduce { premises })
+                }
             }
             "close" => {
                 let start = self.position - 1;
@@ -20582,6 +20586,7 @@ mod tactic_classification_tests {
         ("enumerate", "enumerate();"),
         ("rewrite", "rewrite(x, 1);"),
         ("instantiate", "instantiate(F, 1);"),
+        ("check-uintn", "check_uintn(x == 1);"),
         ("deduce", "deduce(x == 1);"),
         ("check-termination-local", "check_termination_local(\"f\");"),
         (

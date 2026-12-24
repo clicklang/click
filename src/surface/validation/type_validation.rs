@@ -561,16 +561,19 @@ fn validate_scoped_integer_proposition_one(
             // to reject mixed Integer and C branches.
             let has_untyped_conditional =
                 has_conditional && (left_kind.is_none() || right_kind.is_none());
-            // A theorem let can use an Integer parameter even when its
-            // body is a type query or package. Keep the parameter's type
-            // while checking the initializer and the comparison.
-            let scoped_let = !integer_bindings.is_empty()
-                && matches!(
-                    (left, right),
-                    (SyntaxTerm::Let { .. }, _) | (_, SyntaxTerm::Let { .. })
-                );
+            // A let initializer or generic call argument can use an
+            // Integer parameter even when the result is a package or a
+            // machine word. Keep that binding through result inference.
+            let needs_scope = !integer_bindings.is_empty()
+                && [left, right].into_iter().any(|term| match term {
+                    SyntaxTerm::Let { .. } => true,
+                    SyntaxTerm::Call { name, .. } => click_functions
+                        .get(name)
+                        .is_some_and(|f| matches!(f.return_type, ClickType::Parameter(_))),
+                    _ => false,
+                });
             if !has_lambda
-                && (!scoped_let || has_algebraic_match)
+                && (!needs_scope || has_algebraic_match)
                 && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
                 && (!check_operands || has_algebraic_match)
@@ -651,7 +654,7 @@ fn validate_scoped_integer_proposition_one(
                     )));
                 }
                 Ok(())
-            } else if scoped_let {
+            } else if needs_scope {
                 check_comparison_operands(left, left_type, *operator, right, right_type, context)
             } else {
                 validate_comparison_expression_types_without_lambda(
@@ -3300,6 +3303,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::CloseByFact
             | ProofTactic::Close
             | ProofTactic::CloseUnreachable
+            | ProofTactic::CheckUintn(_)
             | ProofTactic::ArithmeticUsing(_)
             | ProofTactic::Intro
             | ProofTactic::IntroAs(_)
@@ -3425,6 +3429,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofTactic::Close | ProofTactic::CloseUnreachable => "close",
         ProofTactic::CloseByFact => "close",
+        ProofTactic::CheckUintn(_) => "check_uintn",
         ProofTactic::ArithmeticUsing(_) => "arithmetic",
         ProofTactic::Intro
         | ProofTactic::IntroAs(_)

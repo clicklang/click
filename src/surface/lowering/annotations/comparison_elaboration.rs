@@ -3,6 +3,7 @@
 //! Elaboration chooses the comparison's kind from both operands
 //! (`design/typed-surface.md`); lowering then reads the kind and lowers each
 //! operand the way the kind says, without inspecting the operands again.
+mod uintn;
 use super::*;
 use crate::kernel::machine_integer::uintn::Operator as UnsignedOp;
 use crate::surface::typed_surface::RangeElementWidth;
@@ -2864,6 +2865,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(value) = self.unsigned_primitive(&term, typing) {
+            return value;
+        }
         let boxed_integer = |child: SyntaxTerm| Box::new(self.integer_surface_term(child, typing));
         // A generated binder bound as an Integer, by the clause or an
         // enclosing scope such as a witness's `let` alias.
@@ -3498,6 +3502,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(value) = self.unsigned_primitive(&term, typing) {
+            return value;
+        }
         let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
         use ArithmeticOperator as Op;
         // A lambda application, or a `let` of a lambda or a `Prop` value,
@@ -6232,6 +6239,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let Some(value) = self.unsigned_primitive(&term, typing) {
+            return value;
+        }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {
             if self.definitions.type_bounds.get(p.name()) != Some(&TypeBound::Uintn) {
                 return SurfaceTerm::Refused {

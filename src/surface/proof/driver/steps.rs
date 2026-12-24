@@ -301,6 +301,42 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step_without_outcome_wrapping(step)
     }
 
+    /// Search already lowered these citations. Keep exactly their
+    /// spellings in the certificate and pass their typed identities once.
+    pub(in crate::surface::proof) fn apply_cited_uintn(
+        &self,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::CheckUintn(
+            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+        );
+        self.observe_step(step, false, |step| {
+            self.apply_unsigned_comparison(step, premises)
+        })
+    }
+
+    fn apply_unsigned_comparison(
+        &self,
+        step: ProofStep,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let proof = self.proof;
+        let claims = premises
+            .iter()
+            .map(|p| p.kernel.clone())
+            .collect::<Vec<_>>();
+        let state = proof
+            .state
+            .apply_uintn(&claims)
+            .map_err(|msg| proof.step_error(msg))?;
+        Ok(Proof {
+            site: proof.site.clone(),
+            context: proof.context.clone(),
+            state,
+            node: ProofNode::step_child(&proof.node, proof.focused_branch_id(), Arc::new(step)),
+        })
+    }
+
     /// `deduce` on premises the caller already holds as checked facts. It is
     /// observed and recorded as the written `deduce(...)` of their spellings,
     /// which are not lowered again.
@@ -497,6 +533,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         } else {
             step
         };
+        if let ProofStep::CheckUintn(surfaces) = &step {
+            let premises = driver_proof.cite_premises(surfaces, "check_uintn premise")?;
+            return self.apply_unsigned_comparison(step, &premises);
+        }
         let evidence_step = step.clone();
         let checked_proposition_successor = match &step {
             ProofStep::CheckTerminationLocal(function) => Some(
