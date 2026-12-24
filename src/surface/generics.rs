@@ -63,7 +63,7 @@ fn bind_type_argument(
 pub(super) fn check_packable(
     ty: &ClickType,
     datatypes: &crate::kernel::DatatypeDeclarations,
-    allowed: &BTreeSet<String>,
+    allowed: &TypeBounds,
 ) -> Result<(), String> {
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {
@@ -73,7 +73,7 @@ pub(super) fn check_packable(
             | ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             }) => {
-                if !allowed.contains(name) {
+                if !allowed.contains_key(name) {
                     return Err(format!(
                         "packing an arbitrary `{name}` requires the bound `{name}: Packable`"
                     ));
@@ -106,18 +106,70 @@ fn check_packable_leaf(ty: &ClickType) -> Result<(), String> {
     }
 }
 
+/// A lexical parameter may itself forward a bound. Neither its source
+/// spelling nor a proof about its type value supplies that evidence.
+fn check_uintn(ty: &ClickType, allowed: Option<&TypeBounds>) -> Result<(), String> {
+    use InterfaceType as I;
+    let name = match ty {
+        ClickType::Program(I::UInt8 | I::UInt16 | I::UInt32 | I::UInt64(_) | I::UInt128) => {
+            return Ok(());
+        }
+        ClickType::Parameter(name)
+        | ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: true, name, ..
+        }) => name.as_str(),
+        ClickType::Program(I::Parameter(parameter)) if parameter.has_abstract_size() => {
+            parameter.name()
+        }
+        _ => {
+            return Err(format!(
+                "type `{}` does not satisfy `uintn`; use a typed unsigned operand or write the type argument explicitly, for example `<uint32>`",
+                validation::describe_click_type(ty)
+            ));
+        }
+    };
+    if allowed.is_some_and(|bounds| bounds.get(name) != Some(&TypeBound::Uintn)) {
+        return Err(format!(
+            "using `{name}` as an unsigned integer requires the bound `{name}: uintn`"
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_bounds(
+    bounds: &TypeBounds,
+    substitution: &TypeSubstitution,
+    datatypes: &crate::kernel::DatatypeDeclarations,
+    allowed: &TypeBounds,
+) -> Result<(), String> {
+    for (name, bound) in bounds {
+        crate::instrumentation::record_deterministic_work(1);
+        let ty = substitution
+            .get(name)
+            .ok_or_else(|| format!("unresolved type parameter `{name}`"))?;
+        match bound {
+            TypeBound::Packable => check_packable(ty, datatypes, allowed)?,
+            TypeBound::Uintn => check_uintn(ty, Some(allowed))?,
+        }
+    }
+    Ok(())
+}
+
 // Concrete callback and resource arguments can also enter at a proof
-// application, independently of checking a declaration's body.
+// application. A symbolic substitution here constructs the declaration
+// itself. Forwarding calls check their lexical context in check_bounds.
 fn check_bound_instances(
-    bounds: &BTreeSet<String>,
+    bounds: &TypeBounds,
     substitution: &TypeSubstitution,
 ) -> Result<(), String> {
-    for name in bounds {
-        check_packable_leaf(
-            substitution
-                .get(name)
-                .ok_or_else(|| format!("unresolved type parameter `{name}`"))?,
-        )?;
+    for (name, bound) in bounds {
+        let ty = substitution
+            .get(name)
+            .ok_or_else(|| format!("unresolved type parameter `{name}`"))?;
+        match bound {
+            TypeBound::Packable => check_packable_leaf(ty)?,
+            TypeBound::Uintn => check_uintn(ty, None)?,
+        }
     }
     Ok(())
 }
@@ -616,7 +668,7 @@ pub(super) fn instantiate_function(
     definition: &ClickFunctionDefinition,
     substitution: &TypeSubstitution,
 ) -> Result<ClickFunctionDefinition, String> {
-    check_bound_instances(&definition.packable_parameters, substitution)?;
+    check_bound_instances(&definition.type_bounds, substitution)?;
     let return_type = instantiate_click_type(definition.return_type(), substitution)?;
     let return_object_class = return_type
         .pointer_object_class()
@@ -628,7 +680,7 @@ pub(super) fn instantiate_function(
             substitution,
         )?,
         type_parameters: Vec::new(),
-        packable_parameters: Default::default(),
+        type_bounds: Default::default(),
         parameters: definition
             .parameters()
             .iter()
@@ -692,7 +744,7 @@ pub(super) fn instantiate_function_for_surface_call(
         arguments,
         argument_type,
     )?;
-    definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
+    definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
     instantiate_function(definition, &substitution)
 }
 
@@ -727,6 +779,11 @@ pub(super) fn syntactic_expression_type(
     program: Option<&ProgramValueBindings>,
     definitions: Option<SpecDefinitions<'_>>,
 ) -> Option<ClickType> {
+    // A proof or reveal sees the rigid instantiation. Give a calculated
+    // argument the same identity as a variable of the parameter type.
+    if let SyntaxTerm::MachineContext(ty, _) = expression {
+        return Some(machine_context::rigid_type(*ty));
+    }
     integer_inference::infer::<std::convert::Infallible>(
         expression,
         integer_inference::Context::Value,
@@ -857,7 +914,7 @@ pub(super) fn instantiate_predicate(
     definition: &PredicateDefinition,
     substitution: &TypeSubstitution,
 ) -> Result<PredicateDefinition, String> {
-    check_bound_instances(&definition.packable_parameters, substitution)?;
+    check_bound_instances(&definition.type_bounds, substitution)?;
     Ok(PredicateDefinition {
         name: instance_name(
             definition.name(),
@@ -865,7 +922,7 @@ pub(super) fn instantiate_predicate(
             substitution,
         )?,
         type_parameters: Vec::new(),
-        packable_parameters: Default::default(),
+        type_bounds: Default::default(),
         parameters: definition
             .parameters()
             .iter()
@@ -920,7 +977,7 @@ pub(super) fn instantiate_theorem_statement(
             body: parser::DeclarationBody::default(),
             name: definition.name.clone(),
             type_parameters: Vec::new(),
-            packable_parameters: Default::default(),
+            type_bounds: Default::default(),
             parameters: definition.parameters.clone(),
             executes: definition.executes.clone(),
             requires: definition.requires.clone(),
@@ -950,7 +1007,7 @@ fn instantiate_theorem_with_proof(
     substitution: &TypeSubstitution,
     include_proof: bool,
 ) -> Result<TheoremDefinition, String> {
-    check_bound_instances(&definition.packable_parameters, substitution)?;
+    check_bound_instances(&definition.type_bounds, substitution)?;
     let parameters = definition
         .parameters()
         .iter()
@@ -1020,7 +1077,7 @@ fn instantiate_theorem_body(
         executes: definition.executes.clone(),
         name,
         type_parameters: Vec::new(),
-        packable_parameters: Default::default(),
+        type_bounds: Default::default(),
         parameters,
         requires: definition
             .requires()
@@ -1338,6 +1395,12 @@ fn instantiate_proof_tactic(
                 .map(proposition)
                 .collect::<Result<Vec<_>, _>>()?,
         },
+        ProofTactic::CheckUintn(premises) => ProofTactic::CheckUintn(
+            premises
+                .iter()
+                .map(proposition)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         ProofTactic::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(
             premises
                 .iter()
@@ -1464,6 +1527,33 @@ fn instantiate_expression(
                 _ => form.clone(),
             };
             form.apply(recurse(operand)?)
+        }
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(p), inner) => {
+            let argument =
+                instantiate_click_type(&ClickType::Parameter(p.name().to_owned()), substitution)?;
+            let value = recurse(inner)?;
+            match argument {
+                ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
+                    machine_context::annotate(ty, value)
+                        .map_err(|e| e.diagnostic(&describe_interface_type(ty)).0)?
+                }
+                ClickType::Parameter(name)
+                | ClickType::Algebraic(AlgebraicTypeApplication {
+                    rigid: true, name, ..
+                }) => SyntaxTerm::MachineContext(
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)),
+                    Box::new(value),
+                ),
+                ClickType::Program(ty @ InterfaceType::Parameter(_)) => {
+                    SyntaxTerm::MachineContext(ty, Box::new(value))
+                }
+                _ => {
+                    return Err(format!(
+                        "arithmetic requires the bound `{}: uintn`",
+                        p.name()
+                    ));
+                }
+            }
         }
         SyntaxTerm::MachineContext(ty, inner) => {
             SyntaxTerm::MachineContext(*ty, Box::new(recurse(inner)?))
@@ -1778,4 +1868,9 @@ mod theorem_statement_tests {
         assert!(statement.parsed_body().proof_clauses.is_empty());
         assert!(statement.parsed_body().implicit_proofs.is_empty());
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/surface/generics.rs");
 }

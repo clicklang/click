@@ -26,7 +26,7 @@ pub(super) fn function_type(definition: &ClickFunctionDefinition) -> ClickFuncti
     ClickFunctionType {
         value_parameter: false,
         type_parameters: definition.type_parameters().to_vec(),
-        packable_parameters: definition.packable_parameters.clone(),
+        type_bounds: definition.type_bounds.clone(),
         parameters: definition
             .parameters()
             .iter()

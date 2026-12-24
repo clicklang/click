@@ -1,13 +1,25 @@
 # cJSON v1.7.19
 
-Click verifies `cJSON_IsNumber` from the unchanged upstream release using
-GCC in the project's C89 mode and the compiler's native header search path.
+Click checks the unchanged upstream release using GCC in the project's
+C89 mode and the compiler's native header search path.
 
-- [Null input](cjson-is-number-null.click) returns zero.
-- [Readable type field](cjson-is-number-tag.click) gives exactly the result
-  of comparing the low eight bits of the tag with `cJSON_Number` (8).
+## Inspecting decoded values
 
-It also verifies the static `parse_string` for these cases.
+The proofs cover all ten public `cJSON_Is*` predicates and `cJSON_GetStringValue`.
+
+- [Null input](cjson-types-null.click) gives false for every predicate and
+  a null string pointer.
+- [Readable items](cjson-types-tag.click) give the exact result of the
+  low-byte tag comparison for invalid, false, true, null, number, string,
+  array, object and raw values. Reference and constant-key flags do not
+  affect these tests. `cJSON_IsBool` tests whether either of the low two
+  bits is set, even for a malformed tag. Given a readable `valuestring`
+  field, the getter returns that pointer for the string tag and null for
+  every other tag.
+
+## Parsing strings
+
+The proofs cover these cases of the static `parse_string` function.
 
 - [Missing opening quote](cjson-parse-string-nonquote.click) covers any
   in-bounds starting byte other than a double quote, including the last
@@ -44,6 +56,17 @@ It also verifies the static `parse_string` for these cases.
   tag, advances to offset four and returns a three-byte allocation with
   the decoded byte followed by NUL. Failure advances to offset one and
   preserves the item's type and string pointer.
+- [Prefixed simple escape](cjson-parse-string-prefixed-escape.click) checks
+  a literal byte followed by any of the eight simple escapes at offset zero.
+  It checks both output bytes, the terminator, the cursor and allocation failure.
+- [Prefixed Unicode escape](cjson-parse-string-prefixed-unicode.click) checks
+  one literal byte followed by a Unicode escape encoding one byte. The proof
+  checks the copied byte, decoded byte and terminator at their writes, and
+  guarantees both bytes, the terminator, cursor and allocation on success.
+- [Truncated Unicode escape](cjson-parse-string-unicode-truncated.click) checks
+  a quoted `\u` followed by zero to three bytes other than quotes or backslashes
+  at offset zero. Parsing fails at offset one, preserves the item and frees
+  the buffer if allocation succeeded.
 - [Unicode escape](cjson-parse-string-unicode.click) covers the quoted
   `\u0041` escape at offset zero. Success sets the string tag, advances to
   offset eight and returns a seven-byte allocation beginning with `A` and
@@ -81,11 +104,12 @@ It also verifies the static `parse_string` for these cases.
   When the allocator returns null, the parser returns zero, advances the
   input offset by one and preserves the item's type and string pointer.
 - [Arbitrary input with a failing allocator](cjson-parse-string-scan-failure.click)
-  starts at any in-bounds opening quote in a buffer whose length fits in
-  `ptrdiff_t`. The remaining bytes are unrestricted. The scan can reach
-  the buffer end, encounter a trailing backslash or find a closing quote
-  and call the allocator. In all three cases the parser returns zero,
-  advances one byte and preserves both item fields.
+  covers any in-bounds starting offset in a buffer whose length fits in
+  `ptrdiff_t`. All input bytes are unrestricted. The parser returns zero,
+  advances one byte and preserves both item fields. If the scan reaches
+  the allocator, the request is at least two bytes and no larger than the
+  remaining input, including the opening quote. Each skipped backslash
+  accounts for two input bytes, so subtracting the skip count cannot wrap.
 
 It also verifies the static `buffer_skip_whitespace`:
 
@@ -137,12 +161,33 @@ escape, or a surrogate pair of them, to UTF-8:
   The sidecar imports [the `parse_hex4` sidecar](cjson-parse-hex4.click) for
   `is_hex`, `hex_value` and the `parse_hex4` contract.
 
-The proofs share a compiler import rooted at `cJSON_IsNumber`,
-`parse_string`, `buffer_skip_whitespace`, `parse_hex4`, and
-`utf16_literal_to_utf8`. The script
-extracts the pinned commit, runs the upstream CMake build, and constructs a
-Click project from the C89, visibility, code-generation, and macro switches
-used here. It supplies GCC's system include directories in their native order.
+## Allocation and output capacity
+
+- [Item allocation](cjson-new-item.click) checks `cJSON_New_Item` with a
+  fallible allocator. It requests exactly `sizeof(struct cJSON)` bytes. If
+  the result is non-null, the caller gets the allocation and its storage.
+  Each byte is defined and zero, including any padding. This is a byte-level
+  guarantee using Click's C library contract for `memset`.
+- [Preallocated output](cjson-ensure-preallocated.click) checks `ensure`
+  when `noalloc` is set. With a non-null buffer of length at most
+  `PTRDIFF_MAX`, it returns a non-null pointer at the current offset exactly
+  when the request is at most `INT_MAX` and the remaining space can hold the
+  requested bytes and one extra byte for NUL. Otherwise it returns null.
+  An empty buffer starts at offset zero. The proof allows uninitialized
+  output storage and needs no allocator callback.
+
+## Running the proofs
+
+The script extracts the pinned source and builds the upstream C89 shared
+library twice. Each Click project uses the visibility, code-generation and
+macro switches from its own CMake compile command and GCC's system include
+directories in their native order.
+
+- The parser and type checks use the default build with hidden visibility.
+- `cJSON_New_Item` and `ensure` use `-DENABLE_PUBLIC_SYMBOLS=OFF`. This
+  upstream option leaves GCC's ordinary visibility in effect. Click can then
+  import the system declarations of `memset` and `memcpy`, which lack
+  explicit default visibility. The preallocated path never calls `memcpy`.
 
 ```sh
 git clone --branch v1.7.19 --single-branch https://github.com/DaveGamble/cJSON.git
