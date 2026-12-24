@@ -2012,3 +2012,4 @@ generated in resource bodies. Speed not measured.
 - 19:21 (real): 309 strict (b) breaks six library contracts (Option::unwrap etc.) -> off. Middle (b'): quantified v only via old with entry origin, never bare; only slot.click take restated; lane 20 builds, lane 11 attacks, then ask user.
 - 19:21 (real): #7752 at 1854c6de survives lane 3 (38/38 provable-elsewhere forms refused). 313: also a resource that `views *n`, plain `*n = 2;`, no refold.
 - 19:24 (real): 181(a) 7ca2d2b0 (+74/-12) gate ok; lane 4 runs rbtree/json-c/cJSON; goes as v109 after #7886. 294 now e815c0a9 (+306), user list; limit: old locks with a wrong 'no' load until recaptured.
+- 19:22 (real): lane 5: ea46b27f accepts 2 false (extern produces uninitialized) that master, #7827 and 76febbda refuse = row 301 family. Condition for final 7827+303+301 head: those 2, lane 26s 12, the 7880 six all refused. Fallback for user: #7827 WITHOUT repair (73e66d42).
