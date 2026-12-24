@@ -783,6 +783,11 @@ impl KernelMachineLiteral {
                 };
                 Some(op.evaluate_uint64(self.unsigned64()?, count)?.into())
             }
+            MachineIntegerType::UInt128 if op.is_uint128_operator() => op.evaluate_modular(
+                format,
+                self.constant_at(format)?.bits(),
+                right.constant_at(format)?.bits(),
+            ),
             MachineIntegerType::Int8
             | MachineIntegerType::UInt8
             | MachineIntegerType::Int16
@@ -793,7 +798,7 @@ impl KernelMachineLiteral {
                 } else {
                     right.constant_at(format)?.bits()
                 };
-                op.evaluate_narrow(format, a, b)
+                op.evaluate_modular(format, a, b)
             }
             _ => None,
         }

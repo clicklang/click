@@ -1,0 +1,600 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "kind": "uninitialized"
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:run.cpp@241@F@probe#@obj",
+            "name": "obj",
+            "span": {
+              "end_column": 12,
+              "end_line": 13,
+              "file": "run.cpp",
+              "start_column": 5,
+              "start_line": 13
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          },
+          "span": {
+            "end_column": 13,
+            "end_line": 13,
+            "file": "run.cpp",
+            "start_column": 5,
+            "start_line": 13
+          }
+        },
+        {
+          "initializer": {
+            "arguments": [
+              {
+                "kind": "value",
+                "value": {
+                  "kind": "address_of",
+                  "place": {
+                    "declaration_id": "c:run.cpp@241@F@probe#@obj",
+                    "name": "obj",
+                    "span": {
+                      "end_column": 16,
+                      "end_line": 14,
+                      "file": "run.cpp",
+                      "start_column": 13,
+                      "start_line": 14
+                    }
+                  },
+                  "span": {
+                    "end_column": 16,
+                    "end_line": 14,
+                    "file": "run.cpp",
+                    "start_column": 12,
+                    "start_line": 14
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "value",
+                "value": {
+                  "kind": "integer_literal",
+                  "span": {
+                    "end_column": 19,
+                    "end_line": 14,
+                    "file": "run.cpp",
+                    "start_column": 18,
+                    "start_line": 14
+                  },
+                  "value": "7",
+                  "value_type": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                }
+              }
+            ],
+            "callee": {
+              "declaration_id": "c:@S@View@F@View#*I#I#",
+              "name": "View_constructor",
+              "span": {
+                "end_column": 20,
+                "end_line": 14,
+                "file": "run.cpp",
+                "start_column": 10,
+                "start_line": 14
+              }
+            },
+            "kind": "constructor",
+            "span": {
+              "end_column": 20,
+              "end_line": 14,
+              "file": "run.cpp",
+              "start_column": 10,
+              "start_line": 14
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:run.cpp@254@F@probe#@d",
+            "name": "d",
+            "span": {
+              "end_column": 20,
+              "end_line": 14,
+              "file": "run.cpp",
+              "start_column": 5,
+              "start_line": 14
+            },
+            "value_type": {
+              "declaration_id": "c:@S@View",
+              "is_const": false,
+              "kind": "record",
+              "name": "View"
+            }
+          },
+          "span": {
+            "end_column": 21,
+            "end_line": 14,
+            "file": "run.cpp",
+            "start_column": 5,
+            "start_line": 14
+          }
+        },
+        {
+          "arguments": [
+            {
+              "arguments": [
+                {
+                  "kind": "reference",
+                  "place": {
+                    "declaration_id": "c:run.cpp@254@F@probe#@d",
+                    "name": "d",
+                    "span": {
+                      "end_column": 11,
+                      "end_line": 15,
+                      "file": "run.cpp",
+                      "start_column": 10,
+                      "start_line": 15
+                    }
+                  }
+                }
+              ],
+              "callee": {
+                "declaration_id": "c:@S@View@F@View#&1$@S@View#",
+                "name": "View_constructor",
+                "span": {
+                  "end_column": 11,
+                  "end_line": 15,
+                  "file": "run.cpp",
+                  "start_column": 10,
+                  "start_line": 15
+                }
+              },
+              "kind": "construct",
+              "opaque_copy": true,
+              "span": {
+                "end_column": 11,
+                "end_line": 15,
+                "file": "run.cpp",
+                "start_column": 10,
+                "start_line": 15
+              },
+              "value_type": {
+                "declaration_id": "c:@S@View",
+                "is_const": false,
+                "kind": "record",
+                "name": "View"
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@F@fill#$@S@View#",
+            "name": "fill",
+            "span": {
+              "end_column": 9,
+              "end_line": 15,
+              "file": "run.cpp",
+              "start_column": 5,
+              "start_line": 15
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 12,
+            "end_line": 15,
+            "file": "run.cpp",
+            "start_column": 5,
+            "start_line": 15
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 15,
+            "end_line": 16,
+            "file": "run.cpp",
+            "start_column": 5,
+            "start_line": 16
+          },
+          "value": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:run.cpp@241@F@probe#@obj",
+              "name": "obj",
+              "span": {
+                "end_column": 15,
+                "end_line": 16,
+                "file": "run.cpp",
+                "start_column": 12,
+                "start_line": 16
+              }
+            },
+            "span": {
+              "end_column": 15,
+              "end_line": 16,
+              "file": "run.cpp",
+              "start_column": 12,
+              "start_line": 16
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@probe#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z5probev",
+      "name": "probe",
+      "parameter_type_spellings": [],
+      "parameters": [],
+      "path": [
+        "probe"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 17,
+        "file": "run.cpp",
+        "start_column": 1,
+        "start_line": 12
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "run.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/run.cpp",
+      "canonical_path": "$unit/run.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "run.cpp",
+      "-o",
+      "run.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "run.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "axiom": {
+        "qualified_name": "View::View",
+        "signature": "void (int *, int) noexcept"
+      },
+      "body": [],
+      "declaration_id": "c:@S@View@F@View#*I#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "constructor",
+        "record_declaration_id": "c:@S@View",
+        "record_name": "View"
+      },
+      "name": "View_constructor",
+      "observes_constant_evaluation": true,
+      "parameter_type_spellings": [
+        "int *",
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@View@F@View#*I#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 0,
+            "end_line": 0,
+            "file": "<system>",
+            "start_column": 0,
+            "start_line": 0
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@View",
+              "is_const": false,
+              "kind": "record",
+              "name": "View"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:run.cpp@73@S@View@F@View#*I#I#@a",
+          "name": "a",
+          "span": {
+            "end_column": 0,
+            "end_line": 0,
+            "file": "<system>",
+            "start_column": 0,
+            "start_line": 0
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        },
+        {
+          "declaration_id": "c:run.cpp@81@S@View@F@View#*I#I#@b",
+          "name": "b",
+          "span": {
+            "end_column": 0,
+            "end_line": 0,
+            "file": "<system>",
+            "start_column": 0,
+            "start_line": 0
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "View",
+        "View"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 0,
+        "end_line": 0,
+        "file": "<system>",
+        "start_column": 0,
+        "start_line": 0
+      }
+    },
+    {
+      "axiom": {
+        "qualified_name": "View::View",
+        "signature": "void (const struct View &) noexcept"
+      },
+      "body": [],
+      "declaration_id": "c:@S@View@F@View#&1$@S@View#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "constructor",
+        "record_declaration_id": "c:@S@View",
+        "record_name": "View"
+      },
+      "name": "View_constructor",
+      "observes_constant_evaluation": true,
+      "parameter_type_spellings": [
+        "const View &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@View@F@View#&1$@S@View#@this",
+          "name": "self",
+          "span": {
+            "end_column": 0,
+            "end_line": 0,
+            "file": "<system>",
+            "start_column": 0,
+            "start_line": 0
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@View",
+              "is_const": false,
+              "kind": "record",
+              "name": "View"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:@S@View@F@View#&1$@S@View#@argument0",
+          "name": "",
+          "span": {
+            "end_column": 0,
+            "end_line": 0,
+            "file": "<system>",
+            "start_column": 0,
+            "start_line": 0
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@View",
+              "is_const": true,
+              "kind": "record",
+              "name": "View"
+            }
+          }
+        }
+      ],
+      "path": [
+        "View",
+        "View"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 0,
+        "end_line": 0,
+        "file": "<system>",
+        "start_column": 0,
+        "start_line": 0
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@F@fill#$@S@View#",
+      "declared_noexcept": true,
+      "external": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z4fill4View",
+      "name": "fill",
+      "parameter_type_spellings": [
+        "View"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:run.cpp@195@F@fill#$@S@View#@d",
+          "name": "d",
+          "span": {
+            "end_column": 17,
+            "end_line": 10,
+            "file": "run.cpp",
+            "start_column": 11,
+            "start_line": 10
+          },
+          "value_type": {
+            "declaration_id": "c:@S@View",
+            "is_const": false,
+            "kind": "record",
+            "name": "View"
+          }
+        }
+      ],
+      "path": [
+        "fill"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 27,
+        "end_line": 10,
+        "file": "run.cpp",
+        "start_column": 1,
+        "start_line": 10
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@View",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@View@FI@p",
+          "name": "p",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 11,
+            "end_line": 2,
+            "file": "run.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        },
+        {
+          "declaration_id": "c:@S@View@FI@n",
+          "name": "n",
+          "offset_bytes": 8,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 10,
+            "end_line": 3,
+            "file": "run.cpp",
+            "start_column": 5,
+            "start_line": 3
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "View",
+      "path": [
+        "View"
+      ],
+      "size_bytes": 16,
+      "span": {
+        "end_column": 2,
+        "end_line": 6,
+        "file": "run.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "schema": 62
+}

@@ -1195,9 +1195,13 @@ impl NodeKey {
         let literal_integer_arithmetic = match &node {
             KernelTermNode::IntegerLiteral(_) => true,
             KernelTermNode::MachineObservation { format, operand } => {
+                // A shape flag only. Checking still has to evaluate
+                // the argument and establish representability.
                 MachineOperandView::Shared(operand)
-                    .checked_literal_integer_conversion()
-                    .is_some_and(|(destination, _)| destination == *format)
+                    .integer_conversion()
+                    .is_some_and(|(destination, input)| {
+                        destination == *format && input.is_literal_integer_arithmetic()
+                    })
             }
             KernelTermNode::IntegerOperation { arguments, .. } => arguments
                 .iter()
@@ -1405,16 +1409,36 @@ impl ErasedRoot {
 #[derive(Default)]
 struct ErasedRootInterner {
     roots: crate::id_hash::U64Map<Vec<std::sync::Weak<ErasedRootData>>>,
-    cleanup: VecDeque<(u64, usize)>,
+    cleanup: VecDeque<(u64, Weak<ErasedRootData>)>,
     next_id: u64,
 }
 
-/// Look up one shallow identity and keep the weak table draining. A hit
-/// adds no entry, so stop at the first live one. Keep the full budget
-/// for insertions and for draining a run of dead entries.
+/// Check liveness directly from the queue. Only a dead entry needs a
+/// bucket lookup. The queue holds no term or key alive, and the weak
+/// handle identifies the exact allocation even after its last owner drops.
+/// A hit adds no entry, so stop at the first live one. Keep the full
+/// budget for insertions and for draining a run of dead entries.
+pub(super) fn sweep_interner<T>(
+    queue: &mut VecDeque<(u64, Weak<T>)>,
+    hit: bool,
+    mut remove: impl FnMut(u64, &Weak<T>),
+) {
+    for _ in 0..queue.len().min(8) {
+        let (fingerprint, node) = queue.pop_front().unwrap();
+        if node.strong_count() == 0 {
+            remove(fingerprint, &node);
+        } else {
+            queue.push_back((fingerprint, node));
+            if hit {
+                break;
+            }
+        }
+    }
+}
+
 fn lookup_and_cleanup<T>(
     entries: &mut crate::id_hash::U64Map<Vec<Weak<T>>>,
-    queue: &mut VecDeque<(u64, usize)>,
+    queue: &mut VecDeque<(u64, Weak<T>)>,
     fingerprint: u64,
     matches: impl Fn(&T) -> bool,
 ) -> Option<Arc<T>> {
@@ -1424,29 +1448,16 @@ fn lookup_and_cleanup<T>(
             .filter_map(Weak::upgrade)
             .find(|item| matches(item))
     });
-    for _ in 0..queue.len().min(8) {
-        let (fingerprint, pointer) = queue.pop_front().unwrap();
-        let Some(bucket) = entries.get_mut(&fingerprint) else {
-            continue;
-        };
-        let Some(index) = bucket
-            .iter()
-            .position(|entry| entry.as_ptr() as usize == pointer)
-        else {
-            continue;
-        };
-        if bucket[index].strong_count() > 0 {
-            queue.push_back((fingerprint, pointer));
-            if existing.is_some() {
-                break;
+    sweep_interner(queue, existing.is_some(), |fingerprint, dead| {
+        if let Some(bucket) = entries.get_mut(&fingerprint)
+            && let Some(index) = bucket.iter().position(|node| node.ptr_eq(dead))
+        {
+            bucket.swap_remove(index);
+            if bucket.is_empty() {
+                entries.remove(&fingerprint);
             }
-            continue;
         }
-        bucket.swap_remove(index);
-        if bucket.is_empty() {
-            entries.remove(&fingerprint);
-        }
-    }
+    });
     existing
 }
 
@@ -1464,8 +1475,7 @@ impl ErasedRootInterner {
         self.next_id += 1;
         let value = Arc::new(ErasedRootData { id, key });
         let weak = Arc::downgrade(&value);
-        self.cleanup
-            .push_back((fingerprint, weak.as_ptr() as usize));
+        self.cleanup.push_back((fingerprint, weak.clone()));
         self.roots.entry(fingerprint).or_default().push(weak);
         ErasedRoot(value)
     }
@@ -1479,7 +1489,7 @@ struct Interner {
     // therefore never meets a term, or a cache, that an earlier run produced
     // and that no live handle retains.
     terms: crate::id_hash::U64Map<Vec<Weak<TermData>>>,
-    cleanup: VecDeque<(u64, usize)>,
+    cleanup: VecDeque<(u64, Weak<TermData>)>,
     next_id: u64,
 }
 impl Interner {
@@ -1509,8 +1519,7 @@ impl Interner {
             integer_output: Default::default(),
         });
         let weak = Arc::downgrade(&value);
-        self.cleanup
-            .push_back((fingerprint, weak.as_ptr() as usize));
+        self.cleanup.push_back((fingerprint, weak.clone()));
         self.terms.entry(fingerprint).or_default().push(weak);
         KernelTerm(value)
     }

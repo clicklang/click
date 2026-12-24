@@ -4665,7 +4665,7 @@ impl CallKeptOwnership {
     /// The readable member that holds every byte of the access, from the opened
     /// bodies or the residual's own flat members: one base-index lookup in
     /// each, never a scan.
-    fn member_holding(
+    pub(in crate::kernel) fn member_holding(
         &self,
         pointer: &Address,
         bytes: u32,
