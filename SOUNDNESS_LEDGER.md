@@ -2004,3 +2004,4 @@ generated in resource bodies. Speed not measured.
 - 19:16 (real): ASKED USER for five repairs: lane 22 expansion (b22b5edb, ready, text pr-expansion-claims.md, title 'Print two kinds of machine arithmetic so that expanded proofs read back'), lane 22 extern test (b48a88c1, compiling), lane 8 Rust call names (66), lane 15 raise (75), lane 11 crash (~10).
 - 19:18 (real): row 314 new (on master). ROW 72 HELD: its branch newly proves a folded literal separate from another literal (rule in proves_held_resources_separate). 313 also covers a plain resource owning a child with fields.
 - 19:19 (real): #7885 (306) merged, master v107. #7886 (244) at d37edc67 v108, auto-merge on.
+- 19:18 (real): row 72: lane 17 adds literal guard (one condition + must-fail test), new head to come; also timing standard_library_theorems entry-point test (27-32 s, 30 s limit) vs master. Row 314 -> lane 24 (also accepted with the second literal named at whole size).
