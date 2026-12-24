@@ -400,6 +400,7 @@ local libc++ copy, which is not included.
 | 294 | 4 | In a capture, `__has_include(<sys/epoll.h>)` (or any installed header outside C11 and POSIX) is false, so the wrong branch is proved | false result against a real Linux build | likely fix: refuse `__has_include` of a `<...>` header found nowhere; lane 4 costs it; 03:46 |
 | 295 | 23 | SEVERE: a call that produces a NAMED resource at a pointer the call itself moves (`produces box(*p)`, `*p` changed) keeps old values; proves `result == 2`, `result == 9` and so `0 == 1` | `forget_produced_memory` in src/kernel/functions.rs skips named clauses; wider than #7746's stated gap (recursive ones only) | reproduction soundness-repro/295; lane 23 writes and costs the fix; 03:57 |
 | 296 | 24 | SEVERE: a loop that declares `owns vec(n, d)` (body `owns d[0..*n]`) can raise `*n` and so own cells it never held; the caller's `d[1]` is overwritten and Click proves 5 where gcc returns 7 | at the back edge `resource_contexts_definitionally_equal_with_definitions` expands the head's resource with the OLD `*n` | lane 24 writes the fix (expand in the back edge's memory); 04:05 |
+| 297 | 24 | a returned address of a dead local tied to it only by facts (returned by `same(&x)` with `ensures result == p`, or carried through a loop with `invariant p == &x`): GCC 13 at -O2 returns null when caller and callee are in separate files, Click proves non-null; 5 programs. #7830 covers only `return &x` and (being added) ended blocks | open | needs user decision: require `-fno-isolate-erroneous-paths-dereference` (lane 24 verifying), documented like `-ffp-contract=off` |
 
 ## Large findings
 
@@ -1610,3 +1611,4 @@ generated in resource bodies. Speed not measured.
 - 05:09: rows 38, 132 OPENED as #7833 (lane 2, 9cdd6a46; nine mdtests edited), user-approved; auto-merge OFF until cJSON (lane 1) and nightly-only examples (lane 2).
 - 05:11: #7815 repair READY for the user (item 9): lane 16 3a5647ed60 on claude/soundness-16-borrows-and-views, +69/-9 kernel, no proof edits; fixes string-get-size and 5 of 6 Rust tests (6th needs the extractor, lane 5). Attacks and gate pending.
 - 05:12: #7827 slow reruns done (50 pass, 6 Adler fail as on master), audit same as master; only cJSON left. Body updated.
+- 05:14: lane 24 attacked #7830: nine more false programs (all on master too). Group 1 (4) goes into #7830 by lane 11; groups 2, 3 = row 297. Auto-merge OFF until the new head. Holes found 292.
