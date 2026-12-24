@@ -4173,10 +4173,11 @@ pub(in crate::kernel) fn return_authority_refusal(
     }
 }
 
-/// What a `return` of the address of the function's own local leaves the
-/// caller: a pointer to an ended object, of which nothing else is known. GCC
-/// returns null for it, while other copies of the address keep their value,
-/// so it is not the local's address (C11 6.2.4p2).
+/// What a `return` of the address of the function's own local, or of a local
+/// whose block has already ended, leaves the caller: a pointer to an ended
+/// object, of which nothing else is known. GCC returns null for it, while
+/// other copies of the address keep their value, so it is not the local's
+/// address (C11 6.2.4p2).
 fn own_local_address_return(
     state: &ExecutionState,
     value: StoredExecutionValue,
@@ -4188,7 +4189,8 @@ fn own_local_address_return(
     if state.returns_record
         || !pointer.program_type().is_thin_pointer()
         || !pointer.address().base.is_local_block()
-        || !state.locals().has_slot_in_block(&pointer.address().base)
+        || !(state.locals().has_slot_in_block(&pointer.address().base)
+            || state.memory().is_ended_local_block(&pointer.address().base))
     {
         return (value, state);
     }
