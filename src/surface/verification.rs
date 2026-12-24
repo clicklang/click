@@ -611,7 +611,8 @@ fn verify_click_file_theorems_with_environment(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(file)?,
-    );
+    )
+    .with_bounds(file);
     let function_source_registry = Arc::new(
         FunctionSourceRegistry::from_function_blocks(&combined_external_function_blocks(file)?)?
             .with_reference_bindings(&file.binding_contracts.written),
@@ -732,7 +733,8 @@ fn verify_click_file_theorem_context(
     let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
-    );
+    )
+    .with_bounds(&file);
     let resource_environment =
         ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let spec_definitions = SpecDefinitions::of_file(
@@ -1565,6 +1567,7 @@ pub fn c_incremental_selection(
         c_library_values,
         c_target,
         thread_runtime,
+        bounds,
         algebraic_type_definitions,
         predicate_definitions,
         click_function_definitions,
@@ -1600,6 +1603,7 @@ pub fn c_incremental_selection(
         || *verify_interfaces != baseline_file.verify_interfaces
         || *c_library_values != baseline_file.c_library_values
         || *c_target != baseline_file.c_target
+        || *bounds != baseline_file.bounds
         || *thread_runtime != baseline_file.thread_runtime
         || *algebraic_type_definitions != baseline_file.algebraic_type_definitions
         || *predicate_definitions != baseline_file.predicate_definitions
@@ -2452,7 +2456,8 @@ fn verify_program_in_context(
         let click_function_environment = ClickFunctionEnvironment::with_algebraic_types(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
-        );
+        )
+        .with_bounds(&file);
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
