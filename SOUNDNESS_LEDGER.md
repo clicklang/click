@@ -1976,3 +1976,4 @@ generated in resource bodies. Speed not measured.
 - 18:48 (real): #7752 (253/285) refit passed on 898577e2, cost flat (96.0 vs 96.2 s), no #7869 fixture refused; lane 10 re-merged master e8df7f64 (first push had conflict markers, fixed next commit), rerunning; stays draft.
 - 18:52 (real): #7888 (309) BLOCKED: lane 11 found two bypasses (sidecar 'T: Copy' not in the Rust; old(p[1]) as origin). Both also on master. Lane 20 fixes; size to be re-told. Rust run of 76febbda+8fdab2fb+848ad37a restarted (54f5a2211e).
 - 18:52 (real): #7866 auto-merge ON (7341792d v106; lane 3: 90/90 rbtree tests ok).
+- 18:52 (real): #7888 made a DRAFT until lane 20 closes the two bypasses.
