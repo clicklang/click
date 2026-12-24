@@ -2161,3 +2161,4 @@ generated in resource bodies. Speed not measured.
 - 22:33 (real): #7911 merged. #7903: fact-stability, clippy, cJSON, json-c, 159 examples ok; left ONLY lane 3 attack + version (115). Follow-up (two-level literal) ~50 lines, lane 24 writes (approved if small).
 - 22:35 (real): row 322 NEW from user #7905.
 - 22:36 (real): row 323 NEW. #7913 in queue. Lane 11 order: #7752 gate tests, #7902 all, #7752 suite.
+- 22:39 (real): row 322 reaches ordinary safe Rust (Vec<Box<u32>> push, helper changes box, pop: proves 5, returns 7). Options: forget moved-in facts when a call takes/lends an abstract owner (push/pop exempt) or track moved cells per owner. ASKED USER who builds.
