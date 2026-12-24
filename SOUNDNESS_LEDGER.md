@@ -2134,3 +2134,4 @@ generated in resource bodies. Speed not measured.
 - 22:02 (real): USER: "yes for merging 7710" = full rule, ~1,664 lines, names + viewable refused. After 72, when tests/attacks/projects clean.
 - 22:02 (real): #7710 BLOCKED: gate fails 3 existing raise_lower_audit tests; unfold/observe/calls record contains(chain(p),..) facts the rule makes unwritable. Lane 14 measures dropping them vs recording on opened parts; new user question to come (existing tests change).
 - 22:05 (real): opened #7911 (nightly fixes, lane 2), auto-merge ON.
+- 22:06 (real): MASTER f4a1995cec = v111 (user #7899 fixes issue 7887; #7905 Vec owners, intact_transfer in functions.rs). #7888 -> v112 cb9a2fc5; #7752 -> v114 a0537cef; #7907 real conflict in functions.rs, lane 23 resolves (v113); lane 21 rebases fix on f4a1995c (v113). Lane 16 now attacks #7905/#7899.
