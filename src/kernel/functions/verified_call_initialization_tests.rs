@@ -193,6 +193,7 @@ fn byte_output_initializes_the_concrete_storage_held_through_an_alias() {
             &state,
             &state,
             function.contract_interface(),
+            &[],
             &mut post_state,
             &assumptions,
             &mut budget,
