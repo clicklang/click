@@ -1417,6 +1417,11 @@ impl FixedStateLowering {
                 // names the object the caller passed, whatever marks or steps
                 // came before.
                 if entry_state.locals().get(&name).is_none()
+                    && !crate::surface::lowering::names_another_object_before(
+                        &entry_state,
+                        state,
+                        &name,
+                    )
                     && (has_live_aggregate_binding(&entry_state, &name)
                         || !preserve_place_bindings
                         || !entry_state.locals().contains_name(&name))
@@ -1493,10 +1498,14 @@ impl FixedStateLowering {
     ) -> Self {
         // The entry reads a by-value parameter as its argument, the input
         // object; a running proof's current state reads the body's copy.
-        let bound = |state: &ExecutionState, at_entry: bool| {
-            let mut bound = state.clone();
+        let bound = |at: &ExecutionState, at_entry: bool| {
+            let mut bound = at.clone();
             for (name, value) in contract_environment.values.iter_retained() {
                 if bound.locals().get(name).is_none()
+                    && !(at_entry
+                        && crate::surface::lowering::names_another_object_before(
+                            &bound, state, name,
+                        ))
                     && (at_entry || result.is_some() || !has_live_aggregate_binding(&bound, name))
                 {
                     bound = bound.with_retained_local(name.clone(), value.clone().into_value());
