@@ -300,6 +300,10 @@ its signature says `diverges`. See [C termination](#c-termination). Checked
 undefined behavior, resource authority, and declared write footprints remain
 safety properties of every finite execution prefix, including prefixes of an
 execution that never returns, which is what a `diverges` contract keeps.
+A verified C++ function cannot be declared `diverges`: C++ makes an endless
+loop or recursion without I/O, volatile access or synchronization undefined
+behavior, and Clang and GCC delete such loops at `-O2`. An `extern` contract in
+a C++ project may carry the marker, but no verified C++ function can call it.
 
 ### Exceptional results
 
@@ -1221,9 +1225,11 @@ See `mdtests/machine_context_boundaries.md`,
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
-(`mdtests/machine_context_signed.md`). A 128-bit annotation can name a
-value or literal. Click refuses the four arithmetic operations above at
-that width (`mdtests/machine_context_unsupported.md`).
+(`mdtests/machine_context_signed.md`). At `uint128`, addition,
+subtraction, multiplication and negation wrap at 128 bits, including at
+intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
+annotation can name a value or literal. It still refuses those four
+operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
 zero divisor leaves the kernel's opaque quotient or remainder: a fixed value
