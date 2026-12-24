@@ -1576,3 +1576,4 @@ generated in resource bodies. Speed not measured.
 - 03:34: lane 16 cleared 228 at 45309ebf57 too (574 programs). It uses RESOURCE_SEMANTICS_VERSION 84, which lane 11 has reserved (35 has 85): renumber 228 before it merges.
 - 03:45: lane 16 CLEARED 228 at 308aadf3b8 (654 programs in all, none false); contracts that count units differently refine again; two small losses left.
 - 03:46: count is now 289 found.
+- 03:47: PR text for 287 saved (scratchpad `pr287.md`; title "Give captured C the standard macros' values, and refuse tests of the omitted ones"); nightly comparison and an update to "Not run" coming from lane 4.
