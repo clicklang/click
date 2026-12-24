@@ -1298,10 +1298,10 @@ impl PreparedResourceOpening {
         }) {
             let children =
                 before.checked_authority_wrapper_body(selected, definition, assumptions)?;
-            let named = before.naming_resource_cells(crate::kernel::resource_body_cells(
-                definition.contains(),
-                &children,
-            ));
+            let named = before.naming_resource_cells(
+                crate::kernel::resource_body_cells(definition.contains(), &children),
+                assumptions,
+            );
             (children, named)
         } else if scoped && definition.is_authorized() {
             let mut named = before.clone();
@@ -1605,10 +1605,10 @@ impl CheckedResourceRewrite {
             ));
         }
         let after_state = if exposing && opening.is_none() {
-            let named = before_state.naming_resource_cells(crate::kernel::resource_body_cells(
-                definition.contains(),
-                children,
-            ));
+            let named = before_state.naming_resource_cells(
+                crate::kernel::resource_body_cells(definition.contains(), children),
+                assumptions,
+            );
             let mut next = after_state.clone();
             next.keep_memory_of(&named);
             next

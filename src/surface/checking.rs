@@ -115,7 +115,7 @@ fn produced_range_left_uninitialized(
                 )
             })
             .flatten();
-        (!crate::kernel::memory_range_is_initialized(
+        (!crate::kernel::returned_range_is_initialized(
             post_state.memory(),
             &post_state.memory_point(),
             range,
@@ -291,15 +291,13 @@ pub(super) fn prove_ensure_resource<'e>(
                 .resources()
                 .satisfies_fact(expected, &assumptions)
         }) {
-            if !borrowed
-                && let Some(uninitialized) = produced_range_left_uninitialized(
-                    resource,
-                    &expected,
-                    parameter_binding,
-                    post_state,
-                    &assumptions,
-                )
-            {
+            if let Some(uninitialized) = produced_range_left_uninitialized(
+                resource,
+                &expected,
+                parameter_binding,
+                post_state,
+                &assumptions,
+            ) {
                 requirement = Some(uninitialized.clone());
                 return Err(ClickError::new(format!(
                     "`{claim_label}` failed on path {path_index}: the function produces `{uninitialized}` as initialized memory, but has not initialized every byte of it; memory a function returns unwritten is produced as `uninitialized(...)`"

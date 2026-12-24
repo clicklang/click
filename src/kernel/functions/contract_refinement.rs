@@ -1008,6 +1008,7 @@ pub(super) fn project_refinement_effects(
             evidence_facts: evidence_facts.into(),
             // Explicit segments carry no requirement source.
             range_sources: Vec::new(),
+            consumed_ranges: Vec::new(),
         }));
     }
     project_contract_memory_effects_with_guard_policy(

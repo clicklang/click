@@ -82,6 +82,32 @@ impl EqualityGraph {
         literals.iter().next().map(|(literal, _)| literal)
     }
 
+    /// Address order puts `p` itself away from the run of `p + c`, so it is
+    /// looked up apart.
+    pub(in crate::kernel) fn aliased_pointers_on_line_of(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &Address> {
+        let aliases = &self.admitted.address_base_aliases;
+        let (stem, _) = crate::kernel::primitives::offset_stem_and_constant(&pointer.offset);
+        let place = |displacement: i64| {
+            let displacement = AddressOffset::constant(displacement);
+            pointer.with_offset(match stem {
+                Some(stem) => AddressOffset::add(stem.clone(), displacement),
+                None => displacement,
+            })
+        };
+        let itself = stem.and_then(|_| aliases.get_key_value(&place(0)));
+        let (first, last) = (place(i64::MIN), place(i64::MAX));
+        std::iter::successors(aliases.get_greater_than(&first), |(pointer, _)| {
+            aliases.get_greater_than(pointer)
+        })
+        .take_while(move |(pointer, _)| **pointer <= last)
+        .chain(itself)
+        .map(|(pointer, _)| pointer)
+        .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
     pub(in crate::kernel) fn exact_pointer_aliases(
         &self,
         pointer: &Address,
