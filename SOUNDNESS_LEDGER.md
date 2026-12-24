@@ -2138,3 +2138,4 @@ generated in resource bodies. Speed not measured.
 - 22:12 (real): #7906 (310) MERGED. Lane 24: 295 holds.
 - 22:14 (real): #7888 (309) timing clean (+262 of 206M units), v112 = master+1, auto-merge ON. #7752 passes cJSON 30/30 (lane 1); left 19, 11. NEXT VERSION after it: 113.
 - 22:15 (real): #7902 fix written by lane 21 (+~60 source lines, 5 mdtests; fixes global, first-byte rewrite, AND byte 1-3 hole), v113, building; head ~23:30. #7908 merged.
+- 22:18 (real): lane 26 full count a92745376e vs master 178676e3: correct 8,607: 43 newly refused, 254 newly accepted; false 9,255: 121 accepted vs 976 on master, all 121 also on master; 305 refuses 116 of them. One real loss: reads an owned struct while owning unwritten memory via stored pointer. #7888 in queue. Rerun on repaired head.
