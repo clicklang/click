@@ -4639,7 +4639,8 @@ fn source_backed_call_requirement_surface(
                 }
             };
             // The call supplies a machine type to argument arithmetic.
-            // In a printed comparison that arithmetic defaults to Integer.
+            // In a printed comparison that arithmetic defaults to Integer,
+            // unless the printer already shows its type.
             let argument = if let Some(ty) = *parameter_type
                 && MachineIntegerType::from_program_type(ty).is_some()
                 && (crate::surface::parser::has_arithmetic_spine(&argument)
@@ -4651,7 +4652,9 @@ fn source_backed_call_requirement_surface(
                                 | ProgramExpression::Multiply(..)
                                 | ProgramExpression::Negate(_)
                         )
-                    )) {
+                    ))
+                && !crate::surface::printing::comparison_types_arithmetic(&argument)
+            {
                 native_machine_operand(argument, ty)
             } else {
                 argument
