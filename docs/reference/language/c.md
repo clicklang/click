@@ -166,7 +166,9 @@ step(atomic_init, { payload: ready_payload(channel) });
 must have a body and no fields, and neither it nor a resource in it may have a
 `views`: a published borrow could never be given back
 (`mdtests/publication_payload_cannot_hold_a_borrow.md`). The flag storage is
-not returned: C has no atomic destroy.
+not returned: C has no atomic destroy. A local that holds a flag can therefore
+end only while its function still holds both rights
+(`mdtests/a_local_flag_with_both_rights_held_ends_with_its_function.md`).
 
 A release store of a value proven nonzero consumes the publisher right and a
 folded `ready_payload(channel)`. An acquire load returns an unconstrained

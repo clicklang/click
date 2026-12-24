@@ -1941,6 +1941,7 @@ pub(super) fn describe_runtime_error(
             format!("wrong argument count: expected {expected}, got {actual}")
         }
         crate::kernel::RuntimeError::MissingReturn => "missing return".to_string(),
+        crate::kernel::RuntimeError::AutomaticStorageOwnerMissing { .. } => error.kernel_summary(),
         crate::kernel::RuntimeError::MutexStorageScopeEnd { local, mutex, may_alias } => {
             let live = format!("mutex_live({})", describe_mutex_pointer(mutex, parameter_binding));
             if *may_alias {

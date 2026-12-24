@@ -640,3 +640,19 @@ pub(crate) fn hash_writes(value: &impl std::hash::Hash) -> Vec<Vec<u8>> {
     value.hash(&mut writes);
     writes.0
 }
+
+/// `state` owning the `bytes` of its automatic object `block`, as the
+/// declaration of that object leaves it.
+#[cfg(test)]
+pub(in crate::kernel) fn own_local_block(
+    state: crate::kernel::ExecutionState,
+    block: impl Into<crate::kernel::AddressBase>,
+    bytes: u32,
+) -> crate::kernel::ExecutionState {
+    let owner = crate::kernel::ResourceFact::own_memory(MemoryRange::object(
+        Address::new(block.into(), crate::kernel::AddressOffset::constant(0)),
+        crate::kernel::LayoutSize::Bytes(bytes),
+    ));
+    let resources = state.resources().clone().unchecked_with_fact(owner);
+    state.with_resource_context(resources)
+}
