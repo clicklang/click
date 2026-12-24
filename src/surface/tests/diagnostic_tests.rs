@@ -5310,6 +5310,26 @@ fn a_refused_loop_ensuring_points_to_otherwise_when_the_last_pass_is_lost() {
 }
 
 #[test]
+fn an_external_contract_no_call_can_use_is_reported_as_unsupported() {
+    let c = "int g(int b);\nint f(int b) { return g(b); }\n";
+    for clause in [
+        "requires at(function.entry, b == b); ensures true;",
+        "ensures at(function.exit, result == result);",
+    ] {
+        let source = format!(
+            "verifying \"g.c\";\n\
+             extern int32 g(int32 b) {{ {clause} }}\n\
+             int32 f(int32 b) {{ ensures true; }}\n"
+        );
+        let error = verify_c_sources(&source, &[("g.c", c)]).expect_err(clause);
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Unsupported, "{report}");
+        assert!(report.contains("cannot be applied opaquely"), "{report}");
+        assert!(report.contains("a clause uses `at(...)`"), "{report}");
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: verify both the conditional view and its decided control"]
 fn opening_a_view_with_an_undecided_guard_is_a_tactic_refusal() {
