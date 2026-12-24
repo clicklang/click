@@ -1648,3 +1648,4 @@ generated in resource bodies. Speed not measured.
 - 06:01: row 244 part B trial, new head 634994f7 (supersedes aa8e57b7): both gaps fixed, verifier source +742/-78 in 19 files, two proofs edited, timing -2.0% to +2.9%, nightly mdtests same; per-claim exit cost to settle; C++ (lane 10) and Rust (lane 11) tests running. Tomorrow, recommended.
 - 06:03: #7773: all 8,135 mdtests same as master; added to lane 1 combined cJSON run, then auto-merge.
 - 06:01: MERGED #7828 (row 296).
+- 06:06: row 280 OPENED as #7844 (lane 20, 6162ce0e), auto-merge OFF until cJSON and lane 20's answer on absolute -I paths outside the working directory. Struct copy goes to lane 12 instead of 20.
