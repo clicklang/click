@@ -161,7 +161,8 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::spell_applied_conclusions	
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_selected_theorem_application	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_range_fold_steps	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_induction_application	driver	2
-src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_prepared_theorem	driver	2
+src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_prepared_theorem	driver	1
+src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_theorem_obligations	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	try_solve_closure	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_theorem_application	driver	1
@@ -363,6 +364,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_syllogism_closure	try_selected_disjunction_cases	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	try_solve_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_entry_existential_closure	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_entry_existential_closure	try_selected_entry_existential_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_equality_from_opposite_bounds	available_surface_fact	1
@@ -885,7 +887,7 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_indexed_separation_restriction	try_resource_separation_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	indexed_containment_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_distinct_indexed_store_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	3
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_anchored_field_preservation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	driver	1
