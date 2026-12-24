@@ -9466,30 +9466,26 @@ fn forget_produced_memory(
             AddressBase::Load(_) | AddressBase::SliceData(_)
         )
     };
-    let known = if clauses.iter().flat_map(|(_, ranges)| ranges).any(loaded) {
+    let known = if clauses.iter().flatten().any(loaded) {
         produced_memory_ranges(entry, entry, interface, assumptions, budget)?
     } else {
         Vec::new()
     };
-    let known = known
-        .iter()
-        .flat_map(|(_, ranges)| ranges)
-        .collect::<BTreeSet<_>>();
+    let known = known.iter().flatten().collect::<BTreeSet<_>>();
     let anywhere = || vec![MemoryRange::unnamed_footprint()];
     let mut produced = BTreeSet::new();
-    for (plain, ranges) in &clauses {
+    for ranges in &clauses {
         if ranges
             .iter()
             .all(|range| !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range)))
         {
             produced.extend(ranges.iter().cloned());
-        } else if *plain {
+        } else {
+            // The clause, a plain range or a named resource alike, hands
+            // back memory at a place the call chose.
             produced = anywhere().into_iter().collect();
             break;
         }
-        // A named resource whose memory hangs off pointers the call may have
-        // changed is not forgotten: the call's footprint bound says every
-        // write lies in its inputs, and does not yet cover such an output.
     }
     let mut produced = produced.into_iter().collect::<Vec<_>>();
     produced.retain(|range| {
@@ -9528,20 +9524,14 @@ fn forget_produced_memory(
         )
     };
     let forgotten = forget(&produced);
-    // A plain range whose place is read from memory the call hands back is
-    // another range than the one read before that memory was forgotten.
-    if clauses.iter().any(|(plain, _)| *plain)
-        && !produced.iter().any(MemoryRange::is_unnamed_footprint)
-    {
+    // Memory whose place is read from memory the call hands back is at another
+    // place than the one read before that memory was forgotten.
+    if !produced.iter().any(MemoryRange::is_unnamed_footprint) {
         let mut after = post_state.clone();
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
         let reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
-        if clauses
-            .iter()
-            .zip(&reread)
-            .any(|((plain, before), (_, after))| *plain && before != after)
-        {
+        if clauses != reread {
             return Ok((forget(&anywhere()), anywhere()));
         }
     }
@@ -9549,17 +9539,16 @@ fn forget_produced_memory(
 }
 
 /// The memory `interface` hands its caller through `produces` clauses, with
-/// the clauses' current arguments read at `state`, clause by clause: whether
-/// the clause is a plain range, and the ranges it names. A clause with no
-/// footprint here gives the unnamed one. Null and string literals are left
-/// out, since nothing ever changes there.
+/// the clauses' current arguments read at `state`: the ranges each clause
+/// names. A clause with no footprint here gives the unnamed one. Null and
+/// string literals are left out, since nothing ever changes there.
 pub(in crate::kernel) fn produced_memory_ranges(
     entry: &ExecutionState,
     state: &ExecutionState,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
+) -> ExecutionResult<Vec<Vec<MemoryRange>>> {
     let mut clauses = Vec::new();
     for clause in interface.resource_ensures() {
         crate::instrumentation::record_deterministic_work(1);
@@ -9599,8 +9588,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
             }
         });
         let footprint = footprint.unwrap_or_else(|| vec![MemoryRange::unnamed_footprint()]);
-        clauses.push((
-            matches!(clause.term(), ResourceTerm::Memory(_)),
+        clauses.push(
             footprint
                 .into_iter()
                 .filter(|range| {
@@ -9608,7 +9596,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
                         && !matches!(range.base().base, AddressBase::StringLiteral { .. })
                 })
                 .collect(),
-        ));
+        );
     }
     Ok(clauses)
 }

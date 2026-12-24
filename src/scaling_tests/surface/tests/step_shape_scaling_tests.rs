@@ -2990,3 +2990,28 @@ fn a_call_that_produces_memory_ignores_unrelated_stored_cells() {
         "forgetting produced memory should not visit unrelated cells: {samples:?}"
     );
 }
+
+#[test]
+fn a_call_that_moves_a_produced_resource_ignores_unrelated_stored_cells() {
+    let mut samples = Vec::new();
+    for count in [4, 16, 64] {
+        let stores = (0..count)
+            .map(|index| format!("    a[{index}] = {index};\n"))
+            .collect::<String>();
+        let c = format!(
+            "void give(int **p);\n\
+             int f(int **p, int *a) {{\n{stores}    give(p);\n    return 0;\n}}\n"
+        );
+        let proof = "verifying \"give.c\";\n\
+             resource box(q: int32*) { owns *q; }\n\
+             extern void give(int32** p) { owns *p; produces box(*p); }\n\
+             int32 f(int32** p, int32* a) {\n    owns *p;\n    owns a[0..64];\n    produces box(*p);\n\
+                 requires separate(memory(*p), memory(a[0..64]));\n    ensures result == 0;\n\
+             } by { step_until(call(give, 0).entry); step(); step_until(function.exit); close(); }\n";
+        samples.push(last_step_work(proof, &c));
+    }
+    assert!(
+        samples.iter().all(|work| work.abs_diff(samples[0]) <= 64),
+        "forgetting a moved resource should not visit unrelated cells: {samples:?}"
+    );
+}

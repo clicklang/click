@@ -2246,7 +2246,11 @@ verifier's resource context rather than copied as pure facts.
 
 Memory a call `produces` holds what the callee left there. The caller keeps no
 earlier value of it, so a contract states each value a caller needs
-(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). A function may
+(`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). That holds for a
+named resource too, and when the call decides where the memory is, as
+`produces box(*p)` does if the call may change `*p`, the caller keeps earlier
+values only of memory it still holds
+(`mdtests/a_resource_that_moves_with_a_pointer_keeps_no_earlier_value.md`). A function may
 write memory a call handed it, provided its own contract hands that memory back
 (`mdtests/a_function_may_write_memory_it_produces.md`).
 
