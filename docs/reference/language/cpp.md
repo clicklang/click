@@ -1550,7 +1550,8 @@ polymorphic base class brings every override the object carries into the
 artifact too, though no call there reaches them: another source may make the
 call. So each such override needs a contract that keeps the interface
 (`a_converted_object_brings_its_overrides_to_the_linked_sources` in
-`tests/cpp_import.rs`). An override that no selected source converts or
+`tests/cpp_import.rs`). Reading or writing an inherited field converts no object
+(`mdtests/cpp_reading_an_inherited_field_brings_no_override.md`). An override that no selected source converts or
 reaches is not seen, and is trusted to keep the interface, as any unverified
 code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
