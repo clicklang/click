@@ -554,7 +554,7 @@ impl ExternalEntryWrites {
             return None;
         }
         let width = i64::from(step.single_write_extent()?.1.bytes()?);
-        if !(1..=super::widest_access_bytes()).contains(&width) {
+        if !(1..=super::MAX_INDEXED_ACCESS_BYTES).contains(&width) {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -601,7 +601,7 @@ impl ExternalEntryWrites {
         bytes: u32,
         allow_materialized_entry: bool,
     ) -> Option<ProgramPoint> {
-        if !external_storage(&pointer.base) {
+        if !external_storage(&pointer.base) || i64::from(bytes) > super::MAX_INDEXED_ACCESS_BYTES {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;

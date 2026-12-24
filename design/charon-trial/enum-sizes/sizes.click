@@ -31,3 +31,10 @@ fn kept(level: &mut Level, other: &mut Level, value: Level) {
     ensures *level == value;
     ensures *other == old(*other);
 }
+
+// `Large` takes 72 bytes.
+fn replace(around: &mut Around, value: Large) {
+    owns *around;
+    ensures around.value == value;
+    ensures around.count == old(around.count);
+}

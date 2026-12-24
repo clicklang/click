@@ -89,6 +89,11 @@ fn charon_crate_enums_take_their_compiler_size() {
             ),
             // `next` may be the byte after a one-byte `Level`.
             (ONE_APART, &ONE_APART.replace(" + 0", " + 1")),
+            // Word 5 is inside the 72 bytes of `value`, wherever they start.
+            (
+                "ensures around.count == old(around.count);",
+                "ensures (around as (uint64 *))[5] == old((around as (uint64 *))[5]);",
+            ),
         ],
     );
 }

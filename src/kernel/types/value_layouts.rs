@@ -8,9 +8,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The widest datatype cell a program has. Per-byte indexes do this much
-/// work for one access. A larger value's size stays `sizeof`.
-pub const MAX_VALUE_CELL_BYTES: u32 = 64;
+/// The widest datatype cell a program has. A larger value's size stays
+/// `sizeof`.
+pub const MAX_VALUE_CELL_BYTES: u32 = 4096;
 
 /// A datatype's size and alignment in bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

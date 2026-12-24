@@ -1393,6 +1393,10 @@ fn memory_derivation_affects_footprint(
 /// 128-bit cells are sixteen bytes.
 pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
 
+/// The widest access the record of written bytes follows byte by byte. It
+/// answers nothing about a wider one.
+pub(in crate::kernel) const MAX_INDEXED_ACCESS_BYTES: i64 = 64;
+
 /// The widest access of the program being verified: a scalar's, or that of
 /// a datatype cell its compiler laid out wider ([`ValueLayouts`]). A caller
 /// that cannot name its own access width must stand in this one to bound

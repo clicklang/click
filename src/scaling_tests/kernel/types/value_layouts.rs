@@ -70,7 +70,7 @@ fn a_datatype_cell_costs_its_own_width() {
         fields[1] <= 2 * fields[0] && fields[2] <= 2 * fields[1],
         "work by fields: {fields:?}"
     );
-    let widths = [8, 16, 32, 64].map(|width| store_and_read(64, width));
+    let widths = [8, 16, 32, 64, 128, 1024, 4096].map(|width| store_and_read(64, width));
     assert!(
         widths.windows(2).all(|work| work[1] <= 2 * work[0] + 64),
         "work by width: {widths:?}"
