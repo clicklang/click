@@ -2155,3 +2155,4 @@ generated in resource bodies. Speed not measured.
 - 22:30 (real): row 320 fix works (lane 28): all shapes refused, true twins keep; ~180 added src lines (over 150: ASKED USER), 4 mdtests, no proof edits; gate running.
 - 22:31 (real): #7888 (309) MERGED, master v112. 279 closed of 315. #7752 set to v113 (only lane 11 Rust suite + CI left). Row 321 needs a version bump too.
 - 22:32 (real): #7902 repaired head e000a97a79 pushed; I merged master (112) -> a1393d08ca v114, CI running. Both regressions + lane 26 struct loss fixed. 1,323/-188 src. PENDING on it: gate, clippy, rbtree, lanes 1,5,11,19,24,26. USER YES for size still open.
+- 22:33 (real): row 72 9829bc0942 clean (11,008/11,009, one 30 s-limit test also at limit on master; clippy, rbtree, attacks). ORDER CHANGED: 72 after #7902, before 295 (held). Row 313 prototype: +153/-12, 23 deleted lines in 2 mdtests; tests running.
