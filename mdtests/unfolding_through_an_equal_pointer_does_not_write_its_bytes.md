@@ -17,7 +17,7 @@ int main(void) { unsigned char a[4]; return f(a, a); }
 ```
 
 ```click
-resource buf(q: uint8*) { owns q[0..4]; }
+resource buf(q: uint8*) { owns uninitialized(q[0..4]); }
 verifying "t.c";
 int32 f(uint8* p, uint8* z) {
     owns uninitialized(p[0..4]);

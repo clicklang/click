@@ -4568,6 +4568,8 @@ fn calls_returning_an_unwritten_body(calls: usize) -> (String, String) {
 /// Each call takes the marks of the body it is given, so a later read or call
 /// does not compare itself with every earlier return.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 15s in the parallel gate"]
 fn calls_returning_an_unwritten_body_scale_near_linearly() {
     let samples = [4, 8, 16, 32]
         .into_iter()
