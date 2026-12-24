@@ -1883,3 +1883,4 @@ generated in resource bodies. Speed not measured.
 - 15:03 (real): #7833 repair 717371db: rbtree 13/13, json-c 8/8, Bitcoin same, memcpy expansion cured. Left: nightly+stress, cJSON.
 - 15:04 (real): #7866 f576fecd cJSON 30/30 (lane 1). ALL CHECKS DONE; waits only for user yes on proof edit (and cJSON repair on master first).
 - 15:07 (real): #7827 037be70f Rust 560/560. Left cJSON (building), lane 26/21 attacks. Lane 11 next: 305 e2c0e29f, then f32f6aa4.
+- 15:28 (real): row 302 350cc333 last expansion check passed; ALL CHECKS DONE.
