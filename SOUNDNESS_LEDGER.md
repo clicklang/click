@@ -1516,3 +1516,4 @@ generated in resource bodies. Speed not measured.
 - 00:10: the two nightly C++ failures come from #7713; repair is +15/-5 in tests/cpp_import.rs (lane 22), waiting for the user's yes.
 - 00:12: user's yes to the nightly repair for #7713; lane 22 opens it after #7802 merges.
 - 00:23: nightly `adler2_helpers::adler32_prepared_demonstration_verifies_offline` fails on master a7b67a40 (lane 20); cause being looked for. End locals safely needs 3 proof edits, not 2; user asked again.
+- 00:26: user's yes to "end locals safely" at three proof edits and to the full C++ `diverges` refusal (134) with the assumed-override losses.
