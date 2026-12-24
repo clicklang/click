@@ -15962,8 +15962,7 @@ fn hiding_definition<'d>(
             definition.name().cmp(name)
         })
         .ok()?;
-    (!definitions[index].witnesses().is_empty())
-        .then(|| (&definitions[index], arguments.clone()))
+    (!definitions[index].witnesses().is_empty()).then(|| (&definitions[index], arguments.clone()))
 }
 
 /// Select the held instance an opening of `resource` at `state` is of, and

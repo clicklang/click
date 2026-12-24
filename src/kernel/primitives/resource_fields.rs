@@ -228,10 +228,7 @@ impl HeldInstance {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (self, index).hash(&mut hasher);
-        Self(
-            std::num::NonZeroU64::new(hasher.finish() | (1 << 63))
-                .expect("the top bit is set"),
-        )
+        Self(std::num::NonZeroU64::new(hasher.finish() | (1 << 63)).expect("the top bit is set"))
     }
 }
 struct FieldData {

@@ -3000,15 +3000,13 @@ impl ResourceContext {
     fn identify_instance(&self, fact: ResourceFact) -> ResourceFact {
         let mark = fact.instance_mark();
         let identity = match &fact {
-            ResourceFact::Own(Resource::Composite { .. }, quantity) => {
-                (quantity.as_const() == Some(1)).then(|| {
-                    mark.identity
-                        .filter(|instance| {
-                            !self.storage.index.held_instances.contains_key(instance)
-                        })
-                        .unwrap_or_else(HeldInstance::fresh)
-                })
-            }
+            ResourceFact::Own(Resource::Composite { .. }, quantity) => (quantity.as_const()
+                == Some(1))
+            .then(|| {
+                mark.identity
+                    .filter(|instance| !self.storage.index.held_instances.contains_key(instance))
+                    .unwrap_or_else(HeldInstance::fresh)
+            }),
             ResourceFact::View(Resource::Composite { .. }) => {
                 Some(mark.identity.unwrap_or_else(HeldInstance::fresh))
             }
@@ -3106,8 +3104,7 @@ impl ResourceContext {
         storage.facts = storage
             .facts
             .with_inserted(entry, before.with_instance_mark(mark));
-        storage.index.held_instances =
-            storage.index.held_instances.with_inserted(identity, entry);
+        storage.index.held_instances = storage.index.held_instances.with_inserted(identity, entry);
         storage.materialized = std::sync::OnceLock::new();
         self.storage = std::sync::Arc::new(storage);
     }
@@ -3132,6 +3129,20 @@ impl ResourceContext {
                 .and_then(ResourceFact::owned_held_instance)
             {
                 taken.insert(supplier);
+                if self.fact(entry).owned_held_instance() == Some(supplier) {
+                    continue;
+                }
+                // A body expanded for the clause names the pointers of the
+                // instance it was before.
+                let occurrence = self.occurrence(entry);
+                if self
+                    .storage
+                    .expansions_by_support_occurrence
+                    .get(&occurrence)
+                    .is_some()
+                {
+                    self = self.without_cached_supported_expansion_for_occurrence(occurrence);
+                }
                 self.set_instance_of_entry(entry, supplier);
             }
         }
@@ -12128,19 +12139,23 @@ macro_rules! impl_exact_resource_algebra {
                         && !right.instance_mark().hides_pointer
                         && exact_resources_proven_equal(left, right, assumptions) =>
                     {
-                        // Instances that hide a pointer hide different ones.
+                        // Instances that hide a pointer hide different ones,
+                        // and several units are no one instance.
                         // A merge that cannot state the total exactly is
                         // declined rather than wrapped: leaving both facts
                         // in the state costs precision, and a wrapped
                         // quantity is a count that is not the population's.
-                        Some(ResourceFact::Own(
-                            left.clone(),
-                            Box::new(population_quantity_sum(
-                                left_quantity,
-                                right_quantity,
-                                assumptions,
-                            )?),
-                        ))
+                        Some(
+                            ResourceFact::Own(
+                                left.clone(),
+                                Box::new(population_quantity_sum(
+                                    left_quantity,
+                                    right_quantity,
+                                    assumptions,
+                                )?),
+                            )
+                            .without_held_instance(),
+                        )
                     }
                     _ => combine_exact_resource_facts(left, right, assumptions),
                 }

@@ -232,6 +232,7 @@ mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
 pub use contracts::PreparedCompositeResourceDefinitions;
+pub use contracts::mark_clauses_hiding_pointers;
 pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
