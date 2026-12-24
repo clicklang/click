@@ -162,6 +162,27 @@ Compare pointers before the free, as
 `mdtests/byte_representation_compare_before_free.md` does, when a program needs
 the answer.
 
+## A `_Bool` read owes a byte of 0 or 1
+
+A write through `unsigned char *`, `memcpy` or `memset` can leave any byte in
+a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
+6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
+store of the same function wrote it. A memory clause for a whole struct
+object, a `_Bool` field or a `_Bool` global states this of each `_Bool` it
+names: a caller proves it, and an `owns` clause returns it. Copying a struct
+owes nothing; reading the copied member does.
+
+Write the fact yourself for an array element, a named resource's body, or a
+loop that writes the object:
+
+- `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
+  start of `*r`;
+- `fact ((&p->on) as (uint8*))[0] <= 1u8;` in a resource body;
+- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop.
+
+Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md` and
+`mdtests/a_bool_read_after_a_byte_write_is_refused.md`.
+
 ## Requirements are safety facts
 
 A requirement can be needed even when the mathematical postcondition looks
