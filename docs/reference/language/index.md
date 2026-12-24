@@ -1303,8 +1303,12 @@ requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
 (`mdtests/machine_context_signed.md`). At `uint128`, addition,
 subtraction, multiplication and negation wrap at 128 bits, including at
-intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
-annotation can name a value or literal. It still refuses those four
+intermediate nodes (`mdtests/uint128_calculations.md`). In a comparison
+with a `uint128`, a bare nonnegative numeral takes that width, even if it
+would fit in `int64` or `uint64`. A suffix keeps its own type
+(`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`
+and `mdtests/uintn_reject_wide_suffix.md`). An `int128` annotation can
+name a value or literal. It still refuses those four
 operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A

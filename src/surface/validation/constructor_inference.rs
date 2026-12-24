@@ -1046,10 +1046,11 @@ impl ConstructorTypes {
         operator: ComparisonOperator,
         right: &mut SyntaxTerm,
     ) -> Result<(), ClickError> {
-        // A numeral beyond uint64 has no default C type. A fixed uint128
-        // operand can supply its type without narrowing another value or
-        // changing an exact comparison.
-        let large = |term: &SyntaxTerm| matches!(term, SyntaxTerm::IntegerLiteral(n) if n.parse::<u64>().is_err());
+        // Native comparisons already convert an int32 literal to the
+        // other operand's 128-bit format. Give a larger bare numeral the
+        // same context here, before it can default to int64 or uint64.
+        // A suffix or explicit annotation keeps its own type.
+        let large = |term: &SyntaxTerm| matches!(term, SyntaxTerm::IntegerLiteral(n) if n.parse::<i32>().is_err());
         let wide = ClickType::Program(InterfaceType::UInt128);
         if large(left) && self.word_operand_type(right).as_ref() == Some(&wide) {
             return self.check_calculation(left, &wide);

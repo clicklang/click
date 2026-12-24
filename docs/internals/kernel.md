@@ -1000,10 +1000,10 @@ Conditions carry their format (`Compare`, `Overflows`), but the term arena
 still represents each width with its own operator nodes, so one file,
 `machine_integer/representation.rs`, maps a format and an operation,
 comparison or overflow test to its node, and a node back to its format and
-operation. It is the only place a rule's width dispatch lives. Where a
-format has no node the rule is unavailable there: no 128-bit operators and
-no narrow quotient (C computes it on promoted `int` words). Those are
-representation gaps that Stage 3 of the design removes.
+operation. The unsigned 128-bit format has word operators. A signed
+128-bit product uses checked mathematical arithmetic. Narrow unsigned
+specification quotients use unsigned 32-bit operands and convert back
+to the selected width. C division retains its integer promotions.
 
 Three choices keep each fact's representation where the kernel's reasoning reads
 it:
