@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::option_profile::OptionProfile;
 use super::source_map::CSourceMap;
+use super::standard_macros::standard_macro_origin;
 use super::syntax::PromiseAttributes;
 use super::system_headers::{self, HeaderKind};
 use super::target::{COptimization, CTarget};
@@ -822,6 +823,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         &context.exclusions,
         context.click_headers,
     )?;
+    check_macro_tests(context, source, &args, &dep_path, &click_headers)?;
     let artifact = rewrite_click_header_markers(output.stdout, context.click_headers)?;
     let source_sha256 = file_digest(&source_path)?;
     let project_root = fs::canonicalize(context.config.config_directory)
@@ -837,6 +839,60 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         click_headers,
         source_sha256,
     })
+}
+
+/// Refuses a source whose conditionals test a standard macro that a Click
+/// header it opened leaves out: GCC took the branch for an undefined macro,
+/// and the program's own build does not. `-dU` lists each macro whose
+/// definition a directive tested, as `#undef` when there was none, and
+/// `-Wundef` reports one whose value was read. A use outside a directive
+/// stays in the artifact for the parser to refuse if a proof needs it.
+fn check_macro_tests(
+    context: &Context<'_>,
+    source: &UnitSource,
+    args: &[String],
+    dep_path: &Path,
+    click_headers: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    // A kernel build passes `-nostdinc` itself; a hosted one also has the
+    // compiler's own definitions, which `-nostdinc` can drop.
+    if click_headers.is_empty() && context.config.unit.target == CTarget::X86_64LinuxKernel {
+        return Ok(());
+    }
+    let mut args = args.to_vec();
+    args.extend(["-dU".into(), "-Wundef".into(), "-Wsystem-headers".into()]);
+    let mut environment = context.config.unit.environment.clone();
+    environment.insert("LC_ALL".into(), "C".into());
+    let output = run_compiler(
+        &context.config.compiler,
+        &args,
+        Path::new(&context.config.working_directory),
+        &environment,
+        limits(),
+    );
+    let _ = fs::remove_file(dep_path);
+    let output = output.map_err(|error| format!("preprocess {}: {error}", source.path))?;
+    let listed = String::from_utf8_lossy(&output.stdout);
+    let warned = String::from_utf8_lossy(&output.stderr);
+    let tested = listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("#undef "));
+    let read = warned.lines().filter_map(|line| {
+        let (before, _) = line.split_once("\" is not defined, evaluates to 0")?;
+        before.rsplit('"').next()
+    });
+    for name in tested.chain(read) {
+        let name = name.trim();
+        if let Some(origin) =
+            standard_macro_origin(name, |header| click_headers.contains_key(header))
+        {
+            return Err(format!(
+                "preprocess {}: a conditional cannot test the standard macro `{name}`: {origin}, but Click does not",
+                source.path
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Project the recorded paths under a project or external unit root.

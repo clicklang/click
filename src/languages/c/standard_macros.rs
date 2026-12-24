@@ -191,3 +191,164 @@ fn is_format_macro(name: &str) -> bool {
 fn is_posix_constant(name: &str, prefixes: &[&str]) -> bool {
     !name.ends_with("_SOURCE") && prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
+
+/// Standard macros with one value on x86-64 Linux, whatever the C library:
+/// C11 7.20 and 7.18 with the LP64 types, and the POSIX minimums.
+const VALUES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "stdint.h",
+        &[
+            ("INT16_MAX", "(32767)"),
+            ("INT16_MIN", "(-32767-1)"),
+            ("INT32_MAX", "(2147483647)"),
+            ("INT32_MIN", "(-2147483647-1)"),
+            ("INT64_MAX", "(9223372036854775807L)"),
+            ("INT64_MIN", "(-9223372036854775807L -1)"),
+            ("INT8_MAX", "(127)"),
+            ("INT8_MIN", "(-128)"),
+            ("INTMAX_MAX", "(9223372036854775807L)"),
+            ("INTMAX_MIN", "(-9223372036854775807L -1)"),
+            ("INTPTR_MAX", "(9223372036854775807L)"),
+            ("INTPTR_MIN", "(-9223372036854775807L-1)"),
+            ("INT_FAST64_MAX", "(9223372036854775807L)"),
+            ("INT_FAST64_MIN", "(-9223372036854775807L -1)"),
+            ("INT_FAST8_MAX", "(127)"),
+            ("INT_FAST8_MIN", "(-128)"),
+            ("INT_LEAST16_MAX", "(32767)"),
+            ("INT_LEAST16_MIN", "(-32767-1)"),
+            ("INT_LEAST32_MAX", "(2147483647)"),
+            ("INT_LEAST32_MIN", "(-2147483647-1)"),
+            ("INT_LEAST64_MAX", "(9223372036854775807L)"),
+            ("INT_LEAST64_MIN", "(-9223372036854775807L -1)"),
+            ("INT_LEAST8_MAX", "(127)"),
+            ("INT_LEAST8_MIN", "(-128)"),
+            ("PTRDIFF_MAX", "(9223372036854775807L)"),
+            ("PTRDIFF_MIN", "(-9223372036854775807L-1)"),
+            ("SIG_ATOMIC_MAX", "(2147483647)"),
+            ("SIG_ATOMIC_MIN", "(-2147483647-1)"),
+            ("SIZE_MAX", "(18446744073709551615UL)"),
+            ("UINT16_MAX", "(65535)"),
+            ("UINT32_MAX", "(4294967295U)"),
+            ("UINT64_MAX", "(18446744073709551615UL)"),
+            ("UINT8_MAX", "(255)"),
+            ("UINTMAX_MAX", "(18446744073709551615UL)"),
+            ("UINTPTR_MAX", "(18446744073709551615UL)"),
+            ("UINT_FAST64_MAX", "(18446744073709551615UL)"),
+            ("UINT_FAST8_MAX", "(255)"),
+            ("UINT_LEAST16_MAX", "(65535)"),
+            ("UINT_LEAST32_MAX", "(4294967295U)"),
+            ("UINT_LEAST64_MAX", "(18446744073709551615UL)"),
+            ("UINT_LEAST8_MAX", "(255)"),
+            ("WCHAR_MAX", "0x7fffffff"),
+            ("WCHAR_MIN", "(-0x7fffffff - 1)"),
+            ("WINT_MAX", "(4294967295u)"),
+            ("WINT_MIN", "(0u)"),
+        ],
+    ),
+    (
+        "limits.h",
+        &[
+            ("_POSIX2_BC_BASE_MAX", "99"),
+            ("_POSIX2_BC_DIM_MAX", "2048"),
+            ("_POSIX2_BC_SCALE_MAX", "99"),
+            ("_POSIX2_BC_STRING_MAX", "1000"),
+            ("_POSIX2_CHARCLASS_NAME_MAX", "14"),
+            ("_POSIX2_COLL_WEIGHTS_MAX", "2"),
+            ("_POSIX2_EXPR_NEST_MAX", "32"),
+            ("_POSIX2_LINE_MAX", "2048"),
+            ("_POSIX2_RE_DUP_MAX", "255"),
+            ("_POSIX_AIO_LISTIO_MAX", "2"),
+            ("_POSIX_AIO_MAX", "1"),
+            ("_POSIX_ARG_MAX", "4096"),
+            ("_POSIX_CHILD_MAX", "25"),
+            ("_POSIX_CLOCKRES_MIN", "20000000"),
+            ("_POSIX_DELAYTIMER_MAX", "32"),
+            ("_POSIX_HOST_NAME_MAX", "255"),
+            ("_POSIX_LINK_MAX", "8"),
+            ("_POSIX_LOGIN_NAME_MAX", "9"),
+            ("_POSIX_MAX_CANON", "255"),
+            ("_POSIX_MAX_INPUT", "255"),
+            ("_POSIX_MQ_OPEN_MAX", "8"),
+            ("_POSIX_MQ_PRIO_MAX", "32"),
+            ("_POSIX_NAME_MAX", "14"),
+            ("_POSIX_NGROUPS_MAX", "8"),
+            ("_POSIX_OPEN_MAX", "20"),
+            ("_POSIX_PATH_MAX", "256"),
+            ("_POSIX_PIPE_BUF", "512"),
+            ("_POSIX_RE_DUP_MAX", "255"),
+            ("_POSIX_RTSIG_MAX", "8"),
+            ("_POSIX_SEM_NSEMS_MAX", "256"),
+            ("_POSIX_SEM_VALUE_MAX", "32767"),
+            ("_POSIX_SIGQUEUE_MAX", "32"),
+            ("_POSIX_SSIZE_MAX", "32767"),
+            ("_POSIX_STREAM_MAX", "8"),
+            ("_POSIX_SYMLINK_MAX", "255"),
+            ("_POSIX_SYMLOOP_MAX", "8"),
+            ("_POSIX_THREAD_DESTRUCTOR_ITERATIONS", "4"),
+            ("_POSIX_THREAD_KEYS_MAX", "128"),
+            ("_POSIX_THREAD_THREADS_MAX", "64"),
+            ("_POSIX_TIMER_MAX", "32"),
+            ("_POSIX_TTY_NAME_MAX", "9"),
+            ("_POSIX_TZNAME_MAX", "6"),
+        ],
+    ),
+    (
+        "stdbool.h",
+        &[
+            ("true", "1"),
+            ("false", "0"),
+            ("__bool_true_false_are_defined", "1"),
+        ],
+    ),
+];
+
+/// The macros of `header`, or of a standard header it includes, that Click
+/// gives their value.
+pub(super) fn standard_values(header: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    VALUES
+        .iter()
+        .filter(move |(listed, _)| {
+            *listed == header || header == "inttypes.h" && *listed == "stdint.h"
+        })
+        .flat_map(|(_, values)| values.iter().copied())
+}
+
+/// What a compiler import's copy of `header` adds to the direct
+/// preprocessor's text: the values above, the C11 7.18 `bool`, and the C11
+/// 7.20.4 constant macros, which need `##`.
+pub(super) fn import_definitions(header: &str) -> String {
+    let mut text = String::new();
+    let mut define = |name: &str, rest: &str| {
+        text.push_str(&format!("#undef {name}\n#define {name}{rest}\n"));
+    };
+    for (name, value) in standard_values(header) {
+        define(name, &format!(" {value}"));
+    }
+    if header == "stdbool.h" {
+        define("bool", " _Bool");
+    }
+    if matches!(header, "stdint.h" | "inttypes.h") {
+        for (name, suffix) in CONSTANT_MACROS {
+            define(name, &format!("(c) c{suffix}"));
+        }
+    }
+    // Changes the header's digest, so a capture made before tests of the
+    // macros it omits were refused is prepared again.
+    if HEADER_MACROS.iter().any(|&(listed, _)| listed == header) || header == "unistd.h" {
+        text.push_str("/* A test of a standard macro omitted here is refused. */\n");
+    }
+    text
+}
+
+const CONSTANT_MACROS: &[(&str, &str)] = &[
+    ("INT8_C", ""),
+    ("INT16_C", ""),
+    ("INT32_C", ""),
+    ("INT64_C", " ## L"),
+    ("INTMAX_C", " ## L"),
+    ("UINT8_C", ""),
+    ("UINT16_C", ""),
+    ("UINT32_C", " ## U"),
+    ("UINT64_C", " ## UL"),
+    ("UINTMAX_C", " ## UL"),
+];

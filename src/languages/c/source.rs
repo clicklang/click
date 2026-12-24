@@ -11,7 +11,7 @@ use std::fmt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use super::standard_macros::standard_macro_origin;
+use super::standard_macros::{standard_macro_origin, standard_values};
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -604,7 +604,14 @@ fn expand_source<'a>(
             }
             SourceDirective::SystemInclude(header) => {
                 if !source_path.starts_with('<') {
-                    macros.insert(included_marker(header), MacroDefinition::HeaderGuard);
+                    let first = macros
+                        .insert(included_marker(header), MacroDefinition::HeaderGuard)
+                        .is_none();
+                    if first {
+                        for (name, value) in standard_values(header) {
+                            macros.insert(name.into(), MacroDefinition::ObjectLike(value.into()));
+                        }
+                    }
                 }
                 let modeled = match (target, header.as_str()) {
                     (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
