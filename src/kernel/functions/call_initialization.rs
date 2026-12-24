@@ -24,6 +24,7 @@ pub(super) const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 /// indeterminate bytes of an object representation.
 pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
+    caller: Option<&ResourceContext>,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     representation_copy: bool,
@@ -66,7 +67,7 @@ pub(super) fn call_input_initialization<'a>(
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
-            Some(state.resources()),
+            caller,
             assumptions,
             false,
         ) {
