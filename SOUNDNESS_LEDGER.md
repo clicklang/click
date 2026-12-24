@@ -419,6 +419,7 @@ local libc++ copy, which is not included.
 | 313 | 3 | SEVERE row 72 for resources with fields: `separate(v, X)` about a named instance `v` survives `unfold(v); *n = 2; fold(v);` though `v` grew; `run()` with no preconditions is proved to return 4, gcc returns 9; `soundness-repro/313` | instance facts carry no state (`described_in` handles only `Resource::Composite`) | open; not covered by row 72's PR; lane 17 sizes an extension |
 | 314 | 3 | SEVERE two equal string literals, each folded into its own resource, are taken as separate: a `run()` comparing them is proved to return 0, gcc and clang return 1; `soundness-repro/314` | a folded resource does not remember that its bytes may be a shared literal | open |
 | 315 | 24 | SEVERE a function may hand back a string literal as owned memory (`produces result[0..1]`): the caller writes it and `run()` is proved to return 7 with no proof written; compiled it crashes. Also two calls give the same pointer though `p == q` is proved false; `soundness-repro/315` | a function holds its literals' bytes as owned (same root as 314) | open; lane 24 tries holding them as a view |
+| 316 | 21 | SEVERE a call that hands back unwritten memory reached only through a loaded pointer inside a consumed resource (`box(p)` with `p->d == d`, or a list's `next`) keeps the record that `*d` was written, so a read of it verifies | the forgetting in 301 follows stated names, not loads inside a consumed resource | open; lane 21 after 303+301; on master and 65335b23 |
 
 ## Large findings
 
@@ -2032,3 +2033,4 @@ generated in resource bodies. Speed not measured.
 - 19:47 (real): lane 5: 305 (+37/-6) and 115 stacked locally on ea46b27f. 115 + per-byte part (~145 lines): 8 more false refused, 4 correct gained, 9 lost (6 recoverable with one proof line) -> USER LIST. Repair 4 #7892 in queue.
 - 19:48 (real): COMBINATION HEAD 65335b23ab (claude/soundness-21-returned-unwritten = 7827+repair+303+301; pair 613 lines on 76febbda); gate running; lanes 5,11,24,26 attack/count, lane 1 cJSON/json-c. ea46b27f gate passed. 311: per-instance rustc offsets in capture (option A) on top of 281; group 281+311+310 for user.
 - 19:50 (real): row 315 new. ea46b27f + 309: Rust 561/569 (master's 8), cJSON 30/30, json-c 16/16, no slowdown (81.3 vs 88.0 s). 65335b23 next on lanes 1, 11.
+- 19:52 (real): COMBINATION 65335b23: 1,035 added/168 removed source lines (7827+repair 427, 303 344, 301 272), 75 new mdtests, 1 expected-message change, no .click edits. Lands as ONE PR. Lane 21's text (19:48 message) + lane 5's #7827 text to be combined.
