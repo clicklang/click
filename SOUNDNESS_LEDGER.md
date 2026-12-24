@@ -1722,3 +1722,4 @@ generated in resource bodies. Speed not measured.
 - 08:21 (real): lane 26 random attack: rework 6db655fe accepts 0 of 4,430 false (2,748 reached the check; #7827 as open accepts 8) and 851 of 1,510 true (668 for #7827; 5 lost, buffer handed back in two pieces). #7827 at 8bdc8098 still has a row 300 form (`d + 2 == out[0] + 2`): NEVER merge that head. #7855 in the queue.
 - 08:22 (real): lane 27: ten Adler tests and three nightly mdtests pass on master 2261ab01. #7845 repair ready soon: 18 lines in library/integer.click (6 laws), test unchanged; gate running; ask the user.
 - 08:25 (real): MERGED #7855 (#7797 repair).
+- 08:27 (real): row 244 trial cfe309a3 (on master 46ab8ca2): Rust 558/559, same as master. Lane 11 next: attack row 228 from Rust; Rust tests for row 72.
