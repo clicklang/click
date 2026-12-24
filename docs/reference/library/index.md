@@ -52,7 +52,6 @@ how far it is trusted:
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
-| [`click::cpp::span_state`](#c-standard-library-interfaces) | `import click::cpp::span_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
 | [`click::rust::option`](#clickrustoption) | `import click::rust::option;` | specification |
