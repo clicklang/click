@@ -370,6 +370,49 @@ pub fn rust_display_name(name: &str) -> Option<String> {
     operator_method_display(&path, rest)
 }
 
+/// Whether a call selector can name the function `name` by its path. A
+/// method's path omits the module of its `impl` block, and an operator
+/// method's names its trait, so neither carries the whole importer name. Such
+/// a call is selected by its position among the calls instead.
+pub fn call_path_is_whole(name: &str) -> bool {
+    let mut rest = match name.strip_prefix(PREFIX) {
+        Some(rest) => rest,
+        // A name at the crate root, with any type arguments after it.
+        None => {
+            let head = name.find("_A").unwrap_or(name.len());
+            if !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                return false;
+            }
+            &name[head..]
+        }
+    };
+    let mut arguments = false;
+    while !rest.is_empty() {
+        let Some(tail) = rest.strip_prefix('_') else {
+            return false;
+        };
+        let kind = tail.as_bytes().first();
+        let Some((segment, after)) = tail
+            .get(1..)
+            .and_then(|tail| tail.split_once('_'))
+            .and_then(|(length, tail)| tail.split_at_checked(length.parse().ok()?))
+        else {
+            // `load_Average` has no type arguments: the name is an identifier.
+            return !name.starts_with(PREFIX) && !arguments;
+        };
+        match kind {
+            Some(b'I') if !arguments => {}
+            Some(b'A') if call_path_is_whole(segment) => arguments = true,
+            _ => return false,
+        }
+        rest = after;
+    }
+    true
+}
+
 /// The operator-trait methods the importer names after their type, by method
 /// name, with the trait each belongs to.
 const OPERATOR_METHODS: [(&str, &str); 10] = [
@@ -625,6 +668,41 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_path_is_whole_when_no_part_of_the_name_is_left_out() {
+        let cell = qualified_name(["box_fields", "Cell"]);
+        let mut boxed = "Box".to_string();
+        push_type_argument(&mut boxed, &cell);
+        let mut new = qualified_name(["Box", "new"]);
+        push_type_argument(&mut new, &boxed);
+        for name in ["walk", "load_Average", "f_A1", &new] {
+            assert!(call_path_is_whole(name), "{name}");
+        }
+        assert!(call_path_is_whole(&qualified_name(["quad", "walk"])));
+
+        // `adler2::Adler32::compute::CHUNK_SIZE` omits the `algo` module.
+        let module = qualified_name(["adler2", "algo"]);
+        let adler = qualified_name(["adler2", "Adler32"]);
+        let constant = method_path_name(&["compute", "CHUNK_SIZE"]);
+        let constant = inherent_method_name(Some(&module), &adler, &constant);
+        assert_eq!(
+            rust_display_name(&constant).as_deref(),
+            Some("adler2::Adler32::compute::CHUNK_SIZE")
+        );
+        let lanes = qualified_name(["adler2", "algo", "U32X4"]);
+        let mut in_argument = qualified_name(["Box", "new"]);
+        push_type_argument(&mut in_argument, &constant);
+        for name in [
+            constant,
+            format!("{lanes}_default"),
+            format!("{lanes}_rem_assign_u32"),
+            in_argument,
+            "<Guard as Destruct>::drop_glue".to_string(),
+        ] {
+            assert!(!call_path_is_whole(&name), "{name}");
+        }
+    }
 
     #[test]
     fn resource_instances_at_rust_types_read_as_written() {

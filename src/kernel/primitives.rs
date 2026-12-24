@@ -204,6 +204,11 @@ pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
 pub const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
+/// `defined(p + i)`: the opaque bounds of `p` contain the sum, one past their
+/// end included. It shares the coverage facts' index by its prefix. It names
+/// both positions, never the range between them: an empty or reversed range
+/// is held for free, and would claim nothing about either end.
+pub const SUBOBJECT_REACHES_PREDICATE: &str = "__click_subobject_covers_position";
 
 /// The Click spelling of the kernel predicate `name`: `same_allocation`
 /// for the built-in, the declared name for a contract or a
@@ -1999,7 +2004,57 @@ impl<'a> RetainedPointerMetadata<'a> {
     }
 }
 
+/// What a claim about opaque bounds says of them.
+pub enum OpaqueBoundsClaim {
+    /// `defined(&p->f)`: they cover the `width` bytes at `start`.
+    Covers { start: Address, width: u32 },
+    /// `defined(p + i)`: they contain this position.
+    Contains(Address),
+}
+
+/// The bounds identity a claim names, and what it says of them. A claim of
+/// another width or of symbolic extent is a held range's own coverage, which
+/// no `defined(...)` states.
+pub fn opaque_bounds_claim(proposition: &Proposition) -> Option<(Address, OpaqueBoundsClaim)> {
+    let Proposition::Predicate { arguments, .. } = proposition else {
+        return None;
+    };
+    let Some(Term::ProgramValue(owner)) = arguments.first() else {
+        return None;
+    };
+    let claim = match SubobjectBounds::claimed_position(proposition) {
+        Some([_, to]) => OpaqueBoundsClaim::Contains(to.clone()),
+        None => match SubobjectBounds::covered_range(proposition)? {
+            (start, count, 1) => OpaqueBoundsClaim::Covers {
+                start,
+                width: count.operand_view().word32_constant()?,
+            },
+            _ => return None,
+        },
+    };
+    Some((owner.pointer()?.address().clone(), claim))
+}
+
+/// Whether `pointer` keeps the opaque bounds `owner` identifies.
+pub fn pointer_keeps_opaque_bounds(pointer: &Pointer, owner: &Address) -> bool {
+    !pointer.bounds_are_known() && pointer.bounds_owner() == Some(owner)
+}
+
 impl SubobjectBounds {
+    /// The positions `[from, to]` a `defined(p + i)` claim names.
+    pub(crate) fn claimed_position(proposition: &Proposition) -> Option<[&Address; 2]> {
+        let Proposition::Predicate { name, arguments } = proposition else {
+            return None;
+        };
+        if name != SUBOBJECT_REACHES_PREDICATE {
+            return None;
+        }
+        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
+            return None;
+        };
+        Some([from.pointer()?.address(), to.pointer()?.address()])
+    }
+
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
         let pointer = |pointer: Address| {
@@ -2279,6 +2334,27 @@ impl Pointer {
         }
         let origin = self.bounds_owner()?;
         Some(SubobjectBounds::constant(origin.clone(), 0).coverage_fact(range))
+    }
+
+    /// The claim that this pointer's opaque bounds contain `position`.
+    pub(in crate::kernel) fn opaque_position_fact(
+        &self,
+        position: &Address,
+    ) -> Option<Proposition> {
+        if self.bounds_are_known() {
+            return None;
+        }
+        let origin = self.bounds_owner()?;
+        let pointer = |address: &Address| {
+            Term::ProgramValue(
+                ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Void.ptr()))
+                    .into(),
+            )
+        };
+        Some(Proposition::Predicate {
+            name: SUBOBJECT_REACHES_PREDICATE.to_string(),
+            arguments: vec![pointer(origin), pointer(self.address()), pointer(position)],
+        })
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -17457,6 +17533,15 @@ impl ReasoningPolicy {
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
     pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);
+    /// Evaluate the address `defined(&p->f)` claims: the member lies in `p`'s
+    /// own bounds.
+    pub(super) const CLAIM_MEMBER_COVERAGE: Self = Self(1 << 13);
+    /// Evaluate a resource clause that entry or an unfold assumes: the
+    /// members its place selects lie in their pointers' bounds.
+    pub(super) const ASSUME_CLAUSE_PLACES: Self = Self(1 << 14);
+    /// Evaluate the place of any other resource clause, such as one a call or
+    /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
+    pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
