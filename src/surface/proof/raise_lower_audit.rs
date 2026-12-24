@@ -5369,10 +5369,40 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn viewability_over_a_recorded_call_result_round_trips() {
+    fn viewability_of_an_opened_pointer_field_uses_its_binder() {
         let records = round_trip_records(
-            "result.md",
+            "point.md",
             r#"
+```c filename=point.c
+void consume(int32 x) {}
+```
+
+```click
+verifying "point.c";
+resource buffer(x: int32) {
+    field cell: int32*;
+    owns cell[0..1];
+}
+void consume(int32 x) {
+    consumes b: buffer(x);
+} by {
+    unfold(b);
+    step_until(function.exit);
+}
+```
+"#,
+        );
+        let view = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "unfold"
+        });
+        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(view[0], "same", "{view:#?}");
+        assert!(view[7].contains("b.cell"), "{view:#?}");
+    }
+
+    #[test]
+    fn viewability_over_a_recorded_call_result_round_trips() {
+        let source = r#"
 ```c filename=result.c
 int32* echo(int32 *p) { return p; }
 void caller(int32 *p) {
@@ -5392,15 +5422,19 @@ void caller(int32 *p) {
     close();
 }
 ```
-"#,
-        );
-        let view = records.iter().find(|fields| {
-            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
-        });
-        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
-        assert_eq!(view[0], "same", "{view:#?}");
-        assert!(view[7].contains("memory(at("), "{view:#?}");
-        assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+"#;
+        // A pointer to a pointer has an eight-byte cell. It must still
+        // name one element of the returned type.
+        for source in [source.to_owned(), source.replace("int32", "int32*")] {
+            let records = round_trip_records("result.md", &source);
+            let view = records.iter().find(|fields| {
+                fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
+            });
+            let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+            assert_eq!(view[0], "same", "{view:#?}");
+            assert!(view[7].contains("memory(at("), "{view:#?}");
+            assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+        }
     }
 
     #[test]
