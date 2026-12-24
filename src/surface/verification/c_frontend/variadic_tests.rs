@@ -162,3 +162,43 @@ fn a_variadic_pointer_keeps_volatile_pointees_through_updates_and_inner_blocks()
 mod scaling_tests {
     include!("../../../scaling_tests/surface/verification/c_frontend/variadic_tests.rs");
 }
+
+/// `pack` gives its operand no type. A bare number would read back as an
+/// `Integer` and bare arithmetic is ambiguous, so both print the promoted type.
+#[test]
+fn a_packed_argument_prints_the_type_its_number_does_not_carry() {
+    use crate::kernel::{ProgramExpression as Expr, ProgramStatement as Stmt};
+    for (argument, printed) in [
+        ("321", "pack((321 : int32))"),
+        ("-5", "pack((-5 : int32))"),
+        ("n", "pack(n)"),
+        ("n + 1", "pack(((n + 1) : int32))"),
+        ("n * 2", "pack(((n * 2) : int32))"),
+        ("-n", "pack(((0 - n) : int32))"),
+    ] {
+        let unit = parse(&format!(
+            "int snprintf(char *buf, unsigned long size, const char *fmt, ...); \
+             int f(char *buf, int n) {{ return snprintf(buf, 8, \"%d\", {argument}); }}"
+        ))
+        .unwrap();
+        let kernel = unit.functions[0].to_kernel_function();
+        let Stmt::Seq(body) = kernel.body() else {
+            panic!("expected a call followed by a return")
+        };
+        let list = body
+            .iter()
+            .find_map(|stmt| match stmt.as_ref() {
+                Stmt::CallResult { arguments, .. } => arguments.last(),
+                _ => None,
+            })
+            .expect("call in the return expression");
+        let Expr::EnumConstruct { fields, .. } = list else {
+            panic!("cons")
+        };
+        let Expr::EnumConstruct { fields: pair, .. } = &fields[0] else {
+            panic!("pair")
+        };
+        let text = crate::surface::diagnostics::describe_program_expression(&pair[1]);
+        assert_eq!(text, printed, "{argument}");
+    }
+}
