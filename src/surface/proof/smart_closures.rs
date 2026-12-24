@@ -4640,7 +4640,28 @@ fn source_backed_call_requirement_surface(
                     None => {
                         caller_record_argument(argument, context.parsed_function, *parameter_type)
                             .unwrap_or_else(|| {
-                                source_call_argument_surface(&with_written_byte_view(argument))
+                                let surface =
+                                    source_call_argument_surface(&with_written_byte_view(argument));
+                                // C computes the argument at its machine type.
+                                // Written in a clause, bare arithmetic is an
+                                // Integer computation instead.
+                                match *parameter_type {
+                                    Some(ty)
+                                        if MachineIntegerType::from_program_type(ty).is_some()
+                                            && matches!(
+                                                argument,
+                                                ProgramExpression::Add(..)
+                                                    | ProgramExpression::Subtract(..)
+                                                    | ProgramExpression::Multiply(..)
+                                            )
+                                            && !crate::surface::printing::comparison_types_arithmetic(
+                                                &surface,
+                                            ) =>
+                                    {
+                                        native_machine_operand(surface, ty)
+                                    }
+                                    _ => surface,
+                                }
                             })
                     }
                 }

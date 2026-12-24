@@ -27160,6 +27160,44 @@ int member(struct holder *h, struct node *p) {
 }
 
 #[test]
+fn a_requirement_on_an_argument_computed_from_variables_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 at(int32 m) { requires 0 < m; ensures result == m; }
+int32 wide(int64 m) { requires m > 0; ensures result == 1; }
+int32 word(int32 n, int32 i) {
+    requires 0 <= i and i < n;
+    ensures result == n - i;
+}
+int32 long_word(int64 n, int64 i) {
+    requires 0 <= i and i < n;
+    ensures 0 < result;
+}
+"#;
+    let sources = [(
+        "a.c",
+        r#"int at(int m) { return m; }
+int wide(long m) { return 1; }
+int word(int n, int i) { return at(n - i); }
+int long_word(long n, long i) { return wide(n - i); }
+"#,
+    )];
+    for (claim, requirement) in [
+        (
+            "ensures result == n - i",
+            "requires 0 < ((n - i) as int32) by",
+        ),
+        ("ensures 0 < result", "requires ((n - i) as int64) > 0 by"),
+    ] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        assert!(expanded.contains(requirement), "{expanded}");
+        crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
+#[test]
 fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
     let source = r#"verifying "a.c";
 
