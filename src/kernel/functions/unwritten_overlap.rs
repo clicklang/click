@@ -25,7 +25,96 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let bases = base_spellings(range.base(), assumptions);
-    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, assumptions))
+    let inner = InnerSpellings::of(&bases, assumptions);
+    objects.any(|(object, size)| {
+        object_may_meet(&bases, range, object, size, assumptions)
+            || inner.put_unwritten(memory, range, object, size, assumptions)
+    })
+}
+
+/// Where the equalities about addresses of one pointer put other pointers:
+/// `z == p + 2` puts `z` inside `*p`, and `p` itself has no other spelling.
+struct InnerSpellings(Vec<InnerSpelling>);
+
+struct InnerSpelling {
+    /// The pointer asked about, as `on_line` is spelled from it.
+    base: Address,
+    on_line: Address,
+    alias: Address,
+}
+
+impl InnerSpellings {
+    /// `bases` are the spellings of the pointer. Visits the equalities that
+    /// name a constant displacement of one, or of the pointer it is an
+    /// element of.
+    fn of(bases: &[Address], assumptions: &PureFactContext) -> Self {
+        let mut inner = Vec::new();
+        for base in bases {
+            let root = base.object_base();
+            let own_line = (root != *base).then_some(base);
+            for on_line in std::iter::once(&root)
+                .chain(own_line)
+                .flat_map(|line| assumptions.aliased_pointers_on_line_of(line))
+                // `bases` already holds what is stated of these two.
+                .filter(|on_line| **on_line != root && *on_line != base)
+            {
+                for alias in base_spellings(on_line, assumptions).into_iter().skip(1) {
+                    inner.push(InnerSpelling {
+                        base: base.clone(),
+                        on_line: on_line.clone(),
+                        alias,
+                    });
+                }
+            }
+        }
+        Self(inner)
+    }
+
+    /// Whether they put unwritten bytes of `object` in `range`.
+    fn put_unwritten(
+        &self,
+        memory: &SymbolicMemory,
+        range: &MemoryRange,
+        object: &Address,
+        size: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        size != 0
+            && self.0.iter().any(|inner| {
+                if object.base != inner.alias.base
+                    || object.object_base() != inner.alias.object_base()
+                {
+                    return false;
+                }
+                let Some(shift) = object.offset_from_base(&inner.alias) else {
+                    return true;
+                };
+                let place = inner
+                    .on_line
+                    .with_offset(AddressOffset::add(inner.on_line.offset.clone(), shift));
+                if proven_apart(&inner.base, range, &place, size, assumptions) {
+                    return false;
+                }
+                // Only the shared bytes need writing, where they are known.
+                let at = place
+                    .offset_from_base(&inner.base)
+                    .and_then(|at| at.as_const())
+                    .zip(range.signed_constant_start())
+                    .map(|(at, start)| at - start * i64::from(range.element_width()));
+                let (first, bytes) = match (at, range.constant_byte_count()) {
+                    (Some(at), Some(length)) => {
+                        let first = (-at).clamp(0, size.into());
+                        let last = (i64::from(length) - at).clamp(first, size.into());
+                        (first as u32, (last - first) as u32)
+                    }
+                    _ => (0, size),
+                };
+                [object, &place].iter().all(|spelling| {
+                    let shared = spelling.offset_by_bytes(first);
+                    !bytes_are_written(memory, &shared, bytes, assumptions)
+                })
+            })
+    }
 }
 
 fn object_may_meet(
@@ -53,12 +142,15 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
 ) -> bool {
     let mut read = None;
     memory.any_unwritten_object_meets(pointer, width, |object, size| {
-        let (bases, range) = read.get_or_insert_with(|| {
+        let (bases, inner, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
-            (base_spellings(pointer, assumptions), range)
+            let bases = base_spellings(pointer, assumptions);
+            let inner = InnerSpellings::of(&bases, assumptions);
+            (bases, inner, range)
         });
         object_may_meet(bases, range, object, size, assumptions)
+            || inner.put_unwritten(memory, range, object, size, assumptions)
     })
 }
 
@@ -108,12 +200,20 @@ pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
     assumptions: &PureFactContext,
 ) -> bool {
     let spellings = base_spellings(pointer, assumptions);
-    spellings.iter().skip(1).any(|alias| {
+    let here = spellings.iter().skip(1).any(|alias| {
         memory.written_storage_may_be_uninitialized(alias, width)
             || memory.may_read_uninitialized_object(alias, width)
     }) && !spellings
         .iter()
-        .any(|spelling| memory.has_initialized_bytes_under(spelling, width, assumptions))
+        .any(|spelling| bytes_are_written(memory, spelling, width, assumptions));
+    here || (pointer.base == AddressBase::ExternalArgument && {
+        let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+        let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
+        let inner = InnerSpellings::of(&spellings, assumptions);
+        memory
+            .unwritten_objects_in_block(&pointer.base)
+            .any(|(object, size)| inner.put_unwritten(memory, &range, object, size, assumptions))
+    })
 }
 
 /// Whether the bytes a read takes were written through a pointer the facts
@@ -127,7 +227,22 @@ pub(in crate::kernel) fn bytes_are_written_through_an_alias(
     base_spellings(pointer, assumptions)
         .iter()
         .skip(1)
-        .any(|alias| written.has_initialized_bytes_under(alias, width, assumptions))
+        .any(|alias| bytes_are_written(written, alias, width, assumptions))
+}
+
+/// Whether the record covers the bytes, as one write or as a write of each:
+/// writes at an offset that is not constant are recorded apart.
+fn bytes_are_written(
+    memory: &SymbolicMemory,
+    start: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    memory.has_initialized_bytes_under(start, bytes, assumptions)
+        || ((2..=call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT).contains(&bytes)
+            && (0..bytes).all(|at| {
+                memory.has_initialized_bytes_under(&start.offset_by_bytes(at), 1, assumptions)
+            }))
 }
 
 /// Every spelling of `base` that a chain of exact equalities reaches, about

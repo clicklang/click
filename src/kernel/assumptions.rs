@@ -4595,14 +4595,13 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
-    /// The pointers at a constant displacement in `bytes` from `base` that a
-    /// fact states equal to another. Visits those alone.
-    pub(crate) fn aliased_pointers_within(
+    /// The pointers a constant displacement from `pointer`, itself included,
+    /// that a fact states equal to another. Visits those alone.
+    pub(in crate::kernel) fn aliased_pointers_on_line_of(
         &self,
-        base: &Address,
-        bytes: std::ops::RangeInclusive<i64>,
+        pointer: &Address,
     ) -> impl Iterator<Item = &Address> {
-        self.equality_graph.aliased_pointers_within(base, bytes)
+        self.equality_graph.aliased_pointers_on_line_of(pointer)
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
