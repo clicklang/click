@@ -120,6 +120,7 @@ impl ContractClosingContext {
             goals: ContractClosingGoals::open(),
             checked_transition: None,
             effects: None,
+            returned_clauses: Default::default(),
         }
     }
 
@@ -195,6 +196,14 @@ pub struct ContractExitObligations {
     goals: ContractClosingGoals,
     checked_transition: Option<CheckedResourceTransition>,
     effects: Option<Arc<PreparedEffectGoals>>,
+    returned_clauses: Arc<std::sync::Mutex<Option<ReturnedClausesCheck>>>,
+}
+
+/// Whether every returned clause has a meaning at this outcome under `facts`.
+/// The claims of one outcome share it; a resource change starts another.
+struct ReturnedClausesCheck {
+    facts: PureFactContext,
+    refusal: Option<RuntimeError>,
 }
 
 /// Evidence supplied by the checked resource producer, not a closed goal.
@@ -293,6 +302,7 @@ impl ContractExitObligations {
                 .reopen(ContractClosingGoal::AllocationLifetime),
             checked_transition: None,
             effects: None,
+            returned_clauses: Default::default(),
             ..self.clone()
         }
     }
@@ -378,6 +388,29 @@ impl ContractExitObligations {
         if self.checked_transition.is_some() {
             return Ok(());
         }
+        let mut retained = self
+            .returned_clauses
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let refusal = match &*retained {
+            Some(check) if check.facts.holds_the_facts_of(assumptions) => check.refusal.clone(),
+            _ => {
+                let refusal = self.undefined_returned_clause(outcome, assumptions);
+                *retained = Some(ReturnedClausesCheck {
+                    facts: assumptions.clone(),
+                    refusal: refusal.clone(),
+                });
+                refusal
+            }
+        };
+        refusal.map_or(Ok(()), Err)
+    }
+
+    fn undefined_returned_clause(
+        &self,
+        outcome: &FunctionOutcome,
+        assumptions: &PureFactContext,
+    ) -> Option<RuntimeError> {
         let context = &self.context;
         let entry = context.transition_entry.get_or_init(|| {
             crate::kernel::functions::ReturnResourceEntry::bind(
@@ -386,17 +419,22 @@ impl ContractExitObligations {
                 &context.arguments,
             )
         });
-        match crate::kernel::functions::undefined_return_resource_clause(
-            &context.transition_caller,
-            &context.function,
-            &context.arguments,
-            outcome,
-            assumptions,
-            entry.as_ref(),
-        ) {
-            Some(error) => Err(*error),
-            None => Ok(()),
-        }
+        crate::instrumentation::measure_operation(
+            "kernel",
+            "return resources",
+            "return resources: clause meaning",
+            || {
+                crate::kernel::functions::undefined_return_resource_clause(
+                    &context.transition_caller,
+                    &context.function,
+                    &context.arguments,
+                    outcome,
+                    assumptions,
+                    entry.as_ref(),
+                )
+            },
+        )
+        .map(|error| *error)
     }
 
     /// The ordinary closer reads its own outcome's producer publication,
