@@ -56,6 +56,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3useRK4CellIiE",
       "name": "use",
       "parameter_type_spellings": [
         "const Cell<int> &"
@@ -160,6 +161,7 @@
           "start_line": 3
         }
       },
+      "link_symbol": "_ZNK4CellIiE3oneEv",
       "name": "Cell__int_one",
       "parameter_type_spellings": [],
       "parameters": [
@@ -243,6 +245,7 @@
         "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
         "record_name": "Cell__param_T"
       },
+      "link_symbol": "_ZNK4CellI9__click_TE3oneEv",
       "name": "Cell__param_T_one",
       "parameter_type_spellings": [],
       "parameters": [

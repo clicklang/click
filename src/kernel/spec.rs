@@ -3327,6 +3327,35 @@ fn evaluate_spec_algebraic_call_in(
     Ok(paths
         .into_iter()
         .map(|(arguments, facts, mut obligations)| {
+            use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+            if let Some((Unsigned::Exact, parameter)) = Unsigned::from_name(name)
+                && let [SpecCallArgument::Native(PureFunctionArgument::Integer(value))] =
+                    arguments.as_slice()
+            {
+                // As for concrete conversions, retain both range obligations.
+                // Knowing the carrier never discharges either side by itself.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let signature = Unsigned::Modulus
+                    .signature(parameter)
+                    .expect("modulus signature");
+                let modulus = SharedIntegerTerm::from_root(
+                    KernelTerm::call(&signature, Vec::new()).expect("nullary modulus"),
+                );
+                for (op, bound) in [
+                    (
+                        IntegerComparisonOperator::GreaterEqual,
+                        IntegerTerm::constant_i64(0).into(),
+                    ),
+                    (IntegerComparisonOperator::LessThan, modulus),
+                ] {
+                    let claim = StoredConditionTerm::integer_comparison(op, value.clone(), bound);
+                    retain_required_integer_obligation(
+                        &mut obligations,
+                        assumptions,
+                        Proposition::condition_is(claim, true),
+                    );
+                }
+            }
             if name == "to_nat"
                 && let Some(SpecCallArgument::Native(PureFunctionArgument::Integer(value))) =
                     arguments.first()
@@ -7102,8 +7131,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 let operand = path.value.into_kernel();
                 if let KernelTermNode::IntegerLiteral(literal) = operand.node() {
                     MachineIntegerConstant::from_integer(*destination, literal)
-                        .ok_or(ExecutionLimit::Paths)?;
-                } else {
+                        .ok_or(ExecutionLimit::IntegerConversionOutOfRange(*destination))?;
+                } else if !crate::kernel::machine_integer::uintn::canonical_residue(
+                    *destination,
+                    &operand,
+                ) {
                     let source = SharedIntegerTerm::from_root(
                         crate::kernel::machine_integer::comparison::written_integer_operand_root(
                             &operand,

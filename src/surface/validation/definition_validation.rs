@@ -25,7 +25,7 @@ pub(super) fn function_type(definition: &ClickFunctionDefinition) -> ClickFuncti
     ClickFunctionType {
         value_parameter: false,
         type_parameters: definition.type_parameters().to_vec(),
-        packable_parameters: definition.packable_parameters.clone(),
+        type_bounds: definition.type_bounds.clone(),
         parameters: definition
             .parameters()
             .iter()
@@ -124,6 +124,24 @@ pub(in crate::surface) fn validate_module_definitions(
             definition.body(),
             &format!("predicate `{}`", definition.name()),
         )?;
+    }
+    // The value of an application is fixed by its arguments. A population is
+    // not one of them, so a body that reads its size would be one term with
+    // a different value after each `create` and `destroy`.
+    for definition in bodies
+        .into_iter()
+        .flat_map(ClickFile::click_function_definitions)
+    {
+        crate::surface::enter_ambient_declaration(definition.name());
+        if definition
+            .body()
+            .is_some_and(expression_contains_resource_count)
+        {
+            return Err(ClickError::new(format!(
+                "function `{}` cannot read a resource count. Pass `count(...)` as an explicit `int32` argument at the call site",
+                definition.name()
+            )));
+        }
     }
     for definition in &predicate_definitions {
         crate::surface::enter_ambient_declaration(definition.name());

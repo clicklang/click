@@ -96,6 +96,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7add_i32ii",
       "name": "add_i32",
       "parameter_type_spellings": [
         "int",
@@ -250,6 +251,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7sub_i32ii",
       "name": "sub_i32",
       "parameter_type_spellings": [
         "int",
@@ -404,6 +406,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7mul_i32ii",
       "name": "mul_i32",
       "parameter_type_spellings": [
         "int",
@@ -558,6 +561,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z16wrapping_add_u32jj",
       "name": "wrapping_add_u32",
       "parameter_type_spellings": [
         "unsigned int",
@@ -712,6 +716,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z16wrapping_sub_u32jj",
       "name": "wrapping_sub_u32",
       "parameter_type_spellings": [
         "unsigned int",
@@ -866,6 +871,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z16wrapping_mul_u32jj",
       "name": "wrapping_mul_u32",
       "parameter_type_spellings": [
         "unsigned int",
@@ -964,6 +970,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z15above_int32_maxv",
       "name": "above_int32_max",
       "parameter_type_spellings": [],
       "parameters": [],
@@ -1136,6 +1143,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z20keep_above_int32_maxj",
       "name": "keep_above_int32_max",
       "parameter_type_spellings": [
         "unsigned int"
@@ -1242,6 +1250,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z13to_signed_i32j",
       "name": "to_signed_i32",
       "parameter_type_spellings": [
         "unsigned int"
@@ -1348,6 +1357,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z15to_unsigned_u32i",
       "name": "to_unsigned_u32",
       "parameter_type_spellings": [
         "int"
@@ -1483,6 +1493,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7div_u32jj",
       "name": "div_u32",
       "parameter_type_spellings": [
         "unsigned int",
@@ -1637,6 +1648,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7rem_u32jj",
       "name": "rem_u32",
       "parameter_type_spellings": [
         "unsigned int",
@@ -1791,6 +1803,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7div_i32ii",
       "name": "div_i32",
       "parameter_type_spellings": [
         "int",
@@ -1945,6 +1958,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7rem_i32ii",
       "name": "rem_i32",
       "parameter_type_spellings": [
         "int",
@@ -2070,6 +2084,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9narrow_u8j",
       "name": "narrow_u8",
       "parameter_type_spellings": [
         "unsigned int"
@@ -2176,6 +2191,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z18narrow_u8_in_rangej",
       "name": "narrow_u8_in_range",
       "parameter_type_spellings": [
         "unsigned int"
@@ -2311,6 +2327,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7add_i64ll",
       "name": "add_i64",
       "parameter_type_spellings": [
         "long",
@@ -2465,6 +2482,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z16wrapping_add_u64mm",
       "name": "wrapping_add_u64",
       "parameter_type_spellings": [
         "unsigned long",
@@ -2617,6 +2635,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9below_i32ii",
       "name": "below_i32",
       "parameter_type_spellings": [
         "int",
@@ -2767,6 +2786,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9below_u32jj",
       "name": "below_u32",
       "parameter_type_spellings": [
         "unsigned int",
@@ -2924,6 +2944,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z12sign_bit_setj",
       "name": "sign_bit_set",
       "parameter_type_spellings": [
         "unsigned int"
@@ -3024,6 +3045,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8not_boolb",
       "name": "not_bool",
       "parameter_type_spellings": [
         "bool"
@@ -3149,6 +3171,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8and_boolbb",
       "name": "and_bool",
       "parameter_type_spellings": [
         "bool",
@@ -3266,6 +3289,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11int_to_booli",
       "name": "int_to_bool",
       "parameter_type_spellings": [
         "int"
@@ -3368,6 +3392,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10bool_to_u8b",
       "name": "bool_to_u8",
       "parameter_type_spellings": [
         "bool"
@@ -3531,6 +3556,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8bool_sumbb",
       "name": "bool_sum",
       "parameter_type_spellings": [
         "bool",
@@ -3713,6 +3739,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10select_i32bii",
       "name": "select_i32",
       "parameter_type_spellings": [
         "bool",

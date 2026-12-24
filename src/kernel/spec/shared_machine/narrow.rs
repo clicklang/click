@@ -107,7 +107,7 @@ pub(super) fn execution_shift_left(
                     .or_else(|| count.word32_constant())
                     .map(u128::from)
             });
-        if let Some(result) = count_bits.and_then(|n| op.evaluate_narrow(format, bits, n)) {
+        if let Some(result) = count_bits.and_then(|n| op.evaluate_modular(format, bits, n)) {
             return Some(KernelTerm::machine_word(format, result));
         }
     }

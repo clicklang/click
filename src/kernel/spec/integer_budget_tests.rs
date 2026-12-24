@@ -795,6 +795,8 @@ fn integer_to_machine_rejects_out_of_range_constants() {
         (MachineIntegerType::UInt32, BigInt::from(u32::MAX) + 1),
         (MachineIntegerType::Int64, BigInt::from(i64::MAX) + 1),
         (MachineIntegerType::UInt64, BigInt::from(u64::MAX) + 1),
+        (MachineIntegerType::Int128, BigInt::from(i128::MIN) - 1),
+        (MachineIntegerType::UInt128, BigInt::from(u128::MAX) + 1),
     ];
     for (destination, integer) in cases {
         let expression = SpecExpression::IntegerToMachine {
@@ -810,7 +812,10 @@ fn integer_to_machine_rejects_out_of_range_constants() {
             &PureFactContext::new(),
             &mut SpecEvaluation::logical(&mut ExecutionBudget::default()),
         );
-        assert_eq!(result, Err(ExecutionLimit::Paths));
+        assert_eq!(
+            result,
+            Err(ExecutionLimit::IntegerConversionOutOfRange(destination))
+        );
     }
 }
 

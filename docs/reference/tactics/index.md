@@ -1295,6 +1295,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
+| `check_uintn(P, ...)` | simple | Expansion output | Check a comparison at a rigid unsigned parameter using up to four available comparisons. | [Reference](#unsigned-comparisons) |
 | `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises), [Arithmetic](#arithmetic-with-selected-premises) |
 | `deduce()` | smart | Specialized | Close a goal without citing facts. | [Reference](#arithmetic-search) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
@@ -1691,6 +1692,22 @@ chosen operations; expansion prints its proof steps, and profiling reports
 search plus leaves.
 
 **Checked examples:** [`solve_postconditions.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_postconditions.md)
+
+### Unsigned comparisons
+
+For `T: uintn`, `deduce(P, ...)` can expand to `check_uintn(P, ...)`.
+This simple step requires each listed comparison to be available in the
+focused branch. Only those comparisons and the goal participate in the
+arithmetic. For example, `check_uintn(y <= x)` can justify
+`to_integer((x - y : T)) == to_integer(x) - to_integer(y)`. Omitting
+the premise permits a borrow.
+
+The check handles at most four citations. It uses the unsigned range,
+the uniqueness of representatives, modular polynomial identities, and
+at most one carry or borrow split. It can decline larger calculations.
+Split such proofs with `have`. For an exact conversion the expression
+itself still needs a proof of both bounds. See
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_uncited.md`.
 
 ### Simplification with selected premises
 
@@ -2565,11 +2582,17 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   `x < n` give `y < n`. It substitutes exact occurrences inside products,
   sums, negations, differences, truncating quotient/remainder terms and
   pure-function arguments; an exact whole-fold occurrence is replaced.
-- A mathematical equality over observations of one 32- or 64-bit width and
+- A mathematical equality over observations of one 32-, 64- or 128-bit width and
   `+`, `-`, `*`, or negation also rewrites the corresponding machine terms:
   equality implies equality modulo that width. This direction requires no
   range premise and does not turn a machine equality into an Integer one.
-  The conversion is bounded to 64 nodes in the cited equality.
+  The conversion is bounded to 64 nodes in the cited equality. At 128 bits
+  the modular operators are unsigned (`mdtests/uint128_calculations.md`).
+  For `i: uint32*`, `rewrite((i[0] - 1u32), 0u32)` rewrites
+  `i + (i[0] - 1u32)` to `i`. The same rule applies to `int64*` offsets
+  with `1i64` and `0i64`. The goal still requires proof that the signed
+  subtraction is defined
+  ([`rewrite_projected_integer_offsets.md`](https://github.com/clicklang/click/blob/master/mdtests/rewrite_projected_integer_offsets.md)).
 - A pointer equality rewrites the base of an explicit `viewable(...)` claim
   while preserving the point it is stated at and its byte span. A cited shifted view
   whose span is `(i + 4) - i` also covers the same address with a literal

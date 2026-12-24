@@ -237,6 +237,19 @@ reaches its head several times, so `loop(i).head` is refused for it
 have at(loop(0).head, n) >= 0 by close();
 ```
 
+The entry of a loop whose passes are stepped has a state only until the path
+comes back to the header.
+From then on `loop(i).entry`, and the entry of the statement that is the loop,
+are refused, also after the loop and in the clauses of a `loop` rule that proves
+the passes that are left
+(`mdtests/a_loop_rule_after_a_stepped_pass_cannot_read_its_entry.md`,
+`mdtests/a_loop_stepped_back_to_its_header_has_no_entry.md`,
+`mdtests/a_loop_statement_stepped_back_to_its_header_has_no_entry.md`). Name the
+state before the loop by the exit of the statement before it
+(`mdtests/a_loop_entry_names_the_state_before_its_first_pass.md`). A loop nested in
+another is entered anew in each outer pass, and its entry then names that
+pass's (`mdtests/a_nested_loop_entered_again_has_an_entry.md`).
+
 After a loop proved by its rule, a point inside its body names the pass that
 left the loop, and only when the loop has one way out. A test that can be
 false is a way out, and so is each `break` or `goto` that leaves. With two or

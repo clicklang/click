@@ -55,6 +55,9 @@ impl Eq for LocalTypes {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
     pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
+    /// Another thread may use this function's static storage
+    /// (`ProgramFunction::with_shared_static_storage`).
+    pub(super) shared_static_storage: bool,
     /// The static storage of the functions this one calls directly, beyond
     /// its own, which its entry installs (`ProgramFunction::callee_static_storage`).
     /// Set once the program's functions are all imported.
@@ -96,6 +99,8 @@ pub struct ImportedFunction {
     pub(super) trait_interface: Option<String>,
     /// Whether this is a C++ pure virtual method that overrides another.
     pub(super) pure_cpp_override: bool,
+    /// Whether this is a C++ pure virtual method.
+    pub(super) pure_virtual: bool,
     /// The generic function this declaration is an instance of, verified
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
@@ -126,6 +131,9 @@ pub struct ImportedFunction {
     /// Clang's identity for the C++ function, which names the source file of
     /// one with internal linkage.
     pub(super) cpp_declaration: Option<std::sync::Arc<str>>,
+    /// The linker symbol of an externally visible C++ project function, which
+    /// its declaration identity does not always determine.
+    pub(super) cpp_link_symbol: Option<std::sync::Arc<str>>,
     pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
@@ -812,6 +820,12 @@ impl ImportedFunction {
         Some(())
     }
 
+    /// Mark the static storage of a program that may start threads.
+    pub fn with_shared_static_storage(mut self, shared: bool) -> Self {
+        self.shared_static_storage = shared;
+        self
+    }
+
     pub fn set_callee_static_storage(&mut self, storage: Vec<crate::kernel::ProgramFunction>) {
         self.callee_static_storage = storage;
     }
@@ -951,6 +965,16 @@ impl ImportedFunction {
     /// Whether this is a C++ pure virtual method that overrides another.
     pub fn is_pure_cpp_override(&self) -> bool {
         self.pure_cpp_override
+    }
+
+    pub(crate) fn with_pure_virtual(mut self, pure: bool) -> Self {
+        self.pure_virtual = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method, which has no body.
+    pub fn is_pure_virtual(&self) -> bool {
+        self.pure_virtual
     }
 
     /// The interface function this function implements, when it is a crate
@@ -1106,11 +1130,13 @@ impl ImportedFunction {
             closure_captures: 0,
             trait_interface: None,
             pure_cpp_override: false,
+            pure_virtual: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
             receiver_calls: Vec::new(),
             program_entry_state: None,
+            shared_static_storage: false,
             callee_static_storage: Vec::new(),
             prelowered_kernel_function: None,
             opaque_exception_constructor: None,
@@ -1122,6 +1148,7 @@ impl ImportedFunction {
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
             cpp_declaration: None,
+            cpp_link_symbol: None,
             cpp_source_signature: None,
             enums: DeclarationMap::new(),
             unions: DeclarationMap::new(),
@@ -1224,7 +1251,10 @@ impl ImportedFunction {
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
         other.cpp_declaration = self.cpp_declaration.clone();
+        other.cpp_link_symbol = self.cpp_link_symbol.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
+        // Every record of its source; the linker compares each by name.
+        other.prepared_record_layouts = self.prepared_record_layouts.clone();
         *self == other
     }
 
@@ -1232,7 +1262,19 @@ impl ImportedFunction {
     /// function with internal linkage is its own source's, whatever another
     /// source declares under its name.
     pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+        self.shares_cpp_declaration(other) && self.cpp_link_symbol == other.cpp_link_symbol
+    }
+
+    /// Whether Clang identifies both by one declaration, which two functions
+    /// the linker keeps apart can share.
+    pub(crate) fn shares_cpp_declaration(&self, other: &Self) -> bool {
         self.cpp_declaration == other.cpp_declaration
+    }
+
+    /// The linker symbol of an externally visible C++ project function, when
+    /// its capture records it.
+    pub(crate) fn cpp_link_symbol(&self) -> Option<&std::sync::Arc<str>> {
+        self.cpp_link_symbol.as_ref()
     }
 
     /// Whether `self` and `other` declare the same interface: what a call

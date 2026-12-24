@@ -1542,14 +1542,18 @@ fn stage_aggregate_step_lifetimes(
         ) {
             return Err(error);
         }
-        let Some(bytes) = next.memory().block_allocation_size(&pointer.base) else {
+        let Some(range) = next.memory().automatic_owner_range(&pointer) else {
             continue;
         };
-        let range = bytes.local_storage_range(pointer.clone());
         if let Some(error) = next.automatic_storage_borrow_refusal(&pointer.base) {
             return Err(error);
         }
-        retire_automatic_storage_owner(&mut next, &range);
+        retire_automatic_storage_owner(
+            &mut next,
+            &"an aggregate expression result",
+            &range,
+            &PureFactContext::default(),
+        )?;
         next.stage_memory(next.memory().without_local_block(&pointer.base));
         next.retire_population_storage(&pointer.base)?;
     }
@@ -2184,7 +2188,7 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
     if (!crate::kernel::eval::is_external_memory_pointer(source)
         && source.bounds_are_known()
         && assumptions.provenance_equal(source.provenance(), &source.address().object_identity())
-        && !state.memory().requires_explicit_scalar_ownership(source)
+        && !state.memory().requires_explicit_read_authority(source)
         && !assumptions.should_require_owned_expression_loads())
         || (assumptions.should_allow_symbolic_contract_loads()
             && !assumptions.should_require_owned_expression_loads())
@@ -4169,6 +4173,44 @@ pub(in crate::kernel) fn return_authority_refusal(
     }
 }
 
+/// What a `return` of the address of the function's own local, or of a local
+/// whose block has already ended, leaves the caller: a pointer to an ended
+/// object, of which nothing else is known. GCC returns null for it, while
+/// other copies of the address keep their value, so it is not the local's
+/// address (C11 6.2.4p2).
+fn own_local_address_return(
+    state: &ExecutionState,
+    value: StoredExecutionValue,
+) -> (StoredExecutionValue, ExecutionState) {
+    let mut state = state.clone();
+    let Some(pointer) = value.pointer() else {
+        return (value, state);
+    };
+    if state.returns_record
+        || !pointer.program_type().is_thin_pointer()
+        || !pointer.address().base.is_local_block()
+        || !(state.locals().has_slot_in_block(&pointer.address().base)
+            || state.memory().is_ended_local_block(&pointer.address().base))
+    {
+        return (value, state);
+    }
+    // The generation counter only grows along a path, through joins and calls,
+    // so no two of these addresses share a variable.
+    let lifetime = state.next_local_lifetime();
+    assert!(
+        lifetime != u64::MAX,
+        "ran out of automatic-object generations"
+    );
+    state = state.with_next_local_lifetime(lifetime + 1);
+    let block = Variable::produced(Producer::EndedLocalAddress, lifetime);
+    let mut memory = state.memory().clone();
+    memory.end_unknown_local(AddressBase::Symbolic(block));
+    state.set_memory(memory);
+    let returned =
+        ProgramValue::typed_pointer(Address::symbolic(block), pointer.program_type()).into();
+    (returned, state)
+}
+
 fn execute_program_return_expression_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -4248,9 +4290,10 @@ fn execute_program_return_expression_paths(
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
                 } else {
+                    let (value, state) = own_local_address_return(state, value.into());
                     StatementOutcome::Return {
-                        value: value.into(),
-                        state: Box::new(state.clone()),
+                        value,
+                        state: Box::new(state),
                     }
                 };
                 paths.push(StatementExecutionPath::new(outcome, facts, obligations));
@@ -4405,8 +4448,9 @@ pub(in crate::kernel) fn scope_declared_names(statement: &ProgramStatement) -> V
 pub(in crate::kernel) fn end_scope_automatic_lifetimes(
     state: &ExecutionState,
     declared: &[BindingName],
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
-    let mut state = stage_scope_automatic_lifetimes(state, declared)?;
+    let mut state = stage_scope_automatic_lifetimes(state, declared, assumptions)?;
     state.complete_staged_memory();
     Ok(state)
 }
@@ -4416,6 +4460,7 @@ pub(in crate::kernel) fn end_scope_automatic_lifetimes(
 fn stage_scope_automatic_lifetimes(
     state: &ExecutionState,
     declared: &[BindingName],
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
     let mut state = state.clone();
     let mut memory = state.memory().clone();
@@ -4442,13 +4487,12 @@ fn stage_scope_automatic_lifetimes(
                 return Err(error);
             }
             let range = memory
-                .block_allocation_size(&slot.base)
-                .expect("live local block")
-                .local_storage_range(slot.clone());
+                .automatic_owner_range(&slot)
+                .expect("live local block");
             if let Some(error) = state.automatic_storage_borrow_refusal(&slot.base) {
                 return Err(error);
             }
-            retire_automatic_storage_owner(&mut state, &range);
+            retire_automatic_storage_owner(&mut state, name, &range, assumptions)?;
             memory = memory.without_local_block(&slot.base);
             state.retire_population_storage(&slot.base)?;
             retired = true;
@@ -4469,6 +4513,7 @@ fn stage_scope_automatic_lifetimes(
 pub(in crate::kernel) fn paths_after_scope_exit(
     paths: Vec<StatementExecutionPath>,
     declared: &[BindingName],
+    assumptions: &PureFactContext,
 ) -> Vec<StatementExecutionPath> {
     if declared.is_empty() {
         return paths;
@@ -4476,21 +4521,27 @@ pub(in crate::kernel) fn paths_after_scope_exit(
     paths
         .into_iter()
         .map(|path| {
+            let assumptions =
+                &assumptions_with_path_context(assumptions, &path.facts, &path.obligations);
             let outcome = match path.outcome {
-                StatementOutcome::Normal(state) => end_scope_automatic_lifetimes(&state, declared)
-                    .map(|state| StatementOutcome::Normal(Box::new(state))),
+                StatementOutcome::Normal(state) => {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
+                        .map(|state| StatementOutcome::Normal(Box::new(state)))
+                }
                 StatementOutcome::LoopTestFalse(state) => {
-                    end_scope_automatic_lifetimes(&state, declared)
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
                         .map(|state| StatementOutcome::LoopTestFalse(Box::new(state)))
                 }
-                StatementOutcome::Break(state) => end_scope_automatic_lifetimes(&state, declared)
-                    .map(|state| StatementOutcome::Break(Box::new(state))),
+                StatementOutcome::Break(state) => {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
+                        .map(|state| StatementOutcome::Break(Box::new(state)))
+                }
                 StatementOutcome::Continue(state) => {
-                    end_scope_automatic_lifetimes(&state, declared)
+                    end_scope_automatic_lifetimes(&state, declared, assumptions)
                         .map(|state| StatementOutcome::Continue(Box::new(state)))
                 }
                 StatementOutcome::Jump { target, state } => {
-                    end_scope_automatic_lifetimes(&state, declared).map(|state| {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions).map(|state| {
                         StatementOutcome::Jump {
                             target,
                             state: Box::new(state),
@@ -4498,7 +4549,7 @@ pub(in crate::kernel) fn paths_after_scope_exit(
                     })
                 }
                 StatementOutcome::Return { value, state } => {
-                    end_scope_automatic_lifetimes(&state, declared).map(|state| {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions).map(|state| {
                         StatementOutcome::Return {
                             value,
                             state: Box::new(state),
@@ -4506,7 +4557,7 @@ pub(in crate::kernel) fn paths_after_scope_exit(
                     })
                 }
                 StatementOutcome::Throw { value, state } => {
-                    end_scope_automatic_lifetimes(&state, declared).map(|state| {
+                    end_scope_automatic_lifetimes(&state, declared, assumptions).map(|state| {
                         StatementOutcome::Throw {
                             value,
                             state: Box::new(state),
@@ -5113,7 +5164,7 @@ fn execute_execution_statement_leaf_paths(
             target,
             exited_locals,
         } => vec![StatementExecutionPath::new(
-            match end_scope_automatic_lifetimes(state, exited_locals) {
+            match end_scope_automatic_lifetimes(state, exited_locals, assumptions) {
                 Ok(state) => StatementOutcome::Jump {
                     target: *target,
                     state: Box::new(state),
@@ -5125,7 +5176,7 @@ fn execute_execution_statement_leaf_paths(
         )],
         ProgramStatement::EndAutomaticLifetimes { names, steps } => {
             vec![StatementExecutionPath::new(
-                match stage_scope_automatic_lifetimes(state, names)
+                match stage_scope_automatic_lifetimes(state, names, assumptions)
                     .and_then(|next| stage_aggregate_step_lifetimes(&next, steps))
                 {
                     Ok(state) => StatementOutcome::Normal(Box::new(state)),
@@ -5161,6 +5212,7 @@ fn execute_execution_statement_leaf_paths(
                     true,
                     *pointee_constant,
                     declared_class.clone(),
+                    assumptions,
                 );
                 return match declared {
                     Ok(declared) => scalar_arrays::construct_const(
@@ -5191,6 +5243,7 @@ fn execute_execution_statement_leaf_paths(
                     *constant,
                     *pointee_constant,
                     declared_class.clone(),
+                    assumptions,
                 )
                 .and_then(|state| match zero_fill {
                     Some(zero_fill) => zero_fill_declared_array(state, name, zero_fill),
@@ -5323,11 +5376,15 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let declared = match kind {
                 AggregateDeclarationKind::Local
-                | AggregateDeclarationKind::ConstructionDestination => {
-                    declare_aggregate_local(state, name, layout, declared_class.clone())
-                }
+                | AggregateDeclarationKind::ConstructionDestination => declare_aggregate_local(
+                    state,
+                    name,
+                    layout,
+                    declared_class.clone(),
+                    assumptions,
+                ),
                 AggregateDeclarationKind::Constructor => {
-                    begin_aggregate_construction(state, name, layout, budget)?
+                    begin_aggregate_construction(state, name, layout, assumptions, budget)?
                 }
             };
             let mut facts = Vec::new();
@@ -6164,6 +6221,7 @@ fn execute_execution_statement_leaf_paths(
                                     judgment,
                                 )?,
                                 &declared,
+                                assumptions,
                             ));
                         }
                     }
@@ -6427,7 +6485,7 @@ fn execute_program_switch_paths(
             )),
         }
     }
-    Ok(paths_after_scope_exit(paths, &declared))
+    Ok(paths_after_scope_exit(paths, &declared, assumptions))
 }
 
 fn execute_program_switch_dispatch_paths(
@@ -6844,6 +6902,7 @@ pub(in crate::kernel) fn execute_loop_iteration_paths(
                     judgment,
                 )?,
                 &declared,
+                assumptions,
             ));
         } else {
             paths.push(entry);
@@ -6997,6 +7056,7 @@ pub(in crate::kernel) fn execute_program_loop_paths(
 fn local_declaration_pointer(
     state: &mut ExecutionState,
     name: &BindingName,
+    assumptions: &PureFactContext,
 ) -> Result<Address, RuntimeError> {
     state.locals.hide_ended_scopes_at_declaration(name);
     let previous = state.locals.slot(name).cloned();
@@ -7010,26 +7070,23 @@ fn local_declaration_pointer(
         }
         let old_range = state
             .memory()
-            .block_allocation_size(&previous.base)
-            .map_or_else(
-                || {
-                    MemoryRange::from_bound_operands(
-                        previous.clone(),
-                        0u32.into(),
-                        crate::kernel::StoredMachineTerm::variable(
-                            crate::kernel::MachineIntegerType::Int32,
-                            Variable(u64::MAX),
-                        ),
-                        1,
-                        crate::kernel::RangeIndexKind::Int32,
-                    )
-                },
-                |size| size.local_storage_range(previous.clone()),
-            );
+            .automatic_owner_range(&previous)
+            .unwrap_or_else(|| {
+                MemoryRange::from_bound_operands(
+                    previous.clone(),
+                    0u32.into(),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        Variable(u64::MAX),
+                    ),
+                    1,
+                    crate::kernel::RangeIndexKind::Int32,
+                )
+            });
         if let Some(error) = state.automatic_storage_borrow_refusal(&previous.base) {
             return Err(error);
         }
-        retire_automatic_storage_owner(state, &old_range);
+        retire_automatic_storage_owner(state, name, &old_range, assumptions)?;
         state.stage_memory(state.memory().without_local_block(&previous.base));
         return Ok(fresh_local_object_identity(state, name));
     }
@@ -7043,29 +7100,45 @@ fn local_declaration_pointer(
 }
 
 /// Construction authority belongs to the automatic object being retired.
-/// Consume its complete byte owner through the indexed supplier frontier;
-/// ordinary locals with implicit authority have no such fact to consume.
+/// Consume its complete byte owner through the indexed supplier frontier; the
+/// owner may be held under another name that `assumptions` equate with it.
+/// An owner that is not held was folded into a resource, spent on a protocol
+/// right, or given away, and whatever holds it would outlive the storage, so
+/// the object cannot be retired. A flag whose two rights are both still held
+/// is shared with nobody, and its storage is taken back for them.
 /// Live borrows and protocol reservations must be checked before calling this.
 pub(in crate::kernel) fn retire_automatic_storage_owner(
     state: &mut ExecutionState,
+    local: &dyn std::fmt::Display,
     range: &MemoryRange,
-) {
+    assumptions: &PureFactContext,
+) -> Result<(), RuntimeError> {
     let owner = ResourceFact::own_memory(range.clone());
-    let assumptions = PureFactContext::default();
     let resources = if state.resources.exact_count(&owner) != 0 {
         state
             .resources
             .clone()
-            .without_fact_delaying_normalization(&owner, &assumptions)
+            .without_fact_delaying_normalization(&owner, assumptions)
     } else {
         state
             .resources
             .clone()
-            .without_fact_incrementally(&owner, &assumptions)
+            .without_fact_incrementally(&owner, assumptions)
     };
-    if let Some(resources) = resources {
-        state.resources = resources;
-    }
+    let resources = resources.or_else(|| {
+        crate::kernel::publication::with_unshared_flag_storage(
+            &state.resources,
+            &range.base().base,
+        )?
+        .without_fact_incrementally(&owner, assumptions)
+    });
+    let Some(resources) = resources else {
+        return Err(RuntimeError::AutomaticStorageOwnerMissing {
+            local: local.to_string(),
+        });
+    };
+    state.resources = resources;
+    Ok(())
 }
 
 /// Takes the next unused generation of `name`'s automatic object.
@@ -7224,10 +7297,11 @@ pub(in crate::kernel) fn declare_local(
     constant: bool,
     pointee_constant: bool,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
     let name = declaration.binding();
     let mut state = state.clone();
-    let pointer = local_declaration_pointer(&mut state, name)?;
+    let pointer = local_declaration_pointer(&mut state, name, assumptions)?;
     let (byte_width, alignment) = match (
         program_type.flat_array_parts(),
         declaration.record_element(),
@@ -7295,9 +7369,10 @@ pub(in crate::kernel) fn declare_aggregate_local(
     name: &BindingName,
     layout: &AggregateLayout,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
+    assumptions: &PureFactContext,
 ) -> Result<ExecutionState, RuntimeError> {
     let mut state = state.clone();
-    let pointer = local_declaration_pointer(&mut state, name)?;
+    let pointer = local_declaration_pointer(&mut state, name, assumptions)?;
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // An object that holds one value of a library or enum type, a borrowed
     // Rust `Vec` or iterator, is a scalar of that type: a loop frame keeps
@@ -7342,9 +7417,10 @@ fn begin_aggregate_construction(
     state: &ExecutionState,
     name: &BindingName,
     layout: &AggregateLayout,
+    assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
-    let mut state = match declare_aggregate_local(state, name, layout, None) {
+    let mut state = match declare_aggregate_local(state, name, layout, None, assumptions) {
         Ok(state) => state,
         Err(refusal) => return Ok(Err(refusal)),
     };

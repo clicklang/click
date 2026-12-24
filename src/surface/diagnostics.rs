@@ -1941,6 +1941,7 @@ pub(super) fn describe_runtime_error(
             format!("wrong argument count: expected {expected}, got {actual}")
         }
         crate::kernel::RuntimeError::MissingReturn => "missing return".to_string(),
+        crate::kernel::RuntimeError::AutomaticStorageOwnerMissing { .. } => error.kernel_summary(),
         crate::kernel::RuntimeError::MutexStorageScopeEnd { local, mutex, may_alias } => {
             let live = format!("mutex_live({})", describe_mutex_pointer(mutex, parameter_binding));
             if *may_alias {
@@ -2243,6 +2244,9 @@ fn describe_returned_borrow(
         ),
         ReturnedBorrowReason::UndecidedView => format!(
             "{prefix}: its `views` are under an `if` whose condition is not known at this call, so the caller cannot check what they borrow. Prove the condition true or false before the call"
+        ),
+        ReturnedBorrowReason::CountedView => format!(
+            "{prefix}: its body has a `views`, and `from` names the borrow of one resource, not of a counted one. Return each unit with its own `produces ... from ...`, or write `owns` for the memory in the resource body"
         ),
         ReturnedBorrowReason::UnevaluableSource => {
             format!("{prefix}. The input view named by `from` could not be evaluated at entry.")
@@ -6587,6 +6591,12 @@ fn describe_written_machine_literal(format: MachineIntegerType, bits: u128) -> S
         T::Int64 => format!("{value}i64"),
         T::UInt64 => format!("{value}u64"),
         T::Int128 => format!("{value}i128"),
+        // `u128` is a type in Rust sidecars, but is not a literal suffix
+        // in the proof language. Emit the same checked context as the parser.
+        T::UInt128 if PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) => {
+            let name = describe_let_type(&ClickType::Program(InterfaceType::UInt128));
+            format!("({value} : {name})")
+        }
         T::UInt128 => format!("{value}u128"),
     }
 }
@@ -8510,7 +8520,7 @@ fn describe_expression_in_context(
     match expression {
         SyntaxTerm::MachineContext(ty, value) => {
             let operand = describe_expression_in_context(value, true, Some(*ty));
-            let name = describe_let_type(&ClickType::Program(*ty));
+            let name = describe_let_type(&machine_context::lexical_type(*ty));
             // The annotation supplies the parentheses for the outermost
             // operation. Grouping inside it still fixes evaluation order.
             let text = match value.as_ref() {
