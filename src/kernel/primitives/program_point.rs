@@ -987,15 +987,36 @@ impl WitnessNames {
 /// binder's locals. Setup names the entry's contents; it takes no step of
 /// the function, so a transition from such a link stays at the entry point
 /// and views the memory it produced (`design/point-named-reads.md`, F2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum EntrySetup {
-    #[default]
-    Closed,
-    Open,
+///
+/// Every read term holds a link inline, so the three cases share one word: a
+/// view's index is stored after the two that have none.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct EntrySetup(u32);
+
+impl EntrySetup {
+    const CLOSED: Self = Self(0);
+    const OPEN: Self = Self(1);
+
     /// The entry view after setup, indexed in the materialized view's
     /// arena. Loadability uses this view, including the input objects.
     /// Reads still resolve at the node, before its own reads were seeded.
-    Seeded(u32),
+    fn seeded(view: u32) -> Self {
+        Self(view.checked_add(2).expect("too many memory states"))
+    }
+
+    fn seeded_view(self) -> Option<u32> {
+        self.0.checked_sub(2)
+    }
+}
+
+impl std::fmt::Debug for EntrySetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.seeded_view() {
+            Some(view) => write!(f, "Seeded({view})"),
+            None if *self == Self::OPEN => f.write_str("Open"),
+            None => f.write_str("Closed"),
+        }
+    }
 }
 
 impl std::fmt::Debug for PathLink {
@@ -1195,7 +1216,7 @@ impl PathLink {
         );
         self.1 = IndexedView::Materialized(view.arena_id());
         if !self.is_entry_setup() {
-            self.2 = EntrySetup::Seeded(view.arena_id().1);
+            self.2 = EntrySetup::seeded(view.arena_id().1);
         }
         self
     }
@@ -1231,7 +1252,7 @@ impl PathLink {
     /// the entry point ([`EntrySetup`]).
     pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
         let mut link = Self::function_entry(memory);
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::OPEN;
         link
     }
 
@@ -1240,8 +1261,8 @@ impl PathLink {
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
         self.2 = match self.1 {
-            IndexedView::Materialized((_, id)) => EntrySetup::Seeded(id),
-            _ => EntrySetup::Closed,
+            IndexedView::Materialized((_, id)) => EntrySetup::seeded(id),
+            _ => EntrySetup::CLOSED,
         };
         self
     }
@@ -1267,18 +1288,18 @@ impl PathLink {
             PointTransition::FunctionEntry,
             None,
         );
-        link.2 = EntrySetup::Open;
+        link.2 = EntrySetup::OPEN;
         link
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        self.2 == EntrySetup::Open
+        self.2 == EntrySetup::OPEN
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
     /// setup is open: setup names the entry's contents and reaches no point.
     fn entry_setup_view(&self, memory: &SharedMemory) -> Option<Self> {
-        (self.2 == EntrySetup::Open).then(|| self.clone().with_entry_view(memory))
+        (self.2 == EntrySetup::OPEN).then(|| self.clone().with_entry_view(memory))
     }
 
     pub(super) fn function_entry(memory: SharedMemory) -> Self {
@@ -1643,7 +1664,7 @@ impl PathLink {
         Self(
             Some(id),
             IndexedView::Recorded,
-            EntrySetup::Closed,
+            EntrySetup::CLOSED,
             witnesses,
         )
     }
@@ -1753,7 +1774,7 @@ impl PathLink {
         Self(
             Some(id),
             IndexedView::Recorded,
-            EntrySetup::Closed,
+            EntrySetup::CLOSED,
             witnesses,
         )
     }
@@ -1792,7 +1813,7 @@ impl PathLink {
         // recorded. A verified unfold may name more cells, but cannot
         // change that storage. Carry the setup view through such unfolds
         // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(entry) = self.2
+        if let Some(entry) = self.2.seeded_view()
             && let IndexedView::Materialized((arena, view)) = self.1
             && (arena, view) == shared.arena_id()
         {
@@ -2511,7 +2532,7 @@ impl ProgramPoint {
             path: PathLink(
                 Some(node.id),
                 IndexedView::Recorded,
-                EntrySetup::Closed,
+                EntrySetup::CLOSED,
                 node.witnesses.clone(),
             ),
             read,
@@ -2538,7 +2559,7 @@ impl ProgramPoint {
                 path: PathLink(
                     Some(node.id),
                     IndexedView::Recorded,
-                    EntrySetup::Closed,
+                    EntrySetup::CLOSED,
                     node.witnesses.clone(),
                 ),
                 read: ReadSelection::Unselected,
