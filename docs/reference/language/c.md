@@ -2998,6 +2998,11 @@ an assignment, a `return`, or a call argument) is undefined behavior. Reading,
 storing, or reassigning the pointer variable is not a use; `free(p); p = 0;`
 is fine. See [Undefined behavior](../../concepts/undefined-behavior.md).
 
+GCC, from `-O2` and at `-Os`, may return null for the address of the function's
+own local. Build C that returns one with
+`-fno-isolate-erroneous-paths-dereference`
+([optimizer promises](../cli/capture.md#optimizer-promises)).
+
 An object may be read or written only through its own type, up to signedness
 and qualifiers, or through a character type (C11 6.5p7). GCC at `-O2` assumes
 nothing else happens, so Click refuses such an access even when a `void *`

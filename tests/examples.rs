@@ -1251,7 +1251,7 @@ fn rbtree_erase_refuses_a_skipped_right_child_parent_color() {
 fn rbtree_erase_refuses_a_skipped_left_child_parent_color() {
     general_erase_refuses_mutation(
         "\t\ttmp->__rb_parent_color = pc = node->__rb_parent_color;\n",
-        "\t\tpc = pc = node->__rb_parent_color;\n",
+        "\t\tpc = node->__rb_parent_color;\n",
         "`have` failed for `tmp->__rb_parent_color == pc`",
     );
 }

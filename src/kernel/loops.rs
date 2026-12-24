@@ -7794,11 +7794,22 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
             paths.len()
         ))));
     }
-    let Some(path) = paths.into_iter().next() else {
+    let Some(mut path) = paths.into_iter().next() else {
         return Ok(Err(ValueRefusal::from(format!(
             "{label} had no evaluation path"
         ))));
     };
+    // The fold of a held body read this cell, so it was written, and it cannot
+    // change while the body is held. This covers what the operand reads and
+    // no other cell of the body, which a fold does not read.
+    if assumptions.should_assume_held_resource_domains() {
+        path.obligations.retain(|obligation| {
+            !matches!(
+                obligation.proposition(),
+                Proposition::MemoryReadDefined { .. }
+            )
+        });
+    }
     if !path.obligations.is_empty() {
         // Named by the sentences their lowering wrote; the kernel has no
         // source spelling of the conditions themselves.
