@@ -5238,16 +5238,13 @@ fn a_contract_condition_the_types_leave_open_guards_its_clauses() {
     );
 }
 
-/// A box of a scalar is the address of its value: `Box<u64>` in a Rust
-/// signature is `uint64*`, and an option of one the address or null.
+/// A scalar box has a pointer as its direct part.
 #[test]
 fn a_rust_box_of_a_scalar_is_a_pointer_to_it() {
     let rust = "verifying \"cells.rs\"; \
-        fn make(x: u64) -> Box<u64> { ensures *result == x; } \
-        fn maybe(o: Option<Box<u32>>) -> u32 { ensures result == 0u32; }";
+        fn make(x: u64) -> Box<u64> { ensures *result == x; }";
     let c = "verifying \"cells.c\"; \
-        uint64* make(uint64 x) { ensures *result == x; } \
-        uint32 maybe(uint32* o) { ensures result == 0u32; }";
+        uint64* make(uint64 x) { ensures *result == x; }";
     assert_eq!(
         parser::parse(rust)
             .expect("the Rust spelling parses")
@@ -5256,6 +5253,95 @@ fn a_rust_box_of_a_scalar_is_a_pointer_to_it() {
             .expect("the C spelling parses")
             .function_blocks(),
     );
+}
+
+/// The enclosing option keeps its enum type even when the payload is a
+/// pointer. The compiler supplies the same type for the argument and result.
+#[test]
+fn a_rust_option_of_a_box_keeps_its_imported_enum_type() {
+    use crate::languages::interface::InterfaceType;
+    use crate::languages::rust::names;
+    let mut boxed = "Box".to_string();
+    names::push_type_argument(&mut boxed, "u32");
+    let name = names::option_type_name(&boxed);
+    let slot = crate::kernel::TypeParameterName::intern(&name);
+    let parsed = parser::parse_with_layouts_and_aggregate_objects(
+        r#"verifying "cells.rs";
+        fn maybe(o: Option<Box<u32>>) -> Option<Box<u32>> { ensures result == o; }"#,
+        parser::ProgramLayouts {
+            rust_enum_types: [(name, slot)].into(),
+            ..Default::default()
+        },
+    )
+    .expect("an imported enum containing a box parses");
+    let signature = parsed.function_blocks()[0].signature();
+    assert_eq!(
+        signature.parameters()[0].interface_type(),
+        InterfaceType::Parameter(slot)
+    );
+    assert_eq!(signature.return_type(), InterfaceType::Parameter(slot));
+}
+
+/// A resource indexed by a program enum may only name fields of the
+/// selected variant. The normal resource grammar admits these patterns,
+/// so the elaboration that introduces field projections checks them.
+#[test]
+fn a_rust_enum_resource_requires_exhaustive_well_typed_arms() {
+    use crate::kernel::{
+        AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramType, TypeParameterName,
+    };
+    let argument = AlgebraicValueType::Program(ProgramType::UInt32);
+    let ty = AlgebraicType::with_imports(
+        "Option".into(),
+        vec![argument.clone()],
+        vec![
+            AlgebraicVariantType {
+                name: "None".into(),
+                fields: vec![],
+            },
+            AlgebraicVariantType {
+                name: "Some".into(),
+                fields: vec![argument],
+            },
+        ]
+        .into(),
+        [],
+    )
+    .unwrap();
+    let parse = |arms: &str| {
+        parser::parse_with_layouts_and_aggregate_objects(
+            &format!(
+                r#"verifying "cells.rs";
+                abstract resource item(v: u32);
+                resource slot(o: Option<u32>) {{ match o {{ {arms} }} }}"#
+            ),
+            parser::ProgramLayouts {
+                rust_enum_types: [(
+                    crate::languages::rust::names::option_type_name("u32"),
+                    TypeParameterName::of(&ty),
+                )]
+                .into(),
+                ..Default::default()
+            },
+        )
+    };
+    let good = parse("Option::None => {}, Option::Some(v) => { owns item(v); }").unwrap();
+    let body = good.resource_definitions()[1]
+        .composite_body
+        .as_ref()
+        .unwrap();
+    assert!(body.condition.is_some());
+    assert!(body.matched.is_none());
+    assert_eq!(body.contains.len(), 1);
+    for arms in [
+        "Option::Some(v) => { owns item(v); }",
+        "Option::None => {}, Option::None => {}",
+        "Option::None => {}, Option::Some => {}",
+        "Option::None => {}, Option::Unknown(v) => {}",
+        "Option::None => {}, Option::Some(v) => { owns item(0u32); }",
+    ] {
+        assert!(parse(arms).is_err(), "{arms}");
+    }
 }
 
 /// A reference to a box is a `struct S**`: in a Rust sidecar `*b` is the
