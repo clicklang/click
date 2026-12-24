@@ -1808,3 +1808,4 @@ generated in resource bodies. Speed not measured.
 - 11:28 (real): row 295 (lane 23) e19f47eb: +689/-45 (~200 kernel); false claims refused, linux-rbtree needs no edits; NEEDS USER: one mdtest contract line, arena edits at 6 calls + a new close() frame rule for one arena step. Next: merge master (v112), frame-rule design check, nightly mdtests.
 - 11:30 (real): row 281 Rust 562/562 at 0662f024 (lane 11); lane 7 later ab025ea3 not rerun there.
 - 11:33 (real): row 302 new design 9c721937 (v106): a local whose address the proof writes stops being hidden; +100 source lines, no proof edits; closes field-over-loop; lane 24 attacks, lane 11 Rust, gate+nightly running. PR #7865 (303) CI green.
+- 11:35 (real): NINTH for the user: lane 26 8ce475016f "Read back a byte written through an equal pointer" (+107, 32 code; crash + clearer clause error; text soundness-pr-texts/pr26.md); fact-stability audit running.
