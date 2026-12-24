@@ -2362,6 +2362,8 @@ pub(super) fn written_binder_name_is_free(
 ) -> bool {
     !name.is_empty()
         && name != "_"
+        // A contract reads this name as the function's result.
+        && name != "result"
         && !name.starts_with("__")
         && !parameter_binding
             .parameters
@@ -6094,6 +6096,20 @@ fn raised_call(name: &str, values: Vec<SyntaxTerm>) -> Option<SyntaxTerm> {
             U::Add => SyntaxTerm::Add(Box::new(values.next()?), Box::new(values.next()?)),
             U::Subtract => SyntaxTerm::Subtract(Box::new(values.next()?), Box::new(values.next()?)),
             U::Multiply => SyntaxTerm::Multiply(Box::new(values.next()?), Box::new(values.next()?)),
+            U::And => SyntaxTerm::BitwiseAnd(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Or => SyntaxTerm::BitwiseOr(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Xor => SyntaxTerm::BitwiseXor(Box::new(values.next()?), Box::new(values.next()?)),
+            U::ShiftLeft => {
+                SyntaxTerm::ShiftLeft(Box::new(values.next()?), Box::new(values.next()?))
+            }
+            U::ShiftRight => {
+                SyntaxTerm::ShiftRight(Box::new(values.next()?), Box::new(values.next()?))
+            }
+            U::Divide => SyntaxTerm::Divide(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Remainder => {
+                SyntaxTerm::Remainder(Box::new(values.next()?), Box::new(values.next()?))
+            }
+            U::Complement => SyntaxTerm::BitwiseNot(Box::new(values.next()?)),
         };
         return Some(SyntaxTerm::MachineContext(
             InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(parameter)),

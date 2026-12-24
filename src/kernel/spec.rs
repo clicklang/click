@@ -3328,6 +3328,32 @@ fn evaluate_spec_algebraic_call_in(
         .into_iter()
         .map(|(arguments, facts, mut obligations)| {
             use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+            if let Some((Unsigned::ShiftLeft | Unsigned::ShiftRight, parameter)) =
+                Unsigned::from_name(name)
+                && let [_, count] = arguments.as_slice()
+            {
+                // The count is an unsigned word of this exact format.
+                // Its lower bound follows from the type. Its upper bound
+                // remains an obligation even for a shift of zero.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let count = count.clone().into_typed_call_operand().0;
+                let reading = |op: Unsigned, operands| {
+                    let signature = op.signature(parameter).expect("unsigned observation");
+                    SharedIntegerTerm::from_root(
+                        KernelTerm::call(&signature, operands).expect("typed unsigned observation"),
+                    )
+                };
+                let valid = StoredConditionTerm::integer_comparison(
+                    IntegerComparisonOperator::LessThan,
+                    reading(Unsigned::Observe, vec![count]),
+                    reading(Unsigned::Bits, Vec::new()),
+                );
+                retain_required_integer_obligation(
+                    &mut obligations,
+                    assumptions,
+                    Proposition::condition_is(valid, true),
+                );
+            }
             if let Some((Unsigned::Exact, parameter)) = Unsigned::from_name(name)
                 && let [SpecCallArgument::Native(PureFunctionArgument::Integer(value))] =
                     arguments.as_slice()
@@ -7027,6 +7053,22 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    if matches!(
+                        (&left, &right),
+                        (ProgramValue::UInt128(_), ProgramValue::UInt128(_))
+                    ) {
+                        return apply_spec_arithmetic(
+                            shared_machine::operator(expression).expect("binary bitwise operation"),
+                            left,
+                            right,
+                            facts,
+                            obligations,
+                            assumptions,
+                            |a, b, f, o, assumptions| {
+                                apply_program_bitwise_binary(a, b, f, o, assumptions, op)
+                            },
+                        );
+                    }
                     apply_program_bitwise_binary(left, right, facts, obligations, assumptions, op)
                 },
             )
@@ -7781,7 +7823,25 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
                 None,
                 Some(None),
-                apply_program_bitwise_not,
+                |value, facts, obligations| {
+                    if let ProgramValue::UInt128(_) = &value {
+                        let (format, operand) =
+                            value.written_integer_operand().expect("unsigned word");
+                        let root = KernelTerm::machine_unary_folded(
+                            format,
+                            crate::kernel::MachineUnaryOp::BitwiseNot,
+                            operand,
+                        );
+                        return vec![ExpressionPath {
+                            outcome: ExpressionOutcome::Value(
+                                ProgramValue::from_wide_root(&root).expect("unsigned complement"),
+                            ),
+                            facts,
+                            obligations,
+                        }];
+                    }
+                    apply_program_bitwise_not(value, facts, obligations)
+                },
             )?
         }
         SpecExpression::NarrowArithmetic(operation, format) => 'narrow: {

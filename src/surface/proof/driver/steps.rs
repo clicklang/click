@@ -512,20 +512,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // Give a binder with no source name an explicit identity for replay.
         // An internally freshened binder with a written name still introduces
         // that written name, just as a cold parse does.
+        // `result` is the exception: a proof reads it as the function's result.
         let step = if matches!(step, ProofStep::Intro)
             && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
         {
             match driver_proof.goal_spelling().as_ref() {
                 Some(SyntaxProposition::ForAll {
-                    name,
-                    written_name: None,
-                    ..
+                    name, written_name, ..
                 })
                 | Some(SyntaxProposition::RangeAll {
                     item: name,
-                    written_item: None,
+                    written_item: written_name,
                     ..
-                }) if matches!(name, SurfaceBinder::Generated(_)) => {
+                }) if matches!(name, SurfaceBinder::Generated(_))
+                    && written_name
+                        .as_deref()
+                        .is_none_or(|written| written == "result") =>
+                {
                     ProofStep::IntroBinder(name.clone())
                 }
                 _ => step,

@@ -66,11 +66,29 @@ fn unsigned_call(op: Unsigned, ty: &str, args: &[String]) -> String {
     match op {
         Unsigned::Observe => format!("to_integer({})", args[0]),
         Unsigned::Literal => format!("({} : {ty})", args[0]),
-        Unsigned::Add | Unsigned::Subtract | Unsigned::Multiply => {
+        Unsigned::Complement => format!("(~{} : {ty})", args[0]),
+        Unsigned::Add
+        | Unsigned::Subtract
+        | Unsigned::Multiply
+        | Unsigned::And
+        | Unsigned::Or
+        | Unsigned::Xor
+        | Unsigned::ShiftLeft
+        | Unsigned::ShiftRight
+        | Unsigned::Divide
+        | Unsigned::Remainder => {
             let symbol = match op {
                 Unsigned::Add => "+",
                 Unsigned::Subtract => "-",
-                _ => "*",
+                Unsigned::Multiply => "*",
+                Unsigned::And => "&",
+                Unsigned::Or => "|",
+                Unsigned::Xor => "^",
+                Unsigned::ShiftLeft => "<<",
+                Unsigned::ShiftRight => ">>",
+                Unsigned::Divide => "/",
+                Unsigned::Remainder => "%",
+                _ => unreachable!("binary word operator"),
             };
             format!("({} {symbol} {} : {ty})", args[0], args[1])
         }

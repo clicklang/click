@@ -5,7 +5,13 @@ in generic calls and type observations, inline type contexts and the
 [PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). All five steps
 of the [inference cleanup](#inference-cleanup-and-acceptance) are implemented.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
-describes the current rules.
+describes the current rules. All six steps for
+[unsigned parameters and proofs](#unsigned-parameters-and-proofs)
+are implemented. The [library](../library/integer.click) exposes the
+queries and conversions, wrapping functions and checked laws. See
+[arithmetic](../mdtests/uintn_library.md) and
+[bitwise, shift and division proofs](../mdtests/uintn_word_laws.md)
+for generic and concrete use.
 
 ## Design check
 
@@ -35,7 +41,7 @@ Give authors a local way to specify the type of a calculation. Use
 ordinary generic calls for operations whose behavior needs a name.
 Keep the proof of a law separate from both decisions.
 
-For `x: uint32` with value 4294967295, these are the proposed readings.
+The table uses `x = 4294967295`, the largest `uint32`.
 
 | Expression | Result | Reason |
 | --- | --- | --- |
@@ -250,7 +256,7 @@ returning an option tests representability before conversion. Each
 deserves a different name if exposed. A proof of `defined` for unsigned
 addition alone never says that the exact sum fits.
 
-This proposal changes specification syntax only. Executed C promotions,
+These arithmetic contexts apply to specification syntax. Executed C promotions,
 C++ conversions, Rust panic checks and C variadic descriptors stay with
 their frontends. A byte calculation in Click cannot establish that C added
 two bytes without promoting them.
@@ -267,13 +273,13 @@ function wrapping_add<T: uintn>(a: T, b: T) -> T {
 }
 ```
 
-This is proposed ordinary Click library code. The declared result gives
+This is ordinary Click library code. The declared result gives
 the body its machine context. The bound guarantees unsigned modular
 addition. A user-defined function with the same signature and body gets
 the same behavior. There is no name check for `integer::wrapping_add` in
 the verifier.
 
-| Proposed use | Decision |
+| Call | Decision |
 | --- | --- |
 | `wrapping_add(x, y)` with two `uint32` variables | Infer `T = uint32`. |
 | `wrapping_add(1, x)` and `wrapping_add(x, 1)` | Infer from `x`, then check the literal. |
@@ -310,16 +316,16 @@ arguments, or changing signedness, can select another instance.
 
 **Bound and proof rules.** The first useful bound is `uintn` for unsigned
 machine integers. The earlier [library decision](machine-integers.md#library)
-declined generic theorem families. This proposal reopens the narrower
-question of authoring functions over formats. A bound is a built-in
+declined generic theorem families. A single declaration can now cover
+the unsigned formats. A bound is a built-in
 formation check analogous to `Packable`. Every unsigned format is packable.
 No user implementations or overload search are involved.
 
 Keep membership separate from operation availability. In particular,
 `uint128` is an unsigned integer. The [width matrix](../src/surface/tests/width_uniformity.rs)
-checks addition, subtraction and multiplication at all five widths. A
-temporary bound naming a subset would leak an implementation gap into
-public signatures.
+checks arithmetic, bitwise operations, shifts, division and remainder at
+all five unsigned widths. A temporary bound naming a subset would leak
+an implementation gap into public signatures.
 
 Check the generic body once under rigid parameters. A closed numeric
 literal used as `T` must fit every member, so `1` works for unsigned
@@ -329,8 +335,8 @@ its parameter and its overflow rule symbolically until substitution.
 Specialize before concrete lowering and reuse the existing per-instance
 checks. If an abstract proof needs an arithmetic fact, it needs a uniform
 justification or a checked premise. Never install a theorem just because
-all currently observed instances pass. Start with definitions and ordinary
-typed equality. Generic arithmetic proof rules need separate justification.
+all currently observed instances pass. The [unsigned proof rules](#unsigned-parameters-and-proofs)
+explain which arithmetic facts follow from the bound.
 
 ### Type values make the decision observable
 
@@ -350,12 +356,12 @@ with a known format, match `pack<uint32>(x)` and use the typed binder.
 
 ## Which library names survive?
 
-[integer.click](../library/integer.click) has six unsigned wrapping
-functions for two widths and three operators. The C, C++ and Rust
-[integer examples](../examples/integer-languages/) all use the same
-`integer::uint32_wrapping_add`. The family is small today. The cost of
-growing it is a new name and another proof surface for every combination
-of width, operation and behavior.
+[integer.click](../library/integer.click) provides `wrapping_add`,
+`wrapping_sub` and `wrapping_mul` for `T: uintn`. The C, C++ and Rust
+[integer examples](../examples/integer-languages/) use the same
+definitions at both 32 and 64 bits. The
+[six original names](../mdtests/uintn_legacy.md) still open in one step.
+Adding other widths therefore needs no extra library name.
 
 | Kind of declaration | Policy |
 | --- | --- |
@@ -363,7 +369,7 @@ of width, operation and behavior.
 | Modular expression at a known type | Prefer `(e : uint32)` or a typed binding. |
 | Operation reused across widths or selected by a generic caller | One bounded definition such as `integer::wrapping_add`. |
 | Source-language method like Rust `u32::wrapping_add` | Keep the source interface. Share the specification body where semantics agree. |
-| Existing width lemmas used by `apply` | Preserve the names and proofs. Test uniform kernel support independently. |
+| Existing width lemmas used by `apply` | Keep the names and statements. Use a generic proof when the width is incidental. |
 | Layout-specific law, such as packing two bytes into a word | Keep the widths in the statement and name where they convey information. |
 
 Leave the six definitions available. An opaque function can require a
@@ -464,7 +470,7 @@ nonnegative residue, including for negative inputs.
 | --- | --- |
 | `+`, `-`, `*`, unary negation | Reduce modulo M after each operation. |
 | `&`, `\|`, `^`, `~` | Operate on W bits. Complement is M − 1 − X. |
-| Left and right shift by k | Require 0 ≤ k < W. Left shift multiplies by 2^k modulo M. Right shift divides by 2^k rounding down. |
+| Left and right shift by a word k of the same type | Require 0 ≤ k < W. Left shift multiplies by 2^k modulo M. Right shift divides by 2^k rounding down. |
 | `/`, `%` | With Y > 0, quotient and remainder satisfy X = QY + R and 0 ≤ R < Y. Preserve Click's opaque specification result at zero. Program definedness still requires a nonzero divisor. |
 
 A closed literal used at `T` must be in 0 through 255. An unsuffixed
@@ -498,6 +504,11 @@ only the instantiations used by a project cannot establish a general law.
   must name or prove its domain. Preserve the original proof context
   and exact operands of every cited fact. Reject unproved claims even if
   the nearest library declaration has a similar name.
+- For a valid count `k`, `(1 << k : T)` is exactly 2^k. The observation
+  of `(x << k : T)` is the exact product only when the product fits.
+  For example, at eight bits `128 << 1` gives zero. The observation of
+  `(x >> k : T)` always equals the quotient by that positive power of two.
+  A concrete source language can type its shift count independently.
 
 ### Delivery order
 

@@ -1265,14 +1265,50 @@ if it lies below M. A nonzero coefficient cannot in general be cancelled
 from a word equality. See `mdtests/uintn_proofs.md`,
 `mdtests/uintn_observations.md` and `mdtests/uintn_reject_double.md`.
 
+At `T: uintn`, `&`, `|`, `^` and `~` act on exactly W bits. A shift
+`x << k` or `x >> k` uses a word count of the same type. A bare count
+can take that type. Prove `to_integer(k) < integer::bits<T>()` before
+evaluating either operation. Left shift retains the low W bits of the
+product with 2^k. Right shift rounds the quotient down. The word
+quotient and remainder agree with Euclidean division for a positive
+divisor and stay opaque at zero. These are Click specification rules.
+Source expressions keep their target language's promotions and domains.
+See `mdtests/uintn_word_operations.md`, `mdtests/uintn_reject_shift.md`
+and `mdtests/uintn_reject_division.md`.
+
+In proofs, use `integer::or_disjoint` to read a bitwise OR as a word
+sum when the AND is zero. `integer::shift_left_mul` gives the modular
+product. `integer::shift_left_exact` also needs a bound on the product
+and gives the exact observation. `integer::shift_right_div`,
+`integer::shift_right_le` and `integer::quotient_remainder` preserve the
+domain premises through substitution. For more applications, see
+`mdtests/uintn_word_laws.md`.
+
+The ordinary functions `integer::wrapping_add`, `integer::wrapping_sub`
+and `integer::wrapping_mul` take any two words of the same unsigned type.
+`integer::wrapping_add(x, 1)` takes its type from `x`. Use an explicit
+argument when the operands provide no width, as in
+`integer::wrapping_add<uint8>(255, 1)`. The original `uint32_wrapping_*`
+and `uint64_wrapping_*` names still open with one `reveal`.
+
+Use `apply(integer::add_sub_cancel(x, y))` for either order of
+cancellation. `integer::add_to_integer` and `integer::add_with_carry`
+give the two possible values of a sum, and `integer::carry_of_add_lt`
+recovers the carry condition from the wrapping comparison. See
+`mdtests/uintn_library.md` and `mdtests/uintn_legacy.md`.
+
 `type_of((x + 1 : int32))` for `x: int32` checks the expression without
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
 (`mdtests/machine_context_signed.md`). At `uint128`, addition,
 subtraction, multiplication and negation wrap at 128 bits, including at
-intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
-annotation can name a value or literal. It still refuses those four
+intermediate nodes (`mdtests/uint128_calculations.md`). In a comparison
+with a `uint128`, a bare nonnegative numeral takes that width, even if it
+would fit in `int64` or `uint64`. A suffix keeps its own type
+(`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`
+and `mdtests/uintn_reject_wide_suffix.md`). An `int128` annotation can
+name a value or literal. It still refuses those four
 operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
@@ -1486,13 +1522,17 @@ arithmetic the same way; a library statement that means the C operation
 observes its result exactly, as `integer::int32_add_one_le_of_lt`'s
 `ensures to_integer(value + 1) <= to_integer(upper);` does, which is the
 native comparison its kernel axiom states. The former migration directive
-`arithmetic "integer";` is refused. A
-specification that means C's wrapping unsigned result names it with the
-[`integer` wrapping functions](../library/index.md#unsigned-wrapping-arithmetic),
-such as `integer::uint64_wrapping_mul(state, k)`
-(`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`);
-written with `*` and `+` the same claim says the C step never wraps
-(`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`).
+`arithmetic "integer";` is refused.
+
+To specify a wrapping unsigned result, give the calculation a machine
+type or use an [unsigned wrapping function](../library/index.md#unsigned-wrapping-arithmetic).
+For example, `integer::wrapping_mul(state, k)` takes its width from
+the operands. At `uint64` the original `integer::uint64_wrapping_mul`
+has the same result. The fixture
+`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`
+uses the original names. Writing the same comparison with bare `*` and
+`+` asserts that the C step never wraps, as shown by
+`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`.
 
 A comparison's kind follows the declared types of its operands, never the
 value a name or read holds. `x < n` over two `uint32` values is the `uint32`
@@ -1703,6 +1743,11 @@ theorem cell_of_a_viewed_range(v: int32[], lo: int32, hi: int32, k: int32) {
     ensures to_integer(v[k]) == to_integer(v[k]) by close();
 }
 ```
+
+An application owes the range where the array argument stands: for `at(early, p)`
+the range must be viewable at `early`, whatever holds now. State it there, with
+`observe(p[lo..hi]);` or a `have`, before stepping past that point; later steps
+keep it (`mdtests/a_view_stated_at_a_point_serves_a_later_apply.md`).
 
 Nothing is lent by writing it and nothing is returned. Like every stated range
 it carries its valid-span facts, which the theorem's proof assumes and an
@@ -4851,7 +4896,8 @@ int32 bounded_increment(int32 x) {
 Contract-level lets are immutable lexical abbreviations. They are visible to
 later clauses in the same function block, including `requires`, `ensures`,
 `owns`, `views`, and region proof blocks. A contract-level let cannot reuse a C
-parameter name or an earlier contract-level let name. Explicit type annotations
+parameter name or an earlier contract-level let name, and cannot be named
+`result`, which the contract already binds. Explicit type annotations
 are checked when the binding is evaluated, and a value that does arithmetic on
 a machine value requires one
 ([Integer specification arithmetic](#integer-specification-arithmetic)).

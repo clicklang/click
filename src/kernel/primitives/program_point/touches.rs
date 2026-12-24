@@ -419,10 +419,9 @@ impl TouchIndex {
                     MemoryDerivation::ObjectInitializationRecorded { bytes, .. } => Some(*bytes),
                     _ => step.single_write().map(|(_, width)| width),
                 };
-                let symbolic_size = indexed_local(&pointer.base)
-                    && step
-                        .single_write_extent()
-                        .is_some_and(|(_, extent)| extent.bytes().is_none());
+                let symbolic_size = step
+                    .single_write_extent()
+                    .is_some_and(|(_, extent)| extent.bytes().is_none());
                 let placed = width.filter(|_| !symbolic_size).and_then(|width| {
                     let (anchor, start) = read_displacement(&pointer.offset)?;
                     let end = start.checked_add(i64::from(width)).filter(|_| {

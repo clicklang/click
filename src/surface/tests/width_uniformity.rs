@@ -1,14 +1,10 @@
 //! Width uniformity of the machine-integer lemma families.
 //!
-//! `library/integer.click` states its comparison, order, bound, in-range
-//! identity, increment, predecessor and definedness lemmas per width. The
-//! maintainer decided (2026-11-09) against a generic `T: intn` library
-//! mechanism: the kernel rules are stated once over a format
-//! (`src/kernel/machine_integer/`, checked by `matrix_tests.rs`), and this
-//! fixture checks that they reach every format a sidecar can write. Each
-//! family's statement is generated at every format in
-//! [`machine_integer::FORMATS`] and proved by the omitted proof (`close()`),
-//! with no `import click::integer`, so no library lemma is in scope.
+//! The width-specific comparison, order, bound and definedness families
+//! check how the kernel rules reach each concrete format. The statements
+//! generated here have no library lemma in scope. The generic unsigned
+//! laws in `library/integer.click` are checked at a rigid parameter,
+//! including when no concrete caller uses them.
 //!
 //! Each family/format pair is proved or excluded. An excluded statement does
 //! not apply there ([`Exclusion`]), for example a signed-only law, which is
@@ -19,11 +15,9 @@
 //! to `FORMATS` fails `every_format_is_tested_and_family_names_are_unique`
 //! until it has a test here. The byte-packing laws (`uint32_pack_uint16_*`,
 //! `uint32_from_le_bytes`) state a field layout of particular widths, and
-//! division and remainder by a symbolic divisor have no kernel rule (they stay
-//! kernel standard theorems), so neither is a family here. Nor is the wrapping
-//! difference order `(0 - v) + (b - 1) < (0 - v) + b` under `v < b`: the
-//! library states it as the axiom
-//! `integer::uint32_difference_decreases_after_increment`. See
+//! unsigned division and remainder at a symbolic divisor use a generic
+//! proof with a positive divisor. The wrapping difference order under `v < b`
+//! follows from `integer::difference_decreases_after_increment`. See
 //! `docs/internals/testing.md`, "Width-uniformity fixture".
 
 use crate::kernel::MachineIntegerType as Ty;
@@ -569,6 +563,39 @@ fn width_family_representatives_close_at_every_format() {
         "representatives",
         &proved_theorems(families, &machine_integer::FORMATS),
     );
+}
+
+/// The concrete operator chosen for an unsigned calculation must agree
+/// with its specification at the top two words of the high-bit split.
+#[test]
+fn unsigned_operators_at_the_high_bit_of_every_format() {
+    let rows = machine_integer::FORMATS
+        .into_iter()
+        .filter(|ty| !ty.is_signed())
+        .map(|ty| {
+            let Format { name, max, .. } = Format::new(ty);
+            let high = BigInt::from(1) << (ty.bits() - 1);
+            let low = &high - BigInt::from(1);
+            let k = ty.bits() - 1;
+            format!(
+                r#"theorem operations_{name}() {{
+    let hi: {name} = {high};
+    let lo: {name} = {low};
+    let full: {name} = {max};
+    ensures (full & hi : {name}) == hi;
+    ensures (hi | lo : {name}) == full;
+    ensures (full ^ hi : {name}) == lo;
+    ensures (~hi : {name}) == lo;
+    ensures (1 << {k} : {name}) == hi;
+    ensures (hi << 1 : {name}) == 0;
+    ensures (hi >> {k} : {name}) == 1;
+    ensures (full / hi : {name}) == 1;
+    ensures (full % hi : {name}) == lo;
+}}"#
+            )
+        })
+        .collect::<Vec<_>>();
+    prove_by_omitted_proof("unsigned operators", &rows);
 }
 
 macro_rules! format_tests {
