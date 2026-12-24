@@ -1320,7 +1320,7 @@ pub(super) fn with_function_parameter_types<T>(
             let ty = ClickFunctionType {
                 value_parameter: true,
                 type_parameters: Vec::new(),
-                packable_parameters: Default::default(),
+                type_bounds: Default::default(),
                 return_type: *result.clone(),
                 parameters: parameters
                     .iter()

@@ -3955,7 +3955,7 @@ impl Parser {
     fn parse_predicate_definition(&mut self) -> Result<PredicateDefinition, ClickError> {
         self.expect_ident_spelling("predicate")?;
         let name = self.expect_ident("predicate name")?;
-        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -3973,7 +3973,7 @@ impl Parser {
         Ok(PredicateDefinition {
             name,
             type_parameters,
-            packable_parameters,
+            type_bounds,
             parameters,
             body,
         })
@@ -3982,7 +3982,7 @@ impl Parser {
     fn parse_click_function_definition(&mut self) -> Result<ClickFunctionDefinition, ClickError> {
         self.expect_ident_spelling("function")?;
         let name = self.expect_ident("function name")?;
-        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -4036,7 +4036,7 @@ impl Parser {
             return Ok(ClickFunctionDefinition {
                 name,
                 type_parameters,
-                packable_parameters,
+                type_bounds,
                 parameters: parsed_parameters.parameters,
                 return_type,
                 return_object_class,
@@ -4080,7 +4080,7 @@ impl Parser {
         Ok(ClickFunctionDefinition {
             name,
             type_parameters,
-            packable_parameters,
+            type_bounds,
             parameters,
             return_type,
             return_object_class,
@@ -4907,7 +4907,7 @@ impl Parser {
         }
         let name_position = self.here();
         let name = self.expect_ident("theorem name")?;
-        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -5241,7 +5241,7 @@ impl Parser {
             },
             name,
             type_parameters,
-            packable_parameters,
+            type_bounds,
             parameters,
             executes: executes.map(|execution| TheoremExecution {
                 target_instances,
@@ -7486,12 +7486,10 @@ impl Parser {
         }
     }
 
-    fn parse_click_type_parameters(
-        &mut self,
-    ) -> Result<(Vec<String>, BTreeSet<String>), ClickError> {
-        let mut packable = BTreeSet::new();
+    fn parse_click_type_parameters(&mut self) -> Result<(Vec<String>, TypeBounds), ClickError> {
+        let mut bounds = TypeBounds::new();
         if self.peek() != Some(&Token::LessThan) {
-            return Ok((Vec::new(), packable));
+            return Ok((Vec::new(), bounds));
         }
         self.position += 1;
         let mut parameters = Vec::new();
@@ -7499,8 +7497,14 @@ impl Parser {
             let parameter = self.expect_ident("type parameter")?;
             if self.peek() == Some(&Token::Colon) {
                 self.position += 1;
-                self.expect_ident_spelling("Packable")?;
-                packable.insert(parameter.clone());
+                let bound = match self.expect_ident("type parameter bound")?.as_str() {
+                    "Packable" => TypeBound::Packable,
+                    "uintn" => TypeBound::Uintn,
+                    other => return Err(self.error(format!(
+                        "unknown bound `{other}` on `{parameter}`; expected `Packable` or `uintn`"
+                    ))),
+                };
+                bounds.insert(parameter.clone(), bound);
             }
             parameters.push(parameter);
             match self.peek() {
@@ -7518,7 +7522,7 @@ impl Parser {
                 None => return Err(self.error("expected `>` after type parameters")),
             }
         }
-        Ok((parameters, packable))
+        Ok((parameters, bounds))
     }
 
     fn scalar_struct_value_type(&self, struct_name: &str) -> Result<InterfaceType, ClickError> {
