@@ -1289,7 +1289,8 @@ fn path_conjuncts(path: &SpecPropositionPath) -> usize {
 /// The path facts of a side read only where `guard` holds. Its logical read
 /// equations stay facts, being consequences of the values read; every other
 /// condition its evaluation selected is owed where the guard holds, as its
-/// obligations are.
+/// obligations are. A certified consequence of those conditions is neither
+/// owed nor kept, since it holds only where they do.
 fn guard_right_facts(
     guard: &Proposition,
     facts: &ExecutionFacts,
@@ -1301,7 +1302,7 @@ fn guard_right_facts(
     obligations.extend(
         facts
             .iter()
-            .filter(|fact| !fact.is_logical_read_equation())
+            .filter(|fact| !fact.is_logical_read_equation() && !fact.is_certified())
             .map(|fact| {
                 ProofObligation::evaluation_domain(Proposition::Implies(
                     Box::new(guard.clone()),
@@ -1829,9 +1830,23 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
                 .filter_map(|fact| {
                     drop_verified_load_definition_conjuncts(fact.proposition().clone())
                 })
-                .chain(path.obligations.into_iter().filter_map(|obligation| {
-                    drop_verified_load_definition_conjuncts(obligation.proposition().clone())
-                }))
+                .chain(
+                    path.obligations
+                        .into_iter()
+                        // An opaque pointer distance is owed and then kept as a
+                        // path fact; the claim states it once.
+                        .filter(|obligation| {
+                            crate::kernel::assumptions::pointer_distance_pointers(
+                                obligation.proposition(),
+                            )
+                            .is_none()
+                        })
+                        .filter_map(|obligation| {
+                            drop_verified_load_definition_conjuncts(
+                                obligation.proposition().clone(),
+                            )
+                        }),
+                )
                 .collect(),
         )
     });

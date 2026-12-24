@@ -705,6 +705,9 @@ impl PureFactContext {
         if operands[0].same_predicate_operand(operands[1]) {
             return Some(relation.holds(0, 0));
         }
+        if self.states_whole_distance(view) {
+            return Some(true);
+        }
         if let Some(value) = self.decide_masked_order(view) {
             return Some(value);
         }
