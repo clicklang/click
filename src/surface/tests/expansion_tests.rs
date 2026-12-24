@@ -27160,6 +27160,31 @@ int member(struct holder *h, struct node *p) {
 }
 
 #[test]
+fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 scaled(int32 a, int64* p) {
+    views p[0..1];
+    requires a == 3;
+    requires p[0] == ((a * 3) as int64);
+    ensures result == 9001;
+}
+"#;
+    let sources = [(
+        "a.c",
+        "int scaled(int a, long *p) { return 1 + (int)*p * 1000; }\n",
+    )];
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result == 9001");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    assert!(
+        expanded.contains("requires (to_integer((load<uint64>(p) as int32)) * 1000) <= 2147483647"),
+        "{expanded}"
+    );
+    crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: element address disequality variants expand and cold replay"]
 fn element_address_disequality_variants_expand_and_replay() {

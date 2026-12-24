@@ -8425,6 +8425,12 @@ fn raise_kernel_term_dispatch(
             } else {
                 expression
             };
+            let mut expression = expression;
+            // The observation reads the low word as signed. The cast's
+            // default `as uint32` would add a separate signedness change.
+            if *format == MachineIntegerType::Int32 {
+                spell_signed_low_word_operand(MachineOperandView::Shared(operand), &mut expression);
+            }
             SyntaxTerm::Call {
                 name: "to_integer".into(),
                 arguments: vec![match format {
