@@ -273,8 +273,8 @@ mod audit {
                 R::SameBasePredicate | R::BoolEquality => matches!(a.0, Bool),
                 R::BoolCast => matches!(a.0, Bool | Bits(_)),
                 R::NarrowRepresentation | R::Residue => matches!(a.0, Bits(W::Bits32)),
+                R::ReadTransport => matches!(a.0, Bits(_) | Algebraic(_)),
                 R::MachineEquality
-                | R::ReadTransport
                 | R::WordIdentity
                 | R::ObservationRoundTrip
                 | R::ByteInverse

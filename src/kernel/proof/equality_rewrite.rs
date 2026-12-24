@@ -2357,6 +2357,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
     let rewrite_resource_term =
         |resource: &Resource| map_resource(resource, &rewrite_resource_leaf);
     let rewritten = match goal {
+        Proposition::Predicate { .. } => {
+            // Native equalities need the same argument substitution as a
+            // projected word equality. Keep the predicate's declared slots
+            // even when the comparison reads an unsigned word as signed.
+            let mut rewrite =
+                super::term_rewrite::TermRewrite::for_bits_checked(source, replacement);
+            let result = rewrite.proposition(goal);
+            if rewrite.refusal().is_some() {
+                return Err(AtomicRewriteRefusal::Refused(
+                    "`rewrite` cannot substitute this equality in the predicate arguments".into(),
+                ));
+            }
+            if !rewrite.replaced_anything() {
+                return Err(AtomicRewriteRefusal::Absent(
+                    "`rewrite` equality does not occur in the current goal".into(),
+                ));
+            }
+            return Ok(result);
+        }
         Proposition::Equal(Term::Sequence(_), Term::Sequence(_))
         | Proposition::SequenceMembership { .. } => {
             let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);

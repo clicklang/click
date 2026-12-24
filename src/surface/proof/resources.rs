@@ -2767,7 +2767,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     .map_err(|message| {
         ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body: {message}",
-            describe_resource_clause(resource)
+            describe_resource_clause(source_resource)
         ))
     })?;
     // A witness the proof names here, `let { w: name } = unfold(...)`, is
@@ -2890,7 +2890,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .map_err(|message| {
                     ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `unfold({})` {message}",
-                        describe_resource_clause(resource)
+                        describe_resource_clause(source_resource)
                     ))
                 })?,
         )
@@ -2902,7 +2902,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     if authority_projection.is_none() && body_reads_counts {
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `unfold({})` reads a population count its body owns no authority for",
-            describe_resource_clause(resource)
+            describe_resource_clause(source_resource)
         )));
     }
     let (population_name, population_arguments, population_count) = (
@@ -2935,7 +2935,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         if !final_by_constant && !holds_by_lookup_or_decision(&assumptions, &final_unit) {
             return Err(ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` Requires count({}) == {}",
-                describe_resource_clause(resource),
+                describe_resource_clause(source_resource),
                 describe_resource_clause(match resource {
                     ResourceClause::Quantified { resource, .. } => resource,
                     _ => resource,
@@ -2979,13 +2979,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     if already_unfolded && access == ResourceBodyAccess::Open {
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `with({})` Requires {} {}",
-            describe_resource_clause(resource),
+            describe_resource_clause(source_resource),
             if abstract_resource.is_view() {
                 "views"
             } else {
                 "owns"
             },
-            describe_resource_clause(resource),
+            describe_resource_clause(source_resource),
         ))
         .with_proof_refusal(ProofRefusal::Tactic)
         .with_failed_tactic("with"));
@@ -2999,7 +2999,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 instantiate_resource_clause(contained, &substitutions).map_err(|message| {
                     ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: could not inspect canonical `unfold({})`: {message}",
-                        describe_resource_clause(resource)
+                        describe_resource_clause(source_resource)
                     ))
                 })?;
             let lowered = lower_resource_clause_at_state_with_assumptions(
@@ -3013,7 +3013,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             let Some(next) = remaining.without_fact(&lowered, &assumptions) else {
                 return Err(ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
-                    describe_resource_clause(resource),
+                    describe_resource_clause(source_resource),
                     describe_missing_resource_fact(
                         &abstract_resource,
                         &available_pure_facts.materialize(),
@@ -3032,7 +3032,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     if already_unfolded && contained_clauses.is_empty() {
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
-            describe_resource_clause(resource),
+            describe_resource_clause(source_resource),
             describe_missing_resource_fact(
                 &abstract_resource,
                 &available_pure_facts.materialize(),
@@ -3080,7 +3080,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .map_err(|message| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: could not lower `unfold({})` body: {message}",
-                describe_resource_clause(resource)
+                describe_resource_clause(source_resource)
             ))
         })?
     };
@@ -3188,7 +3188,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 .map_err(|error| {
                     ClickError::new(format!(
                         "`{claim_label}` tactic {tactic_index}: `unfold({})` produced {}",
-                        describe_resource_clause(resource),
+                        describe_resource_clause(source_resource),
                         describe_resource_context_validity_error(error, parameter_binding)
                     ))
                 })?,
@@ -3242,7 +3242,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .ok_or_else(|| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})` facts\n{}",
-                describe_resource_clause(resource),
+                describe_resource_clause(source_resource),
                 describe_proof_context(
                     &available_pure_facts.materialize(),
                     state.resources().facts(),
@@ -3276,7 +3276,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         let fact = substitute_click_proposition(source, &substitutions).map_err(|message| {
                 ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})` fact: {message}",
-                    describe_resource_clause(resource)
+                    describe_resource_clause(source_resource)
                 ))
             })?;
         let temporary_views = borrowed_parent_binding
@@ -3319,7 +3319,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         .map_err(|message| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` rejected dynamic body dependency: {message}",
-                describe_resource_clause(resource)
+                describe_resource_clause(source_resource)
             ))
         })?
             && borrowed_parent_binding
@@ -3328,7 +3328,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         {
             return Err(ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` cannot publish a current viewed-memory fact without its parent borrow",
-                describe_resource_clause(resource)
+                describe_resource_clause(source_resource)
             )));
         }
         // Without the folded resource, only its pieces are held: its body
@@ -3343,8 +3343,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         {
             return Err(ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: `unfold({})` requires owns {}; its pieces are held, but its fact `{}` is not established",
-                describe_resource_clause(resource),
-                describe_resource_clause(resource),
+                describe_resource_clause(source_resource),
+                describe_resource_clause(source_resource),
                 describe_click_proposition(&fact),
             )));
         }
