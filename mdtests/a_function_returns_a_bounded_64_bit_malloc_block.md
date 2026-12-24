@@ -35,7 +35,7 @@ verifying "a_function_returns_a_bounded_64_bit_malloc_block.c";
 resource buffer(p: uint32_t*, n: uint64) {
     if p != 0 {
         owns allocation(p, n * 4u64);
-        owns p[0..n];
+        owns uninitialized(p[0..n]);
     }
 }
 

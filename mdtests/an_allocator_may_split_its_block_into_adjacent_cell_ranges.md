@@ -22,8 +22,8 @@ verifying "an_allocator_may_split_its_block_into_adjacent_cell_ranges.c";
 resource buffer(p: int32_t*) {
     if p != 0 {
         owns allocation(p, 16);
-        owns p[0..1];
-        owns p[1..4];
+        owns uninitialized(p[0..1]);
+        owns uninitialized(p[1..4]);
     }
 }
 
