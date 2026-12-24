@@ -2896,3 +2896,52 @@ void f(uint8* x, uint8* y) {{
         .unwrap();
     }
 }
+
+#[test]
+fn replay_regression_native_heap_offset_after_input_cursor_equality() {
+    let project = Project::new();
+    configure_userspace(&project);
+    let c = r#"typedef struct { unsigned char *data; unsigned long off; void *(*allocate)(unsigned long); } Buf;
+unsigned char put(unsigned char *x, unsigned char **q);
+unsigned char *f(Buf *b){unsigned char *x=b->data+b->off+1;unsigned char *p=b->allocate(8);if(!p)return 0;unsigned char *q=p;*q++=*x++;put(x,&q);*q=0;return p;}
+"#;
+    let proof = r#"verifying "main.c";
+extern uint8 put(uint8* x, uint8** q) {
+    views x[0..6];
+    owns q[0..1];
+    owns uninitialized(q[0][0..4]);
+    let out: uint8* = old(q[0]);
+    ensures result == 6;
+    ensures q[0] == out + 1u64;
+}
+contract void* Allocate(uint64 size) {
+    requires size == 8u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+uint8* f(Buf* b) {
+    views b->allocate;
+    requires Allocate(b->allocate);
+    owns b->off;
+    requires b->off == 0u64;
+    views b->data;
+    views b->data[0u64..9u64];
+    if result != 0 { produces allocation(result, 8u64); }
+} by {
+    step_until(statement(2).entry);
+    branch { true => { step_until(function.exit); } false => {} }
+    step_until(statement(4).region(6).entry);
+    have program::x == b->data + 2u64 by { close(); }
+    step_until(statement(6).entry);
+    have program::q == program::p + 2u64 by { close(); }
+    step();
+    step_until(function.exit);
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    verify_c_prepared_sources(proof, &imports).unwrap();
+}

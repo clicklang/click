@@ -3615,6 +3615,13 @@ impl<'a> Proof<'a> {
         else {
             return surface;
         };
+        let Some(initial_state) = self
+            .execution_context()
+            .and_then(|ctx| ctx.constants.function_entry_state.as_ref())
+        else {
+            return surface;
+        };
+        let current_state = &execution.core.state;
         // An entry clause names the values at function entry. A later write
         // can rebind a parameter just as a local can hide a slice parameter.
         // Keep that provenance on each matching leaf, including mixed stars
@@ -3623,16 +3630,38 @@ impl<'a> Proof<'a> {
             subject: &mut ResourceSubject,
             resource: &Resource,
             entry: &EntrySeparationSources,
+            initial_state: &ExecutionState,
+            current_state: &ExecutionState,
         ) {
             match resource {
                 Resource::Star(pair) => {
                     if let ResourceSubject::Star(left, right) = subject {
-                        anchor(left, &pair.0, entry);
-                        anchor(right, &pair.1, entry);
+                        anchor(left, &pair.0, entry, initial_state, current_state);
+                        anchor(right, &pair.1, entry, initial_state, current_state);
                     }
                 }
                 Resource::Memory(range) => {
                     if let Some(segment) = entry.ranges.get(range) {
+                        let ContractSegmentSurface::Range { base, end, .. } = &segment.surface
+                        else {
+                            return;
+                        };
+                        let changed = match base {
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+                                matches!(
+                                    (initial_state.scalar_local_value(name.clone()),
+                                     current_state.scalar_local_value(name.clone())),
+                                    (Some(before), Some(after)) if before != after
+                                )
+                            }
+                            _ => false,
+                        };
+                        let shadowed = matches!(end, SyntaxTerm::ProgramExpression(ProgramExpression::SliceLength(slice))
+                            if matches!(slice.as_ref(), ProgramExpression::Variable(name)
+                                if current_state.locals().visible_local_declaration(name.source_name()).is_some()));
+                        if !changed && !shadowed {
+                            return;
+                        }
                         *subject = ResourceSubject::At {
                             selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                                 region: CodeRegionRef::Function,
@@ -3645,8 +3674,8 @@ impl<'a> Proof<'a> {
                 _ => {}
             }
         }
-        anchor(left, required_left, entry);
-        anchor(right, required_right, entry);
+        anchor(left, required_left, entry, initial_state, current_state);
+        anchor(right, required_right, entry, initial_state, current_state);
         surface
     }
 }
