@@ -1669,3 +1669,4 @@ generated in resource bodies. Speed not measured.
 - 06:44: MERGED #7841 (#7815 repair). Follow-up for its two false refusals: lane 16 local d8f95cbe, +25/-5 src, no new false claims, gate rerunning; then ask the user.
 - 06:44: MERGED #7838 (row 287).
 - 06:41 (real UTC): MERGED #7846 (row 290). Lane 21 free: attacking 8163400f (loops, unions, quantified, C++, Rust).
+- 06:48: timing: no real slowdown (tactic work -0.1%, wall medians +4.8% within noise). Auto-merge ON: #7833, #7830. #7842 next, after lane 27 merges master (version line 84/85).
