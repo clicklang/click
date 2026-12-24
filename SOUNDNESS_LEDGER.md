@@ -1709,3 +1709,4 @@ generated in resource bodies. Speed not measured.
 - 07:49 (real): rows 151/160: lane 17 programs showed 3b41a690 missed `*(v[0])`; fixed locally 3935441c (also refuses pure functions reading `*(v[0])`; predicates naming a declared resource end at any write; version must be 94); gate running; cJSON, json-c, speed must be repeated after the push the user must allow. #7857: json-c 8/8, cJSON 25/25 (old head).
 - 07:52 (real): third cJSON run PASSES 27/27: #7857 (649bf2b6), #7855 (f9f6e17d), lane 16 (4dfeb2c3). #7855 waits only for json-c (lane 19 building). Rows 151/160 refusal of `*(v[0])` functions hits 0 of 2,374.
 - 07:53 (real): lane 2 nightly run on f0e9bf2e, 1,300 of 3,276: new failure `machine_bridge_library_proofs_have_no_normalization_or_search` (probably #7845, the user's; lane 27 confirms and prepares a repair), `ordinary_pure_numeric_induction_...` (#7771; lane 22 checks).
+- 07:57 (real): #7861 (299) 354f5799 with master, auto-merge ON.
