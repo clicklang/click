@@ -6434,6 +6434,18 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         );
     }
 
+    // At one point a snapshot of a box's bytes is an ordinary read.
+    let dispose = "fn owned_options::dispose<T>(slot: Option<Box<T>>) {";
+    let snapshot = "representation((p as (uint8*)), 0u64, 4u64)";
+    let written = source.replacen(
+        dispose,
+        &format!("{dispose}\n    ensures forall (p: Box<T>) {{ {snapshot} == {snapshot} }};"),
+        1,
+    );
+    assert_ne!(written, source);
+    ProgramVerificationSession::new_program_prepared(&written, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
     // Without that clause, `result` may be a value the call made.
     let from_result = source.replacen(
         &format!("{head}\n    ensures result == slot;"),
