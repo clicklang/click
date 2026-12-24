@@ -13811,11 +13811,12 @@ impl Parser {
             let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
                 self.error("memory segment base must be a current C pointer expression")
             })?;
-            // The range of `(&i)[0..1]` is `i`, as `memory(i)` writes it. An
-            // element `(&i)[0]` can be an array, which is an address again.
+            // The ranges `*(&i)` and `(&i)[0..1]` are `i`, as `memory(i)`
+            // writes it. A member or an element after the base can be an
+            // array, which is an address again.
             if let Some(ProgramExpression::Variable(_)) = written_address(&base)
-                && self.peek() == Some(&Token::LBracket)
-                && self.contract_bracket_is_range()
+                && !matches!(self.peek(), Some(Token::Arrow | Token::Dot))
+                && (self.peek() != Some(&Token::LBracket) || self.contract_bracket_is_range())
             {
                 self.addressed_names.truncate(addressed);
             }

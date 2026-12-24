@@ -73,9 +73,17 @@ fn addressed_names_are_those_whose_own_address_is_written() {
     ] {
         assert!(names(text).is_empty(), "{text}");
     }
-    let mut parser = binding_parser("((&i) as (uint8 *))[0..4]", source);
-    parser.parse_current_contract_segment().unwrap();
-    assert!(parser.addressed_names.is_empty());
+    for (text, addressed) in [
+        ("((&i) as (uint8 *))[0..4]", false),
+        ("*(&i)", false),
+        ("*((&i) as (uint32 *))", false),
+        ("((&i) as (struct s *))->arr[0..1]", true),
+        ("((&i) as (struct s *))[0].arr[0..1]", true),
+    ] {
+        let mut parser = binding_parser(text, source);
+        parser.parse_current_contract_segment().expect(text);
+        assert_eq!(!parser.addressed_names.is_empty(), addressed, "{text}");
+    }
 }
 
 #[test]
