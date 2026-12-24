@@ -445,6 +445,10 @@ Some trust comes from the sidecar itself:
   because a C++ compiler may assume that every loop ends. For C, a Clang build
   needs `-fno-finite-loops`
   ([optimizer promises](../reference/cli/capture.md#optimizer-promises)).
+- A GCC build from `-O2` or at `-Os` may return null for the address of the
+  function's own local. Claims about that pointer need
+  `-fno-isolate-erroneous-paths-dereference`
+  ([optimizer promises](../reference/cli/capture.md#optimizer-promises)).
 - Requirements are knowns about callers. A claim about a function says
   nothing about a caller that does not establish them.
 - `--allow-sorry` admits proof units whose body is `sorry();` without checking

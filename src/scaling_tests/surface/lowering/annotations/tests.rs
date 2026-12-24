@@ -573,14 +573,14 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
             }
             let call = SyntaxTerm::Call {
                 name: "identity".into(),
-                arguments: CallArguments {
-                    types: if explicit {
+                arguments: CallArguments::typed(
+                    if explicit {
                         vec![word.clone()].into()
                     } else {
                         Box::default()
                     },
-                    values: vec![quotient],
-                },
+                    vec![quotient],
+                ),
             };
             let (ty, work) =
                 measure_deterministic_work(|| elaborator.infer_value_type(&call, &typing));

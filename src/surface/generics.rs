@@ -651,7 +651,7 @@ pub(super) fn raise_call(name: &str, values: Vec<SyntaxTerm>) -> Option<(String,
     if canonical != suffix {
         return None;
     }
-    Some((source.to_owned(), CallArguments { types, values }))
+    Some((source.to_owned(), CallArguments::typed(types, values)))
 }
 
 pub(super) fn instance_name(
@@ -1274,14 +1274,14 @@ fn instantiate_arguments(
     substitution: &TypeSubstitution,
     expression: impl FnMut(&SyntaxTerm) -> Result<SyntaxTerm, String>,
 ) -> Result<CallArguments, String> {
-    Ok(CallArguments {
-        types: arguments
-            .types
-            .iter()
-            .map(|ty| instantiate_click_type(ty, substitution))
-            .collect::<Result<_, _>>()?,
-        values: arguments.iter().map(expression).collect::<Result<_, _>>()?,
-    })
+    let mut instantiated =
+        arguments.with_values(arguments.iter().map(expression).collect::<Result<_, _>>()?);
+    instantiated.types = arguments
+        .types
+        .iter()
+        .map(|ty| instantiate_click_type(ty, substitution))
+        .collect::<Result<_, _>>()?;
+    Ok(instantiated)
 }
 
 fn instantiate_theorem_application(
@@ -1962,10 +1962,8 @@ mod explicit_call_tests {
         let alias = ClickType::Program(InterfaceType::Int64(LongRank::LongLong));
         let mut keys = Vec::new();
         for types in [vec![], vec![alias], vec![arg.clone()]] {
-            let arguments = CallArguments {
-                types: types.into(),
-                values: vec![SyntaxTerm::Binding("x".into())],
-            };
+            let arguments =
+                CallArguments::typed(types.into(), vec![SyntaxTerm::Binding("x".into())]);
             let substitution = infer_type_substitution(
                 "function",
                 "identity",

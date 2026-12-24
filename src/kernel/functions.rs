@@ -4471,23 +4471,24 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
-        // Binding a reference runs no program code: it only moves ownership
-        // between the object's forms.
-        let (memory, produced_effects) = if reference_binding.is_some() {
-            (post_state.memory().clone(), Vec::new())
-        } else {
-            forget_produced_memory(
-                &post_state,
-                caller_state,
-                &entry_contract_state,
-                interface,
-                &transfer,
-                result_identity,
-                &effective_assumptions,
-                &mut variables,
-                budget,
-            )?
-        };
+        // Binding a reference or applying a tactic runs no program code: it
+        // only moves ownership between resources, so memory keeps its values.
+        let (memory, produced_effects) =
+            if reference_binding.is_some() || application.statement_free {
+                (post_state.memory().clone(), Vec::new())
+            } else {
+                forget_produced_memory(
+                    &post_state,
+                    caller_state,
+                    &entry_contract_state,
+                    interface,
+                    &transfer,
+                    result_identity,
+                    &effective_assumptions,
+                    &mut variables,
+                    budget,
+                )?
+            };
         if !produced_effects.is_empty() {
             post_state.stage_memory(memory);
             worker_effects.extend(produced_effects.iter().cloned());
@@ -7537,6 +7538,12 @@ fn prepare_verified_function_call<'a>(
                 }
                 established_requirements.push(guarded);
             }
+            // `16 == 0u64 implies destination != 0`: a guard over literals
+            // that is false on its face leaves nothing to prove or assume.
+            // The check reads only the guard's two literal roots.
+            if closed_guard_is_false(&requirement_path.proposition) {
+                continue;
+            }
             // A concrete function's refinement of a named contract consults
             // no path fact, so it is decided even where every consulted fact
             // must be explicit: nothing on the proof side could prove it.
@@ -8867,6 +8874,19 @@ fn separation_requirement_parts_are_established(
         }
         _ => assumptions.proves_exact(proposition),
     }
+}
+
+/// Whether `proposition` is an implication whose guard compares two literals
+/// and is false, so that it holds whatever its consequent says.
+fn closed_guard_is_false(proposition: &Proposition) -> bool {
+    let Proposition::Implies(guard, _) = proposition else {
+        return false;
+    };
+    let Proposition::ConditionIs(condition, expected) = guard.as_ref() else {
+        return false;
+    };
+    crate::kernel::machine_integer::comparison::closed_condition_value(condition.operand_view())
+        .is_some_and(|value| value != *expected)
 }
 
 /// Whether a named-contract requirement holds by the refinement check.
