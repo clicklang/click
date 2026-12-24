@@ -1545,9 +1545,14 @@ template instance or local to a function template's or generic lambda's
 instance
 (`mdtests/cpp_virtual_override_nested_in_a_template_is_checked.md`). A call
 through a virtual method reaches its overrides, so a call back through the
-interface from an override is refused as recursion. Overrides in other
-translation units are not seen, and are trusted to keep the interface, as any
-unverified code is.
+interface from an override is refused as recursion. Converting an object to a
+polymorphic base class brings every override the object carries into the
+artifact too, though no call there reaches them: another source may make the
+call. So each such override needs a contract that keeps the interface
+(`a_converted_object_brings_its_overrides_to_the_linked_sources` in
+`tests/cpp_import.rs`). An override that no selected source converts or
+reaches is not seen, and is trusted to keep the interface, as any unverified
+code is.
 A qualified call, `shape.Shape::area(scale)`, does not dispatch, and is
 refused for a pure virtual method. A polymorphic class has at most one
 public, non-virtual, polymorphic base at offset zero, whose whole layout its
@@ -1894,10 +1899,15 @@ translation unit declares but does not define, such as one declared in a
 header and defined in another `.cpp` of the project. The exporter records
 that callee as `"external": true` with its kind, receiver, parameters, return
 type and declaration span, and no body; its declaration's file is a
-dependency like any other. The callee must be a `noexcept` free function,
-static method or ordinary non-virtual method with external linkage that names
-its parameters; a constructor, destructor or virtual method defined elsewhere
-is refused, and so is a compiler builtin.
+dependency like any other. The callee must be a `noexcept` free function or
+ordinary, static or virtual method with external linkage that names its
+parameters; a constructor or destructor defined elsewhere is refused, and so
+is a compiler builtin. A virtual method's proof in its defining source, or its
+`extern` contract, must keep the interface it overrides. An `extern` override
+may call its own object's methods back, so a function that may run it needs
+`diverges`
+(`linked_cpp_sources_take_an_override_from_the_source_that_defines_it` in
+`tests/cpp_import.rs`).
 
 A sidecar that verifies the defining source too links the sources:
 `verifying "client.cpp"; verifying "counter.cpp";` in
