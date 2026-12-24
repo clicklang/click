@@ -423,7 +423,11 @@ fn rebinds_symbol(
     runs: bool,
     is_used: impl Fn(&str) -> bool,
 ) -> Option<String> {
-    let [Token::Ident(word), rest @ ..] = tokens else {
+    let [
+        Token::Ident(word @ ("section" | "__section__" | "asm" | "__asm__" | "__asm")),
+        rest @ ..,
+    ] = tokens
+    else {
         return None;
     };
     let text = rest
@@ -440,8 +444,8 @@ fn rebinds_symbol(
     };
     match *word {
         "section" | "__section__" => return (!is_plain(&text)).then_some(text),
-        "asm" | "__asm__" | "__asm" if is_used(&text) => return Some(text),
-        "asm" | "__asm__" | "__asm" if runs => {}
+        _ if is_used(&text) => return Some(text),
+        _ if runs => {}
         _ => return None,
     }
     let mut sections = 0_i32;
@@ -928,7 +932,7 @@ mod tests {
     #[test]
     fn keeps_what_the_unit_functions_name_and_blanks_the_rest() {
         let source = format!(
-            "{HEADER}struct node {{ struct node *left; }};\nstruct unused {{ int x; }};\ntypedef unsigned long word;\nenum color {{ RED, BLACK = 2 }};\nstatic inline int helper(struct node *n) {{ return n != 0; }}\nstatic inline int stray(int x) {{ asm volatile(\"cli\"); return x; }}\nint (*callback)(int);\nextern int table[4], other;\n{BODY}int run(struct node *n, word w) {{ return helper(n) + BLACK + table[0]; }}\nextern typeof(run) run;\nasm(\".section x\");\n"
+            "{HEADER}struct node {{ struct node *left; }};\nstruct unused {{ int x; }};\ntypedef unsigned long word;\nenum color {{ RED, BLACK = 2 }};\nstatic inline int helper(struct node *n) {{ return n != 0; }}\nstatic inline int stray(int x) {{ asm volatile(\"cli\"); return x; }}\nint (*callback)(int);\nextern int table[4], other;\n{BODY}int run(struct node *n, word w) {{ return helper(n) + BLACK + table[0]; }}\nextern typeof(run) run;\nasm(\".section x\\n.previous\");\n"
         );
         let projection = project(&source).expect("project");
         let kept = projection.text;
@@ -954,6 +958,88 @@ mod tests {
         assert_eq!(kept.lines().count(), source.lines().count());
         assert_eq!(projection.kept, 6);
         assert_eq!(projection.omitted, 5);
+    }
+
+    #[test]
+    fn omitted_assembly_that_may_rebind_a_used_symbol_is_refused() {
+        let unit = |omitted: &str| {
+            project_roots(
+                &format!("{HEADER}int g(void);\n{BODY}int f(void) {{ return g(); }}\n{omitted}\n"),
+                &["f"],
+            )
+        };
+        // Inside a function the compiler emits.
+        for assembly in [
+            r".set g, k",
+            r"\56set g, k",
+            r"nop\n.set g, k",
+            r"nop\v.set g, k",
+            r"lock; .set g, k",
+            r".SET g, k",
+            r"g = k",
+            r"g == k",
+            r"g: nop",
+            r"1: g: nop",
+            r".weak g",
+            r".macro call x\n.endm",
+            r".rept 1\n.set g, k\n.endr",
+            r".if 1; .set g, k; .endif",
+            r#".include \"z.s\""#,
+            r".org 0x100",
+            r".code32",
+            r".intel_syntax noprefix",
+            r"/* */ .set g, k",
+            r".section .data",
+            r".previous",
+            r".popsection; .pushsection x",
+        ] {
+            let error = unit(&format!(
+                "int o(void) {{\n  asm(\"{assembly}\");\n  return 0;\n}}"
+            ))
+            .err()
+            .unwrap_or_else(|| panic!("accepted {assembly}"));
+            assert!(error.starts_with("lib/unit.c:4: `"), "{assembly}: {error}");
+            assert!(error.contains("may change a symbol the closure uses"));
+        }
+        for declaration in [
+            // Adjacent literals are one string.
+            r#"int o(void) { asm(".s" "et g, k"); return 0; }"#,
+            // An inline function is emitted when something emitted names it.
+            r#"static inline int i(void) { asm(".set g, k"); return 0; } int o(void) { return i(); }"#,
+            r#"static inline int i(void) { asm(".set g, k"); return 0; } int (*p)(void) = i;"#,
+            r#"static inline __attribute__((used)) int i(void) { asm(".set g, k"); return 0; }"#,
+            r#"int o(void) { static int v asm("g") = 5; return v; }"#,
+            r#"int o __attribute__((section(".text\n.set g, k\n"))) = 1;"#,
+        ] {
+            assert!(unit(declaration).is_err(), "accepted {declaration}");
+        }
+        for accepted in [
+            r#"int o(int x) { asm volatile("lock; incl %0" : "+m"(x)); return x; }"#,
+            r#"int o(void) { asm("1: nop\n.pushsection x,\"a\"\n.long 1b\n.popsection"); return 0; }"#,
+            r#"static inline int i(void) { asm(".set g, k"); return 0; }"#,
+            r#"int o __attribute__((section(".init.text"))) = 1;"#,
+        ] {
+            let projection = unit(accepted).unwrap_or_else(|error| panic!("{accepted}: {error}"));
+            assert!(!projection.text.contains("asm"), "{accepted}");
+        }
+    }
+
+    #[test]
+    fn omitted_file_scope_assembly_must_leave_the_section_it_found() {
+        let unit = |assembly: &str| {
+            project(&format!(
+                "{HEADER}int g(void);\n{BODY}int f(void) {{ return g(); }}\nasm(\"{assembly}\");\n"
+            ))
+        };
+        for refused in [".section x", ".set g, k", "g: nop"] {
+            let error = unit(refused)
+                .err()
+                .unwrap_or_else(|| panic!("accepted {refused}"));
+            assert!(error.starts_with("lib/unit.c:3: `"), "{refused}: {error}");
+        }
+        // The Linux `EXPORT_SYMBOL` assembly.
+        unit(r#".section \".export_symbol\",\"a\" ; __export_symbol_f: ; .asciz \"\" ; .balign 8 ; .quad f ; .previous"#)
+            .expect("export assembly");
     }
 
     #[test]
