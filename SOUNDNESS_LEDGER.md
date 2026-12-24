@@ -1826,3 +1826,4 @@ generated in resource bodies. Speed not measured.
 - 12:20 (real): cJSON repair READY: c01514b2 `claude/soundness-01-integer-model` (~50 kernel lines, my read fine), full lib suite 10,981, cJSON 30/30, json-c 16/16; title "Know every pointer of a stated allocation is not null"; text pr7816b.md; clippy+audits running. All 8 waiting heads merge with it; combined cJSON run ~12:25.
 - 12:24 (real): #7865 ca96700d json-c 8/8, no slowdown; only cJSON left (combined run by lane 1).
 - 12:29 (real): row 302 981c14da: 7 of 9 Rust failures fixed, 2 remain (Adler expansion audits: expansion writes a local address the source did not); lane 20 on it. NOT READY.
+- 12:32 (real): HOLD #7865 (303): refuses linux-rbtree rbtree_insert.click __rb_insert (passes on master); made draft; lane 21 repairs, row 301 rebases on it. RULE: linux-rbtree too before merging anything that changes acceptance.
