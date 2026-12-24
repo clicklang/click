@@ -74,6 +74,10 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
                     || proven_apart(base, range, object, size, assumptions)
             });
         }
+        // Contract text that names another pointer only names a value there.
+        if authority.is_contract_text {
+            return false;
+        }
         // Missing an equality is no proof that two pointers differ, so only
         // separate storage keeps the read out. An object of unknown length
         // has no range to show separate.
@@ -81,7 +85,6 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
             return by_spelling;
         }
         !separate_from_object(object, size, pointer, width, assumptions)
-            && (by_spelling || !authority.is_contract_text)
     })
 }
 

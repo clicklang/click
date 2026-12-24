@@ -61,12 +61,14 @@ pub(super) fn call_input_initialization<'a>(
         {
             continue;
         }
-        if memory_range_is_initialized(
+        if check_range_initialization(
             state.memory(),
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
+            Some(state.resources()),
             assumptions,
+            false,
         ) {
             continue;
         }
@@ -119,7 +121,7 @@ pub fn memory_range_is_initialized(
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, assumptions, false)
+    check_range_initialization(memory, point, range, value_runs, None, assumptions, false)
 }
 
 /// A copy can turn previously written bytes into unwritten bytes. Before
@@ -131,7 +133,7 @@ pub(super) fn representation_copy_source_is_initialized(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, None, assumptions, true)
+    check_range_initialization(memory, point, range, None, None, assumptions, true)
 }
 
 fn check_range_initialization(
@@ -139,6 +141,7 @@ fn check_range_initialization(
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
+    resources: Option<&ResourceContext>,
     assumptions: &PureFactContext,
     check_whole_span: bool,
 ) -> bool {
@@ -158,8 +161,32 @@ fn check_range_initialization(
             .and_then(|at| u32::try_from(at).ok());
         u32::MAX - offset.unwrap_or(0)
     });
+    // A call's input is apart from unwritten bytes as a read of it would be:
+    // by the caller's clause that supplies it.
+    let meets_unwritten = || match (bytes, resources) {
+        _ if !memory.has_unwritten_objects() => false,
+        (Some(bytes), Some(resources)) if bytes != 0 => {
+            let whole = [(0, bytes)];
+            value_runs
+                .unwrap_or(&whole)
+                .iter()
+                .any(|&(offset, length)| {
+                    let at = start.offset_by_bytes(offset);
+                    let authority =
+                        resources.designated_memory_read(&at, None, length, assumptions);
+                    super::unwritten_overlap::read_may_meet_unwritten_object(
+                        memory,
+                        &at,
+                        length,
+                        authority,
+                        assumptions,
+                    )
+                })
+        }
+        _ => memory.may_read_uninitialized_object(&start, tracked_width),
+    };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || memory.may_read_uninitialized_object(&start, tracked_width)
+        || meets_unwritten()
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
