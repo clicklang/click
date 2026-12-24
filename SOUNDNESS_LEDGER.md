@@ -1752,3 +1752,4 @@ generated in resource bodies. Speed not measured.
 - 09:20 (real): lane 26 clears #7816 (2,830 false "defined" claims, 0 accepted; true 393 vs 347 on master, 7 lost); auto-merge ON.
 - 09:22 (real): lane 12 "could not project folded resource facts" fix: 11 lines in src/kernel/loops.rs, local, checks running, merges cleanly with lane 5; needs the user yes (accepts more, no version raise). Its extern `wipe(h); return *h` = row 301, sent to lane 21.
 - 09:23 (real): row 72 head 970b230b: Rust suite 559/560, nothing regressed vs master (1 = lane 11 setup). Lane 11 now runs Rust on 9b6fee7f.
+- 09:25 (real): row 303 fix works on master alone (~90 source lines, 9+7 variants refused); lane 21 puts 303 + 301 in ONE PR, v102; I asked for attacks where the equality is lost between fold and unfold (loop invariant, call, join, late equality). Needs json-c, cJSON.
