@@ -89,6 +89,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z9set_sevenRi",
       "name": "set_seven",
       "parameter_type_spellings": [
         "int &"

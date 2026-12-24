@@ -179,6 +179,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z8first_orP4Nodei",
       "name": "first_or",
       "parameter_type_spellings": [
         "Node *",

@@ -327,6 +327,7 @@ impl<'a> Proof<'a> {
                     &mut arm_execution,
                     context,
                     arm_index,
+                    transition.pure_facts.assumptions(),
                 )?;
                 arm_execution.core.frontier.position = FrontierPosition::RegionBoundary;
             } else {

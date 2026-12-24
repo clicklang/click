@@ -534,6 +534,11 @@ pub struct CppProfile {
 #[serde(deny_unknown_fields)]
 pub struct CppFunction {
     pub declaration_id: String,
+    /// The linker symbol of an externally visible project function, which
+    /// `declaration_id` does not determine for a template's instance or an
+    /// ABI-tagged function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_symbol: Option<String>,
     pub name: String,
     /// Its C++ path, `["Square", "area"]`, as a sidecar writes it, which
     /// names it in a proof (`super::names::path_name`).
@@ -8449,6 +8454,7 @@ mod tests {
             span: span.clone(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -8612,6 +8618,7 @@ mod tests {
     #[test]
     fn static_helper_artifacts_require_class_identity_and_scalar_signature() {
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -8943,6 +8950,7 @@ mod tests {
                 .is_err()
         );
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9026,6 +9034,7 @@ mod tests {
             span: cleanup_span(),
         };
         let function = |name: &str, body, parameters| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9142,6 +9151,7 @@ mod tests {
     #[test]
     fn return_call_graphs_check_callee_identity_destination_arguments_and_cycles() {
         let function = |name: &str, body| CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9298,6 +9308,7 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9437,6 +9448,7 @@ mod tests {
     fn wide_artifact_function_boundaries_require_matching_types() {
         let sources = BTreeSet::from(["fixture.cpp".into()]);
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
@@ -9826,6 +9838,7 @@ mod tests {
             span: cleanup_span(),
         };
         let mut function = CppFunction {
+            link_symbol: None,
             axiom: None,
             external: false,
             observes_constant_evaluation: false,
