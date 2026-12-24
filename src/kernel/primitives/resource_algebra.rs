@@ -8750,6 +8750,29 @@ impl ResourceContext {
         self.without_fact_incrementally_impl(fact, assumptions, None)
     }
 
+    /// `fact` under the name of the one owner here that supplies its memory, or
+    /// `fact` itself where no single owner does.
+    pub(in crate::kernel) fn memory_fact_as_owned(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> ResourceFact {
+        let named = || {
+            let candidates =
+                self.memory_fact_candidates(fact.memory_own_range()?, true, assumptions);
+            let entry = candidates.entries.single_supplier()?;
+            let owner = self.fact(entry).memory_own_range()?;
+            let mut named = candidates.requirement(entry, fact)?;
+            if let ResourceFact::Own(Resource::Memory(range), _) = &mut named {
+                range.provenance = owner.provenance.clone();
+                range.typed_carrier = owner.typed_carrier;
+                range.carrier = owner.carrier.clone();
+            }
+            Some(named)
+        };
+        named().unwrap_or_else(|| fact.clone())
+    }
+
     /// Consume every clause in `facts`, the owners first. An owner supplies a
     /// view without leaving the context, so a view checked before its owner
     /// is taken would let one cell stand for both clauses. The error is the

@@ -983,6 +983,7 @@ fn theorem_statement_error(
             | ExecutionLimit::BoolOrdered
             | ExecutionLimit::PureFunctionArity { .. }
             | ExecutionLimit::PureFunctionArgumentType(_)
+            | ExecutionLimit::IntegerConversionOutOfRange(_)
             | ExecutionLimit::MixedBoolArms,
             _,
         ) => diagnostic.with_proof_refusal(ProofRefusal::Contract),
@@ -1545,6 +1546,7 @@ fn refinement_preparation_error(
                 | ExecutionLimit::BoolArithmetic
                 | ExecutionLimit::PureFunctionArity { .. }
                 | ExecutionLimit::PureFunctionArgumentType(_)
+                | ExecutionLimit::IntegerConversionOutOfRange(_)
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional

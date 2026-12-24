@@ -1295,6 +1295,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
+| `check_uintn(P, ...)` | simple | Expansion output | Check a comparison at a rigid unsigned parameter using up to four available comparisons. | [Reference](#unsigned-comparisons) |
 | `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises), [Arithmetic](#arithmetic-with-selected-premises) |
 | `deduce()` | smart | Specialized | Close a goal without citing facts. | [Reference](#arithmetic-search) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
@@ -1691,6 +1692,22 @@ chosen operations; expansion prints its proof steps, and profiling reports
 search plus leaves.
 
 **Checked examples:** [`solve_postconditions.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_postconditions.md)
+
+### Unsigned comparisons
+
+For `T: uintn`, `deduce(P, ...)` can expand to `check_uintn(P, ...)`.
+This simple step requires each listed comparison to be available in the
+focused branch. Only those comparisons and the goal participate in the
+arithmetic. For example, `check_uintn(y <= x)` can justify
+`to_integer((x - y : T)) == to_integer(x) - to_integer(y)`. Omitting
+the premise permits a borrow.
+
+The check handles at most four citations. It uses the unsigned range,
+the uniqueness of representatives, modular polynomial identities, and
+at most one carry or borrow split. It can decline larger calculations.
+Split such proofs with `have`. For an exact conversion the expression
+itself still needs a proof of both bounds. See
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_uncited.md`.
 
 ### Simplification with selected premises
 
