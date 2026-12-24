@@ -3456,7 +3456,7 @@ fn function_contract_summary_with_source(
             local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: &entry_state,
-            result_type: parsed_function.return_type().to_kernel_type(),
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: parsed_function
