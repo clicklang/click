@@ -8364,9 +8364,15 @@ fn raise_kernel_term_dispatch(
                 // A containing record can share its first member's
                 // address. The array argument needs the member's type.
                 let element = term.ty().array_reference_element()?;
-                if spelled_declared_type(&expression, parameter_binding, selected)
-                    .is_some_and(|ty| ty.is_thin_pointer() && ty != element.ptr())
-                {
+                // An opaque local has no conflicting declared element type.
+                // Raw loads still need the explicit view handled below.
+                if spelled_declared_type(&expression, parameter_binding, selected).is_some_and(
+                    |ty| {
+                        ty.is_thin_pointer()
+                            && ty != ProgramType::Opaque.ptr()
+                            && ty != element.ptr()
+                    },
+                ) {
                     return synthesize_observation_operand(expression, element.ptr());
                 }
                 raise_array_argument_pointer(expression, element)
