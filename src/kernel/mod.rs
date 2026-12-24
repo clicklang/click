@@ -59,6 +59,7 @@ mod resource_description;
 mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
+pub use functions::containment_can_be_stated;
 pub use functions::interface_join_instance_fields;
 pub use functions::memory_range_is_initialized;
 #[cfg(test)]

@@ -276,7 +276,9 @@ fn expand_composite_body_propositions_at_state(
             let mut relations = vec![Proposition::ResourceComposition(child_context)];
             let described = state.description();
             for child in children {
-                if let Some(owned) = child.owned_resource() {
+                if let Some(owned) = child.owned_resource()
+                    && containment_can_be_stated(composite.resource(), owned, definitions)
+                {
                     relations.push(Proposition::ResourceContains {
                         parent: Box::new(
                             composite.resource().described_in(definitions, &described),
@@ -675,6 +677,9 @@ fn composite_resource_relation_propositions(
         propositions.push(Proposition::ResourceComposition(child_context));
     }
     for child in &children {
+        if !containment_can_be_stated(composite.resource(), child, definitions) {
+            continue;
+        }
         propositions.push(Proposition::ResourceContains {
             parent: Box::new(composite.resource().described_in(definitions, described)),
             child: Box::new(child.described_in(definitions, described)),

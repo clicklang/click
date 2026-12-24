@@ -16085,6 +16085,24 @@ pub fn resource_hides_pointer(
     )
 }
 
+/// Whether a `contains` fact can name `parent` and `child`. One that hides a
+/// pointer covers what no name of it says, so no fact about it is recorded.
+pub fn containment_can_be_stated(
+    parent: &Resource,
+    child: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    [parent, child].iter().all(|resource| match resource {
+        Resource::Composite { name, .. } => {
+            !crate::kernel::declared_resource_hides_pointer(name, definitions)
+        }
+        Resource::Instance(instance) => {
+            !crate::kernel::declared_resource_hides_pointer(instance.name(), definitions)
+        }
+        _ => true,
+    })
+}
+
 /// The definition of `resource`, when its body hides a pointer.
 fn hiding_definition<'d>(
     resource: &Resource,

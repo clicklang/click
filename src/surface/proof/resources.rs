@@ -2294,6 +2294,9 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
         }
     } else {
         for child in &owned_children {
+            if !crate::kernel::containment_can_be_stated(parent_resource, child, definitions) {
+                continue;
+            }
             propositions.insert(Proposition::ResourceContains {
                 parent: described(parent_resource),
                 child: described(child),
