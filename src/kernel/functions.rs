@@ -4102,18 +4102,18 @@ fn execute_verified_function_applications_with_suspension(
             None
         };
         // Transfer only the typed cells covered by the snapshot equality.
-        let memory = if let Some(effect) = application.interface.representation_copy {
-            transfer_representation_copy_cells(
+        let with_copied_cells = |memory| match application.interface.representation_copy {
+            Some(effect) => transfer_representation_copy_cells(
                 entry_state.memory(),
                 argument_values
                     .native_values()
                     .expect("representation copy arguments"),
                 memory,
                 effect,
-            )
-        } else {
-            memory
+            ),
+            None => memory,
         };
+        let memory = with_copied_cells(memory);
         let memory = if mutex_storage_effects.is_empty() {
             memory
         } else {
@@ -4401,7 +4401,9 @@ fn execute_verified_function_applications_with_suspension(
                 )?
             };
         if !produced_effects.is_empty() {
-            post_state.stage_memory(memory);
+            // The snapshot equality holds when the call returns, so it also
+            // gives the copied cells back where the forgetting took them.
+            post_state.stage_memory(with_copied_cells(memory));
             worker_effects.extend(produced_effects.iter().cloned());
         }
         // Every value the call writes is in place: the call's effect point,
