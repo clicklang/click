@@ -12,10 +12,12 @@ use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
-/// Objects rooted elsewhere are held by resources of their own.
+/// Objects rooted elsewhere are held by resources of their own, which a
+/// function that returns the range has to show: `returned_by` is what it holds.
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
+    returned_by: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut objects = memory
@@ -25,6 +27,7 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let mut owners = None;
     objects.any(|(object, size)| {
         // An equality that places the object settles it, as for a read.
         inner
@@ -39,35 +42,45 @@ pub(super) fn range_may_meet_unwritten_object(
                 )
             })
             .unwrap_or_else(|| {
-                object_may_meet(&inner.bases, range, object, size, assumptions)
+                let meets = if same_root(&inner.bases, object).next().is_some() {
+                    object_may_meet(&inner.bases, range, object, size, assumptions)
+                } else {
+                    // An object of unknown length has no range to show separate.
+                    i32::try_from(size).is_ok()
+                        && returned_by.is_some_and(|resources| {
+                            let owners = owners.get_or_insert_with(|| {
+                                resources.owners_of_range(range, assumptions)
+                            });
+                            // The owners of a length that varies are often not found.
+                            match owners {
+                                Some(owners) => !owners.are_apart_from(object, size, assumptions),
+                                None => range.constant_byte_count().is_some(),
+                            }
+                        })
+                };
+                meets
                     // One written whole since is unwritten nowhere.
                     && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
             })
     })
 }
 
-/// The same for a range a function returns, where the object lies in another
-/// block, such as a parameter's beside a global: a stated equality alone
-/// places it in the range, as between two parameters. Each block the
-/// equalities name is one seek.
-pub(super) fn stated_range_meets_unwritten_object(
+/// The same for a range a function returns and unwritten objects of other
+/// blocks, such as a parameter's beside a global. Only what the function owns
+/// tells the two apart: another name for the range proves nothing.
+pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory: &SymbolicMemory,
+    resources: &ResourceContext,
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
-    let blocks: BTreeSet<&AddressBase> = inner
-        .inner
-        .iter()
-        .map(|inner| &inner.alias.base)
-        .filter(|block| **block != range.base().base)
-        .collect();
-    blocks.into_iter().any(|block| {
-        memory
-            .unwritten_objects_in_block(block)
-            .any(|(object, size)| {
-                inner.put_unwritten(memory, range, object, size, assumptions) == Some(true)
-            })
+    let mut owners = None;
+    memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
+        let owners = owners.get_or_insert_with(|| resources.owners_of_range(range, assumptions));
+        !owners
+            .as_ref()
+            .is_some_and(|owners| owners.are_apart_from(object, size, assumptions))
+            && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
     })
 }
 

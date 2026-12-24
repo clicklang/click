@@ -86,46 +86,44 @@ fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: 
         4,
     );
     let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
-        super::unwritten_overlap::range_may_meet_unwritten_object(&memory, &range, &assumptions)
-            || super::unwritten_overlap::stated_range_meets_unwritten_object(
-                &memory,
-                &range,
-                &assumptions,
-            )
+        super::unwritten_overlap::range_may_meet_unwritten_object(
+            &memory,
+            &range,
+            None,
+            &assumptions,
+        )
     });
     assert!(!meets);
     work
 }
 
-/// A returned global beside unwritten parameters: only an equality's block is
-/// visited, and it once however many equalities name it.
+/// A returned global beside unwritten parameters asks for its own owner once
+/// and for each parameter's by an indexed lookup.
 #[test]
-fn a_returned_global_visits_the_blocks_its_equalities_name() {
-    let work = |objects: u32, stated: bool| {
+fn returning_a_global_is_linear_in_the_unwritten_objects() {
+    let work = |objects: u32| {
         let _session = crate::kernel::VerificationSession::enter();
-        let global = Address::new(
+        let owned = |at: Address| {
+            let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+            MemoryRange::new_with_element_width(at, &first, &end, 4)
+        };
+        let range = owned(Address::new(
             AddressBase::Concrete("global:gg".into()),
             AddressOffset::constant(0),
-        );
+        ));
         let mut memory = SymbolicMemory::new();
+        let mut owners =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone()));
         for index in 0..objects {
             let object = parameter_address(1_000_000 + u64::from(index));
-            memory = memory.with_uninitialized_object(object, 4);
+            memory = memory.with_uninitialized_object(object.clone(), 4);
+            owners = owners.unchecked_with_fact(ResourceFact::own_memory(owned(object)));
         }
-        let mut assumptions = PureFactContext::new();
-        if stated {
-            let equal = StoredConditionTerm::address_equal(&global, &parameter_address(990_000));
-            assumptions = assumptions.assume_condition_field(equal, true);
-        }
-        let range = MemoryRange::new_with_element_width(
-            global,
-            &KernelTerm::int32_literal(0),
-            &KernelTerm::int32_literal(1),
-            4,
-        );
+        let assumptions = PureFactContext::new();
         let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::unwritten_overlap::stated_range_meets_unwritten_object(
+            super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 &memory,
+                &owners,
                 &range,
                 &assumptions,
             )
@@ -133,13 +131,9 @@ fn a_returned_global_visits_the_blocks_its_equalities_name() {
         assert!(!meets);
         work
     };
-    assert_eq!(work(32, false), work(512, false));
-    let stated = [32, 64, 128].map(|objects| work(objects, true));
-    assert!(stated[1] > stated[0], "{stated:?}");
-    assert!(
-        stated[2] - stated[1] <= 2 * (stated[1] - stated[0]) + 8,
-        "{stated:?}"
-    );
+    let work = [32, 64, 128].map(work);
+    assert!(work[1] > work[0], "{work:?}");
+    assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
 }
 
 #[test]

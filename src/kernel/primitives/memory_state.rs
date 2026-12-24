@@ -5450,13 +5450,18 @@ impl SymbolicMemory {
         self
     }
 
-    /// Whether an unwritten object of another block may alias `block`.
-    pub(in crate::kernel) fn another_block_may_be_unwritten(&self, block: &AddressBase) -> bool {
+    /// Whether `holds` for an unwritten object of another block that may alias
+    /// `block`.
+    pub(in crate::kernel) fn any_unwritten_object_elsewhere(
+        &self,
+        block: &AddressBase,
+        mut holds: impl FnMut(&Address, u32) -> bool,
+    ) -> bool {
         AliasCandidates::of_block(block).any_entry(
             &self.heap.uninitialized_objects,
             |object, size| {
                 crate::instrumentation::record_deterministic_work(1);
-                *size != 0 && object.base != *block
+                *size != 0 && object.base != *block && holds(object, *size)
             },
         )
     }
