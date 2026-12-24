@@ -951,8 +951,8 @@ one: generic code drops a `T` by the abstract drop, whose contract states no
 effect on memory. A type parameter can own memory, so a
 generic contract cannot say that every value is unchanged, `ensures forall
 (v: T) { v == old(v) }`: at `T = Box<u32>` that covers a box the function
-writes through another parameter. `old(v)` or `at(point, v)` of a quantified
-value needs a premise that says where the value came from: `o ==
+writes through another parameter. `at(point, v)` of a quantified value is
+refused, and `old(v)` needs a premise that says where the value came from: `o ==
 Option<T>::Some(v) implies result == old(v)` for a by-value parameter `o`,
 `old(*p)` for a reference parameter `p`, or a `result` another clause equates
 to one of these. The clause

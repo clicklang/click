@@ -13,6 +13,8 @@
 //!   these. Another place, `old(p[1])`, is one the call does not hold.
 //! - that the call still holds `v`, for `v` itself: it is part of `result`.
 //!   The call may have dropped any other, and a new box may have its address.
+//!
+//! `at(point, v)` is refused: at a later point the call may have dropped `v`.
 use crate::kernel::{BindingName, ProgramExpression};
 use crate::surface::lowering::{
     collect_click_proposition_referenced_bindings, collect_contract_expression_referenced_bindings,
@@ -43,7 +45,7 @@ struct Clause<'a> {
     known: Names,
     /// The names a term may read at the clause's own point.
     held: Names,
-    /// A read at another point of a value of unknown origin.
+    /// A read at another point of a value of unknown origin, or not by `old`.
     unknown: bool,
     /// A read at another point of a quantified value.
     moved: bool,
@@ -275,6 +277,15 @@ impl<'a> Clause<'a> {
                 // A name that is not known may be bound to a part of such a value.
                 self.unknown |= !self.quantified.is_empty() && !names.is_subset(&self.known);
                 self.moved |= !names.is_disjoint(&self.quantified);
+                // `at`, alone or inside `old`, may state a point after a drop.
+                let mut later = Names::new();
+                match input {
+                    AnalysisInput::Term(SyntaxTerm::Old(inner)) => {
+                        collect_reads_at_points(AnalysisInput::Term(inner), &mut later);
+                    }
+                    _ => later = names,
+                }
+                self.unknown |= !later.is_disjoint(&self.quantified);
             }
             _ => {
                 let mut leaf = true;

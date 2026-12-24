@@ -6338,6 +6338,9 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         "forall (v: Option<U>) { v == old(v) }",
         // The call may drop a value it took, and a new box have its address.
         "forall (v: U) { slot == Option<U>::Some(v) implies v == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v) == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies old(at(function.exit, v)) == old(v) }",
+        "forall (v: U) { slot == Option<U>::Some(v) implies at(function.exit, v == old(v)) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) and slot == Option<U>::Some(w) implies w == old(v) }",
         "forall (v: U, w: U) { slot == Option<U>::Some(v) and w == v implies w == old(v) }",
         // These premises say nothing of where the value read came from.
