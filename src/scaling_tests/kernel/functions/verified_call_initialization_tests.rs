@@ -87,9 +87,59 @@ fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: 
     );
     let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
         super::unwritten_overlap::range_may_meet_unwritten_object(&memory, &range, &assumptions)
+            || super::unwritten_overlap::stated_range_meets_unwritten_object(
+                &memory,
+                &range,
+                &assumptions,
+            )
     });
     assert!(!meets);
     work
+}
+
+/// A returned global beside unwritten parameters: only an equality's block is
+/// visited, and it once however many equalities name it.
+#[test]
+fn a_returned_global_visits_the_blocks_its_equalities_name() {
+    let work = |objects: u32, stated: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let global = Address::new(
+            AddressBase::Concrete("global:gg".into()),
+            AddressOffset::constant(0),
+        );
+        let mut memory = SymbolicMemory::new();
+        for index in 0..objects {
+            let object = parameter_address(1_000_000 + u64::from(index));
+            memory = memory.with_uninitialized_object(object, 4);
+        }
+        let mut assumptions = PureFactContext::new();
+        if stated {
+            let equal = StoredConditionTerm::address_equal(&global, &parameter_address(990_000));
+            assumptions = assumptions.assume_condition_field(equal, true);
+        }
+        let range = MemoryRange::new_with_element_width(
+            global,
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(1),
+            4,
+        );
+        let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::unwritten_overlap::stated_range_meets_unwritten_object(
+                &memory,
+                &range,
+                &assumptions,
+            )
+        });
+        assert!(!meets);
+        work
+    };
+    assert_eq!(work(32, false), work(512, false));
+    let stated = [32, 64, 128].map(|objects| work(objects, true));
+    assert!(stated[1] > stated[0], "{stated:?}");
+    assert!(
+        stated[2] - stated[1] <= 2 * (stated[1] - stated[0]) + 8,
+        "{stated:?}"
+    );
 }
 
 #[test]

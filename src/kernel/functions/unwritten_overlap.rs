@@ -37,6 +37,31 @@ pub(super) fn range_may_meet_unwritten_object(
     })
 }
 
+/// The same for a range a function returns, where the object lies in another
+/// block, such as a parameter's beside a global: a stated equality alone
+/// places it in the range, as between two parameters. Each block the
+/// equalities name is one seek.
+pub(super) fn stated_range_meets_unwritten_object(
+    memory: &SymbolicMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let blocks: BTreeSet<&AddressBase> = inner
+        .inner
+        .iter()
+        .map(|inner| &inner.alias.base)
+        .filter(|block| **block != range.base().base)
+        .collect();
+    blocks.into_iter().any(|block| {
+        memory
+            .unwritten_objects_in_block(block)
+            .any(|(object, size)| {
+                inner.put_unwritten(memory, range, object, size, assumptions) == Some(true)
+            })
+    })
+}
+
 /// Where the equalities about addresses of one pointer put other pointers:
 /// `z == p` puts `z + 2` inside `*p`, and so does `z + 2 == p + 2`.
 struct InnerSpellings {
