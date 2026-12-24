@@ -824,6 +824,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         context.click_headers,
     )?;
     check_macro_tests(context, source, &args, &dep_path, &click_headers)?;
+    check_header_tests(context, source, &source_path, &dependencies, &args)?;
     let artifact = rewrite_click_header_markers(output.stdout, context.click_headers)?;
     let source_sha256 = file_digest(&source_path)?;
     let project_root = fs::canonicalize(context.config.config_directory)
@@ -901,6 +902,133 @@ fn check_macro_tests(
         }
     }
     Ok(())
+}
+
+/// Refuses a source that asks `__has_include` for a `<...>` header the capture
+/// has nowhere: Click supplies only the C11 and POSIX ones, so the answer "no"
+/// says nothing about the program's own build. A quoted header may be a
+/// project's optional one, whose absence the project decides.
+fn check_header_tests(
+    context: &Context<'_>,
+    source: &UnitSource,
+    source_path: &Path,
+    dependencies: &BTreeMap<String, String>,
+    args: &[String],
+) -> Result<(), String> {
+    // A kernel build has no headers beyond its own tree either.
+    if context.config.unit.target == CTarget::X86_64LinuxKernel {
+        return Ok(());
+    }
+    let refuse = |problem: String| Err(format!("preprocess {}: {problem}", source.path));
+    let mut asked = BTreeSet::new();
+    for path in dependencies.keys().map(Path::new).chain([source_path]) {
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        for test in header_tests(&String::from_utf8_lossy(&bytes)) {
+            match test {
+                HeaderTest::Angle { name, next } => {
+                    // The next header after a project's own is not what a
+                    // fresh search finds; Click's are last in the order.
+                    if next && !context.click_headers.kinds.contains_key(name.as_str()) {
+                        return refuse(format!(
+                            "`__has_include_next` cannot test <{name}>, which Click does not supply"
+                        ));
+                    }
+                    asked.insert(name);
+                }
+                HeaderTest::Unnamed => {
+                    return refuse(format!(
+                        "`__has_include` in {} must name its header there, as in `__has_include(<stdio.h>)`",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let mut probe = String::new();
+    for name in &asked {
+        probe.push_str(&format!(
+            "#if !__has_include(<{name}>)\n#error no <{name}>\n#endif\n"
+        ));
+    }
+    let probe_path = unique_temp_path("click-import-probe", ".c")?;
+    let _cleanup = RemoveFile(probe_path.clone());
+    fs::write(&probe_path, probe).map_err(|e| format!("write header probe: {e}"))?;
+    let mut args = args[..args.len() - 4].to_vec();
+    args.push(probe_path.to_string_lossy().into_owned());
+    match run_compiler(
+        &context.config.compiler,
+        &args,
+        Path::new(&context.config.working_directory),
+        &context.config.unit.environment,
+        limits(),
+    ) {
+        Ok(_) => Ok(()),
+        Err(error) => match asked
+            .iter()
+            .find(|name| error.contains(&format!("no <{name}>")))
+        {
+            Some(name) => refuse(format!(
+                "`__has_include` cannot test <{name}>: Click does not supply it and no -I or -isystem directory has it, but the program's own build may"
+            )),
+            None => refuse(error),
+        },
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum HeaderTest {
+    Angle {
+        name: String,
+        next: bool,
+    },
+    /// The operand is not written at the test: a macro names the header, or
+    /// another name for the operator is defined.
+    Unnamed,
+}
+
+/// The `<...>` headers `text` asks `__has_include` for, wherever it says so.
+fn header_tests(text: &str) -> Vec<HeaderTest> {
+    const OPERATOR: &str = "__has_include";
+    let text = text.replace("\\\r\n", "").replace("\\\n", "");
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut tests = Vec::new();
+    for (start, _) in text.match_indices(OPERATOR) {
+        let (before, rest) = (&text[..start], &text[start + OPERATOR.len()..]);
+        let (rest, next) = match rest.strip_prefix("_next") {
+            Some(rest) => (rest, true),
+            None => (rest, false),
+        };
+        if before.ends_with(word) || rest.starts_with(word) {
+            continue;
+        }
+        let Some(operand) = rest.trim_start_matches([' ', '\t']).strip_prefix('(') else {
+            // `#ifdef __has_include` and `defined(__has_include)` ask GCC
+            // about itself.
+            let before = before.trim_end_matches([' ', '\t', '(']);
+            if !["defined", "ifdef", "ifndef"]
+                .iter()
+                .any(|test| before.ends_with(test))
+            {
+                tests.push(HeaderTest::Unnamed);
+            }
+            continue;
+        };
+        let operand = operand.trim_start_matches([' ', '\t']);
+        if let Some((name, _)) = operand
+            .strip_prefix('<')
+            .and_then(|rest| rest.split_once('>'))
+            .filter(|(name, _)| !name.contains('\n'))
+        {
+            let name = name.to_string();
+            tests.push(HeaderTest::Angle { name, next });
+        } else if !operand.starts_with('"') {
+            tests.push(HeaderTest::Unnamed);
+        }
+    }
+    tests
 }
 
 /// Project the recorded paths under a project or external unit root.
