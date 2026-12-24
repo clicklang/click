@@ -32,6 +32,7 @@ These land together: the first alone makes programs reachable that the second mu
 - A returned pointer displaced from its argument, such as `result == a + 2`.
 - A pointer linked to the unwritten bytes only through a chain of stored pointers (`qq == pp`, `pp[0] == p`, `z == qq[0]`), when it is lent to a call or the unwritten range has a variable length.
 - Memory given up in one call and handed back unwritten by a later, assumed one, when only `ensures result == o` says it is the same memory. The earlier write still counts.
+- One byte of an `int` handed back unwritten, when it isn't the first: the function can still return `owns *p`. A call that changes such a byte also leaves the old `int` value believed; that is a separate defect with its own fix.
 
 **Cost.** A range written in several pieces is checked byte by byte, up to 4,096 bytes: about 25 to 35 ms at that size, not measurable at 256.
 
@@ -42,9 +43,9 @@ These land together: the first alone makes programs reachable that the second mu
 - One byte written through a variable index, such as `z[k] = 1` with `k == 3`, then the whole element read through its own pointer. #7827's branch already refuses it.
 - `memcpy`, or a copy with a `representation(...)` postcondition, of a range that a call returned unwritten and that was only partly written since, when the source or destination is a pointer parameter; for local or `malloc` memory, only when the copy names it through an equal pointer, and then the read afterwards is refused. Copying only the written bytes verifies. `master` already refuses this copy when the range started unwritten.
 
-A count over generated programs is being run on this head.
+Over generated programs, on a92745376e against master 178676e3: of 8,607 correct ones, 43 that `master` accepts are refused and 254 go the other way. Of 9,255 false ones, 121 are accepted against 976 on `master`, none of them new. PENDING: a smaller rerun on the final head.
 
-**Tests.** 87 mdtests: 52 must fail and 35 must pass. Scaling tests cover the equality lookups and the forgetting. `RESOURCE_SEMANTICS_VERSION` rises. No checked-in proof changes.
+**Tests.** 90 mdtests: 53 must fail and 37 must pass. Scaling tests cover the equality lookups and the forgetting. `RESOURCE_SEMANTICS_VERSION` rises. No checked-in proof changes.
 
 **Checks.** PENDING: gate, Clippy, linux-rbtree, json-c, cJSON, Rust suite. The nightly suite was not run.
 
