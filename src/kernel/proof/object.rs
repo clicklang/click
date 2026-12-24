@@ -1228,6 +1228,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 facts.contains(byte)
             }) || super::fact_reasoning::known_initialized_index(goal, facts.assumptions())
                 || super::fact_reasoning::known_shifted_one(goal, &|bound| facts.contains(bound))
+                || super::fact_reasoning::known_kept_definedness(goal, facts.assumptions())
             {
                 return true;
             }

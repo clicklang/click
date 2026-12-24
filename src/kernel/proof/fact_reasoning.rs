@@ -12,7 +12,7 @@ pub use known_bridges::{
     is_quotient_remainder_order, known_bridge_leaf, known_shifted_one, pointer_projection_source,
 };
 pub(in crate::kernel) use known_bridges::{
-    known_initialized_index, known_uint32_from_defined_bytes,
+    known_initialized_index, known_kept_definedness, known_uint32_from_defined_bytes,
 };
 
 use crate::kernel::CompareRelation;
