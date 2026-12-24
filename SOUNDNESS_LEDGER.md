@@ -1623,3 +1623,4 @@ generated in resource bodies. Speed not measured.
 - 05:28: row 298 (severe). Found 293, closed 248, severe open 16 (adds 298).
 - 05:30: item 5 (row 287) READY: 37968e29, nightly capture tests same as master, pr287.md updated; its refreshed file is ~600 changed lines (GCC 13 for 14). Row 294: bad92c11 on claude/soundness-04-has-include, 128 source lines on top of 287; quoted form still open.
 - 05:33: row 299 (severe). Found 294, closed 248, severe open 17. Lane 1's cJSON queue now: 7827, 7828, 7833, 7830, 287, struct copy, 35, 7815 repair, 7816 (base cce75a3b).
+- 05:36: USER APPROVED ALL NINE ("ok"). Opened: cJSON repair #7835 (auto-merge on), Adler #7836 (on), two tests #7837 (on), 287 #7838 (off until cJSON). Waiting: 290 after #7835 merges plus cJSON (21); struct copy after #7827 merges, json-c and cJSON (5); #7654 repair (19, push and text); 35 (27, gate, cJSON, text); #7815 repair (16, attacks, gate, 6th Rust test, cJSON, text).
