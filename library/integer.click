@@ -1,3 +1,11 @@
+// Unsigned format observations are mathematical Integers. Only the exact
+// conversion owes a range proof. The wrapping conversion takes all Integers.
+function bits<T: uintn>() -> Integer;
+function modulus<T: uintn>() -> Integer;
+function max<T: uintn>() -> Integer;
+function from_integer<T: uintn>(n: Integer) -> T;
+function wrapping_from<T: uintn>(n: Integer) -> T;
+
 // Local unsigned-word laws used by explicit tagged-address proofs. Arithmetic
 // in these laws is modulo 2^64; the mask guards are stated as word equations.
 axiom uint64_and_commute(a: uint64, b: uint64) {

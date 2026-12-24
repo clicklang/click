@@ -2086,6 +2086,56 @@ Integers, so a claim about C's modular result names these instead; a
 comparison between machine values with no Integer arithmetic keeps its C
 meaning (`mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`).
 
+### `integer::bits`
+
+```click
+function bits<T: uintn>() -> Integer;
+```
+
+The number of bits of `T`. It lies between 8 and 128 inclusive.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::modulus`
+
+```click
+function modulus<T: uintn>() -> Integer;
+```
+
+The mathematical integer 2 raised to the bit count of `T`. As an `Integer` it can denote 2^128.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::max`
+
+```click
+function max<T: uintn>() -> Integer;
+```
+
+The largest value representable in `T`, returned as a mathematical integer one less than the modulus.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::from_integer`
+
+```click
+function from_integer<T: uintn>(n: Integer) -> T;
+```
+
+The unique word whose observation is `n`. Its domain requires `0 <= n` and `n < integer::modulus<T>()`.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
+### `integer::wrapping_from`
+
+```click
+function wrapping_from<T: uintn>(n: Integer) -> T;
+```
+
+The unsigned representative of `n` modulo `integer::modulus<T>()`. This takes every integer. In particular `-1` yields the maximum.
+
+[uintn_conversion.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_conversion.md) checks this function.
+
 ### `integer::uint32_wrapping_add`
 
 ```click

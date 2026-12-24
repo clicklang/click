@@ -192,6 +192,7 @@ documentation inventory keep the following accepted words synchronized.
 | `normal` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
 | `check_termination_local` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
 | `check_termination_component` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
+| `check_uintn` | Checks an unsigned comparison with explicit premises. See [unsigned comparisons](../tactics/index.md#unsigned-comparisons). |
 | `check_termination_callbacks` | Program termination proof syntax; see [termination proofs](index.md#program-termination-proofs). |
 
 See [Tactics](../tactics/index.md) for tactic syntax and classification, and

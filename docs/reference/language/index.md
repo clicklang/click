@@ -1222,6 +1222,49 @@ See `mdtests/machine_context_boundaries.md`,
 `mdtests/machine_context_scoped_binding.md`, `mdtests/machine_context_parameter.md`,
 `mdtests/machine_context_states.md` and `mdtests/machine_context_contracts.md`.
 
+For a [bounded parameter](grammar.md#generic-calls) `T: uintn`, a return
+type, typed binding, call argument or `(e : T)` annotation selects
+wrapping addition, subtraction, multiplication and negation. Each
+intermediate result has type `T`. A literal used there must fit every
+instance, so `255` works and `256` fails. A concrete call such as
+`plus<uint16>(256, 1)` checks at the written format. An untyped
+`let y = x + 1;` remains ambiguous. Write `let y: T = x + 1;` for the
+word or `let y: Integer = x + 1;` for the exact sum
+(`mdtests/uintn_calculations.md`, `mdtests/uintn_literal_outside.md`,
+`mdtests/uintn_no_context.md`).
+
+Compare two words of that same type directly. Their order agrees with
+the order of their `to_integer` observations. As with a concrete word,
+`x + 1 > x` compares the exact sum, while `(x + 1 : T) > x` compares
+the wrapping result (`mdtests/uintn_comparisons.md`). A second
+parameter `U: uintn` supplies no evidence that it equals `T`
+(`mdtests/uintn_independent.md`).
+
+Import `click::integer` for the format queries and conversions. For one
+fixed but arbitrary `T: uintn`, `integer::bits<T>()` is its width W,
+`integer::modulus<T>()` is the mathematical integer M = 2^W and
+`integer::max<T>()` is M − 1. The queries need their type argument even
+when the result is used in a typed binding. `to_integer(x)` is in
+`[0, M)`, and equal observations of two words at `T` imply equal words.
+`integer::from_integer<T>(n)` needs both `0 <= n` and `n < M`.
+The upper bound can also be written `n <= integer::max<T>()`.
+`integer::wrapping_from<T>(n)` takes any mathematical integer to its
+least nonnegative residue. In particular `-1` maps to the maximum.
+A `type_of` query alone does not incur conversion obligations. Evaluating
+a conversion in a reflexive comparison does. See
+`mdtests/uintn_conversion.md`, `mdtests/uintn_reject_out_of_range.md` and
+`mdtests/uintn_reject_upper_bound.md`.
+
+The verifier checks the generic proof once, with an arbitrary unsigned
+parameter. `close()` can prove polynomial identities modulo M. For an
+exact observation of a modular expression, cite the range or carry
+premise with `deduce`. A sum of two words has at most one carry. When
+their exact sum reaches M, its word result is smaller than either addend.
+Subtraction has a corresponding borrow. A product has its exact reading
+if it lies below M. A nonzero coefficient cannot in general be cancelled
+from a word equality. See `mdtests/uintn_proofs.md`,
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_double.md`.
+
 `type_of((x + 1 : int32))` for `x: int32` checks the expression without
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,

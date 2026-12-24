@@ -200,8 +200,8 @@ does. Verifying plain C needs no compiler or system headers; see the
 
 | Header | Targets | Provides |
 | --- | --- | --- |
-| `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types |
-| `<limits.h>` | all | `CHAR_BIT` and the integer limit macros for LP64; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
+| `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types, and the limit and boolean macros whose values the target fixes |
+| `<limits.h>` | all | `CHAR_BIT`, the integer limit macros for LP64, and the `_POSIX_` minimums; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
@@ -397,8 +397,8 @@ through two calls to a pointer-taking helper without resetting the state.
   `sizeof`, but do not permit appending specifiers to typedef names or
   fixed-width aliases. See `mdtests/c_integer_trailing_int.md` and
   `mdtests/c_integer_specifier_order.md` for promotion and width checks.
-- The modeled `<stdbool.h>` header is a no-op include; its `bool`, `true`, and
-  `false` names are understood directly by Click. The `true` and `false`
+- The modeled `<stdbool.h>` header defines `true` and `false` as 1 and 0. Click
+  also understands `bool`, `true`, and `false` directly. The `true` and `false`
   constants are fallbacks when no ordinary C declaration binds that name;
   explicit macros expand before parsing.
   These fallback constants apply in C source. In contract expressions `true`
@@ -1359,7 +1359,7 @@ Supported C surface includes:
   compiler would define it there: `__STDC__`, `__STDC_VERSION__`, `__LINE__`
   and the other macros C11 has the compiler define, and the C and POSIX macros
   that an included system header defines and Click's version leaves out, such
-  as `INT32_MAX` after `<stdint.h>` or `bool` after `<stdbool.h>`
+  as `PATH_MAX` after `<limits.h>` or `bool` after `<stdbool.h>`
   (`mdtests/c_ifdef_of_an_omitted_standard_macro_rejected.md`,
   `mdtests/c_ifdef_of_a_compiler_defined_standard_macro_rejected.md`,
   `mdtests/c_ifdef_of_project_and_modeled_macros.md`). Compiler-specific
@@ -1369,7 +1369,12 @@ Supported C surface includes:
   unsupported
 - the modeled system headers `#include <stdint.h>`, `#include <inttypes.h>`, and `#include <stdbool.h>`, which contribute the
   standard type names already mapped to Click's C types, including `int32_t` and
-  `uint8_t`; they are otherwise no-ops. This does not model format macros or
+  `uint8_t`. The first two define the `<stdint.h>` limit macros, such as
+  `INT32_MAX` and `SIZE_MAX`, except those of the `int_fast16_t` and
+  `int_fast32_t` families, whose width the C library chooses; `<stdbool.h>`
+  defines `true`, `false` and `__bool_true_false_are_defined`. `INT64_C` and
+  its relatives, and `bool` as a macro, exist only in a
+  [captured unit](../cli/capture.md). This does not model format macros or
   library functions from `<inttypes.h>`
 - the built-in `#include <limits.h>` on every target, which defines
   `CHAR_BIT`, the `char`, `short`, `int`, `long`, and `long long` minimum and
