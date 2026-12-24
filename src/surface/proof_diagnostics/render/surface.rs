@@ -649,6 +649,16 @@ impl Printer<'_> {
                         origin.text, start.text, end.text,
                     )));
                 }
+                if name == crate::kernel::SUBOBJECT_REACHES_PREDICATE
+                    && let [origin, _, to] = arguments.as_slice()
+                {
+                    let origin = self.term(origin, depth)?;
+                    let to = self.term(to, depth)?;
+                    return Some(atom(format!(
+                        "subobject bounds of {} contain {}",
+                        origin.text, to.text,
+                    )));
+                }
                 if name == crate::kernel::POINTER_DISTANCE_PREDICATE_NAME
                     && let [_, left, right] = arguments.as_slice()
                 {

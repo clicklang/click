@@ -18,6 +18,8 @@ fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<Pr
 
 fn effect() -> RepresentationCopyEffect {
     RepresentationCopyEffect {
+        destination_input: 1,
+        raw_source_input: Some(0),
         destination_argument: 0,
         source_argument: 1,
         bytes_argument: 2,

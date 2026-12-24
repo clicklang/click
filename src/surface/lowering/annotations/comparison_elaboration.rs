@@ -3343,7 +3343,10 @@ impl Elaborator<'_> {
             }
             _ => return None,
         };
-        (self.definitions.type_bounds.get(&name) == Some(&TypeBound::Uintn))
+        self.definitions
+            .type_bounds
+            .get(&name)
+            .is_some_and(|set| set.contains("uintn"))
             .then(|| crate::kernel::TypeParameterName::intern(&name))
     }
 
@@ -6323,7 +6326,12 @@ impl Elaborator<'_> {
             return value;
         }
         if let SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(p), value) = term {
-            if self.definitions.type_bounds.get(p.name()) != Some(&TypeBound::Uintn) {
+            if !self
+                .definitions
+                .type_bounds
+                .get(p.name())
+                .is_some_and(|set| set.contains("uintn"))
+            {
                 return SurfaceTerm::Refused {
                     message: format!("arithmetic requires the bound `{}: uintn`", p.name()),
                 };
