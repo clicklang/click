@@ -1627,3 +1627,4 @@ generated in resource bodies. Speed not measured.
 - 05:38: struct copy json-c 8/8; cJSON left.
 - 05:40: row 293 OPENED as #7839 (lane 26, 9f6b9d52), cleared, auto-merge ON (standing approval).
 - 05:42: item 6 pushed: d281905e on claude/soundness-19-floating-point, title "State where a theorem's view is owed, and repair three proofs", pr7654.md; open after lane 19 reports the nightly unit tests.
+- 05:47: #7827 (row 291) BREAKS one cJSON proof (cjson-utf16-literal-to-utf8.click:209, `defined(input_pointer[6])` lost after a store to a separate local): lane 5 reducing and fixing. Master has 25 cJSON files now, 25 of 25 with de6cada9. #7816 edits the same cJSON proof: rerun whichever is second.
