@@ -1876,3 +1876,4 @@ generated in resource bodies. Speed not measured.
 - 14:39 (real): cJSON 30/30: row 302 350cc333, row 72 6854c863. Building #7866 f576fecd, #7827 037be70f, 717371db.
 - 14:43 (real): #7866 f576fecd: rbtree 13/13, json-c 8/8, Bitcoin same; body updated. Left: lane 1 cJSON + user yes on proof edit.
 - 14:47 (real): row 305 READY e2c0e29f (v113) on claude/soundness-05-call-other-name, text pr305.md, title "Refuse to lend a call unwritten bytes under another name"; after #7827; lane 26 attacks; json-c/cJSON/Rust to run. Part A 57e436f58d after 7827, 305, 303, 301.
+- 14:52 (real): GitHub nightly 51597555142 on 98b485c2: 20 failures (42 of last night fixed), all owned: cJSON (#7816, lane 1), 4 (#7771), 2 (#7842), 1 (#7845), 1 (#7833), 10 expansion claims, Clippy (lane 16). Raise-lower 75 vs 71, maybe #7867 (unproved). Lane 19 will test all repairs merged.
