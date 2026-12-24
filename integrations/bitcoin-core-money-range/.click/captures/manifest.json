@@ -264,7 +264,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
+          "identity": "33bd88382cd9a1814dc6c6acc21412bd3a71e317895302347360b61dbe41d2c0",
           "name": "clang"
         },
         "sources": {
@@ -274,7 +274,7 @@
               "path": ".click/captures/bitcoin/bitcoin-src/src/consensus/amount.h.click-cpp.json",
               "sha256": "7dd3a0160f904f3568ab6005e1b15043d12a44630d76b3c46d289864f52f19f4"
             },
-            "identity": "cf97ea430f83c8f547b00626fc0c4d9c3a166da9b52bed77521c1f10a4408bc0",
+            "identity": "583f715859b7be664b7476fe2dc69de3f835d62e23cc9296ab78337ab3dbfea4",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -604,7 +604,7 @@
               "path": ".click/captures/bitcoin/bitcoin-src/src/serialize.h.click-cpp.json",
               "sha256": "735e2ad165928691fba9e81df607ed601b60af1835e538550589ef131fe02a4d"
             },
-            "identity": "2dfac81d38768f14df43f1c4f67b8f04bddb1de4ea95b5d2080edb89746991ff",
+            "identity": "599774761369024297ccb6a7daff43f916d9656cd8720b5626fdd20aa80f202d",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",
@@ -934,7 +934,7 @@
               "path": ".click/captures/bitcoin/bitcoin-src/src/util/feefrac.h.click-cpp.json",
               "sha256": "a5f519f230b39683705a7f16f8511ecfc665b7920ec4202f72a7e5418dce15fe"
             },
-            "identity": "1b92beb2b856322cd1496d1a5b5dab6e928d070b169025f0559825f073078bc6",
+            "identity": "3a083fd792bf487e96ccad95c9923553dc873684798649e915e6f499b94884e9",
             "inputs": {
               "$clang-resource/include/__stdarg___gnuc_va_list.h": "feca975bfdfb254d17458a8e3d51f8ad6d9bdc9fd6287727f0f8b2fb81fcb0b0",
               "$clang-resource/include/__stddef_header_macro.h": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc",

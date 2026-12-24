@@ -108,10 +108,8 @@ impl Elaborator<'_> {
     pub(super) fn point_inputs(&self) -> PointInputs<'_> {
         PointInputs {
             entry_values: &self.declarations.entry_values,
-            entry_point: self
-                .declarations
-                .entry_state
-                .map(|entry_state| entry_state.program_point()),
+            entry_state: self.declarations.entry_state,
+            current_state: self.declarations.local_type_state,
             retained_states: self.retained_states,
             capture_referenced_names: self.capture_referenced_names.as_deref(),
         }

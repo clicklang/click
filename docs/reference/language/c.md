@@ -139,6 +139,10 @@ an owner-authorized store to disjoint external memory before its status branch.
 The selector alone does not prove a concurrent parent; the worker and every
 parent path still need proofs.
 
+Click does not check for deadlock. Two threads that take the same two mutexes
+in opposite order verify, and each is claimed to return, although the program
+can hang; keep a fixed lock order yourself.
+
 Another thread may write a global or `static` object at any time. Under this
 runtime a function that reads one needs `owns` or `views` for it in its
 contract, as it would for memory reached through a pointer
@@ -172,6 +176,9 @@ zero keeps it, and a branch that knows the value is nonzero receives
 `ready_payload(channel)` in its place. A spin loop
 `while (atomic_load_explicit(&f, memory_order_acquire) == 0) {}` therefore
 holds the subscriber right in its invariant and receives the payload on exit.
+Click does not check that the pointer passed to `atomic_load_explicit` is
+valid: a load through a null pointer verifies, so make sure yourself that it
+points to a live, initialized flag.
 Orders other than `memory_order_release` for the store and
 `memory_order_acquire` for the load are refused, including
 `memory_order_seq_cst`. The demonstration is
