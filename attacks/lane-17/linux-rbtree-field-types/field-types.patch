@@ -1,0 +1,153 @@
+From b08a4894922cb57dfbf903326d460d15aeba88d4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 21:25:41 +0000
+Subject: [PATCH] Give the size-callback proofs' node fields their C pointer
+ type
+
+Fourteen resource fields in the generated linux-rbtree size proofs hold
+`struct rb_node *` values but were declared `int32*`. Click now refuses to
+fold such a value into them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43LMvRHJGcx4yU2eeo3
+---
+ .../linux-rbtree/insert-flip-rotation.click.template        | 4 ++--
+ .../linux-rbtree/rbtree_size_erase_only_child.click.in      | 2 +-
+ integrations/linux-rbtree/rbtree_size_erase_pair.click.in   | 4 ++--
+ integrations/linux-rbtree/rbtree_size_erase_repair.click.in | 4 ++--
+ .../linux-rbtree/rbtree_size_erase_splice_leaf.click.in     | 2 +-
+ .../rbtree_size_insert_double_transfer.click.in             | 6 +++---
+ .../rbtree_size_insert_mirrored_double_transfer.click.in    | 6 +++---
+ 7 files changed, 14 insertions(+), 14 deletions(-)
+
+diff --git a/integrations/linux-rbtree/insert-flip-rotation.click.template b/integrations/linux-rbtree/insert-flip-rotation.click.template
+index 690c842211..8dd9e8010c 100644
+--- a/integrations/linux-rbtree/insert-flip-rotation.click.template
++++ b/integrations/linux-rbtree/insert-flip-rotation.click.template
+@@ -76,7 +76,7 @@ $flip_helpers
+ // A red focus is nonempty on entry and every back edge. Empty records
+ // completion, when the resource owns the entire repaired tree instead.
+ resource turn_at(root: struct rb_root*) {
+-    field root_node: int32*;
++    field root_node: struct rb_node*;
+     field chain: SizedFlipChain;
+     field plan: TurnPlan;
+     field repaired: SizedTree;
+@@ -105,7 +105,7 @@ resource turn_at(root: struct rb_root*) {
+ function sized_flip_chain_node(node: struct rb_node*) -> int32 { 1 }
+ 
+ resource sized_flip_chain_grand_word(p: struct rb_node*) {
+-    field up: int32*;
++    field up: struct rb_node*;
+     field word: uint64;
+     owns p->__rb_parent_color;
+     fact p->__rb_parent_color == word;
+diff --git a/integrations/linux-rbtree/rbtree_size_erase_only_child.click.in b/integrations/linux-rbtree/rbtree_size_erase_only_child.click.in
+index 89331927a9..d64242476e 100644
+--- a/integrations/linux-rbtree/rbtree_size_erase_only_child.click.in
++++ b/integrations/linux-rbtree/rbtree_size_erase_only_child.click.in
+@@ -13,7 +13,7 @@ resource leaf_callbacks(augment: const struct rb_augment_callbacks*) {
+ }
+ 
+ resource leaf_root(root: struct rb_root*) {
+-    field identity: int32*;
++    field identity: struct rb_node*;
+     owns root->rb_node;
+     fact root->rb_node == identity;
+ }
+diff --git a/integrations/linux-rbtree/rbtree_size_erase_pair.click.in b/integrations/linux-rbtree/rbtree_size_erase_pair.click.in
+index 0ba046bd5b..d39ac2b508 100644
+--- a/integrations/linux-rbtree/rbtree_size_erase_pair.click.in
++++ b/integrations/linux-rbtree/rbtree_size_erase_pair.click.in
+@@ -78,8 +78,8 @@ resource saved_tag(p: struct rb_node*) {
+ }
+ 
+ resource saved_children(p: struct rb_node*) {
+-    field lhs: int32*;
+-    field rhs: int32*;
++    field lhs: struct rb_node*;
++    field rhs: struct rb_node*;
+     owns p->rb_left;
+     owns p->rb_right;
+     fact p->rb_left == lhs;
+diff --git a/integrations/linux-rbtree/rbtree_size_erase_repair.click.in b/integrations/linux-rbtree/rbtree_size_erase_repair.click.in
+index 0335f3f227..fd539ba798 100644
+--- a/integrations/linux-rbtree/rbtree_size_erase_repair.click.in
++++ b/integrations/linux-rbtree/rbtree_size_erase_repair.click.in
+@@ -29,8 +29,8 @@ resource repair_pair(root: struct rb_root*) {
+     field model: RepairPair;
+     // Side 0 records a missing left child. Side 1 records a missing right child.
+     field side: int32;
+-    field root_node: int32*;
+-    field above: int32*;
++    field root_node: struct rb_node*;
++    field above: struct rb_node*;
+     field bit: int32;
+     field total: int32;
+     field single: int32;
+diff --git a/integrations/linux-rbtree/rbtree_size_erase_splice_leaf.click.in b/integrations/linux-rbtree/rbtree_size_erase_splice_leaf.click.in
+index 6796e2be7a..e6eecf9996 100644
+--- a/integrations/linux-rbtree/rbtree_size_erase_splice_leaf.click.in
++++ b/integrations/linux-rbtree/rbtree_size_erase_splice_leaf.click.in
+@@ -13,7 +13,7 @@ resource leaf_callbacks(augment: const struct rb_augment_callbacks*) {
+ }
+ 
+ resource leaf_root(root: struct rb_root*) {
+-    field identity: int32*;
++    field identity: struct rb_node*;
+     owns root->rb_node;
+     fact root->rb_node == identity;
+ }
+diff --git a/integrations/linux-rbtree/rbtree_size_insert_double_transfer.click.in b/integrations/linux-rbtree/rbtree_size_insert_double_transfer.click.in
+index 90420b6209..0988b2dfdd 100644
+--- a/integrations/linux-rbtree/rbtree_size_insert_double_transfer.click.in
++++ b/integrations/linux-rbtree/rbtree_size_insert_double_transfer.click.in
+@@ -77,8 +77,8 @@ resource sized_insert_context_double_transfer_at(node: struct rb_node*, root: st
+ resource context_double_transfer_node_frame(p: struct rb_node*, up: struct rb_node*) {
+     field color: Color;
+     field word: uint64;
+-    field left: int32*;
+-    field right: int32*;
++    field left: struct rb_node*;
++    field right: struct rb_node*;
+     owns p->__rb_parent_color;
+     fact p->__rb_parent_color == word;
+     fact p->__rb_parent_color == address(up) + (p->__rb_parent_color & 1);
+@@ -103,7 +103,7 @@ resource context_double_transfer_tag(p: struct rb_node*, up: struct rb_node*) {
+ }
+ 
+ resource context_double_transfer_link(slot: struct rb_node**) {
+-    field child: int32*;
++    field child: struct rb_node*;
+     owns *slot;
+     fact *slot == child;
+ }
+diff --git a/integrations/linux-rbtree/rbtree_size_insert_mirrored_double_transfer.click.in b/integrations/linux-rbtree/rbtree_size_insert_mirrored_double_transfer.click.in
+index b84ef429b4..a5b3996033 100644
+--- a/integrations/linux-rbtree/rbtree_size_insert_mirrored_double_transfer.click.in
++++ b/integrations/linux-rbtree/rbtree_size_insert_mirrored_double_transfer.click.in
+@@ -75,8 +75,8 @@ resource sized_insert_context_double_transfer_at(node: struct rb_node*, root: st
+ resource context_double_transfer_node_frame(p: struct rb_node*, up: struct rb_node*) {
+     field color: Color;
+     field word: uint64;
+-    field right: int32*;
+-    field left: int32*;
++    field right: struct rb_node*;
++    field left: struct rb_node*;
+     owns p->__rb_parent_color;
+     fact p->__rb_parent_color == word;
+     fact p->__rb_parent_color == address(up) + (p->__rb_parent_color & 1);
+@@ -101,7 +101,7 @@ resource context_double_transfer_tag(p: struct rb_node*, up: struct rb_node*) {
+ }
+ 
+ resource context_double_transfer_link(slot: struct rb_node**) {
+-    field child: int32*;
++    field child: struct rb_node*;
+     owns *slot;
+     fact *slot == child;
+ }
+
+base-commit: 35cd6f6597d3c443bc95289c6e1a3cc8b0a05dee
+-- 
+2.43.0
+
