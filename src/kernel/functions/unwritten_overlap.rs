@@ -126,6 +126,33 @@ pub(super) fn is_empty(range: &MemoryRange, assumptions: &PureFactContext) -> bo
     assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
 }
 
+/// The bytes from the range's base, `[first, end)`, that hold all of `range`,
+/// as the facts bound its two indices. Each index is one keyed lookup.
+pub(super) fn byte_bounds(
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    let (start, end) = range.retained_bounds();
+    let (start, end) = (start.operand_view(), end.operand_view());
+    let (first, last) = if range.has_wide_bounds() {
+        let known =
+            |index| i64::try_from(assumptions.wide_constant_from_equalities_view(index)?).ok();
+        // An unsigned index is at least zero.
+        let first = known(start).unwrap_or(0);
+        let last =
+            known(end).or_else(|| Some(assumptions.unsigned_wide_index_interval_view(end)?.1))?;
+        (first, last)
+    } else {
+        let bounds = |index| match assumptions.signed_constant_known_equal_view(index) {
+            Some(value) => Some((value, value)),
+            None => assumptions.signed_interval_view(index),
+        };
+        (bounds(start)?.0, bounds(end)?.1)
+    };
+    let width = i64::from(range.element_width());
+    Some((first.checked_mul(width)?, last.checked_mul(width)?))
+}
+
 /// Whether the clauses held together, or a stated separation, keep the whole
 /// object apart from the whole read.
 fn separate_from_object(
