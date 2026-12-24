@@ -1802,3 +1802,4 @@ generated in resource bodies. Speed not measured.
 - 11:10 (real): row 72 970b230b: json-c 8/8, 41 vs 39 s. Expansion audit on 52ff6477 started (~2 h, lane 19).
 - 11:12 (real): #7833 repair (lane 2): two small kernel changes (literal-false guard dropped at any call; shared literal node no longer charged to whichever thread builds it), one mdtest changed; 300-run check + full nightly on 9f9771bf next.
 - 11:14 (real): rows 82/253/285 = #7752 READY FOR THE LIST: bef18da8, v99, CI green, +2,288/-148 (~1,560 verifier code), no slowdown; six kinds of correct programs refused (list in lane 10 message 11:07 / PR text). cJSON+json-c to rerun on the merging head.
+- 11:17 (real): row 303 opened as PR #7865 (head ca96700d, v102, ~120 src lines, my read fine), NO auto-merge until json-c (lane 19) and cJSON (lane 1, after master repair) pass on the merging head. Leftover fold-of-unwritten = rows 46/95.
