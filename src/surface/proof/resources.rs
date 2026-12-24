@@ -3097,6 +3097,13 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                     .record_lowering(&SyntaxProposition::Loadable { segment }, &loadable)?;
             }
             available_pure_facts.insert(loadable);
+            // The held head's fold showed its children's bounds. Entry
+            // publishes them only for a guard it can already decide.
+            if !already_unfolded {
+                for guard in crate::kernel::admitted_memory_range_span_facts(range) {
+                    available_pure_facts.insert(guard);
+                }
+            }
         }
     }
 
