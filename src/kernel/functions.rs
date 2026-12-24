@@ -5374,6 +5374,13 @@ fn execute_verified_function_applications_with_suspension(
                 false,
             );
         }
+        memory = without_transferred_unwritten_bodies(
+            memory,
+            caller_state,
+            transfer.callee_resources.facts().iter(),
+            interface.composite_resource_definitions(),
+            &effective_assumptions,
+        );
         post_state.stage_memory(memory);
         let (symbolic_initialized_bytes, produced_words, produced) =
             match initialize_produced_memory(
@@ -25739,6 +25746,7 @@ pub use call_initialization::{
 };
 pub(in crate::kernel) use call_initialization::{
     new_marks_touch_only_folded_memory, segment_claims_whole_cells, with_folded_bodies_unwritten,
+    without_transferred_unwritten_bodies,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     bytes_are_written_through_an_alias, read_may_meet_unwritten_object,

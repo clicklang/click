@@ -5435,6 +5435,24 @@ impl SymbolicMemory {
         self
     }
 
+    /// Forget the unwritten object recorded at `pointer`, whose bytes this
+    /// memory's holder gave up.
+    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+        if self.heap.uninitialized_objects.get(pointer).is_none() {
+            return self;
+        }
+        let diagnostic_base = self.clone();
+        std::sync::Arc::make_mut(&mut self.heap)
+            .uninitialized_objects
+            .remove(pointer);
+        self.record_diagnostic_transform(
+            "hand over uninitialized object",
+            vec![diagnostic_base],
+            vec![ProgramValue::pointer(pointer.clone())],
+        );
+        self
+    }
+
     /// A conservative overlap query over only potentially aliasing tracked
     /// objects. Different symbolic spellings do not establish separation.
     pub(in crate::kernel) fn may_read_uninitialized_object(

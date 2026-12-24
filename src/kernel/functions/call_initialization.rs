@@ -270,6 +270,39 @@ pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    let unwritten = folded_unwritten_ranges(&state, owners, definitions, assumptions);
+    state.with_initialization_view(unwritten.iter(), [])
+}
+
+/// `memory` without the marks of what `state` holds unwritten inside the
+/// folded `owners` it hands to a call. Those bytes are the callee's now: what
+/// comes back is marked where the returned clause names it. Kept, every call
+/// would leave one more object for each later read to be compared with.
+pub(in crate::kernel) fn without_transferred_unwritten_bodies<'a>(
+    memory: SymbolicMemory,
+    state: &ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if !state.holds_unwritten_objects() {
+        return memory;
+    }
+    folded_unwritten_ranges(state, owners, definitions, assumptions)
+        .iter()
+        .fold(memory, |memory, range| {
+            memory.without_uninitialized_object(&range.start_pointer())
+        })
+}
+
+/// The ranges the bodies of the folded `owners` hold as `uninitialized(...)`,
+/// one level deep.
+fn folded_unwritten_ranges<'a>(
+    state: &ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Vec<MemoryRange> {
     let mut unwritten = Vec::new();
     for owner in owners.filter(|fact| fact.is_own()) {
         let name = match owner.resource() {
@@ -288,16 +321,16 @@ pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
         let pieces = match owner.resource() {
             Resource::Instance(instance) => {
                 let mut views =
-                    instance_arm_read_authority(instance, definitions, &state, assumptions);
+                    instance_arm_read_authority(instance, definitions, state, assumptions);
                 views.extend(unmatched_instance_body_views(
                     owner,
                     definitions,
-                    &state,
+                    state,
                     assumptions,
                 ));
                 views
             }
-            _ => checked_one_level_frontier(owner, definitions, &state, assumptions)
+            _ => checked_one_level_frontier(owner, definitions, state, assumptions)
                 .map(|(_, written)| written)
                 .unwrap_or_default(),
         };
@@ -309,7 +342,7 @@ pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
                 .cloned(),
         );
     }
-    state.with_initialization_view(unwritten.iter(), [])
+    unwritten
 }
 
 fn holds_unwritten_clause(definition: &CompositeResourceDefinition) -> bool {
