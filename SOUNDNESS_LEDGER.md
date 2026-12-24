@@ -2169,3 +2169,4 @@ generated in resource bodies. Speed not measured.
 - 22:42 (real): #7710 option A: do not record contains facts for hiding resources (19aec8c924, +39/-3, total ~1,703; 3 test edits in raise_lower_audit.rs; no verdict differs in 1,086 mdtests). User question AFTER gate/audits. Allowing contains = unsound. Row 320 exact size +147/-72 = standing approval.
 - 22:42 (real): #7903 HOLD: returned literal cannot be PASSED to a function that views it (master accepts with produces). Lane 24 repairs in the PR, plus two-level follow-up (+62/-4). Slot 113 back to #7752. #7752: 70 gate rust_import ok; big suite after #7902s.
 - 22:44 (real): row 324 NEW (out-of-bounds view of read-only storage). Literal lending repair ~30 lines.
+- 22:46 (real): check-in; #7913 merged; next ~23:40.
