@@ -1683,3 +1683,4 @@ generated in resource bodies. Speed not measured.
 - 07:06: 8163400f NOT READY (lane 21): sound on 206 programs, but refuses `z[i]` from `owns z[0..n]`, `z[n-1]`, `z[i-1]` beside an unwritten range. Question to the user withdrawn; lane 5 to let a read inherit the separation of the range that permits it. The #7771 repair question still stands.
 - 07:08: row 298 merged head 649bf2b6: exploits refused, corpus same; gate, json-c, cJSON running; PR text in scratchpad pr298.md; open when the gate passes.
 - 07:10: MERGED #7830 (130, 271, 278; version 84). #7842 next (lane 27 merges master, 85).
+- 07:12: struct copy (item 4) OPENED as #7854 (lane 12, cef49ab0), cJSON and json-c pass; auto-merge OFF until lane 12's nightly Rust tests.
