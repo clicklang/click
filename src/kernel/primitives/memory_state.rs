@@ -5495,8 +5495,9 @@ impl SymbolicMemory {
     }
 
     /// The same query, in the same walk, where `elsewhere_meets` decides for
-    /// an object under another unknown pointer. It is told what the spellings
-    /// alone say: two pointer parameters are apart, any other two may meet.
+    /// an object under an unknown pointer. It is told what the spellings alone
+    /// say: two pointer parameters are apart, any other two may meet, and so
+    /// may two addresses built from one parameter.
     pub(in crate::kernel) fn any_unwritten_object_meets(
         &self,
         pointer: &Address,
@@ -5531,8 +5532,8 @@ impl SymbolicMemory {
                 if base.base == AddressBase::ExternalArgument
                     && pointer.base == AddressBase::ExternalArgument
                 {
-                    return external_argument_offset_derives_from(base, pointer)
-                        || elsewhere_meets(base, *size, false);
+                    let derived = external_argument_offset_derives_from(base, pointer);
+                    return elsewhere_meets(base, *size, derived);
                 }
                 if base.base != pointer.base
                     && base.has_symbolic_block()

@@ -177,6 +177,9 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
 ) -> bool {
     let mut read = None;
     memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
+        if by_spelling && object.base == pointer.base {
+            return true;
+        }
         let (inner, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
@@ -222,6 +225,10 @@ pub(super) fn input_may_meet_unwritten_object(
     let start = range.start_pointer();
     let mut lent = None;
     memory.any_unwritten_object_meets(&start, 1, |object, size, by_spelling| {
+        // The range question places the objects of the range's own pointer.
+        if by_spelling && object.base == start.base {
+            return false;
+        }
         // An object of unknown length has no range to show separate.
         if i32::try_from(size).is_err() {
             return by_spelling;
