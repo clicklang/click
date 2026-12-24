@@ -1053,6 +1053,13 @@ Supported C surface includes:
   load through a pointer and no call), so it cannot read or write an
   assigned variable. This covers `p->field = local = value`, whose store is
   sequenced after `value` is read whether or not the pointers alias. An
+  assignment and another update of its own target with no sequence point
+  between them, as in `x = x++`, is undefined in C and rejected
+  (`mdtests/an_assignment_and_an_update_of_its_target_are_undefined.md`).
+  When the store goes through a pointer and the updated name is a global or
+  has its address taken, as in `a[n++] = v`, the two objects must be separate
+  (`mdtests/assignments_with_sequenced_or_separate_updates_are_supported.md`,
+  `mdtests/a_store_and_an_update_of_its_object_are_undefined.md`). An
   lvalue that reads an assigned variable, as in `p->next = p = q`, is
   undefined in C and stays rejected. See `mdtests/c_chained_assignment.md`.
   Click also accepts `p->left = p->right = value` for disjoint scalar fields
@@ -1176,7 +1183,13 @@ Supported C surface includes:
   A float that only the callee's contract keeps is still refused
   (`mdtests/a_float_kept_only_by_a_contract_is_not_read_beside_its_call.md`).
   The same limits apply between a called function pointer and its arguments
-  (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`).
+  (`mdtests/a_called_pointer_is_not_ordered_with_its_arguments.md`) and between
+  the elements of one automatic array's initializer list
+  (`mdtests/array_initializers_with_effects_are_not_ordered.md`), except that a
+  list may hold several calls and several updates of different objects. C does
+  not order two such calls, or a call and a statement expression, and Click
+  checks them in element order only
+  (`mdtests/array_initializers_with_independent_effects_are_supported.md`).
   Reads of volatile or floating-point objects, address-exposed automatic
   scalars, pointer loads, field loads, and indexed loads, and any such read
   between function arguments, are still conservatively rejected because
@@ -2984,6 +2997,11 @@ its truth, or converting it to an integer or `_Bool` (including implicitly at
 an assignment, a `return`, or a call argument) is undefined behavior. Reading,
 storing, or reassigning the pointer variable is not a use; `free(p); p = 0;`
 is fine. See [Undefined behavior](../../concepts/undefined-behavior.md).
+
+GCC, from `-O2` and at `-Os`, may return null for the address of the function's
+own local. Build C that returns one with
+`-fno-isolate-erroneous-paths-dereference`
+([optimizer promises](../cli/capture.md#optimizer-promises)).
 
 An object may be read or written only through its own type, up to signedness
 and qualifiers, or through a character type (C11 6.5p7). GCC at `-O2` assumes
