@@ -2430,14 +2430,50 @@ fn displaced_distance_guards(
     Some(guards)
 }
 
-fn apply_pointer_difference(
+/// `left - right` as two exact element indices from one origin.
+struct ElementDifference {
+    left: SharedMachineIntegerTerm,
+    right: SharedMachineIntegerTerm,
+    /// What makes the indices exact and keeps their byte distance in
+    /// `ptrdiff_t`.
+    guards: Vec<PointerFormationGuard>,
+}
+
+/// The element indices of two pointers whose offsets from one origin are whole
+/// elements as written. Reads the two addresses alone.
+fn element_difference(
     left: &Address,
     right: &Address,
     byte_width: u32,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-) -> Vec<ExpressionPath> {
+) -> Option<ElementDifference> {
+    // Coordinates measure offsets from one origin. Two parameters' leading
+    // coordinates are 32-bit names, not a bound on how far apart they are.
+    if left.object_base() != right.object_base() {
+        return None;
+    }
+    let (left, right) = pointer_difference_offsets(left, right)?;
+    // Every index can fit while the bytes between them do not.
+    let far = byte_width > 1
+        && left
+            .iter()
+            .chain(&right)
+            .try_fold(0i128, |sum, offset| {
+                Some(sum + narrow_offset_magnitude(offset)?)
+            })
+            .is_none_or(|bytes| bytes > i128::from(i64::MAX));
+    let bytes = if far {
+        let sum = |offsets: &[&AddressOffset]| {
+            offsets
+                .iter()
+                .rev()
+                .try_fold(IntegerTerm::constant_i64(0), |sum, offset| {
+                    Some(IntegerTerm::add(sum, exact_byte_offset(offset)?))
+                })
+        };
+        Some(IntegerTerm::subtract(sum(&left)?, sum(&right)?))
+    } else {
+        None
+    };
     let mut guards = Vec::new();
     let mut index = |offsets: Vec<&AddressOffset>| -> Option<SharedMachineIntegerTerm> {
         // Pointer formation folds consecutive constant advances. Check an
@@ -2488,13 +2524,88 @@ fn apply_pointer_difference(
         }
         Some(sum.unwrap_or_else(|| signed_coordinate(0)))
     };
-    // Coordinates measure offsets from one origin. Two parameters' leading
-    // coordinates are 32-bit names, not a bound on how far apart they are.
-    let indices = (left.object_base() == right.object_base())
-        .then(|| pointer_difference_offsets(left, right))
-        .flatten()
-        .and_then(|(left, right)| Some((index(left)?, index(right)?)));
-    let Some((left, right)) = indices else {
+    let (left, right) = (index(left)?, index(right)?);
+    if let Some(bytes) = bytes {
+        for bound in crate::kernel::machine_integer::definedness::ordinary_bounds(
+            MachineIntegerType::Int64,
+            bytes,
+        ) {
+            let Proposition::ConditionIs(condition, value) = bound else {
+                unreachable!("ordinary range bound");
+            };
+            guards.push(PointerFormationGuard { condition, value });
+        }
+    }
+    Some(ElementDifference {
+        left,
+        right,
+        guards,
+    })
+}
+
+/// The most bytes an offset can span as written, when each of its indices has
+/// 32 bits. A 64-bit index has no such bound.
+fn narrow_offset_magnitude(offset: &AddressOffset) -> Option<i128> {
+    match offset.view() {
+        OffsetView::Constant(bytes) => Some(i128::from(bytes).abs()),
+        OffsetView::Int32Scaled { byte_width, .. } => {
+            Some((1i128 << 31) * i128::from(byte_width).abs())
+        }
+        OffsetView::Add(left, right) => {
+            Some(narrow_offset_magnitude(left)? + narrow_offset_magnitude(right)?)
+        }
+        OffsetView::Variable(_) | OffsetView::Int64Scaled { .. } => None,
+    }
+}
+
+/// The bytes an offset spans, over the values its indices have in their own
+/// formats.
+fn exact_byte_offset(offset: &AddressOffset) -> Option<IntegerTerm> {
+    let (index, format, byte_width) = match offset.view() {
+        OffsetView::Constant(bytes) => return Some(IntegerTerm::constant_i64(bytes)),
+        OffsetView::Variable(_) => return None,
+        OffsetView::Add(left, right) => {
+            return Some(IntegerTerm::add(
+                exact_byte_offset(left)?,
+                exact_byte_offset(right)?,
+            ));
+        }
+        OffsetView::Int32Scaled {
+            index, byte_width, ..
+        } => (index, MachineIntegerType::Int32, byte_width),
+        OffsetView::Int64Scaled {
+            index,
+            byte_width,
+            unsigned,
+        } => {
+            let format = if unsigned {
+                MachineIntegerType::UInt64
+            } else {
+                MachineIntegerType::Int64
+            };
+            (index, format, byte_width)
+        }
+    };
+    Some(IntegerTerm::multiply(
+        index.operand_view().observe(format)?,
+        IntegerTerm::constant_i64(byte_width),
+    ))
+}
+
+fn apply_pointer_difference(
+    left: &Address,
+    right: &Address,
+    byte_width: u32,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let Some(ElementDifference {
+        left,
+        right,
+        guards,
+    }) = element_difference(left, right, byte_width)
+    else {
         // The operands are built on different terms, such as two reads of
         // one field across a store. Their distance is the difference of
         // their addresses in elements, whatever the facts say; the proof
@@ -3183,12 +3294,11 @@ fn common_origin_distance_guards<'a>(
 
 /// Whether C's subtraction precondition for this pair is the retained fact
 /// `defined(left - right)`. Two pointers of one origin state it through their
-/// explicit offsets instead.
-fn has_opaque_distance(left: &Pointer, right: &Pointer) -> bool {
-    left.address().object_base() != right.address().object_base()
-        && left.address().object_identity() != right.address().object_identity()
-        && !left.is_null()
+/// explicit offsets instead, when those are whole elements as written.
+fn has_opaque_distance(left: &Pointer, right: &Pointer, byte_width: u32) -> bool {
+    !left.is_null()
         && !right.is_null()
+        && element_difference(left.address(), right.address(), byte_width).is_none()
 }
 
 /// Owes `defined(left - right)` as one fact, which also gives the common
@@ -3685,7 +3795,7 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
                 SameArray::When(conditions) => Some(conditions),
             };
-            if has_opaque_distance(&left, &right)
+            if has_opaque_distance(&left, &right, byte_width)
                 && !left.address().blocks_proven_distinct(right.address())
             {
                 let (from, to) = (left.address().clone(), right.address().clone());
