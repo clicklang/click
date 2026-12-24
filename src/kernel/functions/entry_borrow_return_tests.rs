@@ -151,7 +151,6 @@ fn composite_entry_and_return_publish_definedness_at_their_selected_points() {
         ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
             function: function.clone(),
             scoped_unselected: false,
-            representation_copy: None,
         });
     let paths = execute_program_function_call_paths(
         &caller,
@@ -258,7 +257,6 @@ fn run_mixed_call(
         ExecutionEnvironment::new().with_external_function_rule(ExternalFunctionRule {
             function: function.clone(),
             scoped_unselected: false,
-            representation_copy: None,
         });
     let output = if overlap {
         pointer.clone()
