@@ -1292,6 +1292,9 @@ struct Parser {
     c_library_globals: std::sync::Arc<BTreeMap<String, (syntax::CGlobal, u64)>>,
     c_library_values: BTreeMap<String, CLibraryValue>,
     in_pure_theorem: bool,
+    /// The type parameters `T` whose `sizeof(T)` the clause being read may
+    /// name: those a pure theorem has a `T*` parameter for, in its statement.
+    theorem_element_types: BTreeSet<String>,
     recursion_peers_by_function: BTreeMap<String, Vec<String>>,
     /// Click library modules the program's C declarations bring.
     implied_library_modules: BTreeSet<&'static str>,
@@ -2471,6 +2474,7 @@ impl Parser {
             c_library_globals: Default::default(),
             c_library_values: BTreeMap::new(),
             in_pure_theorem: false,
+            theorem_element_types: BTreeSet::new(),
             recursion_peers_by_function: BTreeMap::new(),
             implied_library_modules: path_library_modules,
             library_module,
@@ -4985,6 +4989,13 @@ impl Parser {
         }
         let previous_pure_theorem =
             std::mem::replace(&mut self.in_pure_theorem, executes.is_none());
+        if executes.is_none() {
+            self.theorem_element_types = parsed_parameters
+                .parameters
+                .iter()
+                .filter_map(FunctionParameter::element_type_parameter)
+                .collect();
+        }
         let mut target_instances = Vec::new();
         let body_open = self.here();
         let first_implicit_proof = self.implicit_proof_spans.len();
@@ -5150,6 +5161,7 @@ impl Parser {
             }
         }
         self.in_pure_theorem = previous_pure_theorem;
+        self.theorem_element_types.clear();
         let body_close = self.here();
         self.expect(Token::RBrace)?;
         self.names.replace_parameters(previous_parameters);
@@ -10867,6 +10879,14 @@ impl Parser {
     }
 
     fn parse_by_clause(&mut self) -> Result<SourceProof, ClickError> {
+        // A proof reads its theorem's element sizes as the numbers they are.
+        let element_types = std::mem::take(&mut self.theorem_element_types);
+        let proof = self.parse_by_clause_after_statement();
+        self.theorem_element_types = element_types;
+        proof
+    }
+
+    fn parse_by_clause_after_statement(&mut self) -> Result<SourceProof, ClickError> {
         let start = self.here();
         let owner = self.proof_clause_owner.take();
         self.expect_ident_spelling("by")?;
@@ -17785,6 +17805,16 @@ impl Parser {
                     return Ok(SyntaxTerm::ProgramExpression(layout.size_expression()));
                 }
                 size.concrete()
+            } else if let Some(name) = self
+                .peek_ident()
+                .filter(|name| self.theorem_element_types.contains(*name))
+                && self.peek_next() == Some(&Token::RParen)
+            {
+                // A theorem's element size: each use of the theorem reads it
+                // as its own element's (`generics::fix_element_sizes`).
+                let parameter = crate::kernel::TypeParameterName::intern(name);
+                self.position += 2;
+                return Ok(SyntaxTerm::ProgramExpression(parameter.size_expression()));
             } else {
                 // A Rust sidecar names the type as Rust does, `crate::Node`.
                 let parsed_type = if self.verifies_rust() {
