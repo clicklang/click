@@ -15,6 +15,7 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 &state,
                 function.contract_interface(),
+                &[],
                 &mut post_state,
                 &assumptions,
                 &mut budget,

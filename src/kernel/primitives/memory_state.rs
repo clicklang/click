@@ -5405,6 +5405,22 @@ impl SymbolicMemory {
         self
     }
 
+    /// Drops the evidence that the `size` bytes at `pointer` were written: a
+    /// call took them, so a read needs a store, a produced clause or `defined`
+    /// evidence after it. Evidence at an offset of the same object that is not
+    /// a constant away goes too.
+    pub(in crate::kernel) fn without_written_record(
+        mut self,
+        pointer: &Address,
+        size: u32,
+    ) -> Self {
+        let mut record = self.heap.initialized.clone();
+        if record.forget_in_object(pointer, size) {
+            std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+        }
+        self
+    }
+
     /// A conservative overlap query over only potentially aliasing tracked
     /// objects. Different symbolic spellings do not establish separation.
     pub(in crate::kernel) fn may_read_uninitialized_object(
@@ -5806,6 +5822,15 @@ impl SymbolicMemory {
                 .is_some_and(|(start, end)| start >= 0 && end <= i64::from(*prefix));
             !in_prefix && heap_allocation_may_contain_pointer(base, pointer, assumptions)
         })
+    }
+
+    /// Whether another pointer to `block` may name storage not yet written: a
+    /// tracked object or allocation, or a local, which no parameter names.
+    pub(in crate::kernel) fn may_hold_unwritten_storage_for(&self, block: &AddressBase) -> bool {
+        *block != AddressBase::ExternalArgument
+            || !self.heap.uninitialized_objects.is_empty()
+            || !self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty()
     }
 
     /// Check the written storage identity for a possibly uninitialized read.

@@ -2454,6 +2454,16 @@ fresh local's are, so a read needs a store before it or `defined` evidence
 A callee states the bytes it initialized with `ensures defined(...)`, and the
 caller may read those after the call; owning a range never says by itself
 that the callee wrote it.
+Naming a byte is not writing it either: folding and unfolding a resource
+through an equal pointer leaves its unwritten bytes unwritten
+(`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
+
+Lending a range with `owns uninitialized` takes no initialization away: the
+callee cannot make a written byte unwritten, so what the caller wrote before
+the call it may still read after it. Consuming the range and producing it
+`uninitialized` does take it away, under every pointer equal to the range's.
+The caller then needs a store after the call
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`).
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click

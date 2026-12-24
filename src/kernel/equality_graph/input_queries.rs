@@ -82,6 +82,48 @@ impl EqualityGraph {
         literals.iter().next().map(|(literal, _)| literal)
     }
 
+    /// The keys `base + c`, for `c` in `bytes`, that have an exact alias.
+    /// Address order puts `p` itself away from the run of `p + c`, so it is
+    /// looked up apart.
+    pub(in crate::kernel) fn aliased_pointers_within(
+        &self,
+        base: &Address,
+        bytes: std::ops::RangeInclusive<i64>,
+    ) -> impl Iterator<Item = &Address> {
+        let aliases = &self.admitted.address_base_aliases;
+        let (stem, at) = crate::kernel::primitives::offset_stem_and_constant(&base.offset);
+        let (mut first, mut last) = (
+            at.saturating_add(*bytes.start()),
+            at.saturating_add(*bytes.end()),
+        );
+        let place = |displacement: i64| {
+            let displacement = AddressOffset::constant(displacement);
+            base.with_offset(match stem {
+                Some(stem) => AddressOffset::add(stem.clone(), displacement),
+                None => displacement,
+            })
+        };
+        let mut undisplaced = None;
+        if stem.is_some() && first <= last {
+            if first <= 0 && last >= 0 {
+                undisplaced = aliases.get_key_value(&place(0));
+            }
+            first += i64::from(first == 0);
+            last -= i64::from(last == 0);
+        }
+        let (first, last) = (first <= last).then(|| (place(first), place(last))).unzip();
+        let start = first.and_then(|first| {
+            aliases
+                .get_key_value(&first)
+                .or_else(|| aliases.get_greater_than(&first))
+        });
+        std::iter::successors(start, |(pointer, _)| aliases.get_greater_than(pointer))
+            .take_while(move |(pointer, _)| last.as_ref().is_some_and(|last| *pointer <= last))
+            .chain(undisplaced)
+            .map(|(pointer, _)| pointer)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
     pub(in crate::kernel) fn exact_pointer_aliases(
         &self,
         pointer: &Address,
