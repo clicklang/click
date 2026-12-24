@@ -127,6 +127,35 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
         })
 }
 
+/// Whether a stated equality places the cell at `pointer` in storage not known
+/// to be written. The cell's own spelling is not asked about.
+pub(in crate::kernel) fn cell_is_unwritten_through_an_alias(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    pointer: &Address,
+    value_type: ProgramType,
+    assumptions: &PureFactContext,
+) -> bool {
+    bytes_are_unwritten_through_an_alias(memory, pointer, value_type.byte_width(), assumptions)
+        && !assumptions.has_memory_read_defined_evidence(memory, point, pointer, value_type)
+}
+
+/// The same for the `width` bytes at `pointer`, whatever `defined` facts say.
+pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let spellings = base_spellings(pointer, assumptions);
+    spellings.iter().skip(1).any(|alias| {
+        memory.written_storage_may_be_uninitialized(alias, width)
+            || memory.may_read_uninitialized_object(alias, width)
+    }) && !spellings
+        .iter()
+        .any(|spelling| memory.has_initialized_bytes_under(spelling, width, assumptions))
+}
+
 /// Whether the bytes a read takes were written through a pointer the facts
 /// make equal to its own.
 pub(in crate::kernel) fn bytes_are_written_through_an_alias(
@@ -145,7 +174,10 @@ pub(in crate::kernel) fn bytes_are_written_through_an_alias(
 /// the pointer itself or the one it was computed from. Each link is one
 /// indexed lookup, and each root pointer is visited once, so facts that
 /// contradict each other cannot extend the chain without end.
-pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+pub(in crate::kernel) fn base_spellings(
+    base: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
     let mut spellings = vec![base.clone()];
     let mut roots = BTreeSet::from([base.object_base()]);
     let mut next = 0;

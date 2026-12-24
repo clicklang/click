@@ -749,11 +749,17 @@ fn forget_released_protected_memory(
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
-    let memory = state.memory().clone().with_call_memory_havoc(
-        variable,
+    let memory = crate::kernel::functions::without_given_written_records(
+        state.memory().clone().with_call_memory_havoc(
+            variable,
+            &ranges,
+            assumptions,
+            kept.as_ref(),
+        ),
+        released,
         &ranges,
+        definitions,
         assumptions,
-        kept.as_ref(),
     );
     Ok((memory, ranges))
 }
@@ -844,13 +850,19 @@ pub(super) fn fresh_protected_payload(
     let memory = if ranges.is_empty() {
         state.memory().clone()
     } else {
-        state.memory().clone().with_call_memory_havoc(
-            budget
-                .allocate_kernel_variable()
-                .map_err(|_| "protected memory acquisition exceeded its budget")?,
+        crate::kernel::functions::without_given_written_records(
+            state.memory().clone().with_call_memory_havoc(
+                budget
+                    .allocate_kernel_variable()
+                    .map_err(|_| "protected memory acquisition exceeded its budget")?,
+                &ranges,
+                assumptions,
+                None,
+            ),
+            &fact,
             &ranges,
+            std::slice::from_ref(definition),
             assumptions,
-            None,
         )
     };
     Ok((memory, Some(instance)))

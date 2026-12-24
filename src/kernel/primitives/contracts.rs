@@ -2355,6 +2355,7 @@ impl CompositeResourceDefinition {
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
+            may_hold_unwritten: false,
             owned_footprint_unnamed: false,
             facts_claim_liveness: false,
             contains,
@@ -2657,6 +2658,12 @@ impl CompositeResourceDefinition {
     /// population: see the `reaches_population` field.
     pub fn reaches_population(&self) -> bool {
         self.reaches_population
+    }
+
+    /// Whether the body has an `uninitialized(...)` clause at any depth: see
+    /// the `may_hold_unwritten` field.
+    pub(crate) fn may_hold_unwritten(&self) -> bool {
+        self.may_hold_unwritten
     }
 
     /// Whether an instance can own a heap allocation: see the

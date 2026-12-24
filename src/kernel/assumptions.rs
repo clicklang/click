@@ -4604,6 +4604,16 @@ impl PureFactContext {
         self.equality_graph.unique_exact_pointer_alias(pointer)
     }
 
+    /// The pointers at a constant displacement in `bytes` from `base` that a
+    /// fact states equal to another. Visits those alone.
+    pub(crate) fn aliased_pointers_within(
+        &self,
+        base: &Address,
+        bytes: std::ops::RangeInclusive<i64>,
+    ) -> impl Iterator<Item = &Address> {
+        self.equality_graph.aliased_pointers_within(base, bytes)
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }

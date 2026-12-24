@@ -200,8 +200,7 @@ fn range_is_written_as_owned(
 /// The initialization a held body carries, set in `state` when it is opened.
 /// Every fold checked the plain clauses, so their bytes are written: a range
 /// of known size is recorded so, and the clause of a symbolic one claims it.
-/// An `uninitialized(...)` clause marks its bytes unwritten; what this
-/// function wrote itself stays written.
+/// An `uninitialized(...)` clause marks its bytes unwritten.
 pub(in crate::kernel) fn open_body_initialization<'a>(
     mut state: ExecutionState,
     segments: impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)>,
@@ -275,9 +274,9 @@ pub(in crate::kernel) fn with_folded_bodies_unwritten<'a>(
 }
 
 /// `memory` without the marks of what `state` holds unwritten inside the
-/// folded `owners` it hands to a call. Those bytes are the callee's now: what
-/// comes back is marked where the returned clause names it. Kept, every call
-/// would leave one more object for each later read to be compared with.
+/// folded `owners` it hands to a call. Those bytes are the callee's now, and
+/// what comes back is marked where the returned clause names it. A mark that
+/// stayed would be compared with every later read.
 pub(in crate::kernel) fn without_transferred_unwritten_bodies<'a>(
     memory: SymbolicMemory,
     state: &ExecutionState,
@@ -293,6 +292,59 @@ pub(in crate::kernel) fn without_transferred_unwritten_bodies<'a>(
         .fold(memory, |memory, range| {
             memory.without_uninitialized_object(&range.start_pointer())
         })
+}
+
+/// Whether `fact` owns a folded resource that may hold unwritten bytes, at
+/// any depth. Whoever it is handed to may leave them unwritten, so what this
+/// function wrote there before is no evidence after. A family without a
+/// definition here counts.
+pub(in crate::kernel) fn owns_hidden_unwritten_bytes(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let name = match fact.resource() {
+        Resource::Composite { name, .. } => name.as_str(),
+        Resource::Instance(instance) => instance.name(),
+        _ => return false,
+    };
+    fact.is_own()
+        && definitions
+            .binary_search_by(|definition| definition.name().cmp(name))
+            .map_or(true, |index| definitions[index].may_hold_unwritten())
+}
+
+/// `memory` after `given`, whose footprint is `ranges`, went to another
+/// thread: a mutex or a publication hands it back as its body describes it.
+pub(in crate::kernel) fn without_given_written_records(
+    mut memory: SymbolicMemory,
+    given: &ResourceFact,
+    ranges: &[MemoryRange],
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if owns_hidden_unwritten_bytes(given, definitions) {
+        memory.forget_written_ranges(ranges.iter(), assumptions);
+    }
+    memory
+}
+
+/// `state`, a loop head, without the evidence of what the function wrote
+/// inside the folded resources it holds: an earlier pass had them.
+pub(in crate::kernel) fn without_hidden_written_records(
+    state: ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let mut ranges = Vec::new();
+    for fact in state.resources().facts() {
+        if owns_hidden_unwritten_bytes(fact, definitions) {
+            ranges.extend(
+                checked_owned_memory_ranges(fact, definitions, &state, assumptions)
+                    .unwrap_or_else(|| vec![MemoryRange::unnamed_footprint()]),
+            );
+        }
+    }
+    state.without_written_records(ranges.iter(), assumptions)
 }
 
 /// The ranges the bodies of the folded `owners` hold as `uninitialized(...)`,
@@ -345,7 +397,9 @@ fn folded_unwritten_ranges<'a>(
     unwritten
 }
 
-fn holds_unwritten_clause(definition: &CompositeResourceDefinition) -> bool {
+/// Whether a clause of `definition`'s own body, in any arm, is
+/// `uninitialized(...)`.
+pub(in crate::kernel) fn holds_unwritten_clause(definition: &CompositeResourceDefinition) -> bool {
     let arms = definition.matched.iter().flat_map(|body| &body.arms);
     definition
         .contains()

@@ -449,11 +449,17 @@ fn release_store(
                     assumptions,
                 )
             });
-        let memory = state.memory().clone().with_call_memory_havoc(
-            budget.allocate_kernel_variable()?,
+        let memory = super::functions::without_given_written_records(
+            state.memory().clone().with_call_memory_havoc(
+                budget.allocate_kernel_variable()?,
+                &ranges,
+                assumptions,
+                kept.as_ref(),
+            ),
+            &payload,
             &ranges,
+            &environment.modeled_mutex_definition_list,
             assumptions,
-            kept.as_ref(),
         );
         // The payload may hold the guard cells of an iterated fact this
         // context keeps. Its reader may change them and hand them back.

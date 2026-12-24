@@ -1805,7 +1805,11 @@ struct DistinctLoadCase {
 /// read still yields its value, and checking discharges the obligation or
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
+///
+/// The evaluation a `defined` question makes keeps the obligation open: to
+/// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
+    purpose: LoadPurpose,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     written: &SymbolicMemory,
@@ -1817,18 +1821,21 @@ fn owe_initialized_read(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
     );
-    let _ = add_proof_obligation_with_context(
-        obligations,
-        assumptions,
-        Proposition::MemoryReadDefined {
-            at: None,
-            memory: written.clone(),
-            point: read_point.clone(),
-            pointer: pointer.clone(),
-            value_type,
-        },
-        Some(&context),
-    );
+    let proposition = Proposition::MemoryReadDefined {
+        at: None,
+        memory: written.clone(),
+        point: read_point.clone(),
+        pointer: pointer.clone(),
+        value_type,
+    };
+    if purpose == LoadPurpose::Validity {
+        if !assumptions.holds_written_cell(written, pointer, value_type) {
+            obligations.push(ProofObligation::new(proposition).with_context(&context));
+        }
+        return;
+    }
+    let _ =
+        add_proof_obligation_with_context(obligations, assumptions, proposition, Some(&context));
 }
 
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
@@ -2030,6 +2037,7 @@ fn evaluate_retained_memory_load_case(
         )
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -2587,6 +2595,7 @@ fn evaluate_retained_memory_load_case(
                 }))
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,
@@ -2993,6 +3002,7 @@ fn evaluate_retained_memory_load_case(
             } else {
                 if may_read_unwritten_heap() {
                     owe_initialized_read(
+                        purpose,
                         &mut obligations,
                         assumptions,
                         written,
@@ -3228,6 +3238,7 @@ fn finish_unresolved_load(
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
     {
         owe_initialized_read(
+            purpose,
             &mut obligations,
             assumptions,
             written,

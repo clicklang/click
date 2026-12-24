@@ -2454,6 +2454,16 @@ fresh local's are, so a read needs a store before it or `defined` evidence
 A callee states the bytes it initialized with `ensures defined(...)`, and the
 caller may read those after the call; owning a range never says by itself
 that the callee wrote it.
+Naming a byte is not writing it either: folding and unfolding a resource
+through an equal pointer leaves its unwritten bytes unwritten
+(`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
+
+Lending a range with `owns uninitialized` takes no initialization away: the
+callee cannot make a written byte unwritten, so what the caller wrote before
+the call it may still read after it. Consuming the range and producing it
+`uninitialized` does take it away, under every pointer equal to the range's.
+The caller then needs a store after the call
+(`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`).
 
 <!-- verified-example: mdtests/owns_uninitialized_reads_what_it_wrote.md -->
 ```click
@@ -2473,9 +2483,23 @@ as a destination a loop fills before anything reads it
 (`mdtests/uninitialized_destination_beside_a_viewed_source.md`).
 A viewed range is only read, so `views uninitialized(...)` is refused
 (`mdtests/views_uninitialized_is_refused.md`), and only a function contract's
-`owns`, `consumes`, and `produces` clauses accept the form. The generated
+`owns`, `consumes`, and `produces` clauses and a resource body's `owns`
+clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
+
+A resource body follows the same rule. `owns p[a..b]` in a body holds written
+bytes: `fold` refuses it until every byte is written, and whoever unfolds the
+resource may read them. A body whose range may hold unwritten bytes, such as
+the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
+unfolding it gives no right to read them.
+
+Folding does not forget what the function wrote, so a function that folds and
+unfolds its own resource may still read those bytes. Handing the folded
+resource over does forget it: after a call, a loop, a mutex, or a publication
+had the resource, its body is all the function knows about the bytes
+(`mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md`,
+`mdtests/a_write_does_not_survive_a_mutex_that_took_its_resource.md`).
 
 A range with a symbolic length, or 64-bit bounds, is marked from its first
 byte onward. Another array parameter's memory is not in it: a read belongs to

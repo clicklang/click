@@ -1027,6 +1027,7 @@ fn project_instance_body_cells(
             clause,
             &child,
             body.names_plain_scalar_body_at_entry(),
+            assumptions,
         ) else {
             return state;
         };
@@ -2443,6 +2444,7 @@ fn instantiate_composite_resource_body_from_definition(
             source,
             &child,
             composite_body.names_plain_scalar_body_at_entry(),
+            assumptions,
         )
         .map_err(|error| error.message)?;
         resources = resources.unchecked_with_fact(child);
@@ -2508,6 +2510,7 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             source,
             &lowered,
             composite_body.names_plain_scalar_body_at_entry(),
+            assumptions,
         )
         .map_err(|error| error.message)?;
         // This composite-body instantiation path has no fact assumptions yet.
@@ -3108,6 +3111,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 contained_source,
                 &lowered,
                 composite_body.names_plain_scalar_body_at_entry(),
+                &body_assumptions,
             )?;
             // Keep the program point and unrelated memory-backed views when
             // the proof rewrite gives cells names.
@@ -5149,6 +5153,7 @@ fn materialize_composite_resource_cells_from_state(
     resource_clause: &ResourceClause,
     lowered: &ResourceFact,
     name_at_entry: bool,
+    assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, ClickError> {
     let Some((segment, range)) = (match resource_clause {
         ResourceClause::Conditional { .. } => None,
@@ -5171,7 +5176,7 @@ fn materialize_composite_resource_cells_from_state(
         return Ok(crate::kernel::with_unwritten_range(memory, range));
     }
     let layout = crate::surface::lowering::resource_cell_layout(segment, name_at_entry)?;
-    Ok(layout.name_range(memory, naming_point, range))
+    Ok(layout.name_range(memory, naming_point, range, assumptions))
 }
 
 #[cfg(test)]
@@ -5751,6 +5756,7 @@ mod wide_range_reader_tests {
             &ResourceClause::OwnMemory(segment),
             &ResourceFact::own_memory(wide),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
@@ -5781,6 +5787,7 @@ mod wide_range_reader_tests {
             &clause,
             &ResourceFact::own_memory(tagged),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
@@ -6468,6 +6475,7 @@ mod declared_scalar_field_observation_tests {
                         &clause,
                         &fact,
                         false,
+                        &PureFactContext::new(),
                     )
                     .expect("cells are named")
                 });
@@ -6510,6 +6518,7 @@ mod declared_scalar_field_observation_tests {
                 2,
             )),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         let ExpressionOutcome::Value(value) = named.load(&base) else {
@@ -6558,6 +6567,7 @@ mod declared_scalar_field_observation_tests {
                 2,
             )),
             false,
+            &PureFactContext::new(),
         )
         .expect("cells are named");
         let ExpressionOutcome::Value(ProgramValue::Pointer(named)) = named.load(&base) else {
@@ -6592,6 +6602,7 @@ mod declared_scalar_field_observation_tests {
                     2,
                 )),
                 false,
+                &PureFactContext::new(),
             )
             .expect("cells are named");
             let ExpressionOutcome::Value(value) = named.load(&base) else {
@@ -6629,6 +6640,7 @@ mod declared_scalar_field_observation_tests {
                 &ResourceClause::OwnMemory(segment),
                 &ResourceFact::own_memory(range),
                 false,
+                &PureFactContext::new(),
             )
             .expect("cells are named");
             if count > 0 {

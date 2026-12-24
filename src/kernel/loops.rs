@@ -6029,6 +6029,8 @@ pub(super) fn prepare_loop_top_state(
         );
         top_state = top_state.with_resource_context(refreshed);
     }
+    top_state =
+        super::functions::without_hidden_written_records(top_state, definitions, assumptions);
     let held = top_state.resources().clone();
     top_state = super::functions::with_folded_bodies_unwritten(
         top_state,

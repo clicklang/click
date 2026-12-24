@@ -5453,6 +5453,62 @@ impl SymbolicMemory {
         self
     }
 
+    /// Drops the evidence that the `size` bytes at `pointer` were written: a
+    /// call took them, so a read needs a store, a produced clause or `defined`
+    /// evidence after it. Evidence at an offset of the same object that is not
+    /// a constant away goes too.
+    pub(in crate::kernel) fn without_written_record(
+        mut self,
+        pointer: &Address,
+        size: u32,
+    ) -> Self {
+        self.forget_written_record(pointer, size);
+        self
+    }
+
+    /// [`Self::without_written_record`] in place. Returns whether there was
+    /// any evidence to drop.
+    pub(in crate::kernel) fn forget_written_record(
+        &mut self,
+        pointer: &Address,
+        size: u32,
+    ) -> bool {
+        let mut record = self.heap.initialized.clone();
+        let changed = record.forget_in_object(pointer, size);
+        if changed {
+            std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+        }
+        changed
+    }
+
+    /// [`Self::forget_written_record`] for whole ranges, each under every
+    /// address the facts state equal to its own. A footprint no clause names
+    /// may be anywhere, so it drops all evidence.
+    pub(in crate::kernel) fn forget_written_ranges<'a>(
+        &mut self,
+        ranges: impl Iterator<Item = &'a MemoryRange>,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let mut changed = false;
+        for range in ranges {
+            if range.is_unnamed_footprint() {
+                if self.heap.initialized != Default::default() {
+                    std::sync::Arc::make_mut(&mut self.heap).initialized = Default::default();
+                    changed = true;
+                }
+                continue;
+            }
+            let span = range
+                .constant_byte_count()
+                .unwrap_or(Self::UNBOUNDED_UNWRITTEN_SPAN);
+            let start = range.start_pointer();
+            for spelling in crate::kernel::functions::base_spellings(&start, assumptions) {
+                changed |= self.forget_written_record(&spelling, span);
+            }
+        }
+        changed
+    }
+
     /// A conservative overlap query over only potentially aliasing tracked
     /// objects. Different symbolic spellings do not establish separation.
     pub(in crate::kernel) fn may_read_uninitialized_object(
@@ -5854,6 +5910,15 @@ impl SymbolicMemory {
                 .is_some_and(|(start, end)| start >= 0 && end <= i64::from(*prefix));
             !in_prefix && heap_allocation_may_contain_pointer(base, pointer, assumptions)
         })
+    }
+
+    /// Whether another pointer to `block` may name storage not yet written: a
+    /// tracked object or allocation, or a local, which no parameter names.
+    pub(in crate::kernel) fn may_hold_unwritten_storage_for(&self, block: &AddressBase) -> bool {
+        *block != AddressBase::ExternalArgument
+            || !self.heap.uninitialized_objects.is_empty()
+            || !self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty()
     }
 
     /// Check the written storage identity for a possibly uninitialized read.
@@ -12834,6 +12899,21 @@ impl ExecutionState {
             }
             memory
         })
+    }
+
+    /// Drop the evidence that the bytes of `ranges` were written, under every
+    /// address the facts state equal to theirs. The state is unchanged where
+    /// there is none.
+    pub(in crate::kernel) fn without_written_records<'a>(
+        self,
+        ranges: impl Iterator<Item = &'a MemoryRange>,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        let mut memory = self.memory().clone();
+        if !memory.forget_written_ranges(ranges, assumptions) {
+            return self;
+        }
+        self.with_same_bytes(|_| memory)
     }
 
     /// A joined state keeps one arm's clauses, which are compared without

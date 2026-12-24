@@ -7062,6 +7062,9 @@ pub struct CompositeResourceDefinition {
     /// Whether an instance can own a heap allocation, itself or through a
     /// contained family. Computed when definitions are installed.
     pub(super) may_own_allocation: bool,
+    /// Whether the body has an `uninitialized(...)` clause, itself or through
+    /// a contained family. Computed when definitions are installed.
+    pub(super) may_hold_unwritten: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a

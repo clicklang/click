@@ -116,6 +116,7 @@ fn propagate_population_reach_with(
                 .any(|spec| matches!(spec.term(), super::ResourceTerm::PopulationAuthority { .. }));
     }
     propagate_allocation_ownership_with(definitions, dependents);
+    propagate_unwritten_bytes_with(definitions, dependents);
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -126,6 +127,29 @@ fn propagate_population_reach_with(
             if !definitions[parent].reaches_population {
                 definitions[parent].reaches_population = true;
                 reaching.push_back(parent);
+            }
+        }
+    }
+}
+
+/// Marks each definition whose body, in any arm, has an `uninitialized(...)`
+/// clause, or contains or names a definition so marked.
+fn propagate_unwritten_bytes_with(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    let mut holding = VecDeque::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        definition.may_hold_unwritten = super::functions::holds_unwritten_clause(definition);
+        if definition.may_hold_unwritten {
+            holding.push_back(index);
+        }
+    }
+    while let Some(child) = holding.pop_front() {
+        for &parent in &dependents[child] {
+            if !definitions[parent].may_hold_unwritten {
+                definitions[parent].may_hold_unwritten = true;
+                holding.push_back(parent);
             }
         }
     }

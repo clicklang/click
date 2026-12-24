@@ -4547,6 +4547,42 @@ fn calls_borrowing_a_64_bit_block_scale_near_linearly() {
     assert_near_linear_scaling("calls borrowing a 64-bit block", &samples);
 }
 
+/// `calls` calls that each take and return a resource whose body holds spare
+/// capacity `uninitialized(...)`, named through two pointers.
+fn calls_returning_an_unwritten_body(calls: usize) -> (String, String) {
+    let c_source = format!(
+        "struct a {{ int *data; int n; }};\nstruct r {{ struct a *arena; int start; }};\n\
+         void w(struct r *o);\nint f(struct r *o) {{\n{}    return 0;\n}}\n",
+        "    w(o);\n".repeat(calls)
+    );
+    let click_source = String::from(
+        "verifying \"calls.c\";\n\
+         resource st(o: struct r*) {\n    owns *o;\n    owns *(o->arena);\n\
+         \u{20}   owns uninitialized(o->arena->data[0..100]);\n}\n\
+         extern void w(struct r* o) {\n    owns st(o);\n}\n\
+         int32 f(struct r* o) {\n    owns st(o);\n    ensures result == 0;\n}\n",
+    );
+    (c_source, click_source)
+}
+
+/// Each call takes the marks of the body it is given, so a later read or call
+/// does not compare itself with every earlier return.
+#[test]
+fn calls_returning_an_unwritten_body_scale_near_linearly() {
+    let samples = [4, 8, 16, 32]
+        .into_iter()
+        .map(|calls| {
+            let (c_source, click_source) = calls_returning_an_unwritten_body(calls);
+            let (verified, sample) = scaling_sample(calls, || {
+                verify_c_sources(&click_source, &[("calls.c", c_source.as_str())])
+            });
+            verified.unwrap_or_else(|error| panic!("{calls} calls failed: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("calls returning an unwritten body", &samples);
+}
+
 /// The frozen byte-representation round trip
 /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
 /// allocations, each null-checked with every failure path freeing the earlier
