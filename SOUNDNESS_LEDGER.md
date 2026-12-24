@@ -2069,3 +2069,4 @@ generated in resource bodies. Speed not measured.
 - 20:26 (real): #7886 MERGED (244), master v108, 275 closed. #7893 bumped to 109.
 - 20:26 (real): TRAP hit: remerge of #7893 kept 108 = master; it was enqueued at once; dequeued, now 67930238b3 at 109, auto-merge ON, CI rerun. #7894 out of the queue (conflict), redo at 110 after #7893. RULE: after remerge check the version is master+1 BEFORE turning auto-merge on.
 - 20:27 (real): 318 stays open after 72 (lane 17 ran it); the +55 step refuses it and both (A) forms. Lane 17 checks step on 72 alone. 309 final candidate 367 lines, clippy fixed. #7890: condition not yet pushed, lane 22 prepares locally.
+- 20:31 (real): 309 final candidate 88771b1b57 (370 lines) on #7888; lanes 1 (cJSON), 19 (json-c, rbtree, Bitcoin), 11 (Rust) told.
