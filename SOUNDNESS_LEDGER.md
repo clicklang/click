@@ -1599,3 +1599,4 @@ generated in resource bodies. Speed not measured.
 - 04:39: lane 11 CONFIRMED six nightly Rust generics tests fail on master (#7815 message, locals of type-parameter type). Returned address: gate, C/C++ nightlies, json-c, audits pass; slow Rust reruns and cJSON left.
 - 04:42: row 293 fix READY: claude/soundness-09-displaced-member fa0a12ca (14 source lines, 3 mdtests). Lane 9 already holds draft #7773, so lane 26 attacks it, takes it over, and then I open it with auto-merge (PR text in lane 9's 04:40 message).
 - 04:43: lane 26: old inconsistency, NOT a hole: a theorem may state the value of an undefined one-origin subtraction (`p - p == 0` with p null). Requiring `defined` changes 1 of 8,280 files. For the list as optional.
+- 04:47: string-get-size: Click is WRONG (older defect exposed by #7815: a piece viewed by a call under a contract name never rejoins its local). Lane 16 prototype +40/-4, no proof edits; Rust generics cause still open; then ask the user.
