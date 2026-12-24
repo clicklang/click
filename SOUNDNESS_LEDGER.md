@@ -2117,3 +2117,4 @@ generated in resource bodies. Speed not measured.
 - 21:33 (real): 310 head 7b09d3a225 clean (17 Rust failures = master), PR text coming, open with auto-merge. 281+311: +860/-145, 21 layouts attacked, none false; repr(packed) generics refused (loss to tell).
 - 21:33 (real): #7902 text: memcpy loss widened (plain memcpy through pointer params of a call-unwritten partly rewritten range). OPEN: lane 26 has ONE false program 65335b23 refused and a9274537 accepts (old master too): lane 21 finds cause; HOLD #7902 until answered.
 - 21:35 (real): lane 11 attack on #7902 a9274537: previous hole fixed, no regression; new row 319 (extern allocator reuse, master too). Rust suite running. 313 found / 277 closed.
+- 21:35 (real): #7752 local gate ok at 7caca18a; pushed with v113 for CI; lanes 19 (22:45), 1, 11 pending. Lane 10 on path fix.
