@@ -578,6 +578,7 @@ fn merge_imports(
     own: &ClickFile,
 ) -> Result<ClickFile, ClickError> {
     let mut merged = ClickFile {
+        bounds: Default::default(),
         record_sizes: own.record_sizes.clone(),
         program_function_names: own.program_function_names.clone(),
         imports: own.imports.clone(),
@@ -607,6 +608,7 @@ fn merge_imports(
         declaration_owners: BTreeMap::new(),
         entry_module: Some(entry.to_string()),
         source_spans: own.source_spans.clone(),
+        addressed_names: BTreeSet::new(),
     };
     for (identity, local) in imported
         .iter()
@@ -664,6 +666,9 @@ fn merge_imports(
                 merged.library_imports.push(library.clone());
             }
         }
+        merged
+            .addressed_names
+            .extend(local.addressed_names.iter().cloned());
         merged.c_library_values.extend(
             local
                 .c_library_values
@@ -683,6 +688,9 @@ fn append_declarations(
     local: &ClickFile,
     requested: &BTreeSet<String>,
 ) -> Result<(), ClickError> {
+    if !local.bounds.is_empty() {
+        std::sync::Arc::make_mut(&mut merged.bounds).import(&local.bounds)?;
+    }
     merged
         .contract_definitions
         .extend(local.contract_definitions.iter().cloned());

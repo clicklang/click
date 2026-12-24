@@ -2863,7 +2863,6 @@ pub fn program_external_function_rule(function: ProgramFunction) -> Option<Exter
     .then_some(ExternalFunctionRule {
         function,
         scoped_unselected: false,
-        representation_copy: None,
     })
 }
 
@@ -2927,7 +2926,6 @@ pub fn program_unselected_function_contract_assumption(
     .then_some(ExternalFunctionRule {
         function,
         scoped_unselected: true,
-        representation_copy: None,
     })
 }
 

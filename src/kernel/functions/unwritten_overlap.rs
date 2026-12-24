@@ -29,7 +29,11 @@ pub(super) fn range_may_meet_unwritten_object(
         // An equality that places the object settles it, as for a read.
         inner
             .put_unwritten(memory, range, object, size, assumptions)
-            .unwrap_or_else(|| object_may_meet(&inner.bases, range, object, size, assumptions))
+            .unwrap_or_else(|| {
+                object_may_meet(&inner.bases, range, object, size, assumptions)
+                    // One written whole since is unwritten nowhere.
+                    && !bytes_are_written(memory, &[object.clone()], size, assumptions)
+            })
     })
 }
 
@@ -388,9 +392,11 @@ fn proven_apart(
     assumptions: &PureFactContext,
 ) -> bool {
     let width = range.element_width();
-    let delta = object.offset_from_base(base);
+    let delta = object
+        .offset_from_base(base)
+        .and_then(|delta| delta.as_const());
     if let (Some(object_start), Some(first), Some(last)) = (
-        delta.and_then(|delta| delta.as_const()),
+        delta,
         range.signed_constant_start(),
         range.signed_constant_end(),
     ) {
@@ -405,9 +411,26 @@ fn proven_apart(
     if range.has_wide_bounds() {
         // Placed only from its own base: no 32-bit reading of a displacement
         // takes part.
+        let (first, end) = range.retained_bounds();
+        let object_end = delta
+            .filter(|_| size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN && width != 0)
+            .map(|at| at.saturating_add(i64::from(size)).max(0).unsigned_abs());
+        if object_end.is_some_and(|object_end| {
+            let elements = SharedMachineIntegerTerm::literal(
+                MachineIntegerType::UInt64,
+                u128::from(object_end.div_ceil(u64::from(width))),
+            );
+            holds(wide_index_comparison(
+                CompareRelation::LessEqual,
+                elements.operand_view(),
+                first.operand_view(),
+            ))
+        }) {
+            return true;
+        }
         let start = object.shared_wide_element_index_from_base(base, width);
         return start.is_some_and(|start| {
-            let end = range.retained_bounds().1.operand_view();
+            let end = end.operand_view();
             holds(wide_index_comparison(
                 CompareRelation::LessEqual,
                 end,
