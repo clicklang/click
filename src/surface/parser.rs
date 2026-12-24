@@ -5359,6 +5359,7 @@ impl Parser {
         external: bool,
     ) -> Result<FunctionBlock, ClickError> {
         let previous_function_block = std::mem::replace(&mut self.in_function_block, true);
+        let first_addressed = self.addressed_names.len();
         if !self.in_contract_definition {
             self.contract_value_parameters.clear();
         }
@@ -6243,6 +6244,13 @@ impl Parser {
             previous_parameter_struct_casts,
         );
         self.in_function_block = previous_function_block;
+        if let Some(function) = &table_name
+            && !self.in_contract_definition
+            && !self.verifies_rust()
+            && !self.verifies_cpp()
+        {
+            self.name_addressed_declarations(first_addressed, function);
+        }
         self.names.end_declaration(block_scope);
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
@@ -15770,6 +15778,39 @@ impl Parser {
             // No spelling: it could be any of them.
             _ => self.addressed_names.push("".into()),
         }
+    }
+
+    /// Replaces the plain names recorded since `first`, in the block of the C
+    /// function `function`, by its declarations of those names: a plain name
+    /// there is never another function's local, even at a point inside a
+    /// callee. A name it does not declare stays a name. One pass over the
+    /// function's declarations.
+    fn name_addressed_declarations(&mut self, first: usize, function: &str) {
+        let Some(sources) = self.local_bindings.owners.get(function) else {
+            return;
+        };
+        let (named, mut addressed): (Vec<_>, Vec<_>) = self
+            .addressed_names
+            .drain(first..)
+            .partition(|name| name.named().is_some());
+        let named = named.into_iter().collect::<BTreeSet<_>>();
+        let mut declared = BTreeSet::new();
+        for source in sources.iter().filter(|_| !named.is_empty()) {
+            let owner = crate::kernel::LocalFunctionId::new(source.clone(), function.to_string());
+            let start = crate::kernel::LocalBindingId::new(owner.clone(), false, 0, None);
+            for (id, _) in self.local_bindings.declarations.range(start..) {
+                if id.owner() != &owner {
+                    break;
+                }
+                let name = id.spelling().unwrap_or_default().into();
+                if named.contains(&name) {
+                    addressed.push(id.clone().into());
+                    declared.insert(name);
+                }
+            }
+        }
+        addressed.extend(named.difference(&declared).cloned());
+        self.addressed_names.extend(addressed);
     }
 
     fn member_field_pointer(

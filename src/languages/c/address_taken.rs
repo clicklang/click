@@ -46,9 +46,9 @@ impl AddressTakenSummary {
     }
 
     /// Counts the declarations whose address a proof's text writes as
-    /// addressed here. `f.local(0)` is that declaration only. A plain name
-    /// does not say whose it is, so it is every declaration spelled so, and
-    /// one without a spelling is every declaration.
+    /// addressed here. An identified declaration is that one only. A plain
+    /// name does not say whose it is, so it is every declaration spelled so,
+    /// and one without a spelling is every declaration.
     pub fn take_written(&mut self, written: &BTreeSet<crate::kernel::BindingName>) {
         let (exact, named): (Vec<_>, Vec<_>) = written.iter().partition(|name| {
             name.named().is_none()

@@ -79,6 +79,28 @@ fn addressed_names_are_those_whose_own_address_is_written() {
 }
 
 #[test]
+fn a_written_name_is_the_declarations_of_the_function_it_is_written_in() {
+    let source = "int f(int *p, int x) { int i = 1; { int i = 2; } return i; }";
+    let mut parser = binding_parser("", source);
+    let name = |text: &str| crate::kernel::BindingName::from(text);
+    parser.addressed_names = vec![name("x"), name("i"), name("x"), name("other")];
+    parser.name_addressed_declarations(1, "f");
+    let mut written = parser.addressed_names.clone();
+    // The name before the block stays, and so does one `f` does not declare.
+    assert_eq!(written.remove(0), name("x"));
+    assert_eq!(written.pop(), Some(name("other")));
+    let declarations = written.iter().map(|name| {
+        let id = name.local_id().unwrap();
+        (id.spelling().unwrap(), id.is_parameter())
+    });
+    assert!(declarations.eq([("i", false), ("i", false), ("x", true)]));
+
+    parser.addressed_names = vec![name("i")];
+    parser.name_addressed_declarations(0, "unknown");
+    assert_eq!(parser.addressed_names, [name("i")]);
+}
+
+#[test]
 fn source_declaration_selectors_resolve_the_same_typed_reference() {
     let source = "int f(int x) { int y = x; if (x) { int y = 7; } return y; }";
     let canonical = parse_binding_expression("f.local(0)", source).unwrap();

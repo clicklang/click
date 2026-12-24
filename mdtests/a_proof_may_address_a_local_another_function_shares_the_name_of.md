@@ -1,6 +1,7 @@
 # A proof may address a local another function shares the name of
 
-`g`'s proof writes the address of `g`'s own `i`, as an expansion spells it.
+`g`'s proof writes the address of `g`'s own `i`, both as an expansion spells it
+and as `&i`.
 `f` also has an `i`, whose address nothing writes, so `f`'s proof may still
 keep it apart from every pointer.
 
@@ -43,6 +44,8 @@ int32 g() {
         reveal(idp(("s.c"::g.local(0).storage(implicit) as (int32 *))));
         close();
     }
+    step();
+    have &i == &g.local(0) by { close(); }
     step_until(function.exit);
     close();
 }
