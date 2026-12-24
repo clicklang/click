@@ -6321,8 +6321,12 @@ fn raise_kernel_term_unaudited(
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             let mut expression = inputs.term(child)?;
-            // The low-word cast decides the C type of the whole operation.
-            if *format == MachineIntegerType::Int32 {
+            // The low-word cast decides the C type of the whole operation. A
+            // 32-bit operation can wrap as `uint32` under this same format, so
+            // its own type says which one was written.
+            if *format == MachineIntegerType::Int32
+                && term.ty() == &KernelType::Program(ProgramType::Int32)
+            {
                 spell_signed_low_word_operand(MachineOperandView::Shared(child), &mut expression);
             }
             if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
