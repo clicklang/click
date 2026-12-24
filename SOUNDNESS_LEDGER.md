@@ -1850,3 +1850,4 @@ generated in resource bodies. Speed not measured.
 - 13:11 (real): memcpy_record_pointer_parameter expansion (2 sites) broken by #7833 (proved by lane 19; cause in printing likely). Assigned to lane 22 as 2nd commit on historical-pointer-casts.
 - 13:13 (real): cJSON 30/30 with b7eb421f: lane 26 8ce47501; #7868 0322bc5b; lane 16 c9a30ed5 + lane 8 96e6882c. ca96700d alone running, then {7866,62,12}. #7868 now only waits for master cJSON repair to merge (then final-head run).
 - 13:29 (real): #7827 7c7cb26a: Rust 560/560, json-c 8/8, rbtree 13/13, Bitcoin same. Left: cJSON (lane 1), attacks (21, 26).
+- 13:38 (real): cJSON: #7865 ca96700d alone PASSES 30/30 (not the cause). {7866 b8c02a55, 62 1d24327c, lane 12 2d4db4a4} FAILS 6; suspect #7866 (`*output_pointer++`), solo building; lane 3 looking. HOLD all three.
