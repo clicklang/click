@@ -3972,28 +3972,49 @@ impl PureFactContext {
         else {
             return;
         };
-        self.equality_graph.admitted.provenance_graph.insert(
-            left.provenance(),
-            right.provenance(),
-            |a, _| a.clone(),
-        );
+        self.join_provenances(left.provenance(), right.provenance());
         for pointer in [left, right] {
-            self.equality_graph.admitted.nonnull_allocations = self
-                .equality_graph
-                .admitted
-                .nonnull_allocations
-                .with_value(pointer.provenance().object_identity());
+            self.mark_allocation_nonnull(pointer.provenance());
         }
     }
 
-    /// Whether a stated `same_allocation` names this allocation, so that a
-    /// pointer derived from it is not null. One indexed lookup.
-    pub(in crate::kernel) fn allocation_known_nonnull(&self, allocation: &Address) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
+    /// Joins two provenance classes. A class known to be an allocation keeps
+    /// that under its new representative.
+    fn join_provenances(&mut self, left: &Address, right: &Address) {
+        let nonnull = [left, right]
+            .into_iter()
+            .any(|provenance| self.allocation_known_nonnull(provenance));
         self.equality_graph
             .admitted
-            .nonnull_allocations
-            .contains(&allocation.object_identity())
+            .provenance_graph
+            .insert(left, right, |a, _| a.clone());
+        if nonnull {
+            self.mark_allocation_nonnull(left);
+        }
+    }
+
+    fn mark_allocation_nonnull(&mut self, provenance: &Address) {
+        let admitted = &mut self.equality_graph.admitted;
+        let class = admitted.provenance_graph.representative(provenance);
+        for address in [provenance, &class] {
+            admitted.nonnull_allocations = admitted
+                .nonnull_allocations
+                .with_value(address.object_identity());
+        }
+    }
+
+    /// Whether a stated `same_allocation` names this allocation, or one stated
+    /// to be the same, so that a pointer derived from it is not null. Two
+    /// indexed lookups.
+    pub(in crate::kernel) fn allocation_known_nonnull(&self, allocation: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let admitted = &self.equality_graph.admitted;
+        let nonnull = |address: &Address| {
+            admitted
+                .nonnull_allocations
+                .contains(&address.object_identity())
+        };
+        nonnull(allocation) || nonnull(&admitted.provenance_graph.representative(allocation))
     }
 
     /// `same_allocation(p, q)` holds: both pointers are not null and their
@@ -4038,11 +4059,7 @@ impl PureFactContext {
             .admitted
             .pointer_equalities
             .with_value(key);
-        self.equality_graph.admitted.provenance_graph.insert(
-            left.provenance(),
-            right.provenance(),
-            |a, _| a.clone(),
-        );
+        self.join_provenances(left.provenance(), right.provenance());
         if left.bounds().is_none()
             && right.bounds().is_none()
             && !left.bounds_are_known()
@@ -4593,6 +4610,15 @@ impl PureFactContext {
     /// The pointers with at least one exact alias, in pointer order.
     pub(crate) fn exactly_aliased_pointers(&self) -> impl ExactSizeIterator<Item = &Address> {
         self.equality_graph.exactly_aliased_pointers()
+    }
+
+    /// The pointers a constant displacement from `pointer`, itself included,
+    /// that a fact states equal to another. Visits those alone.
+    pub(in crate::kernel) fn aliased_pointers_on_line_of(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<Item = &Address> {
+        self.equality_graph.aliased_pointers_on_line_of(pointer)
     }
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
@@ -6906,6 +6932,7 @@ impl PureFactContext {
     }
 
     /// Project a held resource's body using the domains its fold established.
+    /// They include that every cell an operand of the body reads was written.
     /// Ordinary entry requirements and new folds keep their domain obligations.
     pub fn assume_held_resource_domains(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
