@@ -231,6 +231,10 @@ pub struct PreparedExecution {
     /// at that path selects it by signature.
     pub overload_paths: std::collections::BTreeMap<String, String>,
     pub rust_enums: rust::EnumInstances,
+    /// The type parameters each function a Rust import defines or declares
+    /// bounds by `Copy`, by its name.
+    pub rust_copy_parameters:
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub rust_binding_conversions: std::collections::BTreeSet<crate::kernel::RustObjectConversion>,
     pub cpp_binding_conversions: std::collections::BTreeSet<crate::kernel::CppObjectConversion>,
     /// The virtual methods each polymorphic C++ class declares, by its name;
