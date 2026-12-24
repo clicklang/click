@@ -420,6 +420,7 @@ local libc++ copy, which is not included.
 | 314 | 3 | SEVERE two equal string literals, each folded into its own resource, are taken as separate: a `run()` comparing them is proved to return 0, gcc and clang return 1; `soundness-repro/314` | a folded resource does not remember that its bytes may be a shared literal | open |
 | 315 | 24 | SEVERE a function may hand back a string literal as owned memory (`produces result[0..1]`): the caller writes it and `run()` is proved to return 7 with no proof written; compiled it crashes. Also two calls give the same pointer though `p == q` is proved false; `soundness-repro/315` | a function holds its literals' bytes as owned (same root as 314) | open; lane 24 tries holding them as a view |
 | 316 | 21 | SEVERE a call that hands back unwritten memory reached only through a loaded pointer inside a consumed resource (`box(p)` with `p->d == d`, or a list's `next`) keeps the record that `*d` was written, so a read of it verifies | the forgetting in 301 follows stated names, not loads inside a consumed resource | open; lane 21 after 303+301; on master and 65335b23 |
+| 317 | 3 | `memcpy` may put a byte other than 0 or 1 into a `_Bool` field that is not at the start of the destination; `r == 0 or r == 1` is proved and gcc -O0 returns 0; `soundness-repro/317` | the bool check looks only at the destination's first address | open; lane 4 |
 
 ## Large findings
 
@@ -2042,3 +2043,4 @@ generated in resource bodies. Speed not measured.
 - 19:55 (real): lane 21 merge with #7808 written, not built (v120; clears other names in both cases, ~27 lines). 309 final candidate 55a0a6b4; lane 20 prepares merge with 1c5aa7f8.
 - 19:55 (real): #7752 b9ff2e9d: fifth refused kind is WIDER than user approved (most Rust functions copied to a different source path refused, not only with locals; 22 of 23 designs). ASKED USER: merge as is + follow-up fix (recommended) or fix first. Lane 10 merges #7808.
 - 20:00 (real): #7892 merged. #7880: small repair fails (16 are 303); revert being readied; ASKED USER: hold the revert and wait for the combination, revert if it is not merged by tonight 6 PM Pacific. Timing 7827/303 no slowdown.
+- 20:06 (real): row 317 new (older than #7808). #7808 attack: nothing false from its own rules yet; lane 21's q = id(a) program is refused on master.
