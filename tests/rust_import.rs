@@ -6218,18 +6218,23 @@ fn borrow::f() -> u32 {
             "    unfold(",
             "    instantiate(forall (v: Box<u32>) { v == at(statement(2).call(0).entry, v) }, b);\n    unfold(",
         );
-    let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
-        .err()
-        .expect("a generic function cannot keep every value unchanged");
-    let report = error.report();
-    assert!(
-        report.contains("reads a quantified value at another program point"),
-        "{report}"
-    );
+    // A `Copy` bound the Rust source does not have changes nothing.
+    let bounded = invalid.replace("fn borrow::g<T>", "fn borrow::g<T: Copy>");
+    assert_ne!(bounded, invalid);
+    for invalid in [invalid, bounded] {
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a generic function cannot keep every value unchanged");
+        let report = error.report();
+        assert!(
+            report.contains("reads a quantified value at another program point"),
+            "{report}"
+        );
+    }
 }
 
 // The value a clause reads at another point needs an origin in the entry
-// state: a by-value parameter, an `old` place, or a `result` equal to one.
+// state: a by-value parameter, `old(*p)`, or a `result` equal to one.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust optional owner contracts"]
@@ -6292,6 +6297,28 @@ fn charon_a_quantified_owner_read_at_a_point_states_its_origin() {
         .expect_err("a result of unknown origin")
         .report();
     assert!(report.contains("reads a quantified value"), "{report}");
+
+    // `old(*slot)` is a value the reference borrows. `slot[1]` is a place the
+    // call does not hold, which another parameter may write through.
+    let take = "    ensures *slot == Option<Box<T>>::None;";
+    for (place, accepted) in [("*slot", true), ("slot[1]", false), ("*(slot + 1)", false)] {
+        let written = source.replacen(
+            take,
+            &format!(
+                "{take}\n    ensures forall (v: Option<Box<T>>) {{ old({place}) == v implies true or v == old(v) }};"
+            ),
+            1,
+        );
+        assert_ne!(written, source);
+        let result = ProgramVerificationSession::new_program_prepared(&written, &prepared);
+        let report = result.err().map(|error| error.report()).unwrap_or_default();
+        assert_eq!(
+            report.contains("reads a quantified value at another program point"),
+            !accepted,
+            "{place}: {report}"
+        );
+        assert!(!accepted || report.is_empty(), "{place}: {report}");
+    }
 
     // A predicate cannot hide the read from the contract that calls it.
     with(

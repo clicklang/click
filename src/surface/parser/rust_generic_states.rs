@@ -8,22 +8,32 @@
 //! quantified `v` is any value, so a clause may read it at another point only
 //! after a premise says which value of the entry state it came from, as in
 //! `o == Option<T>::Some(v) implies result == old(v)`. The origin is a
-//! by-value parameter, an `old` place, or a `result` another clause equates
-//! to one of these; a `result` alone may be a value the call made.
+//! by-value parameter, `old(*p)` for a reference parameter `p`, or a `result`
+//! another clause equates to one of these: Rust lets nothing else write what
+//! such a value owns. A `result` alone may be a value the call made, and
+//! another place, `old(p[1])`, one the call does not hold.
 use crate::kernel::{BindingName, ProgramExpression};
 use crate::surface::lowering::{
     collect_click_proposition_referenced_bindings, collect_contract_expression_referenced_bindings,
 };
 use crate::surface::validation::AnalysisInput;
 use crate::surface::{
-    ClickType, ComparisonOperator, Ensure, EnsureClause, FunctionParameter, InterfaceType,
-    SyntaxProposition, SyntaxTerm,
+    CUnaryOp, ClickType, ComparisonOperator, Ensure, EnsureClause, FunctionParameter,
+    InterfaceType, SyntaxProposition, SyntaxTerm,
 };
 use std::collections::BTreeSet;
 
+/// The values a function takes from its entry state.
+struct Origins {
+    /// Names of values: by-value parameters, and `result` when a clause
+    /// equates it to an entry value.
+    values: BTreeSet<BindingName>,
+    /// The reference parameters `p`, whose `old(*p)` is one.
+    references: BTreeSet<BindingName>,
+}
+
 struct Clause<'a> {
-    /// The names whose value the function took from its entry state.
-    origins: &'a BTreeSet<BindingName>,
+    origins: &'a Origins,
     /// The names a term may read at another point.
     known: BTreeSet<BindingName>,
     /// The quantified values with no stated origin.
@@ -34,11 +44,21 @@ struct Clause<'a> {
 /// without saying where the value comes from.
 pub(super) fn reads_value_of_unknown_origin(
     ensures: &[EnsureClause],
-    by_value: &BTreeSet<BindingName>,
-    names: &BTreeSet<BindingName>,
+    parameters: &[FunctionParameter],
 ) -> bool {
     let result = BindingName::from("result");
-    let mut origins = by_value.clone();
+    let names = |reference: bool| {
+        parameters
+            .iter()
+            .filter(|parameter| parameter.interface_type().pointee().is_some() == reference)
+            .map(|parameter| BindingName::from(parameter.name()))
+            .collect::<BTreeSet<_>>()
+    };
+    let mut origins = Origins {
+        values: names(false),
+        references: names(true),
+    };
+    let mut known = &origins.values | &origins.references;
     if ensures.iter().any(|clause| match clause.ensure() {
         Ensure::Proposition(SyntaxProposition::Comparison {
             left,
@@ -47,19 +67,20 @@ pub(super) fn reads_value_of_unknown_origin(
         }) => [(left, right), (right, left)]
             .into_iter()
             .any(|(side, value)| {
-                sole_name(side).as_ref() == Some(&result) && is_entry_value(value, by_value, names)
+                sole_name(side).as_ref() == Some(&result) && origins.holds(value, &known)
             }),
         _ => false,
     }) {
-        origins.insert(result);
+        origins.values.insert(result.clone());
     }
+    known.insert(result);
     ensures.iter().any(|clause| {
         let Ensure::Proposition(proposition) = clause.ensure() else {
             return false;
         };
         Clause {
             origins: &origins,
-            known: names.clone(),
+            known: known.clone(),
             unknown: BTreeSet::new(),
         }
         .reads_unknown(AnalysisInput::Proposition(proposition))
@@ -78,7 +99,10 @@ pub(super) fn parameter_read_at_a_point<'a>(
     parameters.iter().find_map(|parameter| {
         let name = parameter.name();
         let mut clause = Clause {
-            origins: &BTreeSet::new(),
+            origins: &Origins {
+                values: BTreeSet::new(),
+                references: BTreeSet::new(),
+            },
             known: parameters
                 .iter()
                 .map(|parameter| BindingName::from(parameter.name()))
@@ -142,19 +166,28 @@ fn sole_name(term: &SyntaxTerm) -> Option<BindingName> {
     (names.len() == 1).then(|| names.pop_first()).flatten()
 }
 
-/// Whether `term` is a value the function took from its entry state: one of
-/// `origins`, or a place read there.
-fn is_entry_value(
-    term: &SyntaxTerm,
-    origins: &BTreeSet<BindingName>,
-    known: &BTreeSet<BindingName>,
-) -> bool {
-    if let SyntaxTerm::Old(place) = term {
-        let mut names = BTreeSet::new();
-        collect_contract_expression_referenced_bindings(place, &mut names);
-        return names.is_subset(known);
+impl Origins {
+    /// Whether `term` is a value of the entry state the call holds, read
+    /// through names that nothing in the clause hides.
+    fn holds(&self, term: &SyntaxTerm, known: &BTreeSet<BindingName>) -> bool {
+        let (names, name) = match term {
+            SyntaxTerm::Old(place) => match place.as_ref() {
+                SyntaxTerm::CUnary {
+                    op: CUnaryOp::Load,
+                    operand,
+                } => (&self.references, sole_name(operand)),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => {
+                    match pointer.as_ref() {
+                        ProgramExpression::Variable(name) => (&self.references, Some(name.clone())),
+                        _ => return false,
+                    }
+                }
+                value => (&self.values, sole_name(value)),
+            },
+            value => (&self.values, sole_name(value)),
+        };
+        name.is_some_and(|name| names.contains(&name) && known.contains(&name))
     }
-    sole_name(term).is_some_and(|name| origins.contains(&name) && known.contains(&name))
 }
 
 impl Clause<'_> {
@@ -224,7 +257,7 @@ impl Clause<'_> {
                 right,
             } => {
                 for (value, parts) in [(left, right), (right, left)] {
-                    if is_entry_value(value, self.origins, &self.known) {
+                    if self.origins.holds(value, &self.known) {
                         self.know_parts(parts);
                     }
                 }

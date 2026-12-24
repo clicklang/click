@@ -1425,8 +1425,6 @@ struct Parser {
     /// The type parameters of the generic `trait` block being read, `T` of
     /// `trait p::Scale<T>`: a value of one is an abstract value.
     rust_abstract_type_parameters: BTreeSet<String>,
-    /// The type parameters written `T: Copy`, whose values own nothing.
-    rust_copy_type_parameters: BTreeSet<String>,
     /// The generic Rust function instances the import declares, as the
     /// layouts give them.
     rust_generic_instances: Vec<GenericInstance>,
@@ -2479,7 +2477,6 @@ impl Parser {
             rust_trait_interface: None,
             rust_trait_type_parameters: BTreeSet::new(),
             rust_abstract_type_parameters: BTreeSet::new(),
-            rust_copy_type_parameters: BTreeSet::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
             cpp_signatures: Default::default(),
@@ -6434,28 +6431,12 @@ impl Parser {
             })
             .collect();
 
-        if self.verifies_rust()
-            && !self
-                .rust_abstract_type_parameters
-                .is_subset(&self.rust_copy_type_parameters)
-        {
-            let mut names: BTreeSet<_> = signature
-                .parameters()
-                .iter()
-                .map(|parameter| crate::kernel::BindingName::from(parameter.name()))
-                .collect();
-            let by_value = signature
-                .parameters()
-                .iter()
-                .filter(|parameter| parameter.interface_type().pointee().is_none())
-                .map(|parameter| crate::kernel::BindingName::from(parameter.name()))
-                .collect();
-            names.insert(crate::kernel::BindingName::from("result"));
-            if rust_generic_states::reads_value_of_unknown_origin(&ensures, &by_value, &names) {
+        if self.verifies_rust() && !self.rust_abstract_type_parameters.is_empty() {
+            if rust_generic_states::reads_value_of_unknown_origin(&ensures, signature.parameters())
+            {
                 return Err(self.error(format!(
                     "`{}`: a clause reads a quantified value at another program point, where a \
-                     type parameter can own memory; first say which parameter or `old` place it came \
-                     from, as in `o == Option<T>::Some(v) implies result == old(v)`",
+                     type parameter can own memory; first say which parameter it came from, as in `o == Option<T>::Some(v) implies result == old(v)`",
                     signature.name(),
                 )));
             }

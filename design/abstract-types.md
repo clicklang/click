@@ -307,9 +307,11 @@ A generic proof uses only facts true at every instantiation:
   function may write what it owns. A generic contract therefore reads such a
   value at a program point, `old(v)`, only after a premise says which value of
   the entry state it came from: `o == Option<T>::Some(v) implies result ==
-  old(v)`. The origin is a by-value parameter, an `old` place, or a `result`
-  that another clause equates to one of these. A `result` alone may be a value
-  the call made. The parser refuses the read otherwise, and refuses one inside
+  old(v)`. The origin is a by-value parameter, `old(*p)` for a reference
+  parameter `p`, or a `result` that another clause equates to one of these:
+  safe Rust lets nothing else write what such a value owns. A `result` alone
+  may be a value the call made, and `old(p[1])` is a place it does not hold.
+  The rule does not trust a sidecar's `T: Copy`. The parser refuses the read otherwise, and refuses one inside
   a generic predicate, where the contract does not show it;
 - a declared type's value is its direct part and its owned cells' values,
   so `==` stays true equality at every instantiation.
