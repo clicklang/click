@@ -303,6 +303,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "intro",
     "invariant",
     "known",
+    "law",
     "let",
     "load",
     "loop",
@@ -392,6 +393,7 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "bound-declaration",
     "bound-instance",
     "bound-operation",
+    "bound-law",
     "all",
     "and",
     "any",
@@ -1457,6 +1459,8 @@ impl ResourceWitness {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TheoremKind {
     Proved,
+    /// A conditional schema. Every concrete instance must supply a proof.
+    BoundLaw,
     /// A built-in axiom about the library's primitive operations.
     Axiom,
     /// A claim published by a library for its callers to assume.
@@ -2287,6 +2291,9 @@ pub struct StructuralClauseData {
     /// binders. The clause keeps its written spelling, which expansion
     /// prints; every lowering reads it through [`StructuralClause::resolved`].
     scope: BinderMap<SyntaxTerm>,
+    /// Obtained algebraic witnesses have no program-expression spelling.
+    /// Preserve their checked identities alongside the lexical names.
+    algebraic_scope: PersistentBinderMap<SpecAlgebraicExpression>,
     /// Resource clauses declared beside the invariants. They give the region
     /// the write and read authority of a callee contract: the body executes
     /// owning exactly these resources, and the loop's write footprint is the
@@ -10498,6 +10505,8 @@ fn binding_pointer_type(
 /// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    /// Proof being checked, including for selected verification.
+    proving: Option<&'a str>,
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
     type_bounds: &'a TypeBounds,
@@ -10575,6 +10584,7 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -10599,6 +10609,7 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
+            proving: None,
             type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
@@ -11346,8 +11357,10 @@ impl TheoremEnvironment {
     }
 
     fn insert(&mut self, definition: TheoremDefinition) {
-        self.definition_conclusions
-            .insert(&definition, self.definitions.len());
+        if !definition.is_bound_law() {
+            self.definition_conclusions
+                .insert(&definition, self.definitions.len());
+        }
         self.definitions
             .insert(definition.name().to_string(), definition);
     }
@@ -12019,7 +12032,7 @@ impl ClickFile {
     }
 
     fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
-        if theorem.is_interface_export() {
+        if theorem.is_interface_export() || theorem.is_bound_law() {
             return false;
         }
         match &self.entry_module {
@@ -12278,6 +12291,10 @@ impl TheoremDefinition {
     /// Whether this statement is assumed through a library interface.
     pub fn is_interface_export(&self) -> bool {
         self.kind == TheoremKind::InterfaceExport
+    }
+
+    pub fn is_bound_law(&self) -> bool {
+        self.kind == TheoremKind::BoundLaw
     }
 
     /// Where the parser read this theorem's clauses.
