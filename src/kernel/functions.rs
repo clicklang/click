@@ -18447,6 +18447,16 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         }));
         next.keep_memory_of(&named);
     }
+    if unfold && !witness_values.is_empty() {
+        // A fold of these arguments under another name, or under none, may
+        // close the body with the pointers seen here.
+        let key = witness_key(definition, &instance.arguments);
+        for (index, value) in witness_values.iter().enumerate() {
+            if let ProgramValue::Pointer(pointer) = value {
+                next.propose_witness(key, index, pointer.address().clone());
+            }
+        }
+    }
     Ok(ResourceInstanceRewriteResult {
         state: next,
         semantic_facts,
