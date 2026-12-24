@@ -2098,3 +2098,4 @@ generated in resource bodies. Speed not measured.
 - 21:15 (real): draft PR #7902 = combination (9f42a064 v112, lanes test a9274537); replaces #7827 (close it when merged). All eleven dispatched: lanes 7, 29, 24, 14, 4, 22, 2, 17, 16 (#7887).
 - 21:15 (real): lane 11: 9 NEW nightly Rust failures on e9a1697a (slices, adler2), suspected from master 110ffca7 (#7808/#7886/#7895), lane 11 runs plain master, lane 8 bisects. #7888 auto-merge HELD.
 - 21:15 (real): lane 21 byte-walk halving (~20 lines) = FOLLOW-UP after #7902, not in it. cJSON on a9274537 ~21:55.
+- 21:16 (real): 309: 4 charon-trial failures also on plain 110ffca7. Internal error "native byte-view cast expects a scalar object pointer operand" on plain master (representation at T=Box<u32>), lane 20 sizes fixes, local only -> user.
