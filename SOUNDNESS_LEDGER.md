@@ -1979,3 +1979,4 @@ generated in resource bodies. Speed not measured.
 - 18:52 (real): #7888 made a DRAFT until lane 20 closes the two bypasses.
 - 18:55 (real): #7827 HOLD again: lane 24 says 76febbda accepts 20 false programs master 9f9771bf refuses (fold/unfold through an equal pointer); lane 5's 189 fold programs show no difference from the repair; may be a MASTER regression. Lane 24 isolates on 2411003d / 73e66d42 / 76febbda. 7866 in merge queue.
 - 18:59 (real): pair 76febbda + 7710 8fdab2fb: rbtree 13/13, json-c 8/8, Bitcoin same, no slowdown (lane 19).
+- 18:59 (real): lane 21: 303 combination ea46b27fa8 (344 lines on 76febbda), 28/29 correct, 26/26 false refused, 20/20 byte-by-byte back; not gated. SUSPECT for the 301 regression: 8ce475016f = #7880 (merged today): trusts a record under the read's own name first. Unconfirmed.
