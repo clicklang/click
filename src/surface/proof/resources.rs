@@ -2419,8 +2419,10 @@ fn instantiate_composite_resource_body_from_definition(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<(ExecutionState, ResourceContext), String> {
+    // The body was checked where it was folded, as `unfold` assumes.
+    let held = assumptions.clone().assume_entry_clause_spans();
     let children =
-        crate::kernel::lower_composite_resource_contained(composite, compiled, state, assumptions)
+        crate::kernel::lower_composite_resource_contained(composite, compiled, state, &held)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
     // Cells are named from the state before its
     // initialization is recorded.
@@ -4207,7 +4209,10 @@ fn fold_composite_resources_on_outcome_with_facts(
                 pure_facts.assumptions(),
             )
             .map_err(refuse)?;
-            if let Some(range) = crate::kernel::composite_body_unwritten_range(
+            // A resource that is already held folded was checked by that fold,
+            // and this one creates nothing.
+            if !folded_representation_already_present
+                && let Some(range) = crate::kernel::composite_body_unwritten_range(
                 target.resource(),
                 compiled,
                 &children,

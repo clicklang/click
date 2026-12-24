@@ -161,6 +161,7 @@ pub(super) fn refinement_preserves_initialization(
     let entry = function_entry.clone().with_memory(memory);
     if call_initialization::call_input_initialization(
         &entry,
+        &entry,
         function,
         inputs.iter().filter(|input| {
             input

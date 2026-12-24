@@ -1831,6 +1831,31 @@ impl From<bool> for ReadAuthority<'_> {
 }
 
 impl ReadAuthority<'_> {
+    /// Whether the permitting entry claims the bytes at `pointer` are
+    /// written. The entry is the one the read was already matched to.
+    pub(in crate::kernel) fn reads_claimed_bytes(
+        self,
+        memory: &SymbolicMemory,
+        pointer: &Address,
+        width: u32,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.held
+            && !memory.holds_copied_unwritten()
+            && self.supplier.is_some_and(|(resources, entry)| {
+                resources
+                    .fact(entry)
+                    .memory_range()
+                    .is_some_and(|range| match &range.written {
+                        WrittenPart::Unknown => false,
+                        WrittenPart::All => true,
+                        WrittenPart::Window(..) => range.written_part().is_some_and(|part| {
+                            assumptions.kept_range_holds_access(&part, pointer, width)
+                        }),
+                    })
+            })
+    }
+
     /// Whether the permitting entry holds none of the `size` bytes at `object`.
     pub(in crate::kernel) fn is_apart_from(
         self,
@@ -5781,6 +5806,118 @@ impl ResourceContext {
     /// field widths under one base, nominate the owner of the first byte.
     /// Borrowed views remain eligible only in singleton buckets. The caller
     /// still has to check that the member covers the complete access.
+    /// Whether every written-bytes claim here is also made, of the same
+    /// bytes, by `other`.
+    pub(in crate::kernel) fn makes_no_claim_missing_from(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.storage, &other.storage)
+            || self.facts().iter().all(|fact| {
+                crate::instrumentation::record_deterministic_work(1);
+                fact.memory_range().is_none_or(|range| match &range.written {
+                    WrittenPart::Unknown => true,
+                    WrittenPart::All => other
+                        .unique_memory_range_with_base(range.base())
+                        .is_some_and(|held| {
+                            held == range && matches!(held.written, WrittenPart::All)
+                        }),
+                    WrittenPart::Window(start, end) => other
+                        .unique_memory_range_with_base(range.base())
+                        .is_some_and(|held| {
+                            held == range
+                                && matches!(&held.written, WrittenPart::Window(from, to)
+                                    if from == start && to == end)
+                        }),
+                })
+            })
+    }
+
+    /// This context with the claim that `written`'s bytes are written, on
+    /// the entries named from the same base. `written` is a range a checked
+    /// clause claims; one that claims nothing changes nothing.
+    pub(in crate::kernel) fn with_claimed_written(mut self, written: &MemoryRange) -> Self {
+        if !matches!(written.written, WrittenPart::All) {
+            return self;
+        }
+        let Some(entries) = self.storage.index.memory_by_base.get(written.base()).cloned() else {
+            return self;
+        };
+        if entries.len() > Self::BASE_ENTRY_LIMIT {
+            return self;
+        }
+        for entry in entries.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let mut fact = self.fact(*entry).clone();
+            let (ResourceFact::Own(Resource::Memory(range), _)
+            | ResourceFact::View(Resource::Memory(range))) = &mut fact
+            else {
+                continue;
+            };
+            if !matches!(range.written, WrittenPart::Unknown)
+                || range.element_width != written.element_width
+                || range.kind != written.kind
+            {
+                continue;
+            }
+            // A window may lie outside the range: it says which bytes are
+            // written, not which are held.
+            range.written = if range == written {
+                WrittenPart::All
+            } else {
+                WrittenPart::Window(written.start_bound.clone(), written.end_bound.clone())
+            };
+            let storage = std::sync::Arc::make_mut(&mut self.storage);
+            storage.facts.insert(*entry, fact);
+            // A materialized listing would hold the entry without its claim.
+            storage.materialized = std::sync::OnceLock::new();
+        }
+        self
+    }
+
+    /// This context with the claims `holder` makes about the bytes `returned`
+    /// names. Both describe one memory, so a claim true of it in one is true
+    /// in the other.
+    pub(in crate::kernel) fn with_claims_of(mut self, holder: &Self, returned: &Self) -> Self {
+        for range in returned.iter().filter_map(ResourceFact::memory_range) {
+            let claims = holder
+                .memory_ranges_with_base(range.base())
+                .filter_map(MemoryRange::written_part)
+                .collect::<Vec<_>>();
+            for claim in claims {
+                self = self.with_claimed_written(&claim);
+            }
+        }
+        self
+    }
+
+    /// The ranges named from `base`, whether owned or viewed, or none when
+    /// more are held than [`Self::BASE_ENTRY_LIMIT`].
+    pub(in crate::kernel) fn memory_ranges_with_base<'a>(
+        &'a self,
+        base: &Address,
+    ) -> impl Iterator<Item = &'a MemoryRange> {
+        self.storage
+            .index
+            .memory_by_base
+            .get(base)
+            .filter(|entries| entries.len() <= Self::BASE_ENTRY_LIMIT)
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| {
+                crate::instrumentation::record_deterministic_work(1);
+                self.fact(*entry).memory_range()
+            })
+    }
+
+    const BASE_ENTRY_LIMIT: usize = 8;
+
+    /// The one entry whose range is named from `base`, whether owned or
+    /// viewed. One indexed lookup.
+    pub(in crate::kernel) fn unique_memory_range_with_base(
+        &self,
+        base: &Address,
+    ) -> Option<&MemoryRange> {
+        self.memory_entry_with_base(base, None)?.1.memory_range()
+    }
+
     fn memory_entry_with_base(
         &self,
         base: &Address,
@@ -15233,11 +15370,17 @@ fn merge_abutting_memory_ranges(
             )
             .with_carrier_of(left)
         };
+        // Wide pieces may have been restated at another base here, where a
+        // window would not keep its meaning: only two whole claims join.
+        let joined = |range: MemoryRange| {
+            let whole = |piece: &MemoryRange| matches!(piece.written, WrittenPart::All);
+            range.claimed_written(whole(left) && whole(right))
+        };
         if equal(&middle, &next) {
-            return Some(output(first, last));
+            return Some(joined(output(first, last)));
         }
         if equal(&last, &first) {
-            return Some(output(next, middle));
+            return Some(joined(output(next, middle)));
         }
         return None;
     }
@@ -15274,11 +15417,16 @@ fn merge_abutting_memory_ranges(
         .with_carrier_of(left);
         int32_range_fits_one_span(&range, assumptions).then_some(range)
     };
-    if bitvector_operands_proven_equal(left.end_operand(), right.start_operand(), assumptions) {
-        return joined(left_start, right_end);
+    let meets = |low: &MemoryRange, high: &MemoryRange| {
+        bitvector_operands_proven_equal(low.end_operand(), high.start_operand(), assumptions)
+    };
+    if meets(left, right) {
+        return joined(left_start, right_end)
+            .map(|range| range.with_written_parts_of(left, right, meets));
     }
-    if bitvector_operands_proven_equal(right.end_operand(), left.start_operand(), assumptions) {
-        return joined(right_start, left_end);
+    if meets(right, left) {
+        return joined(right_start, left_end)
+            .map(|range| range.with_written_parts_of(right, left, meets));
     }
     None
 }
@@ -15320,7 +15468,8 @@ fn join_chain_prefix(
             prefix.element_width(),
             RangeIndexKind::Int32,
         )
-        .with_carrier_of(prefix),
+        .with_carrier_of(prefix)
+        .claimed_written(false),
     )
 }
 

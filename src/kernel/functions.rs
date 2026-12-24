@@ -5375,7 +5375,7 @@ fn execute_verified_function_applications_with_suspension(
             );
         }
         post_state.stage_memory(memory);
-        let (symbolic_initialized_bytes, produced_words, _) = match initialize_produced_memory(
+        let (symbolic_initialized_bytes, produced_words, produced) = match initialize_produced_memory(
             &entry_resource_state,
             &output_resource_state,
             interface,
@@ -5777,6 +5777,10 @@ fn execute_verified_function_applications_with_suspension(
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
+        let claimed = produced.iter().fold(return_state.resources().clone(), |held, range| {
+            held.with_claimed_written(range)
+        });
+        return_state = return_state.with_resource_context(claimed);
         return_state = with_folded_bodies_unwritten(
             return_state,
             output_resources.facts().iter(),
@@ -7891,6 +7895,7 @@ fn prepare_verified_function_call<'a>(
     let before_initialization = obligations.len();
     let initialization = match call_initialization::call_input_initialization(
         &entry_contract_state,
+        caller_state,
         contract_interface,
         transfer
             .borrowed_inputs
@@ -14688,7 +14693,11 @@ fn initialize_produced_memory(
         if byte_span == Some(0) {
             continue;
         }
-        produced_ranges.push(range.clone());
+        produced_ranges.push(range.clone().claimed_written(segment_claims_whole_cells(
+            output_resource_state,
+            segment,
+            range,
+        )));
         // Transfer checking established this output's authority and bounds.
         // Mark the same checked bytes at their unique concrete storage
         // anchor, so a descriptor-held alias initializes the original object.
@@ -24250,6 +24259,11 @@ fn function_outcome_from_body_with_resource_transfer(
     return_state.mutex_input_reservations = state.mutex_input_reservations.clone();
     return_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
     return_state.named_mutex_authorities = state.named_mutex_authorities.clone();
+    let claimed = return_state
+        .resources()
+        .clone()
+        .with_claims_of(state.resources(), &output_resources);
+    return_state = return_state.with_resource_context(claimed);
     return_state.population_access = state.population_access.clone();
     return_state.observed_population_families = state.observed_population_families;
     return_state.restore_population_creation_after_call(
@@ -25524,9 +25538,10 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub use call_initialization::{memory_range_is_initialized, with_unwritten_range};
+pub use call_initialization::{held_range_is_written, range_is_stated_defined, memory_range_is_initialized, with_unwritten_range};
 pub(in crate::kernel) use call_initialization::{
-    new_marks_touch_only_folded_memory, with_folded_bodies_unwritten,
+    new_marks_touch_only_folded_memory, segment_claims_whole_cells,
+    with_folded_bodies_unwritten,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     read_may_meet_unwritten_object, read_meets_unwritten_storage_through_an_alias,

@@ -6917,6 +6917,15 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
     }
 
+    pub(crate) fn check_written_claims(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
+    }
+
+    pub(crate) fn should_check_written_claims(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
+    }
+
     pub(crate) fn should_assume_held_resource_domains(&self) -> bool {
         self.reasoning_policy
             .contains(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)

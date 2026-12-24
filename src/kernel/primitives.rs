@@ -5890,6 +5890,23 @@ impl Ord for SegmentValueRuns {
     }
 }
 
+/// The bytes of a held range that a plain memory clause claims are written.
+/// A contract's plain clause claims it at function entry and at a call's
+/// return, a resource body's at its unfold, and a loop's where the state before the
+/// loop shows it; each was checked where the claim was made. Written bytes
+/// stay written while the range is held, except under a copy of unwritten
+/// bytes, which [`HeapMemory::holds_copied_unwritten`] records.
+#[derive(Clone, Debug, Default)]
+pub(super) enum WrittenPart {
+    #[default]
+    Unknown,
+    /// Every byte, so also every byte of any part of the range.
+    All,
+    /// The elements between two endpoints read as the range's own bounds are.
+    /// They may lie outside the range, which then holds only some of them.
+    Window(StoredMachineTerm, StoredMachineTerm),
+}
+
 #[derive(Clone, Debug)]
 pub struct MemoryRange {
     pub(super) base: Address,
@@ -5923,6 +5940,9 @@ pub struct MemoryRange {
     /// nothing about the bytes, so a folded resource that holds them gives
     /// authority to read them only where the memory records them unwritten. Like the coverage, no part of the identity.
     pub(super) promises_no_value: bool,
+    /// Which of the range's bytes a checked claim says are written. Evidence
+    /// only, and no part of the identity: see [`WrittenPart`].
+    pub(super) written: WrittenPart,
     /// For the whole object of a symbolic layout, `[p, p + sizeof(L))`, the
     /// fields of `L` taken out of it, sorted: the range holds the object's
     /// bytes but theirs. Empty for every other range. Only the field rules
@@ -9928,6 +9948,9 @@ pub(super) struct HeapMemory {
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
     pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    /// Some byte copy may have replaced written bytes by unwritten ones, so
+    /// no held clause is evidence that its bytes are still written.
+    pub(super) holds_copied_unwritten: bool,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -17425,6 +17448,8 @@ impl ReasoningPolicy {
     pub(super) const ASSUME_ENTRY_CLAUSE_SPANS: Self = Self(1 << 8);
     /// A held resource carries the arithmetic domains established by its fold.
     pub(super) const ASSUME_HELD_RESOURCE_DOMAINS: Self = Self(1 << 9);
+    /// Evaluate a plain clause as claiming only bytes the state shows written.
+    pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 15);
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
     pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);

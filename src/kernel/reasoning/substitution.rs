@@ -7566,6 +7566,7 @@ fn substitute_bitvector_variable_in_memory_contents(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects
@@ -7983,6 +7984,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects

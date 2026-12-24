@@ -3084,6 +3084,7 @@ impl MemoryRange {
             kind,
             formation_coverage: Default::default(),
             promises_no_value: false,
+            written: WrittenPart::Unknown,
             holes: Default::default(),
         }
     }
@@ -3273,6 +3274,78 @@ impl MemoryRange {
         self.formation_coverage = source.formation_coverage.clone();
         self.typed_carrier = source.typed_carrier;
         self.carrier = source.carrier.clone();
+        self.written = match &source.written {
+            // A window keeps its meaning only over the same coordinates.
+            WrittenPart::Window(..)
+                if self.base != source.base
+                    || self.element_width != source.element_width
+                    || self.kind != source.kind =>
+            {
+                WrittenPart::Unknown
+            }
+            written => written.clone(),
+        };
+        self
+    }
+
+    /// The part of this range a checked claim says is written.
+    pub(in crate::kernel) fn written_part(&self) -> Option<Self> {
+        let (start, end) = match &self.written {
+            WrittenPart::Unknown => return None,
+            WrittenPart::All => return Some(self.clone()),
+            WrittenPart::Window(start, end) => (start.clone(), end.clone()),
+        };
+        let mut part = self.clone();
+        part.start_bound = start;
+        part.end_bound = end;
+        part.written = WrittenPart::All;
+        Some(part)
+    }
+
+    /// `joined`, made of `self` and the abutting `other` over one base, holds
+    /// the written bytes of both. One window describes the result: the two
+    /// join where they meet, and otherwise the first one found stands.
+    pub(in crate::kernel) fn with_written_parts_of(
+        mut self,
+        first: &Self,
+        second: &Self,
+        meets: impl Fn(&Self, &Self) -> bool,
+    ) -> Self {
+        self.written = match (&first.written, &second.written) {
+            (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
+            _ => match (first.written_part(), second.written_part()) {
+                (Some(low), Some(high)) if meets(&low, &high) => {
+                    WrittenPart::Window(low.start_bound, high.end_bound)
+                }
+                (Some(part), _) | (None, Some(part)) => {
+                    WrittenPart::Window(part.start_bound, part.end_bound)
+                }
+                (None, None) => WrittenPart::Unknown,
+            },
+        };
+        self
+    }
+
+    /// Whether the facts decide that this range holds no element.
+    pub(in crate::kernel) fn is_empty_under(&self, assumptions: &PureFactContext) -> bool {
+        !self.has_wide_bounds()
+            && assumptions.decide_boolean_operand(
+                crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
+                    self.end_operand(),
+                    self.start_operand(),
+                )
+                .producer_view(),
+            ) == Some(true)
+    }
+
+    /// This range with the claim that every byte of it is written.
+    pub(in crate::kernel) fn claimed_written(mut self, claimed: bool) -> Self {
+        self.written = if claimed {
+            WrittenPart::All
+        } else {
+            WrittenPart::Unknown
+        };
         self
     }
 
@@ -3614,6 +3687,11 @@ impl MemoryRange {
             }
         };
         Self {
+            written: match &self.written {
+                // A window is read from the base it was stated over.
+                WrittenPart::Window(..) if base != self.base => WrittenPart::Unknown,
+                written => written.clone(),
+            },
             start_bound: bound(start),
             end_bound: bound(end),
             base,

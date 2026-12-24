@@ -1991,6 +1991,12 @@ fn evaluate_retained_memory_load_case(
             read_authority,
             assumptions,
         ) || purpose == LoadPurpose::Logical
+            || read_authority.reads_claimed_bytes(
+                memory,
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
             || written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
             || assumptions.has_memory_read_defined_evidence(
                 written,
@@ -2502,6 +2508,12 @@ fn evaluate_retained_memory_load_case(
     let source_memory = memory;
     let may_read_unwritten_heap = || {
         purpose != LoadPurpose::Logical
+            && !read_authority.reads_claimed_bytes(
+                source_memory,
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
             && ((source_memory.is_uninitialized_heap_address(
                 &pointer,
                 value_type.byte_width(),
@@ -3173,6 +3185,12 @@ fn finish_unresolved_load(
                 assumptions,
             ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
+        && !read_authority.reads_claimed_bytes(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
     {
         owe_initialized_read(

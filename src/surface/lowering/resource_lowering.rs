@@ -444,7 +444,8 @@ pub(in crate::surface) fn initial_call_state(
         let memory = state
             .memory()
             .clone()
-            .with_uninitialized_object(destination, layout.size_bytes());
+            .with_uninitialized_object(destination, layout.size_bytes())
+            .distrusting_written_claims();
         state = state.with_memory(memory);
     }
     if parameters

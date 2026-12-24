@@ -25,6 +25,8 @@ const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 /// indeterminate bytes of an object representation.
 pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
+    // The state that still holds what the call lends or gives away.
+    holder: &ExecutionState,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
     representation_copy: bool,
@@ -69,6 +71,9 @@ pub(super) fn call_input_initialization<'a>(
             segment.and_then(MemorySegment::value_runs),
             assumptions,
         ) {
+            continue;
+        }
+        if held_range_is_written(holder, range, assumptions) {
             continue;
         }
         let clause = match input.clause_position {
@@ -136,7 +141,8 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
             )
             && !segment.is_some_and(|segment| {
                 symbolic_range_is_defined(state, names, segment, range, assumptions)
-            }))
+            })
+            && !held_range_is_written(state, range, assumptions))
         .then_some(range)
     })
 }
@@ -330,6 +336,106 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
         | ProgramExpression::Subtract(pointer, _) => root_parameter(pointer),
         _ => None,
     }
+}
+
+/// Whether a plain clause over `range` claims every byte of it: a struct's
+/// padding holds no value, so a clause over structs claims less.
+pub(in crate::kernel) fn segment_claims_whole_cells(
+    names: &ExecutionState,
+    segment: &MemorySegment,
+    range: &MemoryRange,
+) -> bool {
+    !segment.is_uninitialized()
+        && crate::kernel::eval::program_expression_pointee_type(names, &segment.base).is_some_and(
+            |cell| {
+                (cell.is_thin_pointer() || cell.is_bool_or_numeric())
+                    && cell.byte_width() == range.element_width()
+                    && segment
+                        .value_runs()
+                        .is_none_or(|runs| runs == [(0, cell.byte_width())])
+            },
+        )
+}
+
+/// Whether what the state holds shows every byte of `range` written: the
+/// written part of the clause named from the same base covers it, up to one
+/// more element at its end that this function wrote itself, as a push does.
+/// One indexed lookup of the clause.
+pub fn held_range_is_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    if state.memory().holds_copied_unwritten() {
+        return false;
+    }
+    if range.is_empty_under(assumptions) {
+        return true;
+    }
+    state
+        .resources()
+        .memory_ranges_with_base(range.base())
+        .filter_map(MemoryRange::written_part)
+        .any(|part| written_part_reaches(state, &part, range, assumptions))
+}
+
+/// Whether a fact states every element of `range` defined at this state: one
+/// exact lookup for each scalar type the elements may have.
+pub fn range_is_stated_defined(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact;
+    element_types_of_width(range.element_width())
+        .iter()
+        .any(|cell| assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, *cell)))
+}
+
+/// Whether `part`, which is written, covers `range` up to one more element at
+/// its end that this function wrote itself.
+fn written_part_reaches(
+    state: &ExecutionState,
+    part: &MemoryRange,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::assumptions::{index_binary, index_comparison};
+    use crate::kernel::primitives::memory_range_covers;
+    if memory_range_covers(part, range, assumptions) {
+        return true;
+    }
+    if part.has_wide_bounds() || range.has_wide_bounds() {
+        return false;
+    }
+    let holds = |order: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    };
+    let one = SharedMachineIntegerTerm::literal(MachineIntegerType::Int32, 1);
+    let next = index_binary(MachineBinaryOp::Add, part.end_operand(), one.operand_view());
+    let width = range.element_width();
+    width == part.element_width()
+        && holds(index_comparison(
+            CompareRelation::LessEqual,
+            part.start_operand(),
+            range.start_operand(),
+        ))
+        && holds(index_comparison(
+            CompareRelation::Equal,
+            next.operand_view(),
+            range.end_operand(),
+        ))
+        && written(
+            state.memory(),
+            &crate::kernel::range_element_address(
+                part.base(),
+                part.end_operand(),
+                width,
+                RangeIndexKind::Int32,
+            ),
+            width,
+            assumptions,
+        )
 }
 
 /// Whether every byte of `range` that holds a value is initialized in

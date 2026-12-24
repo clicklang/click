@@ -1099,6 +1099,8 @@ fn loop_state_components_match_at_back_edge_inner(
         .memory()
         .heap
         .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
+        || top_state.memory().holds_copied_unwritten()
+            != next_state.memory().holds_copied_unwritten()
         || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
     {
         changed.push("heap allocation lifetime");
@@ -1735,6 +1737,7 @@ fn join_loop_exits(
     };
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
+        exit_state = exit_state.with_claims_every_arm_makes(&states);
     }
     let source_exits = exit_fact_scope.map(|_| {
         exits
@@ -4383,6 +4386,98 @@ pub(super) fn collect_loop_entry_goals(
     )
 }
 
+/// The range an invariant `forall (k: int32) { lo <= k and k < hi implies
+/// defined(base[k]) }` states written, with that claim, or `None` for an
+/// invariant of any other form.
+fn invariant_written_range(
+    state: &ExecutionState,
+    check: &LoopInvariantCheck,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<MemoryRange>> {
+    let program = |expression: &SpecExpression| match expression {
+        SpecExpression::ProgramExpression(expression) => Some(expression.clone()),
+        SpecExpression::Value(value) => Some(ProgramExpression::value(value.clone())),
+        _ => None,
+    };
+    let recognized = || {
+        let SpecProposition::ForAllInt32 { variable, body, .. } = check.proposition() else {
+            return None;
+        };
+        let SpecProposition::Implies(guard, conclusion) = &**body else {
+            return None;
+        };
+        let SpecProposition::And(lower, upper) = &**guard else {
+            return None;
+        };
+        let (
+            SpecProposition::Comparison {
+                left: low,
+                operator: ComparisonOperator::LessEqual,
+                right: from,
+            },
+            SpecProposition::Comparison {
+                left: to,
+                operator: ComparisonOperator::LessThan,
+                right: high,
+            },
+            SpecProposition::OperationDefined(SpecExpression::MemoryLoad {
+                point: SpecPoint::Current,
+                pointer,
+                value_type,
+                ..
+            }),
+        ) = (&**lower, &**upper, &**conclusion)
+        else {
+            return None;
+        };
+        let SpecExpression::PointerOffset {
+            pointer,
+            elements,
+            byte_width,
+        } = &**pointer
+        else {
+            return None;
+        };
+        let bound = SpecExpression::value(ProgramType::Int32.symbolic_binding(*variable)?);
+        let whole = (value_type.is_thin_pointer() || value_type.is_bool_or_numeric())
+            && value_type.byte_width() == *byte_width;
+        (whole && *from == bound && *to == bound && **elements == bound)
+            .then(|| {
+                Some(
+                    MemorySegment::new(program(pointer)?, program(low)?, program(high)?)
+                        .with_element_width(*byte_width),
+                )
+            })
+            .flatten()
+    };
+    let Some(segment) = recognized() else {
+        return Ok(None);
+    };
+    Ok(
+        evaluate_loop_effect_segment(state, &segment, assumptions, budget)?
+            .ok()
+            .map(|range| range.claimed_written(true)),
+    )
+}
+
+/// `state` with the bytes its loop's invariants state written claimed by the
+/// clauses that hold them.
+fn with_invariant_written_claims(
+    state: ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    let mut resources = state.resources().clone();
+    for check in invariant_checks {
+        if let Some(range) = invariant_written_range(&state, check, assumptions, budget)? {
+            resources = resources.with_claimed_written(&range);
+        }
+    }
+    Ok(state.with_resource_context(resources))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_invariant_check_obligations_with_mode(
     state: &ExecutionState,
@@ -4442,6 +4537,30 @@ fn collect_invariant_check_obligations_with_mode(
                 "loop invariant bundle",
                 "invariant obligations: lower declaration",
             );
+            // The held clause already claims these bytes written, up to one
+            // element the body wrote itself, so the declaration is owed nothing.
+            if let Some(range) =
+                invariant_written_range(state, check, &effective_assumptions, budget)?
+                && (range.is_empty_under(&effective_assumptions)
+                    || state
+                        .resources()
+                        .memory_ranges_with_base(range.base())
+                        .any(|held| {
+                            crate::kernel::primitives::memory_range_covers(
+                                held,
+                                &range,
+                                &effective_assumptions,
+                            )
+                        })
+                        && super::functions::held_range_is_written(
+                            state,
+                            &range,
+                            &effective_assumptions,
+                        ))
+            {
+                next_contexts.push((facts, obligations, guards, prepared_assumptions));
+                continue;
+            }
             let dropped_span_before = budget.dropped_range_span().is_some();
             let paths = lower_spec_proposition_at_state_with_loop_entry(
                 state,
@@ -5955,6 +6074,10 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
+    let top_state =
+        with_invariant_written_claims(top_state, invariant_checks, assumptions, budget)?;
+    let body_state =
+        with_invariant_written_claims(body_state, invariant_checks, assumptions, budget)?;
     let guard_state = with_selected_arm_views_attached(
         top_state.clone(),
         &top_state,
@@ -6214,6 +6337,7 @@ fn loop_declared_and_withheld_resources(
     budget: &mut ExecutionBudget,
     inherit_view_bindings: bool,
 ) -> ExecutionResult<Result<(ResourceContext, ResourceContext), LoopResourceFailure>> {
+    let assumptions = &assumptions.clone().check_written_claims();
     let evaluated = if inherit_view_bindings {
         super::functions::evaluate_loop_resource_context(
             entry_state,
@@ -7591,6 +7715,16 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
     }
     let mut evaluated = evaluated;
     evaluated.promises_no_value = segment.is_uninitialized();
+    let claimed = super::functions::segment_claims_whole_cells(state, segment, &evaluated);
+    // Function entry and the opening of a held body were each checked where
+    // their bytes were supplied. A loop's own clause is not, so it claims only
+    // what the state before the loop shows. Any other clause claims nothing.
+    let shown = if assumptions.should_check_written_claims() {
+        super::functions::held_range_is_written(state, &evaluated, assumptions)
+    } else {
+        assumptions.should_assume_entry_clause_spans()
+    };
+    evaluated = evaluated.claimed_written(claimed && shown);
     Ok(Ok((evaluated, facts.into())))
 }
 

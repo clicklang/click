@@ -4979,6 +4979,8 @@ impl CheckedExecutionBranch {
             arms[1].reached_state(),
             split.state.path_link(),
         );
+        let joined_state = joined_state
+            .with_claims_every_arm_makes(&[arms[0].reached_state(), arms[1].reached_state()]);
         Ok((
             Self {
                 split,

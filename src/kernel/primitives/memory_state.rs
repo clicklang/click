@@ -5392,6 +5392,16 @@ impl SymbolicMemory {
             })
     }
 
+    /// A constructor's plain clauses name storage it has yet to write.
+    pub fn distrusting_written_claims(mut self) -> Self {
+        std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;
+        self
+    }
+
+    pub(in crate::kernel) fn holds_copied_unwritten(&self) -> bool {
+        self.heap.holds_copied_unwritten
+    }
+
     pub(in crate::kernel) fn has_same_unwritten_marks(&self, other: &Self) -> bool {
         self.heap.uninitialized_objects == other.heap.uninitialized_objects
     }
@@ -7156,6 +7166,9 @@ impl SymbolicMemory {
             pending_allocations,
             pending_object_classes,
             uninitialized_allocations,
+            holds_copied_unwritten: incoming
+                .iter()
+                .any(|memory| memory.memory().heap.holds_copied_unwritten),
             uninitialized_objects,
             initialized,
             zeroed_allocations,
@@ -7379,6 +7392,7 @@ impl SymbolicMemory {
         source_memory: &SymbolicMemory,
         copy: &RepresentationCopyRange,
     ) {
+        std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;
         let source_start = copy.source.offset.as_const().expect("exact source");
         let source_end = source_start + i64::from(copy.bytes);
         let destination_start = copy
@@ -12779,6 +12793,21 @@ impl ExecutionState {
             }
             memory
         })
+    }
+
+    /// A joined state keeps one arm's clauses, which are compared without
+    /// what they claim is written. Unless every arm claims as much, no clause
+    /// of the join is evidence. Arms that share their resources cost one
+    /// comparison; others cost the clauses that claim something.
+    pub(crate) fn with_claims_every_arm_makes(self, arms: &[&Self]) -> Self {
+        let shared = arms.iter().all(|arm| {
+            !arm.memory().holds_copied_unwritten()
+                && arms[0].resources.makes_no_claim_missing_from(&arm.resources)
+        });
+        if shared || self.memory().holds_copied_unwritten() {
+            return self;
+        }
+        self.with_same_bytes(SymbolicMemory::distrusting_written_claims)
     }
 
     /// Install at this point a view of its memory that `change` makes without
