@@ -7443,26 +7443,32 @@ impl SymbolicMemory {
         source_memory: &SymbolicMemory,
         copy: &RepresentationCopyRange,
     ) {
-        let source_start = copy.source.offset.as_const().expect("exact source");
-        let source_end = source_start + i64::from(copy.bytes);
-        let destination_start = copy
-            .destination
-            .offset
-            .as_const()
-            .expect("exact destination");
-        let at = |offset| copy.source.with_offset(AddressOffset::constant(offset));
+        let (destination, source, bytes) = match copy {
+            RepresentationCopyRange::Exact {
+                destination,
+                source,
+                bytes,
+            } => (destination, source, bytes),
+            RepresentationCopyRange::Holes {
+                destinations,
+                bytes,
+                unwritten,
+            } => {
+                self.leave_copied_holes_unwritten(destinations, *bytes, unwritten);
+                return;
+            }
+        };
+        let source_start = source.offset.as_const().expect("exact source");
+        let source_end = source_start + i64::from(*bytes);
+        let destination_start = destination.offset.as_const().expect("exact destination");
+        let at = |offset| source.with_offset(AddressOffset::constant(offset));
         let mut initialized = self.heap.initialized.clone();
         initialized
-            .copy_exact_range_from(
-                &source_memory.heap.initialized,
-                &copy.source,
-                &copy.destination,
-                copy.bytes,
-            )
+            .copy_exact_range_from(&source_memory.heap.initialized, source, destination, *bytes)
             .expect("checked representation copy range");
-        initialized.forget_symbolic_offsets(&copy.destination.base);
+        initialized.forget_symbolic_offsets(&destination.base);
         let mut record = |start: i64, bytes| {
-            let address = copy.destination.with_offset(AddressOffset::constant(
+            let address = destination.with_offset(AddressOffset::constant(
                 destination_start + (start - source_start),
             ));
             initialized.record(&address, bytes);
@@ -7488,18 +7494,52 @@ impl SymbolicMemory {
         }
         let heap = Arc::make_mut(&mut self.heap);
         heap.initialized = initialized;
-        if !copy.destination.base.is_local_block() {
+        if !destination.base.is_local_block() {
             // A zeroed allocation, for example, may not already have an
             // unwritten marker. The copy creates an initialization history
             // for the destination span even in that case.
             let width = heap
                 .uninitialized_objects
-                .get(&copy.destination)
+                .get(destination)
                 .copied()
                 .unwrap_or(0)
-                .max(copy.bytes);
+                .max(*bytes);
             heap.uninitialized_objects
-                .insert(copy.destination.clone(), width);
+                .insert(destination.clone(), width);
+        }
+    }
+
+    /// The bytes a copy took from unwritten ones are unwritten under every
+    /// name of the destination; it wrote all the others.
+    fn leave_copied_holes_unwritten(
+        &mut self,
+        destinations: &[Address],
+        bytes: u32,
+        unwritten: &[(u32, u32)],
+    ) {
+        let heap = Arc::make_mut(&mut self.heap);
+        for name in destinations {
+            for &(offset, length) in unwritten {
+                heap.initialized
+                    .forget_in_object(&name.offset_by_bytes(offset), length);
+            }
+        }
+        let Some(destination) = destinations.first() else {
+            return;
+        };
+        let mut written = 0;
+        for &(offset, length) in unwritten.iter().chain([&(bytes, 0)]) {
+            heap.initialized
+                .record(&destination.offset_by_bytes(written), offset - written);
+            written = offset + length;
+        }
+        if !destination.base.is_local_block() {
+            for &(offset, length) in unwritten {
+                let hole = destination.offset_by_bytes(offset);
+                let known = heap.uninitialized_objects.get(&hole).copied();
+                heap.uninitialized_objects
+                    .insert(hole, known.unwrap_or(0).max(length));
+            }
         }
     }
 

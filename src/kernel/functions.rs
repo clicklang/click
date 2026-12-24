@@ -3402,6 +3402,7 @@ fn representation_copy_initialization(
     values: &[ProgramValue],
     effect: RepresentationCopyEffect,
     inputs: &[CheckedResourceFact],
+    caller: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
     let refusal = || {
@@ -3433,6 +3434,17 @@ fn representation_copy_initialization(
     ) {
         return Ok(None);
     }
+    if let Some(copy) = copy_with_holes(
+        memory,
+        point,
+        source,
+        destination,
+        source_view,
+        caller,
+        assumptions,
+    ) {
+        return Ok(Some(copy));
+    }
     if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
         return Err(refusal());
     }
@@ -3446,11 +3458,50 @@ fn representation_copy_initialization(
             .and_then(|start| start.checked_add(i64::from(bytes)))
             .ok_or_else(refusal)?;
     }
-    Ok(Some(RepresentationCopyRange {
+    Ok(Some(RepresentationCopyRange::Exact {
         destination: destination.clone(),
         source: source.clone(),
         bytes,
     }))
+}
+
+/// A copy whose source is initialized but for unwritten objects at known
+/// places in it, such as a struct's padding.
+fn copy_with_holes(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    destination: &Address,
+    source_view: &MemoryRange,
+    caller: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Option<RepresentationCopyRange> {
+    let bytes = source_view.constant_byte_count()?;
+    let unwritten = unwritten_overlap::unwritten_runs_at(memory, source, bytes, assumptions);
+    if unwritten.is_empty() {
+        return None;
+    }
+    let mut written = Vec::new();
+    let mut end = 0;
+    for &(offset, length) in unwritten.iter().chain([&(bytes, 0)]) {
+        if offset > end {
+            written.push((end, offset - end));
+        }
+        end = offset + length;
+    }
+    call_initialization::copied_runs_are_initialized(
+        memory,
+        point,
+        source_view,
+        &written,
+        caller,
+        assumptions,
+    )
+    .then(|| RepresentationCopyRange::Holes {
+        destinations: unwritten_overlap::base_spellings(destination, assumptions),
+        bytes,
+        unwritten,
+    })
 }
 
 /// Transfers initialized typed cells across a recognized byte-copy call.
@@ -4103,6 +4154,7 @@ fn execute_verified_function_applications_with_suspension(
                     .expect("representation copy arguments"),
                 effect,
                 &transfer.borrowed_inputs,
+                caller_state.resources(),
                 &effective_assumptions,
             ) {
                 Ok(copy) => copy,

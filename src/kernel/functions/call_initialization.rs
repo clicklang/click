@@ -137,6 +137,27 @@ pub(super) fn representation_copy_source_is_initialized(
     check_range_initialization(memory, point, range, None, None, assumptions, true)
 }
 
+/// Whether the bytes of `range` at `runs` are initialized, asked as a call's
+/// input is.
+pub(super) fn copied_runs_are_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    runs: &[(u32, u32)],
+    caller: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    check_range_initialization(
+        memory,
+        point,
+        range,
+        Some(runs),
+        Some(caller),
+        assumptions,
+        true,
+    )
+}
+
 fn check_range_initialization(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,

@@ -38,6 +38,46 @@ fn object_may_meet(
     same_root(bases, object).any(|base| !proven_apart(base, range, object, size, assumptions))
 }
 
+/// The parts of the `bytes` at `pointer` that unwritten objects at a known
+/// distance from it hold, as offsets and lengths in order, merged.
+pub(super) fn unwritten_runs_at(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> Vec<(u32, u32)> {
+    let mut runs = Vec::new();
+    for base in base_spellings(pointer, assumptions) {
+        for (object, size) in memory.unwritten_objects_in_block(&base.base) {
+            let Some(at) = object
+                .offset_from_base(&base)
+                .and_then(|distance| distance.as_const())
+            else {
+                continue;
+            };
+            let start = at.clamp(0, i64::from(bytes));
+            let end = at
+                .saturating_add(i64::from(size))
+                .clamp(0, i64::from(bytes));
+            if start < end {
+                let inside = |place: i64| u32::try_from(place).expect("clamped to the copy");
+                runs.push((inside(start), inside(end)));
+            }
+        }
+    }
+    runs.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::new();
+    for (start, end) in runs {
+        match merged.last_mut() {
+            Some((from, length)) if start <= *from + *length => {
+                *length = (*length).max(end - *from);
+            }
+            _ => merged.push((start, end - start)),
+        }
+    }
+    merged
+}
+
 /// The spellings that name `object`'s own pointer.
 fn same_root<'a>(bases: &'a [Address], object: &Address) -> impl Iterator<Item = &'a Address> {
     bases

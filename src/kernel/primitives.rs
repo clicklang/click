@@ -7635,12 +7635,22 @@ pub struct RepresentationCopyEffect {
     pub bytes_argument: usize,
 }
 
-/// An exact byte span of a checked representation copy whose source may
-/// contain unwritten bytes.
-pub(super) struct RepresentationCopyRange {
-    pub(super) destination: Address,
-    pub(super) source: Address,
-    pub(super) bytes: u32,
+/// A checked representation copy whose source may contain unwritten bytes.
+pub(super) enum RepresentationCopyRange {
+    /// An exact span: the destination takes the source's own records.
+    Exact {
+        destination: Address,
+        source: Address,
+        bytes: u32,
+    },
+    /// The copied bytes are initialized except those at `unwritten`, offsets
+    /// and lengths in order. `destinations` are the names the facts give the
+    /// destination, its own first.
+    Holes {
+        destinations: Vec<Address>,
+        bytes: u32,
+        unwritten: Vec<(u32, u32)>,
+    },
 }
 
 /// A contract supplied for a C function whose implementation is outside the
