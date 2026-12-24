@@ -215,25 +215,17 @@ fn same_algebraic_cell(
     };
     let framed = |old: &ProgramPoint, new: &ProgramPoint| {
         let current = new.seen_memory();
-        let Some(step) = current.derivation() else {
+        let Some(step) = new.path_link().recorded_call_havoc(&current) else {
             return false;
         };
-        let MemoryDerivation::CallHavoc { base, .. } = step.as_ref() else {
-            return false;
-        };
+        crate::instrumentation::record_deterministic_work(1);
+        let base = step.base();
         let holds_old = old.seen_memory() == *base
             || matches!(base.memory().known_value(cell),
             Some(ProgramValue::Parameter(term)) if term.algebraic_type == *ty
                 && matches!(&term.node, AlgebraicTermNode::MemoryLoad { point, pointer }
                     if point == old && pointer.as_ref() == cell));
-        holds_old
-            && typed_read_has_same_memory_source(
-                base.memory(),
-                current.memory(),
-                cell,
-                width,
-                assumptions,
-            )
+        holds_old && step_preserves_typed_read(&step, &current, cell, width, assumptions)
     };
     framed(a, b) || framed(b, a)
 }
@@ -3903,32 +3895,42 @@ pub(super) fn typed_read_has_same_memory_source(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
+    let before = intern_memory_ref(before);
+    let current = intern_memory_ref(after);
+    crate::instrumentation::record_deterministic_work(1);
+    if current == before {
+        return true;
+    }
+    let Some(step) = current.derivation() else {
+        return false;
+    };
+    // Only the named adjacent transition is implicit. Longer arguments
+    // must provide explicit intermediate read-validity facts.
+    step.base() == &before
+        && step_preserves_typed_read(&step, &current, pointer, bytes, assumptions)
+}
+
+/// Check the typed range against the selected transition. Its caller
+/// supplies the edge from the memory DAG or from the executing path.
+fn step_preserves_typed_read(
+    step: &MemoryDerivation,
+    produced: &SharedMemory,
+    pointer: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
     // Complete pointer identity needs the explicit, whole-byte separation
     // premises too, rather than only the planner's address-distinctness rungs.
     let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
     with_extended_dag_bridging(|| {
-        let before = intern_memory_ref(before);
-        let current = intern_memory_ref(after);
-        crate::instrumentation::record_deterministic_work(1);
-        if current == before {
-            return true;
-        }
-        let Some(step) = current.derivation() else {
-            return false;
-        };
-        // Only the named adjacent transition is implicit. Longer arguments
-        // must provide explicit intermediate read-validity facts.
-        if step.base() != &before {
-            return false;
-        }
         let evidence = crate::kernel::resource_tracker::step_effect::Evidence {
             assumptions,
             cross_loop_havoc: true,
         };
         matches!(
             crate::kernel::resource_tracker::step_effect::affects(
-                &step,
-                &current,
+                step,
+                produced,
                 crate::kernel::resource_tracker::TrackedResource::Cell {
                     pointer,
                     bytes: bytes.into()

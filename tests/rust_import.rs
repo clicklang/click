@@ -5692,8 +5692,13 @@ fn generic_container_prepared() -> click::languages::rust::PreparedRustImport {
 #[ignore = "nightly: whole generic-container verification takes 17.9s locally and exceeded the gate's 30s CI limit"]
 fn charon_generic_container_verifies_through_a_dyn_container() {
     let prepared = generic_container_prepared();
-    ProgramVerificationSession::new_program_prepared(GENERIC_CONTAINER_SIDECAR, &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // Reuse size's verified contract when count passes it the resource
+    // indexed by the optional head of the list.
+    verify_and_replay_rust_contract(
+        GENERIC_CONTAINER_SIDECAR,
+        &prepared,
+        "fn count(&self) -> usize {\n    } ‸by {",
+    );
 }
 
 /// The stack's `put` requiring more of the list's length than the
@@ -6353,6 +6358,33 @@ fn replay_owned_options(functions: &[&str]) {
 const OWNED_GENERICS_SIDECAR: &str =
     include_str!("../design/charon-trial/owned-generics/owned.click");
 
+/// Verify the fixture and replay the rewritten proof in the same session,
+/// with the original verified contracts of all its callees.
+#[cfg(not(feature = "fast-gate"))]
+fn verify_and_replay_rust_contract(
+    source: &str,
+    prepared: &click::languages::rust::PreparedRustImport,
+    site: &str,
+) {
+    let claim = claims::claim_prepared(source, prepared, site);
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        !expanded.contains("Box_A") && !expanded.contains("__rust_q_"),
+        "expanded proof exposed importer names: {expanded}"
+    );
+    let (line, column) = claims::position(&expanded, site);
+    let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    click::surface::without_proof_search_for_claim(&claim, || {
+        session
+            .verify_at_prepared(&expanded, line, column)
+            .map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
 // from its caller and the box it returns holds it, and `unboxed` moves it
 // back out of a box it owns. At `u32` it is nothing.
@@ -6378,8 +6410,13 @@ fn charon_owned_generics_move_what_a_value_owns() {
         )
     };
     fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
-    ProgramVerificationSession::new_program_prepared(OWNED_GENERICS_SIDECAR, p.prepared().unwrap())
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // The inner box is already in the return place during cleanup.
+    // Its resource argument must have a source expression in the proof.
+    verify_and_replay_rust_contract(
+        OWNED_GENERICS_SIDECAR,
+        &p.prepared().unwrap(),
+        "ensures result == old(*b);\n} ‸by {",
+    );
     let (verified, output) = verify(OWNED_GENERICS_SIDECAR);
     assert!(verified, "{output}");
     let produced = "    produces Box<T>(result);\n";

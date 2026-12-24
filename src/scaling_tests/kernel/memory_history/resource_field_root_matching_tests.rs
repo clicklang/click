@@ -178,7 +178,7 @@ fn algebraic_slot_work(history: usize) -> usize {
     let width = ProgramType::Parameter(parameter).byte_width();
     let cell = Address::new("slot".into(), AddressOffset::constant(0));
     let facts = PureFactContext::new();
-    let point = |m: &SymbolicMemory| ProgramPoint::at(&intern_memory_ref(m));
+    let point = ProgramPoint::starting_at;
     let base = SymbolicMemory::new().with_block("slot", width + 1);
     let old = point(&base);
     let mut base = base.store(
@@ -210,6 +210,10 @@ fn algebraic_slot_work(history: usize) -> usize {
     });
     assert!(matched);
     assert!(!same_algebraic_cell(&old, &overlap, &cell, &ty, &facts));
+    // A snapshot of those same contents, without the producing call on
+    // its path, cannot substitute a different invocation's history.
+    let detached = ProgramPoint::detached(&adjacent.seen_memory());
+    assert!(!same_algebraic_cell(&old, &detached, &cell, &ty, &facts));
     work
 }
 

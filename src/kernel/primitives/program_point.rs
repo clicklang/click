@@ -1282,11 +1282,21 @@ impl PathLink {
         if !effect.is_call_effect() || self.steps().is_some() {
             return None;
         }
-        let log = effect.steps()?;
-        (log.produced == *after
-            && log.step.base() == before
-            && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
-        .then(|| log.step.clone())
+        effect
+            .recorded_call_havoc(after)
+            .filter(|step| step.base() == before)
+    }
+
+    /// The call at the end of this path's log that produced `after`.
+    /// Different runs can intern the same output despite observing their
+    /// input cells at different points. Only this step names this input.
+    pub(in crate::kernel) fn recorded_call_havoc(
+        &self,
+        after: &SharedMemory,
+    ) -> Option<Arc<MemoryDerivation>> {
+        let log = self.steps()?;
+        (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
+            .then(|| log.step.clone())
     }
 
     /// Whether this is a contract call's effect point.

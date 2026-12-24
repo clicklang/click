@@ -5496,7 +5496,9 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
+    let derivation = point
+        .path_link()
+        .recorded_call_havoc(&point.seen_memory())?;
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),

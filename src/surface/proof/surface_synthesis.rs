@@ -7592,6 +7592,16 @@ fn spell_parameter_struct_allocation_view(
     Some(expression)
 }
 
+/// Only a source binding can name a pointer directly. A return place or
+/// compiler temporary can hold it during cleanup, but the proof names the
+/// value by its recorded expression (for example, `statement(0).result`).
+fn can_name_pointer_local(name: &crate::kernel::BindingName) -> bool {
+    !name
+        .local_id()
+        .is_some_and(|id| id.is_temporary() || id.is_return_place())
+        && has_surface_iterator_binding(name)
+}
+
 /// A C local that holds exactly this pointer names it. Several locals can
 /// hold pointers at one address, such as `rb` and a `container_of` result
 /// converted to another struct type with other bounds. The address routes
@@ -7608,7 +7618,7 @@ fn exact_pointer_holder(
             crate::instrumentation::record_deterministic_work(1);
             (held == value
                 && held.program_type() == value.program_type()
-                && has_surface_iterator_binding(name))
+                && can_name_pointer_local(name))
             .then(|| ProgramExpression::Variable(surface_local_name(name)))
         })
 }
@@ -10974,10 +10984,7 @@ fn synthesize_record_field_slot(
         .pointer_objects_at(range.base())
         .find_map(|(name, pointer)| {
             crate::instrumentation::record_deterministic_work(1);
-            if !has_surface_iterator_binding(name)
-                || name.local_id().is_some_and(|id| id.is_temporary())
-                || !range.matches_int32_range_at(pointer)
-            {
+            if !can_name_pointer_local(name) || !range.matches_int32_range_at(pointer) {
                 return None;
             }
             with_named_pointee_layout(name, parameter_binding, |layout| {
@@ -11025,8 +11032,7 @@ fn synthesize_named_member_range_base(
         .locals()
         .pointer_objects_at(range.base())
         .find_map(|(name, pointer)| {
-            if !has_surface_iterator_binding(name)
-                || name.local_id().is_some_and(|id| id.is_temporary())
+            if !can_name_pointer_local(name)
                 || pointer.program_type().pointee_width() != Some(range.element_width())
             {
                 return None;
@@ -14625,11 +14631,7 @@ fn local_element_name(
     name: &crate::kernel::BindingName,
     base: &crate::kernel::Pointer,
 ) -> Option<(ProgramExpression, Result<u32, Option<ProgramExpression>>)> {
-    if name
-        .local_id()
-        .is_some_and(crate::kernel::LocalBindingId::is_temporary)
-        || !has_surface_iterator_binding(name)
-    {
+    if !can_name_pointer_local(name) {
         return None;
     }
     // A slice local names pointers into its data through its data
@@ -15192,7 +15194,7 @@ fn synthesize_pointer_equality_operand(
                 .pointer_objects_in_block(&value.base)
                 .find_map(|(name, held)| {
                     crate::instrumentation::record_deterministic_work(1);
-                    (held == value && has_surface_iterator_binding(name))
+                    (held == value && can_name_pointer_local(name))
                         .then(|| ProgramExpression::Variable(surface_local_name(name)))
                 })
             {
@@ -15262,7 +15264,7 @@ fn synthesize_pointer_equality_operand(
             .pointer_objects_in_block(&value.base)
             .find_map(|(name, held)| {
                 crate::instrumentation::record_deterministic_work(1);
-                (held == value && has_surface_iterator_binding(name))
+                (held == value && can_name_pointer_local(name))
                     .then(|| ProgramExpression::Variable(surface_local_name(name)))
             })
         {
