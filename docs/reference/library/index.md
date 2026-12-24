@@ -1208,13 +1208,15 @@ Unsigned subtraction agrees with Integer subtraction under the native unsigned n
 theorem uint32_divide_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned division agrees with Integer truncating division when both evaluation domains exclude zero. No overflow bound on the dividend is required.
+Applies `integer::divide_to_integer` at `uint32` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint32_remainder_to_integer`
 
@@ -1222,13 +1224,15 @@ Unsigned division agrees with Integer truncating division when both evaluation d
 theorem uint32_remainder_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned remainder agrees with Integer truncating remainder when both evaluation domains exclude zero. A machine comparison is read through its `to_integer` observations, so the native guard `right != 0u32` alone meets both premises.
+Applies `integer::remainder_to_integer` at `uint32` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint32_multiply_to_integer`
 
@@ -1582,13 +1586,15 @@ Unsigned subtraction agrees with Integer subtraction when the subtrahend is at m
 theorem uint64_divide_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned division agrees with the truncating Integer quotient. Both native and observed nonzero divisor premises are required.
+Applies `integer::divide_to_integer` at `uint64` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint64_remainder_to_integer`
 
@@ -1596,13 +1602,15 @@ Unsigned division agrees with the truncating Integer quotient. Both native and o
 theorem uint64_remainder_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 ```
 
-Unsigned remainder agrees with the truncating Integer remainder. Both native and observed nonzero divisor premises are required.
+Applies `integer::remainder_to_integer` at `uint64` and retains both original domain conditions.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+[stdlib_every_symbol.md](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) checks this theorem.
 
 ### `integer::uint64_le_of_to_integer_le`
 
@@ -10775,6 +10783,8 @@ theorem separate_emp(A: Resource) { ensures separate(separation::emp, A); }
 ```click
 theorem separate_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[i]), memory(p[j]));
 }
 ```
@@ -10789,7 +10799,17 @@ an interval or inspecting memory history. These are logical resource descriptors
 the law grants no ownership or permission to read or write either element.
 Executable pointer arithmetic and accesses retain their normal definedness checks.
 
-The premise is the disequality of the index values at type `I`. For an
+Addresses repeat after 2^64 bytes: for a `uint64*` `p`, `p + 2305843009213693952u64`
+is `p` again. The last two premises say that both elements lie within one such
+span, whichever comes first. `sizeof(T)` is the element's size at each use. The
+index types alone prove them for every `int32` index and for one-byte elements,
+and there `apply` asks for nothing. For other 64-bit indices, `apply` proves them
+from bounds on the indices: a constant one, or `i < n` and `j < n` where
+`p[0..n]` is owned or viewed
+([`element_addresses_repeat_after_the_address_space.md`](https://github.com/clicklang/click/blob/master/mdtests/element_addresses_repeat_after_the_address_space.md),
+[`owned_elements_at_64_bit_indices_are_separate.md`](https://github.com/clicklang/click/blob/master/mdtests/owned_elements_at_64_bit_indices_are_separate.md)).
+
+The first premise is the disequality of the index values at type `I`. For an
 `int32` index `m - 1` that is `((m - 1) as int32) != 0`, not the
 mathematical Integer fact `m - 1 != 0`, which is a
 different proposition. State the word fact with `have ((m - 1) as int32) != 0 by
@@ -10805,6 +10825,8 @@ close();`, which `close()` proves from the Integer fact where the facts keep
 ```click
 theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
     requires i != j;
+    requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
+    requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures &p[i] != &p[j];
 }
 ```
@@ -10812,9 +10834,10 @@ theorem distinct_elements<T, I>(p: T*, i: I, j: I) {
 **Meaning:** Unequal indices of one typed array give unequal element
 addresses. Like `separation::separate_elements`, both indices have the same inferred
 type `I` (`int32`, `int64`, or `uint64`), the addresses are the exact scaled
-offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the premise is the
+offsets `p + i * sizeof(T)` and `p + j * sizeof(T)`, and the first premise is the
 disequality of the index values at type `I`, such as
-`((m - 1) as int32) != 0` or `j != 0u64`. The law states only the address
+`((m - 1) as int32) != 0` or `j != 0u64`. The other two are the span premises of
+`separation::separate_elements`. The law states only the address
 disequality; it grants no ownership and checks no pointer arithmetic.
 `close()` applies it to a goal `&q[j] != &q[0]` after proving the index
 disequality. Expansion states the premise with `have` before `apply`
@@ -10887,6 +10910,7 @@ their usual evaluation obligations.
 theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
     requires lo <= mid;
     requires mid <= hi;
+    requires (to_integer(hi) - to_integer(lo)) * to_integer(sizeof(T)) <= 18446744073709551616;
     ensures separate(memory(p[lo..mid]), memory(p[mid..hi]));
 }
 ```
@@ -10895,8 +10919,10 @@ theorem separate_adjacent_ranges<T, I>(p: T*, lo: I, mid: I, hi: I) {
 Either interval may be empty. The bounds share one index type (`int32` or
 `uint64`); descriptors use exact element coordinates, without endpoint
 subtraction or modular byte arithmetic. The law grants no ownership or access
-permission. Application requires both explicit ordering premises and does not
-inspect memory history or search for ranges.
+permission. Application requires both explicit ordering premises, and that the
+two intervals together span at most the 2^64 bytes after which addresses repeat;
+as in `separation::separate_elements`, `int32` bounds and one-byte elements prove
+that themselves. It does not inspect memory history or search for ranges.
 
 **Verified use:** [`mdtests/separation_adjacent_ranges.md`](https://github.com/clicklang/click/blob/master/mdtests/separation_adjacent_ranges.md).
 
@@ -11303,72 +11329,396 @@ If `value < bound`, incrementing `value` decreases the remaining distance. The p
 
 [uintn_library.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_library.md) checks this theorem.
 
-### `integer::uint64_and_commute`
+### `integer::and_commute`
 
 ```click
-axiom uint64_and_commute(a: uint64, b: uint64) {
-    ensures (a & b) == (b & a);
+theorem and_commute<T: uintn>(a: T, b: T) {
+    ensures (a & b : T) == (b & a : T);
 }
 ```
 
-**Axiom:** trusted, not proved.
+Interchanging the operands of bitwise AND preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_associate`
+
+```click
+theorem and_associate<T: uintn>(a: T, b: T, c: T) {
+    ensures ((a & b) & c : T) == (a & (b & c) : T);
+}
+```
+
+Regrouping a chain of bitwise AND preserves every bit.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_commute`
+
+```click
+theorem or_commute<T: uintn>(a: T, b: T) {
+    ensures (a | b : T) == (b | a : T);
+}
+```
+
+Interchanging the operands of bitwise OR preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_or`
+
+```click
+theorem and_or<T: uintn>(a: T, b: T, mask: T) {
+    ensures ((a | b) & mask : T) == ((a & mask) | (b & mask) : T);
+}
+```
+
+Masking a bitwise OR gives the OR of the masked operands.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_disjoint`
+
+```click
+theorem or_disjoint<T: uintn>(a: T, b: T) {
+    requires (a & b : T) == 0;
+    ensures (a | b : T) == (a + b : T) by {
+        deduce((a & b : T) == 0);
+    }
+}
+```
+
+When no bit is set in both operands, their sum generates no carry. Their OR is the same word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_keep`
+
+```click
+theorem mask_keep<T: uintn>(a: T, mask: T) {
+    requires (a & (~mask) : T) == 0;
+    ensures (a & mask : T) == a by {
+        deduce((a & (~mask) : T) == 0);
+    }
+}
+```
+
+A mask keeps a value with no bits outside the mask.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::xor_cancel`
+
+```click
+theorem xor_cancel<T: uintn>(a: T, b: T) {
+    ensures ((a ^ b) ^ b : T) == a;
+}
+```
+
+XOR with the same operand twice restores the input.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::complement_to_integer`
+
+```click
+theorem complement_to_integer<T: uintn>(a: T) {
+    ensures to_integer((~a : T)) == integer::max<T>() - to_integer(a);
+}
+```
+
+The mathematical reading of the complement is the maximum minus the original reading.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_zero`
+
+```click
+theorem shift_zero<T: uintn>(a: T) {
+    ensures (a << 0 : T) == a;
+    ensures (a >> 0 : T) == a;
+}
+```
+
+Shifting either way by zero preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_left_mul`
+
+```click
+theorem shift_left_mul<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a << k : T) == (a * (1 << k) : T);
+}
+```
+
+Within the count domain, shifting left is modular multiplication by the corresponding power of two.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_right_div`
+
+```click
+theorem shift_right_div<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) == (a / (1 << k) : T);
+}
+```
+
+Within the count domain, shifting right divides by the corresponding power of two and rounds down.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_right_le`
+
+```click
+theorem shift_right_le<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) <= a;
+}
+```
+
+An unsigned right shift by a valid count never increases the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::quotient_remainder`
+
+```click
+theorem quotient_remainder<T: uintn>(a: T, b: T) {
+    requires b != 0;
+    ensures to_integer(a) == to_integer((a / b : T)) * to_integer(b) + to_integer((a % b : T)) by {
+        deduce(b != 0);
+    }
+    ensures (a % b : T) < b by {
+        deduce(b != 0);
+    }
+    ensures (a / b : T) <= a by {
+        deduce(b != 0);
+    }
+}
+```
+
+For a nonzero divisor, the exact quotient times the divisor plus the remainder equals the dividend. The remainder is below the divisor and the quotient is at most the dividend.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::and_zero`
+
+```click
+theorem and_zero<T: uintn>(x: T) {
+    ensures (x & 0 : T) == 0;
+}
+```
+
+Clearing every bit gives the zero word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_zero`
+
+```click
+theorem or_zero<T: uintn>(x: T) {
+    ensures (x | 0 : T) == x;
+}
+```
+
+Taking the bitwise OR with zero preserves the word.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_subset`
+
+```click
+theorem mask_subset<T: uintn>(base: T, large: T, small: T) {
+    requires (base & large : T) == 0;
+    requires (large & small : T) == small;
+    ensures (base & small : T) == 0 by {
+        deduce((base & large : T) == 0, (large & small : T) == small);
+    }
+}
+```
+
+Clearing a mask clears every submask.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::mask_add_clear`
+
+```click
+theorem mask_add_clear<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & (~mask) : T) == 0;
+    requires (tag & mask : T) == 0;
+    ensures ((base + tag) & mask : T) == base by {
+        deduce((base & (~mask) : T) == 0, (tag & mask : T) == 0);
+    }
+}
+```
+
+A base inside a mask and a tag outside it have no common bits. Masking their sum recovers the base.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::or_masked`
+
+```click
+theorem or_masked<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & mask : T) == 0;
+    ensures (base | (tag & mask) : T) == (base + (tag & mask) : T) by {
+        deduce((base & mask : T) == 0);
+    }
+}
+```
+
+If the base has no bits inside the mask, adding the masked tag equals setting those bits by OR.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::divide_to_integer`
+
+```click
+theorem divide_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a / b : T)) == truncating_quotient(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+```
+
+The integer observation of an unsigned quotient is the truncating quotient of the two observations when the divisor is positive.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::remainder_to_integer`
+
+```click
+theorem remainder_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a % b : T)) == truncating_remainder(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+```
+
+For a positive divisor the unsigned remainder agrees with the truncating remainder of the two observations.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::shift_left_exact`
+
+```click
+theorem shift_left_exact<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    requires to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>();
+    ensures to_integer((a << k : T)) == to_integer(a) * to_integer((1 << k : T)) by {
+        deduce(to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>());
+    }
+}
+```
+
+A left shift is exact when the count is valid and the mathematical product fits. The word `(1 << k : T)` is the positive scale 2^k.
+
+[uintn_word_laws.md](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md) checks this theorem.
+
+### `integer::uint64_and_commute`
+
+```click
+theorem uint64_and_commute(a: uint64, b: uint64) {
+    ensures (a & b) == (b & a) by {
+        apply(integer::and_commute(a, b));
+    }
+}
+```
+
+The `uint64` specialization of `integer::and_commute`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_associate`
 
 ```click
-axiom uint64_and_associate(a: uint64, b: uint64, c: uint64) {
-    ensures ((a & b) & c) == (a & (b & c));
+theorem uint64_and_associate(a: uint64, b: uint64, c: uint64) {
+    ensures ((a & b) & c) == (a & (b & c)) by {
+        apply(integer::and_associate(a, b, c));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::and_associate`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_commute`
 
 ```click
-axiom uint64_or_commute(a: uint64, b: uint64) {
-    ensures (a | b) == (b | a);
+theorem uint64_or_commute(a: uint64, b: uint64) {
+    ensures (a | b) == (b | a) by {
+        apply(integer::or_commute(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::or_commute`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_or`
 
 ```click
-axiom uint64_and_or(a: uint64, b: uint64, mask: uint64) {
-    ensures ((a | b) & mask) == ((a & mask) | (b & mask));
+theorem uint64_and_or(a: uint64, b: uint64, mask: uint64) {
+    ensures ((a | b) & mask) == ((a & mask) | (b & mask)) by {
+        apply(integer::and_or(a, b, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::and_or`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_and_zero`
 
 ```click
 theorem uint64_and_zero(a: uint64) {
-    ensures (a & 0u64) == 0u64 by close();
+    ensures (a & 0u64) == 0u64 by {
+        apply(integer::and_zero(a));
+    }
 }
 ```
+
+The `uint64` specialization of `integer::and_zero`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_zero`
 
 ```click
 theorem uint64_or_zero(a: uint64) {
-    ensures (a | 0u64) == a by close();
+    ensures (a | 0u64) == a by {
+        apply(integer::or_zero(a));
+    }
 }
 ```
+
+The `uint64` specialization of `integer::or_zero`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_disjoint`
 
 ```click
-axiom uint64_or_disjoint(a: uint64, b: uint64) {
+theorem uint64_or_disjoint(a: uint64, b: uint64) {
     requires (a & b) == 0u64;
-    ensures (a | b) == ((a + b) as uint64);
+    ensures (a | b) == ((a + b) as uint64) by {
+        apply(integer::or_disjoint(a, b));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::or_disjoint`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_mask_add_low`
 
@@ -11409,26 +11759,34 @@ axiom uint64_mask_multiple(value: uint64, factor: uint64, mask: uint64) {
 ### `integer::uint64_mask_keep`
 
 ```click
-axiom uint64_mask_keep(base: uint64, mask: uint64) {
+theorem uint64_mask_keep(base: uint64, mask: uint64) {
     requires (base & (~mask)) == 0u64;
-    ensures (base & mask) == base;
+    ensures (base & mask) == base by {
+        apply(integer::mask_keep(base, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::mask_keep`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_mask_add_clear`
 
 ```click
-axiom uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
+theorem uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
     requires ((~mask) & ((~mask) + 1u64)) == 0u64;
     requires (base & (~mask)) == 0u64;
     requires (tag & mask) == 0u64;
-    ensures ((base + tag) & mask) == base;
+    ensures ((base + tag) & mask) == base by {
+        apply(integer::mask_add_clear(base, tag, mask));
+    }
 }
 ```
 
-**Axiom:** trusted, not proved.
+The `uint64` specialization of `integer::mask_add_clear`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_add_distinct`
 
@@ -11479,16 +11837,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
     requires (base & large) == 0u64;
     requires (large & small) == small;
     ensures (base & small) == 0u64 by {
-        apply(integer::uint64_and_associate(base, large, small));
-        apply(integer::uint64_and_commute(0u64, small));
-        rewrite(small, large & small);
-        rewrite(base & (large & small), (base & large) & small);
-        rewrite(base & large, 0u64);
-        rewrite(0u64 & small, small & 0u64);
-        close();
+        apply(integer::mask_subset(base, large, small));
     }
 }
 ```
+
+The `uint64` specialization of `integer::mask_subset`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint64_or_masked`
 
@@ -11496,20 +11852,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
 theorem uint64_or_masked(base: uint64, tag: uint64, mask: uint64) {
     requires (base & mask) == 0u64;
     ensures (base | (tag & mask)) == ((base + (tag & mask)) as uint64) by {
-        have (base & (tag & mask)) == 0u64 by {
-            apply(integer::uint64_and_commute(tag, mask));
-            apply(integer::uint64_and_associate(base, mask, tag));
-            apply(integer::uint64_and_commute(0u64, tag));
-            rewrite(tag & mask, mask & tag);
-            rewrite(base & (mask & tag), (base & mask) & tag);
-            rewrite(base & mask, 0u64);
-            rewrite(0u64 & tag, tag & 0u64);
-            close();
-        }
-        apply(integer::uint64_or_disjoint(base, tag & mask));
+        apply(integer::or_masked(base, tag, mask));
     }
 }
 ```
+
+The `uint64` specialization of `integer::or_masked`.
+
+[aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
 
 ### `integer::uint8_pointer_add_address_int32`
 

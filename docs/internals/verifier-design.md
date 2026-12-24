@@ -483,7 +483,8 @@ After it, `try_element_address_disequality` reduces a goal
 width and format to `have j != 0` (written the same way, proved by a nested
 `close()`) and closes it with
 `apply(click::separation::distinct_elements(q, j, 0))`, the explicit law
-expansion writes.
+expansion writes, after proving that law's span premises where the index format
+does not already.
 
 Automatic store byte-gap eligibility reads an exact stated endpoint order;
 it does not follow recorded order chains or invoke general condition decision.

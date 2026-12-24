@@ -104,29 +104,168 @@ theorem difference_decreases_after_increment<T: uintn>(value: T, bound: T) {
     }
 }
 
+// Word equalities hold at every bit position of a single format.
+theorem and_commute<T: uintn>(a: T, b: T) {
+    ensures (a & b : T) == (b & a : T);
+}
+
+theorem and_associate<T: uintn>(a: T, b: T, c: T) {
+    ensures ((a & b) & c : T) == (a & (b & c) : T);
+}
+
+theorem or_commute<T: uintn>(a: T, b: T) {
+    ensures (a | b : T) == (b | a : T);
+}
+
+theorem and_or<T: uintn>(a: T, b: T, mask: T) {
+    ensures ((a | b) & mask : T) == ((a & mask) | (b & mask) : T);
+}
+
+theorem or_disjoint<T: uintn>(a: T, b: T) {
+    requires (a & b : T) == 0;
+    ensures (a | b : T) == (a + b : T) by {
+        deduce((a & b : T) == 0);
+    }
+}
+
+theorem mask_keep<T: uintn>(a: T, mask: T) {
+    requires (a & (~mask) : T) == 0;
+    ensures (a & mask : T) == a by {
+        deduce((a & (~mask) : T) == 0);
+    }
+}
+
+theorem xor_cancel<T: uintn>(a: T, b: T) {
+    ensures ((a ^ b) ^ b : T) == a;
+}
+
+theorem complement_to_integer<T: uintn>(a: T) {
+    ensures to_integer((~a : T)) == integer::max<T>() - to_integer(a);
+}
+
+theorem shift_zero<T: uintn>(a: T) {
+    ensures (a << 0 : T) == a;
+    ensures (a >> 0 : T) == a;
+}
+
+theorem shift_left_mul<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a << k : T) == (a * (1 << k) : T);
+}
+
+theorem shift_left_exact<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    requires to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>();
+    ensures to_integer((a << k : T)) == to_integer(a) * to_integer((1 << k : T)) by {
+        deduce(to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>());
+    }
+}
+
+theorem shift_right_div<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) == (a / (1 << k) : T);
+}
+
+theorem shift_right_le<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) <= a;
+}
+
+theorem quotient_remainder<T: uintn>(a: T, b: T) {
+    requires b != 0;
+    ensures to_integer(a) == to_integer((a / b : T)) * to_integer(b) + to_integer((a % b : T)) by {
+        deduce(b != 0);
+    }
+    ensures (a % b : T) < b by {
+        deduce(b != 0);
+    }
+    ensures (a / b : T) <= a by {
+        deduce(b != 0);
+    }
+}
+
+theorem and_zero<T: uintn>(x: T) {
+    ensures (x & 0 : T) == 0;
+}
+
+theorem or_zero<T: uintn>(x: T) {
+    ensures (x | 0 : T) == x;
+}
+
+theorem mask_subset<T: uintn>(base: T, large: T, small: T) {
+    requires (base & large : T) == 0;
+    requires (large & small : T) == small;
+    ensures (base & small : T) == 0 by {
+        deduce((base & large : T) == 0, (large & small : T) == small);
+    }
+}
+
+theorem mask_add_clear<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & (~mask) : T) == 0;
+    requires (tag & mask : T) == 0;
+    ensures ((base + tag) & mask : T) == base by {
+        deduce((base & (~mask) : T) == 0, (tag & mask : T) == 0);
+    }
+}
+
+theorem or_masked<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & mask : T) == 0;
+    ensures (base | (tag & mask) : T) == (base + (tag & mask) : T) by {
+        deduce((base & mask : T) == 0);
+    }
+}
+
+theorem divide_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a / b : T)) == truncating_quotient(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+
+theorem remainder_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a % b : T)) == truncating_remainder(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+
 // Local unsigned-word laws used by explicit tagged-address proofs. Arithmetic
 // in these laws is modulo 2^64; the mask guards are stated as word equations.
-axiom uint64_and_commute(a: uint64, b: uint64) {
-    ensures (a & b) == (b & a);
+theorem uint64_and_commute(a: uint64, b: uint64) {
+    ensures (a & b) == (b & a) by {
+        apply(integer::and_commute(a, b));
+    }
 }
-axiom uint64_and_associate(a: uint64, b: uint64, c: uint64) {
-    ensures ((a & b) & c) == (a & (b & c));
+theorem uint64_and_associate(a: uint64, b: uint64, c: uint64) {
+    ensures ((a & b) & c) == (a & (b & c)) by {
+        apply(integer::and_associate(a, b, c));
+    }
 }
-axiom uint64_or_commute(a: uint64, b: uint64) {
-    ensures (a | b) == (b | a);
+theorem uint64_or_commute(a: uint64, b: uint64) {
+    ensures (a | b) == (b | a) by {
+        apply(integer::or_commute(a, b));
+    }
 }
-axiom uint64_and_or(a: uint64, b: uint64, mask: uint64) {
-    ensures ((a | b) & mask) == ((a & mask) | (b & mask));
+theorem uint64_and_or(a: uint64, b: uint64, mask: uint64) {
+    ensures ((a | b) & mask) == ((a & mask) | (b & mask)) by {
+        apply(integer::and_or(a, b, mask));
+    }
 }
 theorem uint64_and_zero(a: uint64) {
-    ensures (a & 0u64) == 0u64 by close();
+    ensures (a & 0u64) == 0u64 by {
+        apply(integer::and_zero(a));
+    }
 }
 theorem uint64_or_zero(a: uint64) {
-    ensures (a | 0u64) == a by close();
+    ensures (a | 0u64) == a by {
+        apply(integer::or_zero(a));
+    }
 }
-axiom uint64_or_disjoint(a: uint64, b: uint64) {
+theorem uint64_or_disjoint(a: uint64, b: uint64) {
     requires (a & b) == 0u64;
-    ensures (a | b) == ((a + b) as uint64);
+    ensures (a | b) == ((a + b) as uint64) by {
+        apply(integer::or_disjoint(a, b));
+    }
 }
 axiom uint64_mask_add_low(base: uint64, tag: uint64, mask: uint64) {
     requires (mask & (mask + 1u64)) == 0u64;
@@ -143,15 +282,19 @@ axiom uint64_mask_multiple(value: uint64, factor: uint64, mask: uint64) {
     requires (factor & mask) == 0u64;
     ensures ((value * factor) & mask) == 0u64;
 }
-axiom uint64_mask_keep(base: uint64, mask: uint64) {
+theorem uint64_mask_keep(base: uint64, mask: uint64) {
     requires (base & (~mask)) == 0u64;
-    ensures (base & mask) == base;
+    ensures (base & mask) == base by {
+        apply(integer::mask_keep(base, mask));
+    }
 }
-axiom uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
+theorem uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
     requires ((~mask) & ((~mask) + 1u64)) == 0u64;
     requires (base & (~mask)) == 0u64;
     requires (tag & mask) == 0u64;
-    ensures ((base + tag) & mask) == base;
+    ensures ((base + tag) & mask) == base by {
+        apply(integer::mask_add_clear(base, tag, mask));
+    }
 }
 theorem uint64_add_distinct(base: uint64, a: uint64, b: uint64) {
     requires a != b;
@@ -175,30 +318,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
     requires (base & large) == 0u64;
     requires (large & small) == small;
     ensures (base & small) == 0u64 by {
-        apply(integer::uint64_and_associate(base, large, small));
-        apply(integer::uint64_and_commute(0u64, small));
-        rewrite(small, large & small);
-        rewrite(base & (large & small), (base & large) & small);
-        rewrite(base & large, 0u64);
-        rewrite(0u64 & small, small & 0u64);
-        close();
+        apply(integer::mask_subset(base, large, small));
     }
 }
 
 theorem uint64_or_masked(base: uint64, tag: uint64, mask: uint64) {
     requires (base & mask) == 0u64;
     ensures (base | (tag & mask)) == ((base + (tag & mask)) as uint64) by {
-        have (base & (tag & mask)) == 0u64 by {
-            apply(integer::uint64_and_commute(tag, mask));
-            apply(integer::uint64_and_associate(base, mask, tag));
-            apply(integer::uint64_and_commute(0u64, tag));
-            rewrite(tag & mask, mask & tag);
-            rewrite(base & (mask & tag), (base & mask) & tag);
-            rewrite(base & mask, 0u64);
-            rewrite(0u64 & tag, tag & 0u64);
-            close();
-        }
-        apply(integer::uint64_or_disjoint(base, tag & mask));
+        apply(integer::or_masked(base, tag, mask));
     }
 }
 
@@ -623,13 +750,17 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
 theorem uint64_divide_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 
 theorem uint64_remainder_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 
 theorem uint64_le_of_to_integer_le(left: uint64, right: uint64) {
@@ -690,13 +821,17 @@ theorem uint64_not_ge_of_lt(left: uint64, right: uint64) {
 theorem uint32_divide_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 
 theorem uint32_remainder_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 
 theorem uint32_to_integer_le(left: uint32, right: uint32) {

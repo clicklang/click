@@ -38,7 +38,7 @@ builder or establish that all external inputs were tracked.
 | Smart planning and proof search | No | Part of `src/surface` | `src/surface/planning`, `src/surface/proof/smart_*` |
 | C front end and target model | Yes | 29,000 lines of Rust | `src/languages/c` |
 | C++ and Rust import, with their pinned external front ends | Yes, for those languages | 11,000 and 8,000 lines of Rust, plus a 4,500-line C++ exporter | `src/languages/cpp`, `src/languages/rust`, `tools/cpp-exporter` |
-| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 282 theorems, 43 of them kernel standard, in 8,378 lines | `library/` |
+| Click library theorems | `verify_standard_library` checks proofs and matches kernel standard declarations to the statements issued by trusted kernel builders. Callers apply the checked statements directly. | 310 theorems, 39 of them kernel standard, in 8,500 lines | `library/` |
 | Library interfaces: contracts for code Click does not verify | Yes: assumptions | Eight families, each reported by `click verify` ([Library interfaces](#library-interfaces)) | `library/c/`, `src/languages/c/`, `src/languages/cpp/standard_library.rs`, `src/languages/rust/standard_library.rs`, your sidecars |
 | CLI rendering and profiling | No: they do not decide validity | 9,500 lines of Rust | `src/bin` |
 
@@ -132,11 +132,11 @@ call to one is checked against its [library interface](#library-interfaces). See
 
 ## The Click library
 
-The built-in Click modules declare 282 theorems. `verify_standard_library`
+The built-in Click modules declare 310 theorems. `verify_standard_library`
 checks each one, in one of two ways; the gate runs it
 (`standard_library_theorems_are_proved_by_their_own_entry_point`):
 
-- **239 are proved.** Their written or default proofs are checked like any
+- **271 are proved.** Their written or default proofs are checked like any
   other proof. They include the `int32` increment, predecessor, order and
   definedness lemmas, the in-range `+` and `-` observation laws at `int32`,
   `int64`, `uint32` and `uint64`, the `uint32` and `uint64` product laws,
@@ -147,23 +147,24 @@ checks each one, in one of two ways; the gate runs it
   lemmas (`u32::multiply_to_integer`), each with a pinned proof of explicit
   steps (`close()` and
   `apply` of earlier library theorems).
-- **43 are kernel standard theorems.** They have no proof. The check is
+- **39 are kernel standard theorems.** They have no proof. The check is
   only that the declaration's parameters, premises and conclusion match the
   proposition a Rust kernel builder constructs (`prove_*`, mostly in
   `src/kernel/api.rs`); the theorem is then recorded as an axiom
   (`verify_kernel_standard_theorem_axiom` in
   `src/surface/proof/pure_theorems.rs`; `is_kernel_standard_theorem_name`
   lists them). Their soundness rests on those builders, which are part of the
-  trusted kernel. They are 13 machine-integer laws in `integer.click`
-  (`int32_remainder_to_integer`; the `uint32` and `uint64` divide and
-  remainder laws; 16-bit packing; and the
-  `uint32_from_le_bytes` byte layout), 7 Integer truncation laws, 6 `Nat`
+  trusted kernel. They include 9 machine-integer laws in `integer.click`
+  (`int32_remainder_to_integer`, 16-bit packing and `uint32_from_le_bytes`),
+  7 Integer truncation laws, 6 `Nat`
   conversion laws and 17 separation laws. `separation::separate_elements` and
   `separation::distinct_elements` are generic over their index type, which
   has no rigid C form, so each is checked at each index type its builder
   admits: `int32`, `int64` and `uint64`. `distinct_elements` concludes
-  `&p[i] != &p[j]` from `i != j` over the exact scaled offsets that memory
-  resolution already reads as equal exactly when the indices are.
+  `&p[i] != &p[j]` from `i != j` over exact scaled offsets, and an address is its
+  offset modulo 2^64, so both laws also require the two elements to lie within
+  one 2^64-byte span. Their `sizeof(T)` is each use's own element size, which
+  the builder's width is too.
 
 For `T: uintn`, the kernel interprets the five bodyless unsigned queries
 and conversions from `library/integer.click`, mathematical observation
@@ -184,7 +185,7 @@ theorem certification consumes checks that theorem once. A proved library
 theorem is trusted to the extent that the check of its proof is; a kernel
 standard theorem is trusted to the extent that its builder is.
 
-The library also declares 173 trusted `axiom`s.
+The library also declares 166 trusted `axiom`s.
 Seven are the laws of the primitive type `Vec<T>` in
 `library/rust/vec.click`, which relate its bodyless operations `vec::len`,
 `vec::get`, `vec::push` and `vec::set`
@@ -202,7 +203,7 @@ past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
 
-The unsigned address-word library adds nineteen elementary word axioms and thirty
+The unsigned address-word library adds twelve elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
 `uint64` indices). They state bitwise identities, guarded low/high mask laws and C's
 unsigned shifts over wrapping `uint32` and `uint64` arithmetic, and the element-width scaling of an address. One byte-pointer distance axiom,
@@ -222,6 +223,18 @@ these proofs. The `uint32` distance law likewise applies the generic
 `integer::difference_decreases_after_increment` after its strict-order
 requirement is met. The six width-specific wrapping functions still have
 their own one-step definitions.
+
+The generic bitwise checker evaluates a Boolean identity at an arbitrary
+bit position. Cited word equalities restrict the possible bit assignments
+at every position. Disequality cannot restrict one position. A sum can
+be treated as an OR when no assignment sets a bit in both operands,
+since induction from the low bit excludes carries. The `uint64`
+commutativity, associativity, distribution, disjoint OR and two masking
+laws now follow from generic proofs. For shifts the count must be below
+the width. Quotient and remainder rules cite a strictly positive divisor.
+The zero-divisor result in a specification remains opaque. Both
+`uint32` and `uint64` now use the generic proofs of quotient and
+remainder observations, removing four kernel theorem cases.
 
 One of those word axioms, `integer::uint64_and_bits`, defines `&` bit by bit:
 `to_integer(a & b)` is twice the `&` of the halved operands plus the product
