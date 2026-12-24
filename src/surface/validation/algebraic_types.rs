@@ -2921,6 +2921,15 @@ impl AlgebraicValidator<'_> {
                 field_type: Some(ty),
                 ..
             } => Ok(AlgebraicTypeApplication::of_enum_interface_type(*ty)),
+            // Expansion can spell that same read with a retained type.
+            SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
+            | SyntaxTerm::CUnary {
+                op: CUnaryOp::TypedLoad(crate::surface::TypedLoadShape { value_type, .. }),
+                ..
+            }
+            | SyntaxTerm::MemoryLoad { value_type, .. } => Ok(
+                AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::from(*value_type)),
+            ),
             // So does `*r` for a reference `r` to one.
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer))
                 if matches!(pointer.as_ref(), ProgramExpression::Variable(name)
@@ -2940,7 +2949,6 @@ impl AlgebraicValidator<'_> {
             }
             SyntaxTerm::QualifiedC { .. }
             | SyntaxTerm::CUnary { .. }
-            | SyntaxTerm::MemoryLoad { .. }
             | SyntaxTerm::ProgramExpression(_)
             | SyntaxTerm::ArrayIndex { .. }
             | SyntaxTerm::Field { .. }

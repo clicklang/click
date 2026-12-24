@@ -513,6 +513,18 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::kernel::TypeParameterName> {
         match expression {
+            // A quantified payload can have the same spelling as a program
+            // enum or collection. Use the binder's own type, just as the
+            // native operand does. An explicit program::name bypasses it.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.declares(name.as_str()) => {
+                match typing.bound_enum_value_type(name.as_str())? {
+                    ProgramType::Parameter(ty) if crate::surface::holds_spec_value(ty) => Some(ty),
+                    _ => None,
+                }
+            }
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -530,7 +542,19 @@ impl Elaborator<'_> {
                     _ => None,
                 }
             }
-            SyntaxTerm::MemoryLoad {
+            SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+                value_type: ProgramType::Parameter(ty),
+                ..
+            })
+            | SyntaxTerm::CUnary {
+                op:
+                    CUnaryOp::TypedLoad(crate::surface::TypedLoadShape {
+                        value_type: ProgramType::Parameter(ty),
+                        ..
+                    }),
+                ..
+            }
+            | SyntaxTerm::MemoryLoad {
                 value_type: ProgramType::Parameter(ty),
                 ..
             }

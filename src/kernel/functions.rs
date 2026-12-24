@@ -1506,6 +1506,16 @@ pub struct CheckedResourceFact {
 }
 
 impl CheckedResourceFact {
+    /// The transfer was checked and spent in the ordinary way. Only the
+    /// effect of this particular input on the callee's footprint differs.
+    fn moves_intact(&self, interface: &FunctionContractInterface) -> bool {
+        self.role == ResourceTransferRole::Consume
+            && self
+                .section_index
+                .and_then(|index| interface.resource_requires().get(index))
+                .is_some_and(|clause| clause.intact_transfer)
+    }
+
     /// Associate a checked memory clause with its source without allowing
     /// callers to replace the fact or change its position in the section.
     pub fn memory_section(&self) -> Option<(usize, &MemoryRange)> {
@@ -5325,6 +5335,7 @@ fn execute_verified_function_applications_with_suspension(
                 apply_verified_heap_allocation_delta(
                     &entry_state,
                     &transfer.callee_resources,
+                    &transfer.consumed_inputs,
                     &caller_resources_after_requirements,
                     &output_resources,
                     interface,
@@ -7960,6 +7971,7 @@ fn prepare_verified_function_call<'a>(
         transfer
             .consumed_inputs
             .iter()
+            .filter(|input| !input.moves_intact(contract_interface))
             .filter_map(|input| input.fact.allocation_size())
             .map(|(pointer, _)| pointer.address().base.clone())
             .collect::<BTreeSet<_>>()
@@ -7977,7 +7989,7 @@ fn prepare_verified_function_call<'a>(
         transfer
             .consumed_inputs
             .iter()
-            .filter(|input| !freed_cells(input)),
+            .filter(|input| !freed_cells(input) && !input.moves_intact(contract_interface)),
     );
     let written_write_bounds = if assumptions.retains_written_statement_domains()
         && contract_interface.resource_derived_mutable_frame()
@@ -9608,6 +9620,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
     for clause in interface.resource_ensures() {
         crate::instrumentation::record_deterministic_work(1);
         if clause.role() != ResourceTransferRole::Produce
+            || clause.intact_transfer
             || !matches!(
                 clause.term(),
                 ResourceTerm::Memory(_)
@@ -10703,7 +10716,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
             // Borrowing is a boundary role, not an access-mode rewrite:
             // `requires owns p` paired with `ensures borrowed p` still gives
             // the body write authority for the entry-selected range.
-            if !checked.fact.is_own() {
+            if !checked.fact.is_own() || checked.moves_intact(interface) {
                 continue;
             }
             let Some(footprint_ranges) = OwnedFootprintDerivation::new(
@@ -11512,6 +11525,7 @@ fn preserved_heap_retirement_frontier<'a>(
 fn apply_verified_heap_allocation_delta(
     entry_state: &ExecutionState,
     input_resources: &ResourceContext,
+    consumed_inputs: &[CheckedResourceFact],
     preserved_caller_resources: &ResourceContext,
     output_resources: &ResourceContext,
     interface: &FunctionContractInterface,
@@ -11570,8 +11584,33 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    // A move may hide an allocation in a new owner. Inspect just those
+    // explicit inputs at entry, separately from the caller's frame. They
+    // contribute continuity but never grant the caller a returned resource.
+    let mut owners = consumed_inputs
+        .iter()
+        .filter(|input| input.moves_intact(interface))
+        .map(|input| input.fact.clone())
+        .peekable();
+    let moved = if input.has_owned_allocation_tokens() && owners.peek().is_some() {
+        let moved = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(owners);
+        Some(
+            expand_allocations(&moved, mutex_state, entry_state).ok_or_else(|| {
+                VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+                    "could not inspect moved allocation effects at call".to_string(),
+                ))
+            })?,
+        )
+    } else {
+        None
+    };
     let input_allocations = input
         .owned_allocation_tokens()
+        .filter(|fact| {
+            moved
+                .as_ref()
+                .is_none_or(|m| !m.contains_exact_representation(fact))
+        })
         .filter_map(|fact| {
             fact.allocation_size()
                 .map(|(pointer, bytes)| (fact, pointer, bytes))
@@ -11590,6 +11629,16 @@ fn apply_verified_heap_allocation_delta(
                 .iter()
                 .map(|(_, pointer, _)| &pointer.address().base),
         );
+        // Other inputs still may retire storage. A moved cell must not
+        // become stale, just as a cell retained by the caller must not.
+        let frontier = match moved {
+            Some(moved) => Some(
+                frontier
+                    .unwrap_or_else(|| preserved_caller_resources.clone())
+                    .unchecked_with_facts(moved.iter().cloned()),
+            ),
+            None => frontier,
+        };
         expand_allocations(
             frontier.as_ref().unwrap_or(preserved_caller_resources),
             mutex_state,

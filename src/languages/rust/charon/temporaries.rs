@@ -180,7 +180,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                 return None;
             }
             let producers = definitions.get(name)?.as_slice();
-            let owner = matches!(local.value_type, Type::Box { .. } | Type::Enum { .. });
+            let owner = matches!(local.value_type, Type::Box { .. }) || local.value_type.is_algebraic_value();
             if crosses_fragment.contains(name) {
                 return None;
             }
@@ -3537,7 +3537,7 @@ pub(super) fn call_steps(
         // An owner returned directly into an expression can be read
         // before its implicit drop, as in *f(). Capture the result once
         // in the single-entry continuation. Drop is its last use.
-        if matches!(ty, Type::Box { .. } | Type::Enum { .. })
+        if (matches!(ty, Type::Box { .. }) || ty.is_algebraic_value())
             && !through_pointer
             && temporaries.contains(&destination)
             && assigned.get(&destination) == Some(&1)

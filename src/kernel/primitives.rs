@@ -6837,19 +6837,21 @@ impl ProgramFunction {
             .get_or_init(|| crate::kernel::termination::address_taken_locals(&self.body))
     }
 
-    /// The scalar and pointer parameters that own storage once the function
-    /// is entered: those whose address the body takes, and volatile ones,
-    /// whose accesses are events. Every other one is only a value.
+    /// An address-taken scalar, pointer or fixed-width datatype parameter
+    /// needs a private slot at entry. A rigid parameter of unknown size
+    /// cannot use the fixed-width storage path.
     pub(crate) fn stored_scalar_parameters(&self) -> impl Iterator<Item = &ProgramParameter> {
         let address_taken = self.address_taken_locals();
         self.parameters().iter().filter(move |parameter| {
             (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
                 && (parameter.program_type().is_thin_pointer()
-                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits()
+                    || matches!(parameter.program_type(), ProgramType::Parameter(name)
+                        if !name.has_abstract_size()))
         })
     }
 
-    /// Whether entering the function gives a scalar or pointer parameter
+    /// Whether entering the function gives a direct value parameter
     /// storage that its caller's state does not have.
     pub fn stores_a_scalar_parameter(&self) -> bool {
         self.stored_scalar_parameters().next().is_some()
@@ -14764,6 +14766,9 @@ pub struct ResourceSpec {
     quantity: ResourceQuantity,
     quantity_state_source: ResourceStateSource,
     role: ResourceTransferRole,
+    /// An assumed transfer changes custody without changing the memory
+    /// or retiring the allocations the resource covers.
+    pub(in crate::kernel) intact_transfer: bool,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -14918,6 +14923,7 @@ impl ResourceSpec {
             quantity,
             quantity_state_source: ResourceStateSource::Current,
             role,
+            intact_transfer: false,
             state_source,
             guard: None,
             view_iteration: None,
@@ -15235,6 +15241,23 @@ impl ResourceSpec {
         self.role
     }
 
+    /// A library promise on a consumed or produced owner. In particular,
+    /// this is never a way to turn an owned loan into a read-only one.
+    pub fn with_intact_transfer(mut self) -> Option<Self> {
+        if self.access != ResourceAccessMode::Own
+            || self.role == ResourceTransferRole::Borrow
+            || !matches!(
+                self.term,
+                ResourceTerm::Composite { .. } | ResourceTerm::Token { .. }
+            )
+            || self.quantity != ResourceQuantity::One
+        {
+            return None;
+        }
+        self.intact_transfer = true;
+        Some(self)
+    }
+
     pub fn state_source(&self) -> ResourceStateSource {
         self.state_source
     }
@@ -15502,6 +15525,7 @@ impl ResourceSpec {
 
     pub fn with_role(mut self, role: ResourceTransferRole) -> Self {
         self.role = role;
+        self.intact_transfer &= role != ResourceTransferRole::Borrow;
         self
     }
 
@@ -15530,6 +15554,7 @@ impl PartialEq for ResourceSpec {
             && self.quantity == other.quantity
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
+            && self.intact_transfer == other.intact_transfer
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -15549,6 +15574,7 @@ impl Hash for ResourceSpec {
         self.quantity.hash(state);
         self.quantity_state_source.hash(state);
         self.role.hash(state);
+        self.intact_transfer.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -15566,7 +15592,7 @@ impl Ord for ResourceSpec {
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            self.role,
+            (self.role, self.intact_transfer),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -15580,7 +15606,7 @@ impl Ord for ResourceSpec {
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                other.role,
+                (other.role, other.intact_transfer),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,

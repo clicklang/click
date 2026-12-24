@@ -294,6 +294,43 @@ pub fn is_option_path(segments: &[&str]) -> bool {
     matches!(segments, ["Option"] | ["core" | "std", "option", "Option"])
 }
 
+/// Library type paths have short spellings shared by Rust signatures,
+/// logical type arguments and the resources in a contract.
+pub fn library_type(segments: &[&str]) -> Option<&'static str> {
+    if is_option_path(segments) {
+        Some("Option")
+    } else if is_result_path(segments) {
+        Some("Result")
+    } else if is_vec_path(segments) {
+        Some("Vec")
+    } else {
+        None
+    }
+}
+
+/// The short library name of a qualified constructor, without its
+/// arguments. A user's type with the same last path segment stays distinct.
+pub fn library_type_base(base: &str) -> Option<&'static str> {
+    let path = rust_display_name(base)?;
+    library_type(&path.split("::").collect::<Vec<_>>())
+}
+
+/// A source argument substituted into a generic contract. A nested
+/// library type also occurs in logical positions such as Option<T>::Some.
+pub fn contract_type_argument(name: &str) -> Cow<'_, str> {
+    let (base, arguments) = split_type_arguments(name);
+    if !arguments.is_empty()
+        && let Some(short) = library_type_base(&base)
+    {
+        let arguments = arguments
+            .iter()
+            .map(|ty| contract_type_argument(ty))
+            .collect::<Vec<_>>();
+        return Cow::Owned(format!("{short}<{}>", arguments.join(", ")));
+    }
+    display_rust_names(name)
+}
+
 /// The name a sidecar's path of segments denotes: a single segment is the
 /// name itself, a longer path its [`qualified_name`].
 pub fn path_name(segments: &[&str]) -> String {
@@ -576,6 +613,7 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
         }
         let rust_instance = name.contains("Box_A")
             || name.contains(PREFIX)
+            || is_vec_path(&[base])
             || is_option_path(&[base])
             || is_result_path(&[base]);
         if !rust_instance {

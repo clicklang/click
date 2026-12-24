@@ -2350,6 +2350,22 @@ earlier value of it, so a contract states each value a caller needs
 write memory a call handed it, provided its own contract hands that memory back
 (`mdtests/a_function_may_write_memory_it_produces.md`).
 
+An assumed function interface can promise an intact transfer of a
+declared resource. `moves_in R(x);` spends one owner, as `consumes` does.
+The call leaves the covered memory unchanged and its allocations live.
+The caller loses access. `moves_out R(result);` returns one owner, as
+`produces` does, with the existing contents preserved across the call.
+It grants no access before return. These are separate promises. A call
+can move a resource into a sealed container and a later call can move it
+out. Neither clause protects memory against intervening writes.
+
+The clauses apply to unconditional, unit, owned resources. They cannot
+be used in a body proof, even when selecting a previously assumed
+interface for verification. The [Rust vector contracts](../library/index.md#vect-methods)
+apply the promises to the element. The vector slot remains writable.
+In the [C++ example](https://github.com/clicklang/click/blob/master/mdtests/cpp_move_a_generic_owner_through_an_opaque_handle.md),
+two external functions transfer a generic cell through an opaque handle.
+
 <!-- verified-example: mdtests/resource_context_write.md -->
 ```click
 int32 write_next(int32 p[], int32 x) {

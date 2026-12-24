@@ -7331,6 +7331,13 @@ pub(in crate::surface) fn typed_load_type_argument(
     pointee_constant: bool,
 ) -> String {
     let spelled = match value_type {
+        ProgramType::Parameter(ty)
+            if let Some(application) =
+                AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::Parameter(ty))
+                && !application.arguments.is_empty() =>
+        {
+            describe_click_type(&ClickType::Algebraic(application))
+        }
         ProgramType::Pointer(interned!(ProgramType::Function(signature))) => {
             super::validation::describe_callback_signature(*signature)
         }

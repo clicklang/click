@@ -4432,13 +4432,113 @@ fn charon_refused_loop_member_names_no_compiler_temporary() {
     assert!(!rendered.contains("__rust_mir_"), "{rendered}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
+const OWNED_VECTORS: &str = include_str!("../design/charon-trial/owned-vectors/vecs.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector ownership and negative contracts"]
+fn charon_vectors_transfer_each_element_once() {
+    let p = Project::from_fixture("design/charon-trial/owned-vectors");
+    fs::write(p.root.join("borrow.click"), OWNED_VECTORS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(OWNED_VECTORS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, clauses) in [
+        // Holding only the slot cannot authorize a push or pop.
+        ("append", "owns *v;"),
+        ("remove", "owns *v;"),
+        ("length", "views *v;"),
+        // Neither a view of x nor one retained copy of its owner suffices.
+        ("append", "views T(x);"),
+        ("append", "owns T(x);"),
+        // Returning from a push cannot duplicate the buffer or element.
+        (
+            "single",
+            "produces Vec<T>(result); produces Vec<T>(result);",
+        ),
+        ("single", "produces T(x);"),
+        // A single pop produces at most one active element.
+        (
+            "remove",
+            "produces Option<T>(result); produces Option<T>(result);",
+        ),
+        // Dropping the vector also consumes its unpopped payload.
+        ("discard", "owns Option<Box<T>>(x);"),
+        ("nested", "owns Option<Box<T>>(x);"),
+    ] {
+        let head = format!("fn owned_vectors::{function}<");
+        let at = OWNED_VECTORS.find(&head).unwrap();
+        let mut invalid = OWNED_VECTORS.to_string();
+        invalid.insert_str(
+            at + invalid[at..].find('{').unwrap() + 1,
+            &format!("\n    {clauses}"),
+        );
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector ownership contract must fail");
+        let report = error.report();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{clauses}: {report}"
+        );
+        assert!(report.contains(function), "{clauses}: {report}");
+    }
+
+    for (function, before, after, reason) in [
+        (
+            "append",
+            "    requires v.len() < 18446744073709551615u64;\n",
+            "",
+            "Vec::push",
+        ),
+        (
+            "last",
+            "    requires 0u64 < v.len();\n",
+            "",
+            "Option::unwrap",
+        ),
+        // A saved address does not let the caller open a pushed box.
+        (
+            "boxed",
+            "have 0u64 < vec::len(v);",
+            "unfold(Box<T>(ptr));",
+            "owns Box<T>",
+        ),
+        // The first value stays in the vector when the second one is popped.
+        (
+            "owners",
+            "ensures result == y;",
+            "ensures result == x;",
+            "owners",
+        ),
+    ] {
+        let head = format!("fn owned_vectors::{function}<");
+        let mut invalid = OWNED_VECTORS.to_string();
+        let start = invalid.find(&head).unwrap();
+        let at = start + invalid[start..].find(before).unwrap();
+        invalid.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an invalid vector contract or proof must fail");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{report}"
+        );
+        assert!(report.contains(reason), "{function}: {report}");
+    }
+}
+
 const VEC_VALUE_SIDECAR: &str = include_str!("../design/charon-trial/vec-values/vecs.click");
 
 // A `Vec<u32>` is the library's `Vec<uint32>`: `Vec::new`, `with_capacity`,
 // `push`, `len` and `v[i]` call externs whose contracts state each with the
 // library's `vec` functions, a contract reads `v.len()` and `v[i]`, and a
-// drop has no effect. Each claim mutated false is refused, and `v[0]` without
-// the caller showing the vector is nonempty is refused as Rust's panic.
+// drop consumes the vector. False claims are refused, including `v[0]` without
+// the caller showing the vector is nonempty.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7.3s in the parallel gate"]
@@ -6381,20 +6481,56 @@ fn charon_owned_option_methods_expand_and_replay() {
 
 #[cfg(not(feature = "fast-gate"))]
 fn replay_owned_options(functions: &[&str]) {
-    let p = Project::from_fixture("design/charon-trial/owned-options");
-    let source = OWNED_OPTIONS_SIDECAR;
+    replay_rust_functions("owned-options", OWNED_OPTIONS_SIDECAR, functions);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust vector certificates"]
+fn charon_vector_proofs_expand_and_replay() {
+    replay_rust_functions("vec-values", VEC_VALUE_SIDECAR, &["append"]);
+    let prepared = replay_rust_functions(
+        "owned-vectors",
+        OWNED_VECTORS,
+        &[
+            "append",
+            "remove",
+            "round_trip",
+            "nested",
+            "boxed",
+            "owners",
+            "pop_wrap",
+        ],
+    );
+    // Expanding a single claim attaches its proof to the clause. The
+    // Marker instance must get the claim alone, just as for grouped proofs.
+    verify_and_replay_rust_contract(
+        OWNED_VECTORS,
+        &prepared,
+        "fn owned_vectors::twice<C: Copy>(x: C) -> usize {\n    ‸ensures result == 2u64",
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn replay_rust_functions(
+    fixture: &str,
+    source: &str,
+    functions: &[&str],
+) -> click::languages::rust::PreparedRustImport {
+    let p = Project::from_fixture(&format!("design/charon-trial/{fixture}"));
+    let module = fixture.replace('-', "_");
     fs::write(p.root.join("borrow.click"), source).unwrap();
     let prepared = p.prepared().unwrap();
     let inputs = click::surface::ProgramInputs::program(&prepared);
     for &function in functions {
-        let declaration = format!("fn owned_options::{function}");
+        let declaration = format!("fn {module}::{function}");
         let start = source.find(&declaration).unwrap();
         let end = start + source[start..].find("\n}").unwrap() + 2;
         let by = format!("{} ‸by {{", &source[start..end]);
         let location = if source[end..].starts_with(" by {") {
             by.clone()
         } else {
-            format!("fn ‸owned_options::{function}")
+            format!("fn ‸{module}::{function}")
         };
         let claim = claims::claim_prepared(source, &prepared, &location);
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
@@ -6411,6 +6547,7 @@ fn replay_owned_options(functions: &[&str]) {
         })
         .unwrap_or_else(|error| panic!("{function}: {error}"));
     }
+    prepared
 }
 
 const OWNED_GENERICS_SIDECAR: &str =

@@ -1,0 +1,41 @@
+{
+  "units": {
+    "owned_vectors": {
+      "language": "rust",
+      "sources": {
+        "vecs.rs": {}
+      },
+      "crate": {
+        "name": "owned_vectors",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "owned_vectors::single",
+          "owned_vectors::append",
+          "owned_vectors::remove",
+          "owned_vectors::last",
+          "owned_vectors::length",
+          "owned_vectors::push_into",
+          "owned_vectors::round_trip",
+          "owned_vectors::nested",
+          "owned_vectors::boxed",
+          "owned_vectors::pop_match",
+          "owned_vectors::owners",
+          "owned_vectors::discard",
+          "owned_vectors::scalar",
+          "owned_vectors::store",
+          "owned_vectors::pop_wrap",
+          "owned_vectors::box_pop",
+          "owned_vectors::twice",
+          "owned_vectors::marker",
+          "owned_vectors::wrap",
+          "owned_vectors::relay",
+          "owned_vectors::double_vec"
+        ],
+        "files": [
+          "vecs.rs"
+        ]
+      }
+    }
+  }
+}
