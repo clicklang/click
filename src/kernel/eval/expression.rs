@@ -4280,12 +4280,14 @@ fn read_retained_lvalue_paths_without_ranges(
                                 )
                                 .into()
                         } else {
-                            state.resources().designated_memory_read(
+                            let mut authority = state.resources().designated_memory_read(
                                 pointer,
                                 lvalue.access_provenance(),
                                 lvalue.value_type.byte_width(),
                                 &effective_assumptions,
-                            )
+                            );
+                            authority.is_contract_text = SpecificationAccessScope::is_active();
+                            authority
                         }
                     })
                 };
