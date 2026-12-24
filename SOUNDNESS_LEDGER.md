@@ -1718,3 +1718,4 @@ generated in resource bodies. Speed not measured.
 - 08:12 (real): MERGED #7861 (row 299, version 87). Next #7857 (90).
 - 08:13 (real): lane 28 (local 9c3b2eed, v94; gate rerunning): k6 and k4 refused only with rows 160 AND 72 together; the second to land adds k6 as a must-fail mdtest.
 - 08:15 (real): #7857 (298) 963b337f, auto-merge ON. Row 72: lane 24 attacked lane 17's 3b7ccc30 (loop fix in): all 25 false refused, true kept.
+- 08:18 (real): #7855 (#7797 repair): cJSON 27/27, json-c 8/8, GitHub green: auto-merge ON.
