@@ -52,7 +52,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
-    memory.any_unwritten_object_meets(pointer, width, |object, size| {
+    memory.any_unwritten_object_meets(pointer, width, true, |object, size| {
         let (bases, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
