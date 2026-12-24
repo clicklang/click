@@ -1964,6 +1964,7 @@ mod tests {
                 logical_source: "scale.rs".into(),
                 records: vec![record.clone()],
                 enums: vec![],
+                value_layouts: vec![],
                 functions: vec![owned.clone()],
             };
             for i in 0..size {

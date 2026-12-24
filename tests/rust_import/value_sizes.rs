@@ -1,0 +1,90 @@
+use super::*;
+
+const VALUES: &str = include_str!("../../design/charon-trial/value-sizes/sizes.click");
+const ENUMS: &str = include_str!("../../design/charon-trial/enum-sizes/sizes.click");
+
+/// The claim and proof that `other` is not a byte inside `*narrow`.
+const STORE_APART: &str = "ensures other != (narrow as (uint8 *)) + 1;
+} by {
+    have separate(memory(other[0..1]), memory(((narrow as (uint8 *)) + 1)[0..1])) by { close(); }
+    apply(apart(other, (narrow as (uint8 *)) + 1));";
+
+/// The claim and proof that `next` is not a byte inside `*level`.
+const ONE_APART: &str = "ensures next != (level as (uint8 *)) + 0;
+} by {
+    have separate(memory(next[0..1]), memory(((level as (uint8 *)) + 0)[0..1])) by { close(); }
+    apply(apart(next, (level as (uint8 *)) + 0));";
+
+fn check(fixture: &str, sidecar: &str, false_claims: &[(&str, &str)]) {
+    let p = Project::from_fixture(fixture);
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (before, after) in false_claims {
+        assert!(sidecar.contains(before), "{before}");
+        let invalid = sidecar.replacen(before, after, 1);
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .unwrap_or_else(|| panic!("a false claim must fail: {after}"));
+        // It is the changed claim that fails, not the sidecar's reading.
+        let rendered = format!("{error:?} {error}");
+        assert!(
+            rendered.contains("could not establish") || rendered.contains("unclosed"),
+            "{rendered}"
+        );
+    }
+}
+
+/// A library value's cell is as wide as rustc makes the value. Taking every
+/// one for eight bytes proved that storing an `Option<u64>` keeps its second
+/// word, and that a byte the program may hold elsewhere lies inside an
+/// `Option<u8>`.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-program proofs with rejected mutations"]
+fn charon_library_values_take_their_compiler_size() {
+    check(
+        "design/charon-trial/value-sizes",
+        VALUES,
+        &[
+            (
+                "ensures (held as (uint64 *))[2] == old((held as (uint64 *))[2]);",
+                "ensures (held as (uint64 *))[1] == old((held as (uint64 *))[1]);",
+            ),
+            (
+                "ensures (held as (uint64 *))[2] == old((held as (uint64 *))[2]);",
+                "ensures (&held.count)[-1] == old((&held.count)[-1]);",
+            ),
+            (
+                "ensures held.value == value;",
+                "ensures held.value == old(held.value);",
+            ),
+            (
+                "ensures (buffer as (uint64 *))[3] == old((buffer as (uint64 *))[3]);",
+                "ensures (buffer as (uint64 *))[2] == old((buffer as (uint64 *))[2]);",
+            ),
+            // `other` may be the byte after a two-byte `Option<u8>`.
+            (STORE_APART, &STORE_APART.replace(" + 1", " + 2")),
+        ],
+    );
+}
+
+/// A crate enum's size follows its own declaration.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-program proofs with rejected mutations"]
+fn charon_crate_enums_take_their_compiler_size() {
+    check(
+        "design/charon-trial/enum-sizes",
+        ENUMS,
+        &[
+            (
+                "ensures (held as (uint64 *))[2] == old((held as (uint64 *))[2]);",
+                "ensures (held as (uint64 *))[1] == old((held as (uint64 *))[1]);",
+            ),
+            // `next` may be the byte after a one-byte `Level`.
+            (ONE_APART, &ONE_APART.replace(" + 0", " + 1")),
+        ],
+    );
+}

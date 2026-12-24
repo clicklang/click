@@ -235,6 +235,9 @@ pub struct PreparedExecution {
     /// The virtual methods each polymorphic C++ class declares, by its name;
     /// `None` when its capture was made before they were recorded.
     pub cpp_virtual_methods: std::collections::BTreeMap<String, Option<Vec<String>>>,
+    /// The size and alignment the compiler gave each datatype the program
+    /// holds, bound while the program is lowered and verified.
+    pub value_layouts: crate::kernel::ValueLayouts,
 }
 
 /// `text` with every whole importer name it contains spelled as its source

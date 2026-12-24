@@ -5919,7 +5919,7 @@ impl SymbolicMemory {
     /// them alike, so a zeroed allocation must not answer such a load as
     /// zero: the bytes a store wrote are no longer zero. For an offset with a
     /// constant line this is a bounded range query over the cells of that
-    /// line from `WIDEST_CELL_BYTES - 1` below the load to its end, which is
+    /// line from the widest cell's last byte below the load to its end, which is
     /// where any overlapping cell starts, plus the block's runs by byte range.
     /// An offset with no constant line is separated from a cell by no bound
     /// this question can read, so it answers `true` whenever its block holds
@@ -5930,8 +5930,7 @@ impl SymbolicMemory {
         pointer: &Address,
         byte_width: u32,
     ) -> bool {
-        /// The widest cell a store records, in bytes (`Int128`).
-        const WIDEST_CELL_BYTES: i64 = 16;
+        let widest = crate::kernel::widest_access_bytes();
         let (stem, start) = cell_store::offset_stem_and_constant(&pointer.offset);
         let end = start.saturating_add(i64::from(byte_width));
         let overlaps = |cell_offset: i64, cell_width: u32| {
@@ -5941,7 +5940,7 @@ impl SymbolicMemory {
         let found = match stem {
             None => {
                 let at = |offset: i64| pointer.with_offset(AddressOffset::constant(offset));
-                let low = start.saturating_sub(WIDEST_CELL_BYTES - 1);
+                let low = start.saturating_sub(widest - 1);
                 let cell_overlaps =
                     self.cells
                         .concrete()

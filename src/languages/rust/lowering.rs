@@ -744,6 +744,25 @@ fn integer_from(
         scalar_type(target)?.to_kernel_type(),
     ))
 }
+/// The sizes the compiler gave the datatype values the program holds.
+pub(super) fn value_layouts(export: &RustExport) -> Result<crate::kernel::ValueLayouts, String> {
+    let _enums = EnumTypes::enter(export)?;
+    let layouts = export
+        .value_layouts
+        .iter()
+        .map(|layout| match scalar_type(&layout.value_type)? {
+            InterfaceType::Parameter(ty) => Ok((
+                ty.algebraic_type(),
+                crate::kernel::ValueLayout {
+                    size: layout.size,
+                    alignment: layout.alignment,
+                },
+            )),
+            _ => Err("layout of a Rust value that is not a datatype".to_string()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::kernel::ValueLayouts::new(layouts)
+}
 pub(crate) fn lower(export: &RustExport) -> Result<LoweredRust, String> {
     lower_with_identity(export, None)
 }
@@ -751,6 +770,7 @@ pub(crate) fn lower_with_identity(
     export: &RustExport,
     identity: Option<&str>,
 ) -> Result<LoweredRust, String> {
+    let _value_layouts = value_layouts(export)?.enter();
     // Enum fields are scalars, so their types need no other enum's.
     let _enums = EnumTypes::enter(export)?;
     let mut layouts = BTreeMap::new();

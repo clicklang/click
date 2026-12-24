@@ -554,7 +554,7 @@ impl ExternalEntryWrites {
             return None;
         }
         let width = i64::from(step.single_write_extent()?.1.bytes()?);
-        if !(1..=super::MAX_SCALAR_ACCESS_BYTES).contains(&width) {
+        if !(1..=super::widest_access_bytes()).contains(&width) {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -1913,7 +1913,7 @@ fn record_point_read_effect(
             };
             let Some(end) = start
                 .checked_add(width)
-                .filter(|_| (1..=super::MAX_SCALAR_ACCESS_BYTES).contains(&width))
+                .filter(|_| (1..=super::widest_access_bytes()).contains(&width))
             else {
                 index.blocks.remove(bucket);
                 return;

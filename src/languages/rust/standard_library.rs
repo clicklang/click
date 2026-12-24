@@ -272,6 +272,7 @@ mod tests {
             logical_source: String::new(),
             records: vec![],
             enums: vec![],
+            value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),
                 name: "__rust_q_I3_u32_I11_checked_add".into(),

@@ -2700,6 +2700,18 @@ does, `Vec<u32>`, `&Vec<u32>` or `&mut Vec<u32>`, and a contract reads
 for a reference). A signature that names a `Vec` brings the library module
 `click::rust::vec` in, so a sidecar needs no import to use them.
 
+An enum, tuple or library value held in memory occupies the bytes rustc
+gives its type: `Option<u8>` two, `Option<u64>` 16 and `Vec<u8>` 24 on the
+supported target. `click capture` records each size by a second, monomorphic
+Charon translation of the same source, so no size is written in Click. A
+capture made before sizes were recorded still verifies; the bytes are then
+`sizeof(Option<u64>)`, a term with no known value, so a claim that depends on
+the number is not proved until the unit is captured again. A struct field of
+such a type is a value in a contract, `ensures p.v == v;` or
+`requires click::rust::vec::len(p.v) < 5u64;`
+([`design/charon-trial/value-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/value-sizes/sizes.click),
+[`design/charon-trial/enum-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-sizes/sizes.click)).
+
 `Vec::new()`, `Vec::with_capacity(n)`, `v.push(x)`, `v.len()` and `v[i]`
 call external functions whose contracts Click supplies, the generic
 `extern fn` blocks `Vec::new<T>` ... `Vec::index<T>` of

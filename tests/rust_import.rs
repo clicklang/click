@@ -9245,6 +9245,9 @@ mod trait_objects;
 mod tuples;
 #[path = "rust_import/user_iterators.rs"]
 mod user_iterators;
+#[cfg(not(feature = "fast-gate"))]
+#[path = "rust_import/value_sizes.rs"]
+mod value_sizes;
 
 #[path = "rust_import/loop_headers.rs"]
 mod loop_headers;

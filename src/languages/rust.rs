@@ -31,6 +31,7 @@ pub(crate) fn prepare_execution(
     }
     let (contracts, library_models) = standard_library::contracts(import.export());
     Ok(std::sync::Arc::new(crate::languages::PreparedExecution {
+        value_layouts: lowering::value_layouts(import.export())?,
         functions,
         layouts,
         library_contracts: enum_declarations(import.export()) + &contracts,

@@ -827,6 +827,7 @@ mod tests {
                 logical_source: "flow.rs".into(),
                 records: vec![],
                 enums: vec![],
+                value_layouts: vec![],
                 functions: vec![f],
             };
             let (functions, _) = super::super::super::lower(&export).unwrap();

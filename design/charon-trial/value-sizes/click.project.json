@@ -1,0 +1,20 @@
+{
+  "units": {
+    "value_sizes": {
+      "language": "rust",
+      "sources": { "sizes.rs": {} },
+      "crate": {
+        "name": "value_sizes",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "value_sizes::set",
+          "value_sizes::push",
+          "value_sizes::store",
+          "value_sizes::pair"
+        ],
+        "files": ["sizes.rs"]
+      }
+    }
+  }
+}

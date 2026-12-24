@@ -426,7 +426,7 @@ impl TouchIndex {
                 let placed = width.filter(|_| !symbolic_size).and_then(|width| {
                     let (anchor, start) = read_displacement(&pointer.offset)?;
                     let end = start.checked_add(i64::from(width)).filter(|_| {
-                        (1..=crate::kernel::MAX_SCALAR_ACCESS_BYTES).contains(&i64::from(width))
+                        (1..=crate::kernel::widest_access_bytes()).contains(&i64::from(width))
                     })?;
                     Some((read_origin(pointer, anchor), start, end))
                 });

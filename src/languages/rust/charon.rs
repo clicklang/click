@@ -38,6 +38,7 @@ pub(super) use temporaries::{
 mod traits;
 mod try_flow;
 mod user_iterators;
+mod value_layouts;
 mod vec_methods;
 
 use super::names::RustDestructor;
@@ -66,6 +67,13 @@ pub struct ExtractionArtifact {
     pub crate_config: Option<super::crate_inputs::CrateConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     crate_profile: Option<String>,
+    /// The layouts of the instances of generic types the crate uses. The
+    /// translation keeps generic declarations, which have none.
+    #[serde(
+        default,
+        skip_serializing_if = "value_layouts::InstanceLayouts::is_empty"
+    )]
+    instance_layouts: value_layouts::InstanceLayouts,
     pub data: charon_lib::export::CrateData,
 }
 
@@ -273,14 +281,24 @@ pub(super) fn extract_crate(
         "--crate-type".into(),
         "lib".into(),
     ]);
-    run_compiler(executable, &args, temp.path(), environment, limits)?;
-    let metadata = std::fs::metadata(&artifact).map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.len() > 4 << 20 {
-        return Err("Rust frontend artifact exceeds its file bound".into());
-    }
-    let bytes = std::fs::read(artifact).map_err(|e| e.to_string())?;
-    let mut data: charon_lib::export::CrateData =
-        serde_json::from_slice(&bytes).map_err(|e| format!("Charon output: {e}"))?;
+    let translate = |args: &[String]| -> Result<charon_lib::export::CrateData, String> {
+        run_compiler(executable, args, temp.path(), environment, limits)?;
+        let metadata = std::fs::metadata(&artifact).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > 4 << 20 {
+            return Err("Rust frontend artifact exceeds its file bound".into());
+        }
+        let bytes = std::fs::read(&artifact).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("Charon output: {e}"))
+    };
+    let mut data = translate(&args)?;
+    // Only a monomorphic translation has the layouts of generic instances.
+    let instance_layouts = if value_layouts::uses_instances(&data.translated) {
+        std::fs::remove_file(&artifact).map_err(|e| e.to_string())?;
+        args.insert(1, "--monomorphize".into());
+        value_layouts::InstanceLayouts::of(&translate(&args)?.translated)
+    } else {
+        Default::default()
+    };
     // Temporary output paths are extraction metadata, not Rust semantics.
     // Keep artifacts reproducible, including configs that share one output.
     data.translated.options.dest_file = Some("trial.ullbc".into());
@@ -322,6 +340,7 @@ pub(super) fn extract_crate(
         flags,
         crate_config: crate_config.cloned(),
         crate_profile: crate_config.map(|_| super::crate_inputs::PROFILE_ID.into()),
+        instance_layouts,
         data,
     })
     .map_err(|e| e.to_string())
@@ -1059,6 +1078,10 @@ struct Adapter<'a> {
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
+    /// The compiler's layouts of generic instances.
+    instance_layouts: &'a value_layouts::InstanceLayouts,
+    /// The layout of each datatype value adapted, by its type.
+    value_layouts: std::cell::RefCell<BTreeMap<Type, (u32, u32)>>,
 }
 impl Adapter<'_> {
     // Preserve the string type at call boundaries and in tuple and Option fields.
@@ -1079,6 +1102,11 @@ impl Adapter<'_> {
     }
 
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
+        let ty = self.adapted_type(t)?;
+        self.record_value_layout(t, &ty);
+        Ok(ty)
+    }
+    fn adapted_type(&self, t: &a::Ty) -> Result<Type, String> {
         // Only diagnose types as we lower them. Opaque libraries may
         // mention many other types that the selected roots never use.
         if let a::TyKind::Adt(r) = t.kind()
@@ -3634,6 +3662,7 @@ pub(super) fn decode_with_interfaces(
         Some(files) => super::symbols::check_files(files)?,
         None => super::symbols::check([(source, source_bytes)].into_iter())?,
     }
+    let instance_layouts = artifact.instance_layouts;
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -3782,6 +3811,8 @@ pub(super) fn decode_with_interfaces(
         record_instances: std::cell::RefCell::default(),
         enum_instances: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
+        instance_layouts: &instance_layouts,
+        value_layouts: std::cell::RefCell::default(),
     };
     if crate_config.is_some() {
         adapter.record_closure_captures()?;
@@ -4911,6 +4942,16 @@ pub(super) fn decode_with_interfaces(
         logical_source: source.into(),
         records,
         enums,
+        value_layouts: adapter
+            .value_layouts
+            .into_inner()
+            .into_iter()
+            .map(|(value_type, (size, alignment))| out::ValueLayout {
+                value_type,
+                size,
+                alignment,
+            })
+            .collect(),
         functions,
     })
 }

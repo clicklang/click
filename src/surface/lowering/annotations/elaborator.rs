@@ -534,6 +534,11 @@ impl Elaborator<'_> {
                 value_type: ProgramType::Parameter(ty),
                 ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
+            // A struct field of such a type holds a value of it.
+            SyntaxTerm::Field {
+                field_type: Some(InterfaceType::Parameter(ty)),
+                ..
+            } if crate::surface::holds_spec_value(*ty) => Some(*ty),
             SyntaxTerm::Old(inner) => self.enum_program_value_type(inner, typing),
             // The enum value a call returned.
             SyntaxTerm::RegionResult(region) => {

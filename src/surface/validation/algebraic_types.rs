@@ -2906,6 +2906,11 @@ impl AlgebraicValidator<'_> {
                     InterfaceType::Parameter(*enum_type),
                 ))
             }
+            // And a struct field of such a type.
+            SyntaxTerm::Field {
+                field_type: Some(ty @ InterfaceType::Parameter(_)),
+                ..
+            } => Ok(AlgebraicTypeApplication::of_enum_interface_type(*ty)),
             SyntaxTerm::QualifiedC { .. }
             | SyntaxTerm::CUnary { .. }
             | SyntaxTerm::MemoryLoad { .. }
