@@ -5511,7 +5511,11 @@ fn call_kept_read_source_point(
     if !starts_at(&base) {
         // A call that hands back memory forgets it in a second edge, over the
         // one for its inputs. The caller kept the range across both.
-        base = kept_call_edge_base(path.recorded_call_havoc_before(&base)?.as_ref(), cell, bytes)?;
+        base = kept_call_edge_base(
+            path.recorded_call_havoc_before(&base)?.as_ref(),
+            cell,
+            bytes,
+        )?;
     }
     starts_at(&base).then(|| ProgramPoint::of_fact(base.memory(), before))
 }

@@ -1835,6 +1835,7 @@ fn declared_predicate_array_keeps_its_selected_point_without_an_indexed_version(
     let array = Address::symbolic(Variable(1013810));
     let arguments = [SpecPredicateArgument::ArrayRef {
         point: SpecPoint::Current,
+        whole_state: false,
         pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
             ProgramType::Int32.ptr(),
@@ -1882,6 +1883,7 @@ fn declared_predicate_array_names_its_entry_point_after_local_calls() {
     let local = Address::new("local:callee-write".into(), AddressOffset::constant(0));
     let arguments = [SpecPredicateArgument::ArrayRef {
         point: SpecPoint::Current,
+        whole_state: false,
         pointer: SpecExpression::value(ProgramValue::typed_pointer(
             array.clone(),
             ProgramType::Int32.ptr(),

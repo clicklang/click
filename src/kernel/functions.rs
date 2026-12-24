@@ -4461,25 +4461,25 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
-        // Binding a reference runs no program code: it only moves ownership
-        // between the object's forms.
-        let (memory, produced_effects) = if reference_binding.is_some() {
-            (post_state.memory().clone(), Vec::new())
-        } else {
-            forget_produced_memory(
-                &post_state,
-                caller_state,
-                &entry_contract_state,
-                interface,
-                &transfer,
-                &argument_values,
-                !application.statement_free,
-                result_identity,
-                &effective_assumptions,
-                &mut variables,
-                budget,
-            )?
-        };
+        // Binding a reference or applying a tactic runs no program code: it
+        // only moves ownership between resources, so memory keeps its values.
+        let (memory, produced_effects) =
+            if reference_binding.is_some() || application.statement_free {
+                (post_state.memory().clone(), Vec::new())
+            } else {
+                forget_produced_memory(
+                    &post_state,
+                    caller_state,
+                    &entry_contract_state,
+                    interface,
+                    &transfer,
+                    &argument_values,
+                    result_identity,
+                    &effective_assumptions,
+                    &mut variables,
+                    budget,
+                )?
+            };
         if !produced_effects.is_empty() {
             post_state.stage_memory(memory);
             worker_effects.extend(produced_effects.iter().cloned());
@@ -7528,6 +7528,12 @@ fn prepare_verified_function_call<'a>(
                 }
                 established_requirements.push(guarded);
             }
+            // `16 == 0u64 implies destination != 0`: a guard over literals
+            // that is false on its face leaves nothing to prove or assume.
+            // The check reads only the guard's two literal roots.
+            if closed_guard_is_false(&requirement_path.proposition) {
+                continue;
+            }
             // A concrete function's refinement of a named contract consults
             // no path fact, so it is decided even where every consulted fact
             // must be explicit: nothing on the proof side could prove it.
@@ -8859,6 +8865,19 @@ fn separation_requirement_parts_are_established(
     }
 }
 
+/// Whether `proposition` is an implication whose guard compares two literals
+/// and is false, so that it holds whatever its consequent says.
+fn closed_guard_is_false(proposition: &Proposition) -> bool {
+    let Proposition::Implies(guard, _) = proposition else {
+        return false;
+    };
+    let Proposition::ConditionIs(condition, expected) = guard.as_ref() else {
+        return false;
+    };
+    crate::kernel::machine_integer::comparison::closed_condition_value(condition.operand_view())
+        .is_some_and(|value| value != *expected)
+}
+
 /// Whether a named-contract requirement holds by the refinement check.
 /// With `consult_facts` false, the argument is read as written: the address
 /// of a function is decided from the two declarations the call names, and a
@@ -9444,7 +9463,6 @@ fn forget_produced_memory(
     interface: &FunctionContractInterface,
     transfer: &FunctionResourceTransfer,
     argument_values: &VerifiedCallArguments,
-    runs_code: bool,
     result_identity: Variable,
     assumptions: &PureFactContext,
     variables: &mut KernelVariableGenerator,
@@ -9482,8 +9500,7 @@ fn forget_produced_memory(
     };
     let mut at_effect = post_state.clone();
     at_effect.complete_staged_memory();
-    let mut clauses =
-        produced_memory_ranges(entry, &at_effect, interface, runs_code, assumptions, budget)?;
+    let mut clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
     // A loaded pointer is a fixed value only when the caller had it before
     // the call: any other was read from memory the call may have changed.
     let loaded = |range: &MemoryRange| {
@@ -9492,15 +9509,15 @@ fn forget_produced_memory(
             AddressBase::Load(_) | AddressBase::SliceData(_)
         )
     };
-    let known = if clauses.iter().flat_map(|(_, ranges)| ranges).any(loaded) {
-        produced_memory_ranges(entry, entry, interface, runs_code, assumptions, budget)?
+    let known = if clauses.iter().flatten().any(loaded) {
+        produced_memory_ranges(entry, entry, interface, assumptions, budget)?
     } else {
         Vec::new()
     };
     settle_loaded_ranges(&mut clauses, &known, &held);
     let known = known
         .iter()
-        .flat_map(|(_, ranges)| ranges)
+        .flatten()
         .map(MemoryRange::base)
         .collect::<BTreeSet<_>>();
     let placed = |ranges: &[MemoryRange]| {
@@ -9510,14 +9527,12 @@ fn forget_produced_memory(
     };
     let anywhere = || vec![MemoryRange::unnamed_footprint()];
     let mut produced = BTreeSet::new();
-    for (plain, ranges) in &clauses {
+    for ranges in &clauses {
         if placed(ranges) {
             produced.extend(ranges.iter().cloned());
-        } else if *plain || runs_code {
+        } else {
             // The clause, a plain range or a named resource alike, hands
-            // back memory at a place the call chose. A tactic runs no code:
-            // it only regroups what the proof holds, so a named resource it
-            // hands back holds nothing written since.
+            // back memory at a place the call chose.
             produced = anywhere().into_iter().collect();
             break;
         }
@@ -9554,25 +9569,16 @@ fn forget_produced_memory(
         let mut after = post_state.clone();
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
-        let mut reread =
-            produced_memory_ranges(entry, &after, interface, runs_code, assumptions, budget)?;
+        let mut reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
         settle_loaded_ranges(&mut reread, &clauses, &held);
-        if clauses
-            .iter()
-            .zip(&reread)
-            .any(|((plain, before), (_, after))| {
-                (*plain || runs_code)
-                    && !(before.len() == after.len()
-                        && before.iter().zip(after).all(|(l, r)| l.names_same_bytes(r)))
-            })
-        {
+        if clauses.iter().zip(&reread).any(|(before, after)| {
+            !(before.len() == after.len()
+                && before.iter().zip(after).all(|(l, r)| l.names_same_bytes(r)))
+        }) {
             produced = anywhere();
         } else {
             return Ok((forgotten, produced));
         }
-    }
-    if !runs_code {
-        return Ok((forget(&produced), produced));
     }
     // The contract may still say where the memory lies.
     let probe = memory.clone().with_bounded_call_memory_havoc(
@@ -9643,11 +9649,11 @@ fn produced_places_by_contract(
         budget,
     )?;
     let stated = assumptions_with_path_context(assumptions, &facts, &[]);
-    let outputs = produced_memory_ranges(entry, &after, interface, true, &stated, budget)?;
-    let earlier = produced_memory_ranges(entry, entry, interface, true, assumptions, budget)?;
+    let outputs = produced_memory_ranges(entry, &after, interface, &stated, budget)?;
+    let earlier = produced_memory_ranges(entry, entry, interface, assumptions, budget)?;
     let arguments = argument_values.native_values().unwrap_or_default();
     let mut places = BTreeSet::new();
-    for ((_, clause), (_, earlier)) in outputs.iter().zip(&earlier) {
+    for (clause, earlier) in outputs.iter().zip(&earlier) {
         for (index, range) in clause.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             if range.is_unnamed_footprint() {
@@ -9699,11 +9705,11 @@ fn produced_places_by_contract(
 /// places the outputs had before is no evidence, because an output moves
 /// with the pointer it is named by.
 fn settle_loaded_ranges(
-    after: &mut [(bool, Vec<MemoryRange>)],
-    before: &[(bool, Vec<MemoryRange>)],
+    after: &mut [Vec<MemoryRange>],
+    before: &[Vec<MemoryRange>],
     held: &dyn Fn(&Address) -> bool,
 ) {
-    for ((_, after), (_, before)) in after.iter_mut().zip(before) {
+    for (after, before) in after.iter_mut().zip(before) {
         for (after, before) in after.iter_mut().zip(before) {
             let (now, then) = (after.base(), before.base());
             if let (AddressBase::Load(load), AddressBase::Load(earlier)) = (&now.base, &then.base)
@@ -9719,20 +9725,18 @@ fn settle_loaded_ranges(
 }
 
 /// The memory `interface` hands its caller through `produces` clauses, with
-/// the clauses' current arguments read at `state`, clause by clause: whether
-/// the clause is a plain range, and the ranges it names. With `returned`, the
-/// named resources it borrows and hands back are included, since the pointers
-/// in their bodies may have changed. A clause with no footprint here gives the
+/// the clauses' current arguments read at `state`, clause by clause. The named
+/// resources it borrows and hands back are included, since the pointers in
+/// their bodies may have changed. A clause with no footprint here gives the
 /// unnamed one. Null and string literals are left out, since nothing ever
 /// changes there.
 pub(in crate::kernel) fn produced_memory_ranges(
     entry: &ExecutionState,
     state: &ExecutionState,
     interface: &FunctionContractInterface,
-    returned: bool,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<(bool, Vec<MemoryRange>)>> {
+) -> ExecutionResult<Vec<Vec<MemoryRange>>> {
     let mut clauses = Vec::new();
     // A resource lent for the call keeps the fields the contract says it
     // does, so its body may name the same places after the call as before.
@@ -9747,8 +9751,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
         crate::instrumentation::record_deterministic_work(1);
         // A contract that lists its writes says itself what a lent resource
         // may lose.
-        let returned = returned
-            && interface.resource_derived_mutable_frame()
+        let returned = interface.resource_derived_mutable_frame()
             && clause.role() == ResourceTransferRole::Borrow
             && matches!(
                 clause.term(),
@@ -9805,8 +9808,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
             }
         });
         let footprint = footprint.unwrap_or_else(|| vec![MemoryRange::unnamed_footprint()]);
-        clauses.push((
-            matches!(clause.term(), ResourceTerm::Memory(_)),
+        clauses.push(
             footprint
                 .into_iter()
                 .filter(|range| {
@@ -9814,7 +9816,7 @@ pub(in crate::kernel) fn produced_memory_ranges(
                         && !matches!(range.base().base, AddressBase::StringLiteral { .. })
                 })
                 .collect(),
-        ));
+        );
     }
     Ok(clauses)
 }
