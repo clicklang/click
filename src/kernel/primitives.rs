@@ -15979,9 +15979,11 @@ impl Term {
             _ => None,
         }
     }
-    pub(crate) fn program_value_native(&self) -> Option<&ProgramValue> {
+    /// The pointer this argument holds. Other values are not exported: a
+    /// machine word may have no native value to export.
+    pub(crate) fn pointer_value(&self) -> Option<&Pointer> {
         match self {
-            Self::ProgramValue(value) => Some(value.old_form()),
+            Self::ProgramValue(value) => value.pointer(),
             _ => None,
         }
     }

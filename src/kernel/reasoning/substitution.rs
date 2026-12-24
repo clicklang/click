@@ -5569,8 +5569,7 @@ fn rewrite_integer_memory_loadable_with_walker(
         )) else {
             unreachable!("pointer rewrite changed its carrier")
         };
-        let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),)
-        else {
+        let Some(pointer) = term_source_0.pointer_value() else {
             unreachable!("pointer rewrite changed its carrier")
         };
         integer_substitution_refusal(walker.refusal())?;
@@ -5598,7 +5597,7 @@ fn rewrite_integer_memory_loadable_with_walker(
     else {
         unreachable!("pointer rewrite changed its carrier")
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
+    let Some(pointer) = term_source_0.pointer_value() else {
         unreachable!("pointer rewrite changed its carrier")
     };
     if walker.work_exhausted() {
