@@ -1985,3 +1985,4 @@ generated in resource bodies. Speed not measured.
 - 19:01 (real): row 309 new head 8f76f196: both bypasses closed, still 300 lines; rule narrower: also refuses old(p[0]), old(p.v) (no rewording), v == old(v) for Copy. TOLD USER. Possible new row: sidecar T: Copy never compared with the Rust (lane 11 checks harm).
 - 19:02 (real): MERGED 7866 (v106; rows 7/52/75). 7885 re-merged v107, auto-merge on. Lane 24: 76febbda + 303 (b99ee80f) accepts 0 of 357 false incl. the 20.
 - 19:02 (real): lane 20: old(p.v) as origin would be ~10 lines, safe for one level; recommended to leave out until a contract needs it. Agreed. Wrong sidecar T: Copy: no harm found elsewhere (small probe).
+- 19:03 (real): USER OK on 309's stricter rule (8f76f196): merge once lane 11 finds no bypass and CI, cJSON, json-c, rbtree, Rust pass.
