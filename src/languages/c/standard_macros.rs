@@ -338,11 +338,21 @@ pub(super) fn poison_omitted_macros(header: &str) -> String {
         return "#define bool _Bool\n#define true 1\n#define false 0\n#define __bool_true_false_are_defined 1\n".to_string();
     }
     let mut text = String::new();
+    let mut valued = std::collections::BTreeSet::new();
+    for (name, value) in standard_values(header) {
+        text.push_str(&format!("#undef {name}\n#define {name} {value}\n"));
+        valued.insert(name);
+    }
+    if matches!(header, "stdint.h" | "inttypes.h") {
+        text.push_str("#define INT8_C(c) c\n#define INT16_C(c) c\n#define INT32_C(c) c\n#define INT64_C(c) c ## L\n#define INTMAX_C(c) c ## L\n#define UINT8_C(c) c\n#define UINT16_C(c) c\n#define UINT32_C(c) c ## U\n#define UINT64_C(c) c ## UL\n#define UINTMAX_C(c) c ## UL\n");
+    }
     for &(listed, names) in HEADER_MACROS.iter().chain(NAMED_FOR_GCC) {
         if listed == header || (header == "inttypes.h" && listed == "stdint.h") {
-            let names = names
-                .split_ascii_whitespace()
-                .filter(|name| *name != "NULL");
+            let names = names.split_ascii_whitespace().filter(|name| {
+                *name != "NULL"
+                    && !valued.contains(name)
+                    && !(name.starts_with(['I', 'U']) && name.ends_with("_C"))
+            });
             text.push_str("#pragma GCC poison");
             for name in names {
                 text.push(' ');
@@ -352,4 +362,15 @@ pub(super) fn poison_omitted_macros(header: &str) -> String {
         }
     }
     text
+}
+
+/// The standard macros of `header` that Click gives their real plain value.
+pub(super) fn standard_values(header: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("standard_values.txt")
+        .lines()
+        .filter_map(move |line| {
+            let (listed, rest) = line.split_once(' ')?;
+            (listed == header || (header == "inttypes.h" && listed == "stdint.h"))
+                .then(|| rest.split_once(' '))?
+        })
 }

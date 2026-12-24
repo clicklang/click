@@ -604,7 +604,14 @@ fn expand_source<'a>(
             }
             SourceDirective::SystemInclude(header) => {
                 if !source_path.starts_with('<') {
-                    macros.insert(included_marker(header), MacroDefinition::HeaderGuard);
+                    let first = macros
+                        .insert(included_marker(header), MacroDefinition::HeaderGuard)
+                        .is_none();
+                    if first {
+                        for (name, value) in super::standard_macros::standard_values(header) {
+                            macros.insert(name.into(), MacroDefinition::ObjectLike(value.into()));
+                        }
+                    }
                 }
                 let modeled = match (target, header.as_str()) {
                     (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
