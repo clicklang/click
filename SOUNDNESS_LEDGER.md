@@ -2204,3 +2204,4 @@ generated in resource bodies. Speed not measured.
 - 23:44 (real): lane 3 independently found row 322 (bump between put/take; 0 == 1 with extern). Row 72 144b1d1680 attack by lane 3 clean.
 - 23:45 (real): row 325 CAUSE: root() in kernel/spec/operation_defined.rs returns constant `false` when pointer_position_claims cannot relate a displaced member pointer; entry assumes it. Small fix coming (lane 9). 7888 nightly test edit ready 987e3b9949 (+9/-6 tests), USER asked.
 - 23:46 (real): lane 15 representation raise fix: 8 src lines + 51 test, local 48aa0247e9; fixes 29 of 30; gate etc running -> USER list. Side: raise-lower audit not repeatable under load (authority_pool_control_two_members.md, arithmetic facts vary); uninvestigated.
+- 23:46 (real): rows 46/95 rediscovered 4x; lane 13 re-costs "check where a held resource is passed/returned" on top of #7902, estimate within an hour -> USER. Lane 26 on 01911842: ~640 hand programs + symbolic clean so far.
