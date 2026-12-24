@@ -12682,11 +12682,6 @@ pub struct ResourceContext {
     pub(super) borrow_dependencies: std::sync::Arc<crate::kernel::borrows::BorrowBindingsState>,
     pub(super) structural_witnesses:
         Option<std::sync::Arc<crate::kernel::termination::resource_descent::ResourceWitnesses>>,
-    /// In a loop body, what the enclosing frame holds and the loop did not
-    /// take. It grants nothing, and is omitted from semantic equality, hashing
-    /// and ordering: it says only that those bytes are not the body's. A loop
-    /// exit rebuilds the enclosing frame's own context, without it.
-    pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
 }
 
 impl Clone for ResourceContext {
@@ -12699,7 +12694,6 @@ impl Clone for ResourceContext {
             observable_projection: self.observable_projection.clone(),
             borrow_dependencies: self.borrow_dependencies.clone(),
             structural_witnesses: self.structural_witnesses.clone(),
-            withheld: self.withheld.clone(),
             memory_equalities: std::sync::Mutex::new(
                 self.memory_equalities
                     .lock()
@@ -13011,6 +13005,11 @@ pub(super) struct ResourceContextStorage {
     /// index still decides which changed facts it actually supplies.
     pub(super) observable_projection_source:
         Option<(std::sync::Arc<()>, std::sync::Arc<ResourceContextStorage>)>,
+    /// In a loop body, what the enclosing frame holds and the loop did not
+    /// take. It grants nothing, and is omitted from semantic equality, hashing
+    /// and ordering: it says only that those bytes are not the body's. A loop
+    /// exit rebuilds the enclosing frame's own context, without it.
+    pub(super) withheld: Option<std::sync::Arc<ResourceContext>>,
     /// Legacy callers that explicitly enumerate every fact pay the
     /// output-sized materialization once per immutable state.
     pub(super) materialized: std::sync::OnceLock<Vec<ResourceFact>>,
