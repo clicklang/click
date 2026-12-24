@@ -791,8 +791,11 @@ rounding modes, `fenv` access, traps, excess precision, decimal floating point,
 and compiler-specific extended precision are unsupported.
 
 The model distinguishes finite values, signed zero, infinities, and NaNs;
-copies will preserve the value representation, while generated NaNs will use a
-documented canonical representation. As in C/IEEE arithmetic, `+0 == -0`, an
+copies preserve the value representation. Click gives a NaN that an operation
+produces one fixed bit pattern (`0x7ff8000000000000` for `double`), but real
+compilers and processors differ in its sign and payload, so do not rely on a
+claim about the bits of a NaN result, `==` between floats included; `isnan` of
+the result is reliable. As in C/IEEE arithmetic, `+0 == -0`, an
 ordered comparison with a NaN is false, and `!=` with a NaN is true.
 Click propositions use `ieee_eq(a, b)` for C equality and `a == b` for exact
 representation equality between same-width floats. IEEE
@@ -2914,6 +2917,8 @@ requires x > -2147483648;
 Out-of-bounds memory accesses become proof obligations or undefined behavior
 depending on the symbolic execution path. Prove access safety with viewed or
 owned memory resources, `viewable(...)`, index bounds, and loop invariants.
+Alignment is not checked: a load or store through a misaligned pointer
+verifies, although C leaves it undefined and the compiled program can crash.
 
 Pointer arithmetic must stay inside the pointed-to object or reach the
 position one past its end (C11 6.5.6p8). A local array or heap allocation is

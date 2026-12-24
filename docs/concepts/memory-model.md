@@ -305,7 +305,8 @@ holds when the address of `p` is a multiple of `n`; Click derives it from a
 local (its type's alignment), or from an explicit contract or resource fact,
 and it propagates through constant byte displacements. A block that a contract
 `allocates` has only the alignment that contract states. See the language
-reference for the proposition.
+reference for the proposition. An ordinary C load or store does not ask for
+this evidence, so a misaligned one is not refused.
 
 For `int32**` and `uint8**`, pointer arithmetic advances by the eight-byte
 ABI width of each pointer-valued cell.
