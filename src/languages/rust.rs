@@ -50,6 +50,14 @@ pub(crate) fn prepare_execution(
         cpp_record_paths: Default::default(),
         overload_paths: Default::default(),
         rust_enums,
+        // An instance's block is written out from its generic function's.
+        rust_copy_parameters: import
+            .export()
+            .functions
+            .iter()
+            .filter(|function| function.instance_of.is_none() && function.core_method.is_none())
+            .map(|function| (function.name.clone(), function.copy_parameters.clone()))
+            .collect(),
         rust_binding_conversions: import
             .export()
             .functions

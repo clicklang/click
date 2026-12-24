@@ -1874,6 +1874,18 @@ impl<'a> Proof<'a> {
         )
         .map_err(|message| self.step_error(message))?;
         let Some(definition_body) = definition.body() else {
+            if let Some((owner, _)) = application.name.split_once("::")
+                && spec_definitions
+                    .functions
+                    .bounds
+                    .declarations
+                    .contains_key(owner)
+            {
+                return Err(self.step_error(format!(
+                    "`{tactic}` cannot open the abstract operation `{}` on a type parameter",
+                    application.name
+                )));
+            }
             return Err(self.step_error(format!(
                 "`{tactic}` cannot open `{}`: it is a library primitive operation with no definition; cite its axioms instead",
                 application.name
