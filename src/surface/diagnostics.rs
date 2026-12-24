@@ -2508,15 +2508,22 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             arguments,
             whole_iterated,
             ..
-        } => format!(
-            "{name}({}){}",
-            arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>()
-                .join(", "),
-            if *whole_iterated { "[..]" } else { "" }
-        ),
+        } => {
+            // A separated resource uses the same type application as a fold.
+            let instance = rust_spelling()
+                .then(|| crate::languages::rust::names::resource_instance_display(name))
+                .flatten();
+            format!(
+                "{}({}){}",
+                instance.as_deref().unwrap_or(name),
+                arguments
+                    .iter()
+                    .map(describe_contract_expression)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if *whole_iterated { "[..]" } else { "" }
+            )
+        }
         ResourceSubject::Authority(protected) => match protected.as_ref() {
             crate::surface::ResourceClause::Declared { name, .. } => format!(
                 "authority({name}({}))",
@@ -9473,7 +9480,12 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 SourcePathStep::Statement(index) => format!("statement({index})"),
                 SourcePathStep::Loop(index) => format!("loop({index})"),
                 SourcePathStep::Region(index) => format!("region({index})"),
-                SourcePathStep::Call(function, index) => format!("call({function}, {index})"),
+                SourcePathStep::Call(function, index) => {
+                    let path = rust_spelling()
+                        .then(|| crate::languages::rust::names::rust_display_name(function))
+                        .flatten();
+                    format!("call({}, {index})", path.as_deref().unwrap_or(function))
+                }
                 SourcePathStep::AnyCall(index) => format!("call({index})"),
                 SourcePathStep::ClosureArgument(index) => format!("argument({index})"),
                 SourcePathStep::ClosureInitializer => "initializer".to_owned(),

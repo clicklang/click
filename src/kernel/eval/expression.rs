@@ -2582,7 +2582,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
     let algebraic_type = enum_type.algebraic_type();
     let declared = crate::kernel::KernelConstructor::select(&algebraic_type, variant, fields.len());
     let mut paths = Vec::new();
-    for path in crate::kernel::functions::evaluate_retained_program_arguments_paths(
+    for mut path in crate::kernel::functions::evaluate_retained_program_arguments_paths(
         state,
         fields,
         assumptions,
@@ -2598,7 +2598,18 @@ pub(super) fn evaluate_program_enum_construct_paths(
             None => match declared.clone().and_then(|mut constructor| {
                 for value in path.values {
                     let root = retained_enum_field_value(constructor.next_field()?, value)?;
-                    constructor.push(root, |_, _, _| None)?;
+                    // A nominal pointer payload has the same domain as
+                    // a written constructor. Attach the obligation to the
+                    // path that initializes this particular field.
+                    constructor.push(root, |original, class, _| {
+                        path.obligations.push(ProofObligation::evaluation_domain(
+                            crate::kernel::object_types::checked_call_type_fact(
+                                &ProgramValue::Pointer(original.clone()),
+                                class,
+                            ),
+                        ));
+                        Some(())
+                    })?;
                 }
                 constructor.finish()
             }) {
@@ -4796,7 +4807,9 @@ fn program_expression_field_type(
     let algebraic_type = name.algebraic_type();
     let declared = algebraic_type.variant(variant)?;
     match declared.fields.get(index)? {
-        AlgebraicValueType::Program(field) => Some(*field),
+        AlgebraicValueType::Program(field) | AlgebraicValueType::ObjectPointer(field, _) => {
+            Some(*field)
+        }
         _ => None,
     }
 }
@@ -5102,11 +5115,8 @@ pub(in crate::kernel) fn program_truthiness_paths(
         // its negations, so `if (b)` for `b = x` splits on `x == 0`.
         ProgramValue::Bool(bits) => {
             let truth = bits.truth();
-            let Proposition::ConditionIs(condition, holds) =
-                crate::kernel::BooleanOperandView::Shared(&truth).truth_claim(true)
-            else {
-                unreachable!("a truth claim is a condition claim");
-            };
+            let (condition, holds) =
+                crate::kernel::BooleanOperandView::Shared(&truth).truth_test(true);
             truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
         // An 8- or 16-bit integer is tested at its own format, as in
