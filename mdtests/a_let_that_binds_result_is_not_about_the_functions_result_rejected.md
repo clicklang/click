@@ -13,5 +13,5 @@ int32 g(int32 n) { ensures let result = 2; result == 1; }
 ```
 
 ```expect
-fail: left side evaluated to 2, right side evaluated to 1
+fail: goal: 2 == 1
 ```

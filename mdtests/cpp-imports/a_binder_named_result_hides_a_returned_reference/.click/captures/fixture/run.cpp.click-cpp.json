@@ -112,6 +112,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z1gRi",
       "name": "g",
       "parameter_type_spellings": [
         "int &"
