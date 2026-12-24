@@ -1736,3 +1736,4 @@ generated in resource bodies. Speed not measured.
 - 08:52 (real): row 301 cause found, lane 21 turns its 65-line patch into a PR on master f0774139.
 - 08:54 (real): row 244 trial cfe309a3: +766/-78, 2 proofs edited, gate 10,965, 1,308 nightly files same, 67 false on master -> 0, one true refused more; owned-string 2.28->2.81 s to settle; audit, version 101, cJSON, json-c left. RECOMMENDED.
 - 08:55 (real): row 62 trial COMPLETE: cJSON 27/27. Head 9b81fa66 (v91). RECOMMENDED; opens as a PR on the user yes.
+- 08:58 (real): #7827 rework head 9b6fee7f (master 52ff6477, v93): sweep of 1,539 mdtests + 118 example functions with an added unwritten buffer: lost 33 -> 0; +368/-89 in 11 files; loop change to attack (lanes 21, 26); gate running; fixture change needs the user. Lane 12: internal error "could not project folded resource facts" (master, correct program refused).
