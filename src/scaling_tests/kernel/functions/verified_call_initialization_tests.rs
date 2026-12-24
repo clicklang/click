@@ -124,10 +124,22 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
     let pointer = parameter_address(990_000);
     let mut memory = SymbolicMemory::new();
     let mut assumptions = PureFactContext::new();
+    // Each other parameter's cell is owned by a clause of its own. Nothing
+    // else says two parameters differ.
+    let own = |at: &Address| {
+        let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+        let cell = MemoryRange::new_with_element_width(at.clone(), &first, &end, 4);
+        ResourceFact::own_memory(cell)
+    };
+    let mut clauses = ResourceContext::new().unchecked_with_fact(own(&pointer));
     for index in 1..=objects {
         let variable = Variable(1_000_000 + u64::from(index));
         let object = match place {
-            UnwrittenPlace::OtherParameter => parameter_address(variable.0),
+            UnwrittenPlace::OtherParameter => {
+                let other = parameter_address(variable.0);
+                clauses = clauses.unchecked_with_fact(own(&other));
+                other
+            }
             UnwrittenPlace::ConstantIndex => pointer.offset_by_bytes(index * 4),
             UnwrittenPlace::SymbolicIndex => {
                 let index = crate::kernel::test_terms::int32_var(variable);
@@ -156,8 +168,14 @@ fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usiz
     let (spelled, before) = crate::instrumentation::measure_deterministic_work(|| {
         memory.may_read_uninitialized_object(&pointer, 4)
     });
+    let authority = match place {
+        UnwrittenPlace::OtherParameter => {
+            clauses.designated_memory_read(&pointer, None, 4, &assumptions)
+        }
+        _ => false.into(),
+    };
     let (meets, after) = crate::instrumentation::measure_deterministic_work(|| {
-        super::read_may_meet_unwritten_object(&memory, &pointer, 4, false.into(), &assumptions)
+        super::read_may_meet_unwritten_object(&memory, &pointer, 4, authority, &assumptions)
     });
     assert!(!spelled && !meets);
     [before, after]
@@ -171,15 +189,15 @@ fn reading_beside_unwritten_objects_asks_the_facts_once() {
             after - before
         })
     };
-    let elsewhere = [
-        added(UnwrittenPlace::OtherParameter),
-        added(UnwrittenPlace::ConstantIndex),
-    ];
-    let first = elsewhere[0][0];
-    assert!(
-        elsewhere.iter().flatten().all(|&work| work == first),
-        "{elsewhere:?}"
-    );
+    let constant = added(UnwrittenPlace::ConstantIndex);
+    let first = constant[0];
+    assert!(constant.iter().all(|&work| work == first), "{constant:?}");
+    // Another parameter's object is apart only because another clause owns it:
+    // one lookup for each object, and no question to the facts.
+    let elsewhere = added(UnwrittenPlace::OtherParameter);
+    for (size, work) in [1, 8, 64, 512].into_iter().zip(elsewhere) {
+        assert!(work <= first + size, "{elsewhere:?}");
+    }
     // Only an object at a symbolic index of the same pointer asks for its
     // place, at a bounded cost for each.
     let symbolic = added(UnwrittenPlace::SymbolicIndex);
