@@ -2018,3 +2018,4 @@ generated in resource bodies. Speed not measured.
 - 19:25 (real): lane 11: 303 holds (16 false refused, 6 valid ok, z[k] k==3 lost). 309 at 8e934985: fifth way `at(function.exit, forall ...)` verifies on the generic fn, no caller can use it today; must be closed in (b-prime).
 - 19:28 (real): lane 15: 985b124f (75-line raise fix) pushed, checks running; the 2 #7869 failures: entry setup never closed, 2-line proposal, trial approved as separate commit; USER LIST together.
 - 19:28 (real): #7886 d37edc67 CI FAIL: #7885 true control resource_clauses_read_cells_a_guarded_nested_resource_owns refused by 244 rule; lane 9 fixes; auto-merge OFF. If 181(a) is ready first it takes 108.
+- 19:29 (real): lane 24: plain master 2411003d accepts 16 of the 20 (were crashes on 9f9771bf), refuses 4 (P); underlying hole = row 303. Merge turning crash into accept being sought; 73e66d42/fff7f85f building.
