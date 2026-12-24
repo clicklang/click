@@ -25700,7 +25700,7 @@ fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
             "",
             &["entry"][..],
             assumed,
-            None,
+            Some("requires a terminating contract"),
         ),
         (
             "assumed of fewer calls",

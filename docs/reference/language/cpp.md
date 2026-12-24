@@ -1900,8 +1900,8 @@ ordinary, static or virtual method with external linkage that names its
 parameters; a constructor or destructor defined elsewhere is refused, and so
 is a compiler builtin. A virtual method's proof in its defining source, or its
 `extern` contract, must keep the interface it overrides. An `extern` override
-may call its own object's methods back, so a function that may run it needs
-`diverges`
+may call its own object's methods back, so a function that may run it is
+refused: nothing shows that it returns, and a verified C++ function must
 (`linked_cpp_sources_take_an_override_from_the_source_that_defines_it` in
 `tests/cpp_import.rs`).
 

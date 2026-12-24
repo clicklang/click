@@ -4662,7 +4662,11 @@ fn termination_refusal_report(
                 let shown = TerminationRefusal::RecursiveDispatch {
                     callee: spelling(callee),
                 };
-                report.push_str(&format!("{shown}; declare `{owner}` `diverges`"));
+                report.push_str(&if cpp {
+                    format!("{shown}; `{owner}` must return, so it cannot make this call")
+                } else {
+                    format!("{shown}; declare `{owner}` `diverges`")
+                });
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::DivergingContract { .. } => {
