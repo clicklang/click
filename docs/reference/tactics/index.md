@@ -2589,6 +2589,12 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   as `x as int64`; and in memory-resource ranges. Native equalities preserve
   signed and unsigned comparison kinds and widths, including full-width
   64-bit order.
+- A native integer equality also rewrites predicate arguments at their
+  declared types. Given `x == (2147483667 : uint32)`, rewriting `x` in
+  `same<uint32>(x, 2147483667)` leaves two equal unsigned arguments.
+  Replacing the operand of `~x` with an unsigned literal computes its
+  complement at that word's width
+  ([`uintn_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/uintn_rewrite.md)).
 - An `Integer` equality also rewrites a native comparison goal through its
   operands' exact observations: `to_integer(x) == to_integer(y)` and the goal
   `x < n` give `y < n`. It substitutes exact occurrences inside products,
