@@ -426,6 +426,7 @@ local libc++ copy, which is not included.
 | 320 | 21 | A call that writes a byte inside an int (byte 1-3) through a byte pointer into `*p` (p a pointer parameter) leaves the old `*p` value believed; compiled program returns 1. C, no extern. On master 1c5aa7f8 and f4a1995c. | OPEN, lane 28 fixing |
 | 321 | 22 | the memory behind any two pointers to a struct that is only declared (`struct s;`) is taken as the same bytes, so a write through `a` passes with only `b` owned, and `ensures false` verifies; C++ forward-declared classes and layout-free `std::vector` references too | on master; no body for the struct | OPEN, lane 22 fixing |
 | 322 | 16 | memory moved into an abstract token with `moves_in` keeps its old value across another call that owns the token, takes the value out, changes it and puts it back; Click proves both 5 and 7 | from #7905 (merged 21:51 today); needs `moves_in`/`moves_out`; real Rust Vec being tested | OPEN, lane 16 drafting |
+| 323 | 11 | a function returns `q[0..2]` as written though the cell at `r == q + i` with `i == 1` was never written; the caller reads it | fully verified, no `extern`; on master and on #7902 (listed there as still open) | OPEN, lane 5 checks whether the variable-length follow-up covers it |
 
 ## Large findings
 
@@ -2159,3 +2160,4 @@ generated in resource bodies. Speed not measured.
 - 22:33 (real): row 72 9829bc0942 clean (11,008/11,009, one 30 s-limit test also at limit on master; clippy, rbtree, attacks). ORDER CHANGED: 72 after #7902, before 295 (held). Row 313 prototype: +153/-12, 23 deleted lines in 2 mdtests; tests running.
 - 22:33 (real): #7911 merged. #7903: fact-stability, clippy, cJSON, json-c, 159 examples ok; left ONLY lane 3 attack + version (115). Follow-up (two-level literal) ~50 lines, lane 24 writes (approved if small).
 - 22:35 (real): row 322 NEW from user #7905.
+- 22:36 (real): row 323 NEW. #7913 in queue. Lane 11 order: #7752 gate tests, #7902 all, #7752 suite.
