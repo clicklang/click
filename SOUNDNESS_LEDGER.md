@@ -1861,3 +1861,4 @@ generated in resource bodies. Speed not measured.
 - 13:52 (real): row 155 costed: ~150 lines, +0.2%; part B (calls through another name, 40 lines, ledger: #7827 "still accepted" 2nd bullet) first, then part A (padding; memcpy between param structs lost, repair first). prototype 4f28f20a. pr7827.md updated (c[-5] loss; cJSON line TO FILL IN before use).
 - 13:54 (real): row 305 added (lane 5 l27/k1). Totals 300 found, 264 closed, 19 severe open.
 - 13:56 (real): cJSON culprit = #7866 b8c02a55 alone (24/30; separation check for `*output_pointer++ = v` cannot be raised). PR set to DRAFT. Lane 3 repairs. Row 62 + lane 12 under test.
+- 13:58 (real): #7771 repair READY 31d2cd8e, title "Print Integer and packed arguments so that expanded proofs read back", text pr7771.md; gate 10,978, audit 9 failures all known. Row 302 350cc333 cleared by lane 24.
