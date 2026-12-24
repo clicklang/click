@@ -12,7 +12,10 @@ fn target_check_work(size: usize) -> usize {
                 vec![],
             )
         } else {
-            ("verifying \"a.c\";\n", vec![module(index + 1), module(last)])
+            (
+                "verifying \"a.c\";\n",
+                vec![module(index + 1), module(last)],
+            )
         };
         ClickModuleSource::new(module(index), source, imports)
     });
