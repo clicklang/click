@@ -9226,6 +9226,63 @@ mod tests {
         check_unwritten_static_scalar_version(ProgramType::UInt64, 8);
     }
 
+    /// A fact that unwritten bytes are defined settles what the read owes. It
+    /// does not choose how the read is lowered.
+    #[test]
+    fn a_defined_fact_does_not_change_how_an_unwritten_cell_is_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |variable| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(Variable(variable)),
+            )
+        };
+        // The stored cell may be the one read.
+        let (cell, stored) = (at(990_000), at(990_001));
+        let state = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_uninitialized_object(cell.clone(), 16)
+                    .store(
+                        stored,
+                        crate::kernel::test_terms::int32_value(
+                            crate::kernel::test_terms::int32_literal(7),
+                        ),
+                    ),
+            )
+            .begin_function_entry_memory();
+        let read = |assumptions: &PureFactContext| {
+            evaluate_retained_memory_load_paths(
+                &state.program_point(),
+                cell.clone(),
+                ProgramType::Int32,
+                ExecutionFacts::new(),
+                Vec::new(),
+                assumptions,
+                true,
+                false,
+                None,
+                None,
+                false,
+            )
+        };
+        let owed = read(&PureFactContext::new());
+        let obligation = owed
+            .iter()
+            .find_map(|path| path.obligations.first())
+            .expect("the unwritten read owes one fact");
+        let defined = PureFactContext::new().assume_proposition(obligation.proposition().clone());
+        let settled = read(&defined);
+        assert!(settled.iter().all(|path| path.obligations.is_empty()));
+        let outcomes = |paths: &[ExecutionValuePath]| {
+            paths
+                .iter()
+                .map(|path| path.outcome.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(outcomes(&settled), outcomes(&owed));
+    }
+
     fn check_unwritten_static_scalar_version(ty: ProgramType, offset: u32) {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = SymbolicMemory::global_pointer("unwritten").offset_by_bytes(offset);
