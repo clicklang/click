@@ -1,8 +1,8 @@
 {
- "commit": "50b6018b62ac8f98af6d6853fba256b4fae6784d",
- "run_url": "https://github.com/clicklang/click/actions/runs/51346206111",
- "date": "2026-12-23",
- "previous_commit": "41d5f8d44e56e5ed475122a2577e9a367b63cb5b",
+ "commit": "98b485c259288ca38640e6d6876476ec13532465",
+ "run_url": "https://github.com/clicklang/click/actions/runs/51597555142",
+ "date": "2026-12-24",
+ "previous_commit": "50b6018b62ac8f98af6d6853fba256b4fae6784d",
  "jobs": [
   {
    "job": "slow-tests",
@@ -22,693 +22,375 @@
   },
   {
    "job": "integrations",
-   "result": "success"
+   "result": "failure"
   }
  ],
  "phases": [
   {
    "name": "expansion",
-   "seconds": 1575,
+   "seconds": 1669,
    "status": 1
   },
   {
    "name": "fact-stability",
-   "seconds": 231,
+   "seconds": 190,
    "status": 0
   },
   {
    "name": "raise-lower",
-   "seconds": 181,
+   "seconds": 203,
    "status": 0
   },
   {
    "name": "clippy",
-   "seconds": 169,
+   "seconds": 226,
    "status": 101
   },
   {
    "name": "tests-1/3",
-   "seconds": 1908,
+   "seconds": 2649,
    "status": 100
   },
   {
    "name": "fixtures",
-   "seconds": 238,
-   "status": 100
+   "seconds": 332,
+   "status": 0
   },
   {
    "name": "tests-2/3",
-   "seconds": 1831,
+   "seconds": 2603,
    "status": 100
   },
   {
    "name": "tests-3/3",
-   "seconds": 2288,
+   "seconds": 1581,
    "status": 100
   }
  ],
  "failures": [
   {
    "kind": "audit",
-   "name": "mdtests/authority_mixed_birth_arbitrary_entry.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `authority_mixed_birth_arbitrary_entry.md:33:3 (in increment)` proof step implicit step (contract closing): `authority_mixed_birth_arbitrary_entry.md:33:3 (in in\u2026",
+   "name": "examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23",
+   "summary": "expanded source: could not locate `rbtree-augmented/rbtree_size_propagate.click:38:3` in the rewritten sidecar: rbtree-augmented/rbtree_size_propagate.click:184: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/authority_mixed_birth_arbitrary_entry.md",
-   "id": "audit:mdtests/authority_mixed_birth_arbitrary_entry.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23 examples/rbtree/rbtree-augmented/rbtree_size_propagate.click",
+   "id": "audit:examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"
   },
   {
    "kind": "audit",
-   "name": "mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "summary": "could not inventory smart tactics in `/home/runner/work/click/click/mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md`: ambiguous arithmetic in theorem `click::separation::separate_adjacent_ranges` argument for `I`: write `(index + 1 : Integer)` for exact arithmetic or `(index \u2026",
+   "name": "mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1",
+   "summary": "retained replay: `a_call_reads_a_written_range_at_an_offset.md:30:3 (in prefix)` proof step tactic 0: `requires 0 <= 0 and 0 < (to_integer(n) - to_integer(i))` matches no obligation this step leaves open: it does not require it; it leaves open `0 <= i and i <= m`, `(to_integer(n) - to_integer(i)) <\u2026",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "id": "audit:mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1 mdtests/a_call_reads_a_written_range_at_an_offset.md",
+   "id": "audit:mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1",
    "status": "new",
-   "signature": "could not inventory smart tactics in `\u2026`: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exact arit"
+   "signature": "it does not require it; it leaves open `\u2026`, `(to_integer(n) - to_integer(i)) <\u2026"
   },
   {
    "kind": "audit",
-   "name": "mdtests/cpp_generic_class_state_in_a_resource.md:133:17",
-   "summary": "retained replay: cpp_generic_class_state_in_a_resource.md: `cpp_generic_class_state_in_a_resource.md:128:5 (in length_nonnegative)` proof step tactic 1 > case arm tactic 4 > have body tactic 4 > have body tactic 1: could not lower `have` proposition: pure theorem `cpp_generic_class_state_in_a_resou\u2026",
+   "name": "mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1",
+   "summary": "retained replay: `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)` tactic 6: `have` failed for `result == 3`: `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)` proof step tactic 6 > have body tactic 1: `close()` failed for `a_local_the\u2026",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_generic_class_state_in_a_resource.md:133:17 mdtests/cpp_generic_class_state_in_a_resource.md",
-   "id": "audit:mdtests/cpp_generic_class_state_in_a_resource.md:133:17",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1 mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md",
+   "id": "audit:mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1",
    "status": "new",
-   "signature": "pure theorem `cpp_generic_class_state_in_a_resou\u2026"
+   "signature": "`\u2026` failed for `a_local_the\u2026"
   },
   {
    "kind": "audit",
-   "name": "mdtests/cpp_generic_resource_checked_once.md:113:17",
-   "summary": "retained replay: cpp_generic_resource_checked_once.md: `cpp_generic_resource_checked_once.md:108:5 (in length_nonnegative)` proof step tactic 1 > case arm tactic 4 > have body tactic 4 > have body tactic 1: could not lower `have` proposition: pure theorem `cpp_generic_resource_checked_once.md:108:5\u2026",
+   "name": "mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5",
+   "summary": "retained replay: `a_pointer_into_a_returned_struct_reads_its_values.md:41:5 (in f)` tactic 10: `have` failed for `(to_integer(first) * 10) <= 2147483647 and (to_integer(first) * 10) >= -2147483648`: `a_pointer_into_a_returned_struct_reads_its_values.md:41:5 (in f)` proof step tactic 10 > have body \u2026",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_generic_resource_checked_once.md:113:17 mdtests/cpp_generic_resource_checked_once.md",
-   "id": "audit:mdtests/cpp_generic_resource_checked_once.md:113:17",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "id": "audit:mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5",
    "status": "new",
-   "signature": "retained replay: cpp_generic_resource_checked_once.md: `\u2026` proof step tactic N > case arm tactic N > have body tactic N "
+   "signature": "`\u2026` proof step tactic N > have body \u2026"
   },
   {
    "kind": "audit",
-   "name": "mdtests/cpp_generic_stack_is_a_container.md:114:17",
-   "summary": "retained replay: cpp_generic_stack_is_a_container.md: `cpp_generic_stack_is_a_container.md:109:5 (in length_nonnegative)` proof step tactic 1 > case arm tactic 4 > have body tactic 4 > have body tactic 1: could not lower `have` proposition: pure theorem `cpp_generic_stack_is_a_container.md:109:5 (i\u2026",
+   "name": "mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5",
+   "summary": "retained replay: `a_signed_sum_over_a_narrowed_long_is_stated.md:21:5 (in scaled)` proof step tactic 0: `requires (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) <= 2147483647 and (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) >= -2147483648` matches no obligation this step\u2026",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_generic_stack_is_a_container.md:114:17 mdtests/cpp_generic_stack_is_a_container.md",
-   "id": "audit:mdtests/cpp_generic_stack_is_a_container.md:114:17",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5 mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md",
+   "id": "audit:mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5",
    "status": "new",
-   "signature": "retained replay: cpp_generic_stack_is_a_container.md: `\u2026` proof step tactic N > case arm tactic N > have body tactic N >"
+   "signature": "retained replay: `\u2026` proof step tactic N: `\u2026` matches no obligation this step\u2026"
   },
   {
    "kind": "audit",
-   "name": "mdtests/forall_viewable_range.md",
-   "summary": "could not inventory smart tactics in `/home/runner/work/click/click/mdtests/forall_viewable_range.md`: ambiguous arithmetic in theorem `click::separation::contains_subrange` argument for `I`: write `(len + 1 : Integer)` for exact arithmetic or `(len + 1 : int32)` for machine arithmetic, converting \u2026",
+   "name": "mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5",
+   "summary": "retained replay: `a_signed_sum_over_a_narrowed_long_is_stated.md:28:5 (in nested)` proof step tactic 0: `requires (3 + to_integer(((load<uint64>(p) as uint32) as int32))) <= 2147483647 and (3 + to_integer(((load<uint64>(p) as uint32) as int32))) >= -2147483648` matches no obligation this step leave\u2026",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/forall_viewable_range.md",
-   "id": "audit:mdtests/forall_viewable_range.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5 mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md",
+   "id": "audit:mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5",
    "status": "new",
-   "signature": "could not inventory smart tactics in `\u2026`: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exact arit"
+   "signature": "retained replay: `\u2026` proof step tactic N: `\u2026` matches no obligation this step leave\u2026"
   },
   {
    "kind": "audit",
-   "name": "mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:65:5",
-   "summary": "retained replay: `iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:61:3 (in g)` proof step tactic 5: `fold(cells(data, occ)[i])` refused: the selected iterated ownership fact is not held; unfold its resource or select its saved arguments",
+   "name": "mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5",
+   "summary": "expanded source: could not locate `a_struct_copy_in_a_loop_keeps_its_source.md:56:3` in the rewritten sidecar: a_struct_copy_in_a_loop_keeps_its_source.md:87: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:65:5 mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md",
-   "id": "audit:mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:65:5",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5 mdtests/a_struct_copy_in_a_loop_keeps_its_source.md",
+   "id": "audit:mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5",
    "status": "new",
-   "signature": "the selected iterated ownership fact is not held; unfold its resource or select its saved arguments"
+   "signature": "scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"
   },
   {
    "kind": "audit",
-   "name": "mdtests/population_symbolic_increment_bounded.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `population_symbolic_increment_bounded.md:24:1 (in increment)` proof step implicit step (contract closing): `population_symbolic_increment_bounded.md:24:1 (in in\u2026",
+   "name": "mdtests/memcpy_record_pointer_parameter.md:29:5",
+   "summary": "retained replay: `memcpy_record_pointer_parameter.md:29:5 (in copied_key)` proof step tactic 1: could not lower `requires` entry: local `copy` has no value at this frontier; the execution has not run its assignment yet",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/population_symbolic_increment_bounded.md",
-   "id": "audit:mdtests/population_symbolic_increment_bounded.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/memcpy_record_pointer_parameter.md:29:5 mdtests/memcpy_record_pointer_parameter.md",
+   "id": "audit:mdtests/memcpy_record_pointer_parameter.md:29:5",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "local `\u2026` has no value at this frontier; the execution has not run its assignment yet"
   },
   {
    "kind": "audit",
-   "name": "mdtests/shared_heap_detach_old_resource_handoff.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_detach_old_resource_handoff.md:87:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_detach_old_resource_handoff.md:87:\u2026",
+   "name": "mdtests/memcpy_record_pointer_parameter.md:34:5",
+   "summary": "retained replay: `memcpy_record_pointer_parameter.md:34:5 (in replaced_key)` proof step tactic 0: could not lower `requires` entry: native byte-view cast expects a scalar object pointer operand",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_detach_old_resource_handoff.md",
-   "id": "audit:mdtests/shared_heap_detach_old_resource_handoff.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/memcpy_record_pointer_parameter.md:34:5 mdtests/memcpy_record_pointer_parameter.md",
+   "id": "audit:mdtests/memcpy_record_pointer_parameter.md:34:5",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "native byte-view cast expects a scalar object pointer operand"
   },
   {
    "kind": "audit",
-   "name": "mdtests/shared_heap_population_certification.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_population_certification.md:299:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_population_certification.md:299:3 (i\u2026",
+   "name": "mdtests/snprintf_character_and_percent.md:31:9",
+   "summary": "retained replay: `snprintf_character_and_percent.md:27:3 (in run)` proof step tactic 6: `requires plan() == click::c::stdio::buffer_fields((\"out.c\"::run.string_literal(0) as (int8 *)), 0u64, (4u64 as int32), List<VarArg>::Cons(VarArg::Arg(CArgType::Int(), pack((321 : Integer))), List<VarArg>::Nil()\u2026",
    "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_population_certification.md",
-   "id": "audit:mdtests/shared_heap_population_certification.md",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/snprintf_character_and_percent.md:31:9 mdtests/snprintf_character_and_percent.md",
+   "id": "audit:mdtests/snprintf_character_and_percent.md:31:9",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "retained replay: `\u2026` proof step tactic N: `requires plan() == click::c::stdio::buffer_fields((\"out.c\"::run.string_litera"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/shared_heap_population_lifecycles.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_population_lifecycles.md:299:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_population_lifecycles.md:299:3 (in pare\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_population_lifecycles.md",
-   "id": "audit:mdtests/shared_heap_population_lifecycles.md",
+   "kind": "integration",
+   "name": "cjson",
+   "summary": "failed: cjson-byte-cursors.click",
+   "seconds": 100.0,
+   "reproduce": "scripts/integrations.sh cjson",
+   "id": "integration:cjson",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "failed: cjson-byte-cursors.click"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/shared_heap_two_parent_caller.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_two_parent_caller.md:176:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_two_parent_caller.md:176:3 (in parent_detac\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_two_parent_caller.md",
-   "id": "audit:mdtests/shared_heap_two_parent_caller.md",
+   "kind": "test",
+   "name": "click-verifier surface::integer_conversions::tests::machine_bridge_library_proofs_have_no_normalization_or_search",
+   "summary": "uint32_add_to_integer: `4:5 (in uint32_add_to_integer)` proof step tactic 0: theorem `click::integer::add_to_integer` has an unproved obligation: `(to_integer(left) + to_integer(right)) < to_integer(click::integer::modulus<uint32>())`",
+   "seconds": 0.37,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::integer_conversions::tests::machine_bridge_library_proofs_have_no_normalization_or_search)'",
+   "id": "test:click-verifier surface::integer_conversions::tests::machine_bridge_library_proofs_have_no_normalization_or_search",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "`\u2026`"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/solve_defined_count_after_a_zero_summand.md",
-   "summary": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `solve_defined_count_after_a_zero_summand.md:30:3 (in increment)` proof step implicit step (contract closing): `solve_defined_count_after_a_zero_summand.md:30:3 \u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit mdtests/solve_defined_count_after_a_zero_summand.md",
-   "id": "audit:mdtests/solve_defined_count_after_a_zero_summand.md",
+   "kind": "test",
+   "name": "click-verifier surface::proof::pure_theorems::tests::ordinary_pure_numeric_induction_expands_and_reverifies",
+   "summary": "assertion `left == right` failed",
+   "seconds": 0.55,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::pure_theorems::tests::ordinary_pure_numeric_induction_expands_and_reverifies)'",
+   "id": "test:click-verifier surface::proof::pure_theorems::tests::ordinary_pure_numeric_induction_expands_and_reverifies",
    "status": "new",
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource"
+   "signature": "assertion `\u2026` failed"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/variable_arguments_are_promoted.md:80:25",
-   "summary": "expanded source: could not locate `variable_arguments_are_promoted.md:80:25` in the rewritten sidecar: ambiguous arithmetic in `pack`: write `(-7i64 : Integer)` for exact arithmetic or `(-7i64 : int64)` for machine arithmetic, converting operands explicitly when their types differ",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/variable_arguments_are_promoted.md:80:25 mdtests/variable_arguments_are_promoted.md",
-   "id": "audit:mdtests/variable_arguments_are_promoted.md:80:25",
+   "kind": "test",
+   "name": "click-verifier surface::tests::expansion_tests::element_address_disequality_variants_expand_and_replay",
+   "summary": "`    requires 1u64 <= j;",
+   "seconds": 0.46,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::element_address_disequality_variants_expand_and_replay)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::element_address_disequality_variants_expand_and_replay",
    "status": "new",
-   "signature": "write `\u2026` for exact arithmetic or `\u2026` for machine arithmetic, converting operands explicitly when their types differ"
+   "signature": "`    requires NuN <= j;"
   },
   {
-   "kind": "audit",
-   "name": "mdtests/variable_arguments_are_promoted.md:84:28",
-   "summary": "expanded source: could not locate `variable_arguments_are_promoted.md:84:28` in the rewritten sidecar: ambiguous arithmetic in `pack`: write `((x as int32) as int64 + 7i64 : Integer)` for exact arithmetic or `((x as int32) as int64 + 7i64 : int64)` for machine arithmetic, converting operands explic\u2026",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/variable_arguments_are_promoted.md:84:28 mdtests/variable_arguments_are_promoted.md",
-   "id": "audit:mdtests/variable_arguments_are_promoted.md:84:28",
+   "kind": "test",
+   "name": "click-verifier surface::tests::expansion_tests::loop_initialization_duplicate_clauses_keep_distinct_bodies",
+   "summary": "assertion `left == right` failed",
+   "seconds": 0.98,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::loop_initialization_duplicate_clauses_keep_distinct_bodies)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::loop_initialization_duplicate_clauses_keep_distinct_bodies",
    "status": "new",
-   "signature": "write `\u2026` for exact arithmetic or `\u2026` for machine arithmetic, converting operands explic\u2026"
+   "signature": "assertion `\u2026` failed"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::expansion_tests::pure_apply_obligations_expand_to_explicit_have_and_bare_application",
+   "summary": "theorem nonnegative(n: Integer) {",
+   "seconds": 0.2,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::pure_apply_obligations_expand_to_explicit_have_and_bare_application)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::pure_apply_obligations_expand_to_explicit_have_and_bare_application",
+   "status": "new",
+   "signature": "theorem nonnegative(n: Integer) {"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::loop_tests::frontier_local_loop_verifies_nested_loops_at_their_respective_frontiers",
+   "summary": "assertion `left == right` failed",
+   "seconds": 0.84,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::loop_tests::frontier_local_loop_verifies_nested_loops_at_their_respective_frontiers)'",
+   "id": "test:click-verifier surface::tests::loop_tests::frontier_local_loop_verifies_nested_loops_at_their_respective_frontiers",
+   "status": "new",
+   "signature": "assertion `\u2026` failed"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::resource_parameters::elements_separation_applies_and_expands_without_implicit_search",
+   "summary": "called `Result::unwrap()` on an `Err` value: `13:5 (in signed_words)` proof step tactic 0: theorem `click::separation::separate_elements` has an unproved obligation: `((to_integer(i) - to_integer(j) + 1) * to_integer(4u64)) <= 18446744073709551616` requirement 2 `((to_integer(i) - to_integer(j) + 1\u2026",
+   "seconds": 0.6,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::resource_parameters::elements_separation_applies_and_expands_without_implicit_search)'",
+   "id": "test:click-verifier surface::tests::resource_parameters::elements_separation_applies_and_expands_without_implicit_search",
+   "status": "new",
+   "signature": "`\u2026` requirement N `((to_integer(i) - to_integer(j) + N\u2026"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::scaling_tests::step_with_written_obligation_proof_scales_near_linearly_with_unrelated_ambient_facts",
+   "summary": "size 4 written-obligation step scaling fixture failed: `9:5 (in call_target)` proof step tactic 0: a `by` proves its one open obligation, but this step leaves 2 open; write one `requires` entry for each: {",
+   "seconds": 0.35,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::step_with_written_obligation_proof_scales_near_linearly_with_unrelated_ambient_facts)'",
+   "id": "test:click-verifier surface::tests::scaling_tests::step_with_written_obligation_proof_scales_near_linearly_with_unrelated_ambient_facts",
+   "status": "new",
+   "signature": "{"
   },
   {
    "kind": "clippy",
    "name": "clippy",
    "summary": "cargo clippy exited with 101",
-   "seconds": 169,
+   "seconds": 226,
    "reproduce": "cargo clippy --all-targets -- -D warnings",
    "id": "clippy:clippy",
-   "status": "new",
+   "status": "persisting",
    "signature": "cargo clippy exited with N"
-  },
-  {
-   "kind": "mdtest",
-   "name": "authority_mixed_birth_arbitrary_entry.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `19:3 (in increment)` proof step implicit step (contract closing): `19:3 (in increment)` path 0: C operation could not be verified: fu\u2026",
-   "seconds": 0.14,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=authority_mixed_birth_arbitrary_entry.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:authority_mixed_birth_arbitrary_entry.md",
-   "status": "new",
-   "signature": "fu\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "summary": "expected pass, but failed: ambiguous arithmetic in theorem `click::separation::separate_adjacent_ranges` argument for `I`: write `(index + 1 : Integer)` for exact arithmetic or `(index + 1 : int32)` for machine arithmetic, converting operands explicitly when their types differ",
-   "seconds": 0.0,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=c_named_function_contract_accepts_symbolic_mutable_subrange.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "status": "new",
-   "signature": "expected pass, but failed: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exact arithmetic or `\u2026` f"
-  },
-  {
-   "kind": "mdtest",
-   "name": "forall_viewable_range.md",
-   "summary": "expected pass, but failed: ambiguous arithmetic in theorem `click::separation::contains_subrange` argument for `I`: write `(len + 1 : Integer)` for exact arithmetic or `(len + 1 : int32)` for machine arithmetic, converting operands explicitly when their types differ",
-   "seconds": 0.0,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=forall_viewable_range.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:forall_viewable_range.md",
-   "status": "new",
-   "signature": "expected pass, but failed: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exact arithmetic or `\u2026` f"
-  },
-  {
-   "kind": "mdtest",
-   "name": "population_symbolic_increment_bounded.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `16:1 (in increment)` proof step implicit step (contract closing): `16:1 (in increment)` path 0: C operation could not be verified: fu\u2026",
-   "seconds": 0.14,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=population_symbolic_increment_bounded.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:population_symbolic_increment_bounded.md",
-   "status": "new",
-   "signature": "fu\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "shared_heap_detach_old_resource_handoff.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `59:3 (in parent_detach)` proof step implicit step (contract closing): `59:3 (in parent_detach)` path 1: C operation could not be veri\u2026",
-   "seconds": 0.21,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=shared_heap_detach_old_resource_handoff.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:shared_heap_detach_old_resource_handoff.md",
-   "status": "new",
-   "signature": "C operation could not be veri\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "shared_heap_one_heap_parent_missing_child_ref.md",
-   "summary": "expected failure containing `missing resource fact `owns child_control(kid)``, got `contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `96:3 (in parent_detach)` proof step implicit step (contract closing): `96:3 \u2026",
-   "seconds": 0.37,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=shared_heap_one_heap_parent_missing_child_ref.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:shared_heap_one_heap_parent_missing_child_ref.md",
-   "status": "new",
-   "signature": "expected failure containing `\u2026`owns child_control(kid)`\u2026`, got `\u2026`N:N (in parent_detach)`\u2026`N:N \u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "shared_heap_population_certification.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `192:3 (in parent_detach)` proof step implicit step (contract closing): `192:3 (in parent_detach)` path 1: C operation could not be ve\u2026",
-   "seconds": 0.62,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=shared_heap_population_certification.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:shared_heap_population_certification.md",
-   "status": "new",
-   "signature": "C operation could not be ve\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "shared_heap_population_lifecycles.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `188:3 (in parent_detach)` proof step implicit step (contract closing): `188:3 (in parent_detach)` path 1: C operation could not be ve\u2026",
-   "seconds": 0.68,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=shared_heap_population_lifecycles.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:shared_heap_population_lifecycles.md",
-   "status": "new",
-   "signature": "C operation could not be ve\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "shared_heap_two_parent_branch_release.md",
-   "summary": "expected failure containing `could not establish `to_integer(count(child_ref(kid))) == 2``, got `contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `118:3 (in parent_detach)` proof step implicit step (contract cl\u2026",
-   "seconds": 0.49,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=shared_heap_two_parent_branch_release.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:shared_heap_two_parent_branch_release.md",
-   "status": "new",
-   "signature": "expected failure containing `\u2026`to_integer(count(child_ref(kid))) == N`\u2026`, got `\u2026`N:N (in parent_detach)` proof step impl"
-  },
-  {
-   "kind": "mdtest",
-   "name": "shared_heap_two_parent_caller.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `124:3 (in parent_detach)` proof step implicit step (contract closing): `124:3 (in parent_detach)` path 1: C operation could not be ve\u2026",
-   "seconds": 0.45,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=shared_heap_two_parent_caller.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:shared_heap_two_parent_caller.md",
-   "status": "new",
-   "signature": "C operation could not be ve\u2026"
-  },
-  {
-   "kind": "mdtest",
-   "name": "solve_defined_count_after_a_zero_summand.md",
-   "summary": "expected pass, but failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `16:3 (in increment)` proof step implicit step (contract closing): `16:3 (in increment)` path 0: C operation could not be verified: fu\u2026",
-   "seconds": 0.14,
-   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=solve_defined_count_after_a_zero_summand.md cargo test --test mdtests -- --exact mdtests",
-   "id": "mdtest:solve_defined_count_after_a_zero_summand.md",
-   "status": "new",
-   "signature": "fu\u2026"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::proof::raise_lower_audit::tests::reads_through_a_call_result_round_trip",
-   "summary": "undeclared_aggregate_call_has_a_separate_copy.md: old(*(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4: [",
-   "seconds": 0.32,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::raise_lower_audit::tests::reads_through_a_call_result_round_trip)'",
-   "id": "test:click-verifier surface::proof::raise_lower_audit::tests::reads_through_a_call_result_round_trip",
-   "status": "new",
-   "signature": "undeclared_aggregate_call_has_a_separate_copy.md: old(*(intN *)((char *)statement(N).call(make_pair, N).result + N)) == "
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::authority_conditional_release_tests::authority_borrowed_member_handoff_expands_every_smart_site",
-   "summary": "the original handoff proof verifies: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `handoff.click:59:3 (in parent_detach)` proof step implicit step (contract closing): `handoff.click:59:3 (in parent_detach)`\u2026",
-   "seconds": 0.4,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::authority_conditional_release_tests::authority_borrowed_member_handoff_expands_every_smart_site)'",
-   "id": "test:click-verifier surface::tests::authority_conditional_release_tests::authority_borrowed_member_handoff_expands_every_smart_site",
-   "status": "new",
-   "signature": "`\u2026`\u2026"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::authority_conditional_release_tests::authority_nonterminal_detach_keeps_folded_named_output_once",
-   "summary": "the original named-output proof verifies: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `nonterminal.click:124:3 (in parent_detach)` proof step implicit step (contract closing): `nonterminal.click:124:3 (in \u2026",
-   "seconds": 0.86,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::authority_conditional_release_tests::authority_nonterminal_detach_keeps_folded_named_output_once)'",
-   "id": "test:click-verifier surface::tests::authority_conditional_release_tests::authority_nonterminal_detach_keeps_folded_named_output_once",
-   "status": "new",
-   "signature": "the original named-output proof verifies: contract finalization could not prove the joint returned resources obligation;"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::authority_conditional_release_tests::authority_parent_entry_alias_expansion_preserves_later_resource_proof",
-   "summary": "the original parent lifecycle verifies: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `parent.click:169:3 (in parent_detach)` proof step implicit step (contract closing): `parent.click:169:3 (in parent_detac\u2026",
-   "seconds": 1.26,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::authority_conditional_release_tests::authority_parent_entry_alias_expansion_preserves_later_resource_proof)'",
-   "id": "test:click-verifier surface::tests::authority_conditional_release_tests::authority_parent_entry_alias_expansion_preserves_later_resource_proof",
-   "status": "new",
-   "signature": "the original parent lifecycle verifies: contract finalization could not prove the joint returned resources obligation; e"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::bounded_population_increment_expands_and_checks",
-   "summary": "called `Result::unwrap()` on an `Err` value: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `population_symbolic_increment_bounded.md:24:1 (in increment)` proof step implicit step (contract closing): `populat\u2026",
-   "seconds": 0.41,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::bounded_population_increment_expands_and_checks)'",
-   "id": "test:click-verifier surface::tests::bounded_population_increment_expands_and_checks",
-   "status": "new",
-   "signature": "`populat\u2026"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::expansion_tests::forall_loadable_range_call_requirement_expands_and_deletion_rejects",
-   "summary": "quantified-range call requirement should verify: ambiguous arithmetic in theorem `click::separation::contains_subrange` argument for `I`: write `(len + 1 : Integer)` for exact arithmetic or `(len + 1 : int32)` for machine arithmetic, converting operands explicitly when their types differ",
-   "seconds": 0.15,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::forall_loadable_range_call_requirement_expands_and_deletion_rejects)'",
-   "id": "test:click-verifier surface::tests::expansion_tests::forall_loadable_range_call_requirement_expands_and_deletion_rejects",
-   "status": "new",
-   "signature": "quantified-range call requirement should verify: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exa"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::expansion_tests::signed_unsigned_compound_arithmetic_expands_and_rechecks",
-   "summary": "theorem unsigned_compound(n: int32) {",
-   "seconds": 0.2,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::signed_unsigned_compound_arithmetic_expands_and_rechecks)'",
-   "id": "test:click-verifier surface::tests::expansion_tests::signed_unsigned_compound_arithmetic_expands_and_rechecks",
-   "status": "new",
-   "signature": "theorem unsigned_compound(n: intN) {"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::expansion_tests::viewable_requirement_supports_a_narrower_span_without_transport",
-   "summary": "`6:5 (in narrow_viewable_requirement)` tactic 7: `apply` failed: could not lower theorem `click::separation::viewable_restrict` requirement: the kernel lowering produced no path: a memory range is too wide to be a 32-bit byte span: this context bounds its element count past the byte limit",
-   "seconds": 0.65,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::viewable_requirement_supports_a_narrower_span_without_transport)'",
-   "id": "test:click-verifier surface::tests::expansion_tests::viewable_requirement_supports_a_narrower_span_without_transport",
-   "status": "new",
-   "signature": "this context bounds its element count past the byte limit"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::scaling_tests::counter_call_chain_ensure_lowering_stays_flat_per_call",
-   "summary": "every call must lower its ensures: []",
-   "seconds": 0.22,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::counter_call_chain_ensure_lowering_stays_flat_per_call)'",
-   "id": "test:click-verifier surface::tests::scaling_tests::counter_call_chain_ensure_lowering_stays_flat_per_call",
-   "status": "new",
-   "signature": "every call must lower its ensures: []"
-  },
-  {
-   "kind": "test",
-   "name": "click-verifier surface::tests::scaling_tests::verified_call_ensure_premises_ignore_unrelated_ambient_facts",
-   "summary": "publishing callee ensures grew with unrelated ambient facts: [486, 662, 1046, 1878]",
-   "seconds": 1.07,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::verified_call_ensure_premises_ignore_unrelated_ambient_facts)'",
-   "id": "test:click-verifier surface::tests::scaling_tests::verified_call_ensure_premises_ignore_unrelated_ambient_facts",
-   "status": "new",
-   "signature": "publishing callee ensures grew with unrelated ambient facts: [N, N, N, N]"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::bin/click tests::shared_population_release_expansion_retains_lifetime",
-   "summary": "called `Result::unwrap()` on an `Err` value: \"tactic error:\\n  `shared_population.md:299:3 (in parent_detach)` path 1\\n  C operation could not be verified\\n  function contract could not be applied\\n  resource `child_ref` argument 1 could not be evaluated\\n  required access authority is unavailable;\u2026",
-   "seconds": 0.78,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=tests::shared_population_release_expansion_retains_lifetime)'",
-   "id": "test:clicklang::bin/click tests::shared_population_release_expansion_retains_lifetime",
-   "status": "new",
-   "signature": "called `\u2026` on an `\u2026` value: \"tactic error:\\n  `\u2026` path N\\n  C operation could not be verified\\n  function contract could"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::bin/click tests::tautological_ensure_preserves_population_certification",
-   "summary": "called `Result::unwrap()` on an `Err` value: \"tactic error:\\n  `shared_population.md:298:3 (in parent_detach)` path 1\\n  C operation could not be verified\\n  function contract could not be applied\\n  resource `child_ref` argument 1 could not be evaluated\\n  required access authority is unavailable;\u2026",
-   "seconds": 0.38,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=tests::tautological_ensure_preserves_population_certification)'",
-   "id": "test:clicklang::bin/click tests::tautological_ensure_preserves_population_certification",
-   "status": "new",
-   "signature": "called `\u2026` on an `\u2026` value: \"tactic error:\\n  `\u2026` path N\\n  C operation could not be verified\\n  function contract could"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::bin/click tests::verify_distinguishes_unsupported_callbacks_from_other_termination_failures",
-   "summary": "tactic error: `diverges_named_contract_requires_marked_caller.md:26:5 (in run)` tactic 0",
-   "seconds": 0.6,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=tests::verify_distinguishes_unsupported_callbacks_from_other_termination_failures)'",
-   "id": "test:clicklang::bin/click tests::verify_distinguishes_unsupported_callbacks_from_other_termination_failures",
-   "status": "new",
-   "signature": "tactic error: `\u2026` tactic N"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::examples frozen_shared_heap_lifecycles_verify",
-   "summary": "sidecar `design/shared-heap-probes/shared_parent.click` failed: contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `169:3 (in parent_detach)` proof step implicit step (contract closing): `169:3 (in parent_detach)\u2026",
-   "seconds": 1.63,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=frozen_shared_heap_lifecycles_verify)'",
-   "id": "test:clicklang::examples frozen_shared_heap_lifecycles_verify",
-   "status": "new",
-   "signature": "sidecar `\u2026` failed: contract finalization could not prove the joint returned resources obligation; establish the require"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_proves_original_body",
-   "summary": "called `Result::unwrap()` on an `Err` value: `3703:7 (in adler2::Adler32::compute)` tactic 143 (`loop`), `maintain` tactic 118: `have` failed for `at(loop(2).statement(1).entry, val.0[0]) == at(loop(2).statement(1).entry, (byte_vec[0] as u32))`: `3703:7 (in adler2::Adler32::compute)` proof step tac\u2026",
-   "seconds": 10.1,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_proves_original_body)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_proves_original_body",
-   "status": "new",
-   "signature": "`\u2026` proof step tac\u2026"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
-   "summary": "[\"profile\"]: stdout: Click proof profile (smart >= 100ms, simple >= 500ms, control >= 2.000s; crash-containment bound 600.000s per project)",
-   "seconds": 25.1,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
-   "status": "new",
-   "signature": "[\"profile\"]: stdout: Click proof profile (smart >= Nms, simple >= Nms, control >= N.Ns; crash-containment bound N.Ns per"
   }
  ],
  "fixed": [
-  "audit:mdtests/an_arm_scope_after_an_early_return_runs_before_the_implicit_tail.md:27:27",
-  "audit:mdtests/augment_rotate_callback.md:156:33",
-  "audit:mdtests/branching_graph_dfs.md:86:12",
-  "test:click-verifier surface::proof::proof_object::tests::branch_interface_is_checked_per_arm_and_scales_with_its_delta",
-  "test:click-verifier surface::proof::proof_object::tests::fixed_state_instantiation_retains_checked_spellings_for_rewrite",
-  "test:click-verifier surface::proof::raise_lower_audit::tests::fold_and_match_arm_binders_round_trip_up_to_their_variables",
-  "test:click-verifier surface::tests::contract_tests::a_string_literal_byte_read_raises_as_a_load",
-  "test:click-verifier surface::tests::expansion_tests::local_pointer_slot_expands_as_an_indexed_memory_place",
-  "test:click-verifier surface::tests::expansion_tests::post_execution_if_expansion_retains_earlier_have_facts",
-  "test:click-verifier surface::tests::preservation::branching_graph_preservation_expands_and_replays",
-  "test:click-verifier surface::tests::project_tests::state_bridged_solve_premises_expand_to_checked_offset_equality",
-  "test:click-verifier surface::tests::step_shape_scaling_tests::entry_consumption_per_owned_parameter_is_constant",
-  "test:clicklang::bin/click tests::contract_with_many_guards_reaches_the_return_obligation",
-  "test:clicklang::bitcoin_core_money_range upstream_fast_result_fit_down_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_fast_result_fit_down_verifies_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_fast_result_fit_up_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_fast_result_fit_up_verifies_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_fee_evaluation_down_exports_full_graph_and_verifies_fast_case",
-  "test:clicklang::bitcoin_core_money_range upstream_fee_evaluation_up_exports_full_graph_and_verifies_fast_case",
-  "test:clicklang::bitcoin_core_money_range upstream_fee_frac_div_bounded_full_expansion_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_fee_frac_div_bounded_native_correction_is_safe",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_accepts_native_fee_observer_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_composes_empty_and_nonempty_result_fit_profiles",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_expands_and_reverifies_offline",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_modular_callers_cover_empty_negative_and_oversize_inputs",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_expands_and_reverifies_offline",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_modular_callers_cover_signed_and_oversize_rates",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_rejects_false_rounding",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_rejects_inclusive_upper_fit",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_rejects_missing_authority",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_rejects_missing_lower_fit",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_rejects_zero_size",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_retains_certificates_offline",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_per_k_verifies_unchanged_down_rounding",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_false_empty_result",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_false_minimum_correction",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_inclusive_lower_fit",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_missing_amount_guard",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_missing_fee_authority",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_missing_lower_fit",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_missing_size_authority",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_missing_size_guard",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_missing_upper_fit",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_rejects_stale_reachable_header_offline",
-  "test:clicklang::bitcoin_core_money_range upstream_getfee_retains_certificates_offline",
-  "test:clicklang::bitcoin_core_money_range upstream_negative_fee_evaluation_down_has_symbolic_floor_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_negative_fee_evaluation_down_instance_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_negative_fee_evaluation_down_rejects_forged_product_and_rounding_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_negative_fee_evaluation_up_has_symbolic_ceiling_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_negative_fee_evaluation_up_instance_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_negative_fee_evaluation_up_rejects_forged_product_and_rounding_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_positive_wide_fee_evaluation_down_has_symbolic_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_positive_wide_fee_evaluation_down_instance_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_positive_wide_fee_evaluation_down_rejects_forged_product_and_rounding_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_positive_wide_fee_evaluation_up_has_symbolic_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_positive_wide_fee_evaluation_up_instance_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_positive_wide_fee_evaluation_up_rejects_forged_product_and_rounding_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_result_fit_div_down_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_result_fit_div_down_verifies_native_narrowing_and_correction",
-  "test:clicklang::bitcoin_core_money_range upstream_result_fit_div_up_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_result_fit_div_up_verifies_native_narrowing_and_correction",
-  "test:clicklang::bitcoin_core_money_range upstream_symbolic_fast_fee_evaluation_down_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_symbolic_fast_fee_evaluation_down_has_exact_floor_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_symbolic_fast_fee_evaluation_up_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_symbolic_fast_fee_evaluation_up_has_exact_ceiling_bounds",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_fee_evaluation_down_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_fee_evaluation_down_rejects_false_rounding_and_missing_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_fee_evaluation_down_verifies_all_fee_branches",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_fee_evaluation_up_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_fee_evaluation_up_rejects_false_rounding_and_missing_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_fee_evaluation_up_verifies_all_fee_branches",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_result_fit_down_checks_native_fee_bounds_and_branch_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_result_fit_down_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_result_fit_down_verifies_all_fee_branches_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_result_fit_up_checks_native_fee_bounds_and_branch_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_result_fit_up_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_unified_result_fit_up_verifies_all_fee_branches_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_down_negative_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_down_negative_rejects_false_rounding_and_missing_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_down_negative_verifies_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_down_positive_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_down_positive_rejects_false_rounding_and_missing_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_down_positive_verifies_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_up_negative_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_up_negative_rejects_false_rounding_and_missing_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_up_negative_verifies_beyond_size",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_up_positive_expands_and_reverifies",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_up_positive_rejects_false_rounding_and_missing_transport",
-  "test:clicklang::bitcoin_core_money_range upstream_wide_result_fit_up_positive_verifies_beyond_size",
-  "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
-  "test:clicklang::compiler_import pinned_zlib_full_stream_matches_checked_shared_specification_offline",
-  "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
-  "test:clicklang::compiler_import pinned_zlib_repeated_blocks_match_checked_shared_specification_offline",
-  "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
-  "test:clicklang::cpp_import fee_rounding_pattern_has_checked_native_correction_bounds",
-  "test:clicklang::cpp_import fee_rounding_pattern_modular_caller_has_exact_rounding_values"
+  "audit:mdtests/authority_mixed_birth_arbitrary_entry.md",
+  "audit:mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
+  "audit:mdtests/cpp_generic_class_state_in_a_resource.md:133:17",
+  "audit:mdtests/cpp_generic_resource_checked_once.md:113:17",
+  "audit:mdtests/cpp_generic_stack_is_a_container.md:114:17",
+  "audit:mdtests/forall_viewable_range.md",
+  "audit:mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:65:5",
+  "audit:mdtests/population_symbolic_increment_bounded.md",
+  "audit:mdtests/shared_heap_detach_old_resource_handoff.md",
+  "audit:mdtests/shared_heap_population_certification.md",
+  "audit:mdtests/shared_heap_population_lifecycles.md",
+  "audit:mdtests/shared_heap_two_parent_caller.md",
+  "audit:mdtests/solve_defined_count_after_a_zero_summand.md",
+  "audit:mdtests/variable_arguments_are_promoted.md:80:25",
+  "audit:mdtests/variable_arguments_are_promoted.md:84:28",
+  "mdtest:authority_mixed_birth_arbitrary_entry.md",
+  "mdtest:c_named_function_contract_accepts_symbolic_mutable_subrange.md",
+  "mdtest:forall_viewable_range.md",
+  "mdtest:population_symbolic_increment_bounded.md",
+  "mdtest:shared_heap_detach_old_resource_handoff.md",
+  "mdtest:shared_heap_one_heap_parent_missing_child_ref.md",
+  "mdtest:shared_heap_population_certification.md",
+  "mdtest:shared_heap_population_lifecycles.md",
+  "mdtest:shared_heap_two_parent_branch_release.md",
+  "mdtest:shared_heap_two_parent_caller.md",
+  "mdtest:solve_defined_count_after_a_zero_summand.md",
+  "test:click-verifier surface::proof::raise_lower_audit::tests::reads_through_a_call_result_round_trip",
+  "test:click-verifier surface::tests::authority_conditional_release_tests::authority_borrowed_member_handoff_expands_every_smart_site",
+  "test:click-verifier surface::tests::authority_conditional_release_tests::authority_nonterminal_detach_keeps_folded_named_output_once",
+  "test:click-verifier surface::tests::authority_conditional_release_tests::authority_parent_entry_alias_expansion_preserves_later_resource_proof",
+  "test:click-verifier surface::tests::bounded_population_increment_expands_and_checks",
+  "test:click-verifier surface::tests::expansion_tests::forall_loadable_range_call_requirement_expands_and_deletion_rejects",
+  "test:click-verifier surface::tests::expansion_tests::signed_unsigned_compound_arithmetic_expands_and_rechecks",
+  "test:click-verifier surface::tests::expansion_tests::viewable_requirement_supports_a_narrower_span_without_transport",
+  "test:click-verifier surface::tests::scaling_tests::counter_call_chain_ensure_lowering_stays_flat_per_call",
+  "test:click-verifier surface::tests::scaling_tests::verified_call_ensure_premises_ignore_unrelated_ambient_facts",
+  "test:clicklang::bin/click tests::shared_population_release_expansion_retains_lifetime",
+  "test:clicklang::bin/click tests::tautological_ensure_preserves_population_certification",
+  "test:clicklang::bin/click tests::verify_distinguishes_unsupported_callbacks_from_other_termination_failures",
+  "test:clicklang::examples frozen_shared_heap_lifecycles_verify",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_proves_original_body",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract"
  ],
  "not_run": [],
  "groups": [
   {
-   "signature": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resource",
+   "signature": "assertion `\u2026` failed",
    "ids": [
-    "audit:mdtests/authority_mixed_birth_arbitrary_entry.md",
-    "audit:mdtests/population_symbolic_increment_bounded.md",
-    "audit:mdtests/shared_heap_detach_old_resource_handoff.md",
-    "audit:mdtests/shared_heap_population_certification.md",
-    "audit:mdtests/shared_heap_population_lifecycles.md",
-    "audit:mdtests/shared_heap_two_parent_caller.md",
-    "audit:mdtests/solve_defined_count_after_a_zero_summand.md"
+    "test:click-verifier surface::proof::pure_theorems::tests::ordinary_pure_numeric_induction_expands_and_reverifies",
+    "test:click-verifier surface::tests::expansion_tests::loop_initialization_duplicate_clauses_keep_distinct_bodies",
+    "test:click-verifier surface::tests::loop_tests::frontier_local_loop_verifies_nested_loops_at_their_respective_frontiers"
    ]
   },
   {
-   "signature": "fu\u2026",
+   "signature": "scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value",
    "ids": [
-    "mdtest:authority_mixed_birth_arbitrary_entry.md",
-    "mdtest:population_symbolic_increment_bounded.md",
-    "mdtest:solve_defined_count_after_a_zero_summand.md"
-   ]
-  },
-  {
-   "signature": "C operation could not be ve\u2026",
-   "ids": [
-    "mdtest:shared_heap_population_certification.md",
-    "mdtest:shared_heap_population_lifecycles.md",
-    "mdtest:shared_heap_two_parent_caller.md"
-   ]
-  },
-  {
-   "signature": "could not inventory smart tactics in `\u2026`: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exact arit",
-   "ids": [
-    "audit:mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-    "audit:mdtests/forall_viewable_range.md"
-   ]
-  },
-  {
-   "signature": "expected pass, but failed: ambiguous arithmetic in theorem `\u2026` argument for `\u2026`: write `\u2026` for exact arithmetic or `\u2026` f",
-   "ids": [
-    "mdtest:c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-    "mdtest:forall_viewable_range.md"
-   ]
-  },
-  {
-   "signature": "called `\u2026` on an `\u2026` value: \"tactic error:\\n  `\u2026` path N\\n  C operation could not be verified\\n  function contract could",
-   "ids": [
-    "test:clicklang::bin/click tests::shared_population_release_expansion_retains_lifetime",
-    "test:clicklang::bin/click tests::tautological_ensure_preserves_population_certification"
+    "audit:examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23",
+    "audit:mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5"
    ]
   }
  ],
  "slowest": [
   {
    "id": "test:click-verifier surface::tests::execution_tests::every_mdtest_names_each_read_once",
-   "seconds": 658.13
+   "seconds": 453.6
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_incremental_c_matches_checked_shared_specification_offline",
-   "seconds": 298.66
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
-   "seconds": 260.09
+   "seconds": 389.73
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_full_stream_matches_checked_shared_specification_offline",
-   "seconds": 256.04
+   "seconds": 351.34
   },
   {
-   "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
-   "seconds": 218.38
+   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
+   "seconds": 340.47
   },
   {
    "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract",
-   "seconds": 204.64
+   "seconds": 296.35
   },
   {
-   "id": "test:clicklang::compiler_import pinned_zlib_seeded_batch_lemmas_have_checked_bodies",
-   "seconds": 200.08
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_lemmas_have_checked_bodies",
-   "seconds": 163.89
+   "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
+   "seconds": 287.06
   },
   {
    "id": "test:clicklang::rust_import adler2_helpers::adler32_prepared_demonstration_verifies_offline",
-   "seconds": 162.02
+   "seconds": 233.55
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_lemmas_have_checked_bodies",
+   "seconds": 226.52
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
-   "seconds": 154.19
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
-   "seconds": 132.62
+   "seconds": 200.53
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_repeated_blocks_match_checked_shared_specification_offline",
-   "seconds": 126.17
+   "seconds": 178.97
   },
   {
-   "id": "test:click-verifier program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline",
-   "seconds": 113.28
+   "id": "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
+   "seconds": 176.21
   },
   {
-   "id": "example:rbtree/rbtree-augmented",
-   "seconds": 105.91
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_public_serial_tails_tools_check_all_original_bodies",
+   "seconds": 140.78
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_sixteen_block_matches_checked_shared_specification_offline",
-   "seconds": 96.95
+   "seconds": 138.93
+  },
+  {
+   "id": "example:rbtree/rbtree-augmented",
+   "seconds": 138.83
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_public_boundaries_tools_check_all_original_bodies",
+   "seconds": 123.45
   }
  ],
  "counts": [
@@ -722,8 +404,8 @@
   {
    "audit": "fact-stability",
    "outcome": "checked",
-   "count": 879756,
-   "previous": 880172,
+   "count": 923375,
+   "previous": 879756,
    "rose": false
   },
   {
@@ -736,9 +418,9 @@
   {
    "audit": "fact-stability",
    "outcome": "unexpected",
-   "count": 9,
-   "previous": 0,
-   "rose": true
+   "count": 0,
+   "previous": 9,
+   "rose": false
   },
   {
    "audit": "fact-stability",
@@ -757,15 +439,15 @@
   {
    "audit": "raise-lower",
    "outcome": "failing",
-   "count": 62,
-   "previous": 29,
+   "count": 75,
+   "previous": 62,
    "rose": true
   },
   {
    "audit": "raise-lower",
    "outcome": "checked",
-   "count": 169505,
-   "previous": 169777,
+   "count": 177446,
+   "previous": 169505,
    "rose": false
   },
   {
@@ -778,62 +460,46 @@
   {
    "audit": "raise-lower",
    "outcome": "unexpected",
-   "count": 9,
-   "previous": 0,
-   "rose": true
+   "count": 0,
+   "previous": 9,
+   "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "count": 19,
-   "previous": 5,
+   "count": 48,
+   "previous": 19,
    "rose": true
   },
   {
    "audit": "raise-lower",
    "outcome": "same",
-   "count": 169445,
-   "previous": 169748,
+   "count": 177376,
+   "previous": 169445,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "unlowered",
-   "count": 10,
+   "count": 5,
    "previous": 10,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "count": 33,
-   "previous": 14,
-   "rose": true
+   "count": 22,
+   "previous": 33,
+   "rose": false
   }
  ],
  "failure_first_seen": {
-  "d1f0e7b52355": "2026-12-21 597167a470d8",
-  "5fe253dea934": "2026-12-21 597167a470d8",
-  "16a7766f530f": "2026-12-21 597167a470d8",
-  "af7aaaff0e51": "2026-12-16 c239ee21b864",
-  "347ddfdb4809": "2026-12-16 d9673dd084fc",
-  "e74652a41c02": "2026-12-16 d9673dd084fc",
-  "2eeceef00c52": "2026-12-16 d9673dd084fc",
-  "0464a23b2864": "2026-12-16 d9673dd084fc",
-  "f19a8224c644": "2026-12-16 d9673dd084fc",
-  "b7c9514a541a": "2026-12-16 d9673dd084fc",
-  "72a93e2c0166": "2026-12-16 d9673dd084fc",
-  "f0d9880db561": "2026-12-16 d9673dd084fc",
-  "5d443a4819e2": "2026-12-16 d9673dd084fc",
-  "05132be9f306": "2026-12-16 d9673dd084fc",
-  "8cc82b40a44f": "2026-12-16 d9673dd084fc",
+  "74666195928a": "2026-12-24 98b485c25928",
   "ab769ffd7447": "2026-12-23 50b6018b62ac",
   "5fc089af8b66": "2026-12-23 50b6018b62ac",
   "4731f762d68d": "2026-12-23 50b6018b62ac",
   "3161ef8a762f": "2026-12-23 50b6018b62ac",
   "0dc3a2d72220": "2026-12-23 50b6018b62ac",
-  "b439bfca0f79": "2026-12-21 597167a470d8",
-  "87425388cb17": "2026-12-21 597167a470d8",
   "f555def314cb": "2026-12-23 50b6018b62ac",
   "7adf8380ad41": "2026-12-23 50b6018b62ac",
   "64b63c01740f": "2026-12-23 50b6018b62ac",
@@ -843,19 +509,45 @@
   "664f0f22cde9": "2026-12-23 50b6018b62ac",
   "c4503cd58ba0": "2026-12-23 50b6018b62ac",
   "434a4e9fbc2e": "2026-12-23 50b6018b62ac",
-  "b47351b1bfe1": "2026-12-21 597167a470d8",
-  "459a76b9ce18": "2026-12-21 597167a470d8",
+  "9cdfe4d3b8da": "2026-12-24 98b485c25928",
+  "5fe19476fe29": "2026-12-24 98b485c25928",
+  "823d87c85356": "2026-12-24 98b485c25928",
+  "bccdb0175c63": "2026-12-24 98b485c25928",
+  "40a991764150": "2026-12-24 98b485c25928",
+  "fcbd835da1d0": "2026-12-24 98b485c25928",
+  "522f66d95513": "2026-12-24 98b485c25928",
+  "f5b047275505": "2026-12-24 98b485c25928",
   "935d81eca0b5": "2026-12-23 50b6018b62ac",
   "43d437275557": "2026-12-23 50b6018b62ac",
   "87cc1049c90f": "2026-12-23 50b6018b62ac",
   "4e4d0d22a3b2": "2026-12-23 50b6018b62ac",
   "1e0959dd33cc": "2026-12-23 50b6018b62ac",
   "6f5fa65c2b3f": "2026-12-23 50b6018b62ac",
+  "2458944453f8": "2026-12-24 98b485c25928",
+  "72d9afeefb30": "2026-12-24 98b485c25928",
+  "a6303ce95a44": "2026-12-24 98b485c25928",
+  "6362065f2d58": "2026-12-24 98b485c25928",
+  "7c8a500f28ef": "2026-12-24 98b485c25928",
+  "1fd6bd3efbf1": "2026-12-24 98b485c25928",
+  "416d15ff78b8": "2026-12-24 98b485c25928",
+  "e2193f4b6670": "2026-12-24 98b485c25928",
+  "22078d425dbc": "2026-12-24 98b485c25928",
+  "11c7343eaabd": "2026-12-24 98b485c25928",
+  "5199cc3a237b": "2026-12-24 98b485c25928",
+  "4ce874fa0670": "2026-12-24 98b485c25928",
+  "c3201ef9daf5": "2026-12-24 98b485c25928",
+  "f8d56cbbf457": "2026-12-24 98b485c25928",
+  "0eb76a34d104": "2026-12-24 98b485c25928",
+  "3832d0c12c43": "2026-12-24 98b485c25928",
+  "5b5f3df55acd": "2026-12-24 98b485c25928",
+  "1898cb2fcbf5": "2026-12-24 98b485c25928",
+  "68241a440a7e": "2026-12-24 98b485c25928",
   "76d5d0309d11": "2026-12-23 50b6018b62ac",
   "0953fbad3b19": "2026-12-23 50b6018b62ac",
   "8715e845c11b": "2026-12-23 50b6018b62ac",
   "c60b2432b732": "2026-12-23 50b6018b62ac",
   "36171bec8663": "2026-12-23 50b6018b62ac",
+  "af3a4fed2d8f": "2026-12-24 98b485c25928",
   "bebb16537ba2": "2026-12-23 50b6018b62ac",
   "c2b0b407793e": "2026-12-23 50b6018b62ac",
   "71c4473d27c1": "2026-12-23 50b6018b62ac",
@@ -863,669 +555,607 @@
   "fe5e9d365c95": "2026-12-23 50b6018b62ac",
   "9d42e9658f0d": "2026-12-23 50b6018b62ac",
   "8f5e831b6eac": "2026-12-23 50b6018b62ac",
-  "eda180ef2654": "2026-12-15 a44c81b31c28",
-  "cac33f727d6e": "2026-12-15 a44c81b31c28",
-  "bf75ad549314": "2026-12-15 a44c81b31c28",
-  "1ccc5b77db86": "2026-12-15 a44c81b31c28",
+  "452b35649a76": "2026-12-24 98b485c25928",
   "411c565a1b46": "2026-12-23 50b6018b62ac",
   "0bbc3aff6ed3": "2026-12-23 50b6018b62ac",
-  "40e7010b76eb": "2026-12-20 8eaf78d9e102",
+  "5f31ca63149a": "2026-12-24 98b485c25928",
+  "a5034bcb7547": "2026-12-24 98b485c25928",
+  "2e00f5dd6eae": "2026-12-24 98b485c25928",
+  "a6f280851e2e": "2026-12-24 98b485c25928",
   "3915712800f1": "2026-12-23 50b6018b62ac",
   "9adb9cd07620": "2026-12-23 50b6018b62ac",
-  "6bb43f0dbdba": "2026-12-23 50b6018b62ac",
+  "399b4877e1cf": "2026-12-24 98b485c25928",
+  "5beef29d59a5": "2026-12-24 98b485c25928",
+  "c148d9a68041": "2026-12-24 98b485c25928",
+  "63d23b4a9de4": "2026-12-24 98b485c25928",
   "d4fd2e1df7a3": "2026-12-23 50b6018b62ac",
-  "795fe5539f6b": "2026-12-23 50b6018b62ac",
-  "f0ea43d2e2d7": "2026-12-23 50b6018b62ac",
-  "1c55d78c0a44": "2026-12-23 50b6018b62ac",
-  "f421b3fa202b": "2026-12-23 50b6018b62ac",
-  "278dbfd3f6cc": "2026-12-23 50b6018b62ac",
-  "e830aa74f659": "2026-12-23 50b6018b62ac",
-  "19157a3d909c": "2026-12-23 50b6018b62ac",
-  "19e4b50c2863": "2026-12-23 50b6018b62ac",
-  "44da6e31a5b3": "2026-12-23 50b6018b62ac",
-  "e1b7078fc6f7": "2026-12-23 50b6018b62ac",
-  "25308d41b443": "2026-12-23 50b6018b62ac",
-  "0ebb5bc4c0b7": "2026-12-23 50b6018b62ac",
-  "f955c0e6a8f6": "2026-12-23 50b6018b62ac",
-  "52ed506385f7": "2026-12-23 50b6018b62ac",
-  "ad382222e18d": "2026-12-23 50b6018b62ac"
+  "423823a341ea": "2026-12-24 98b485c25928",
+  "f80fc2b24b3d": "2026-12-24 98b485c25928",
+  "f9cecd89686f": "2026-12-24 98b485c25928",
+  "af462bcce694": "2026-12-24 98b485c25928",
+  "03773413ea6f": "2026-12-24 98b485c25928",
+  "040f9552fafe": "2026-12-24 98b485c25928",
+  "83621be71b5a": "2026-12-24 98b485c25928",
+  "94c375d48806": "2026-12-24 98b485c25928",
+  "9506c7eea7f6": "2026-12-24 98b485c25928",
+  "4baa8a9bf9f4": "2026-12-24 98b485c25928"
  },
  "new_audit_failures": [
   {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "ResourceContains",
-   "container": "mdtests/a_local_does_not_take_over_the_global_it_hides.md",
-   "place": "a_local_does_not_take_over_the_global_it_hides.md:35:1",
-   "fact": "contains(memory(g[0..1]), region(2).footprint)",
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md",
+   "place": "mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5",
+   "fact": "retained replay: `a_signed_sum_over_a_narrowed_long_is_stated.md:21:5 (in scaled)` proof step tactic 0: `requires (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) <= 2147483647 and (to_integer(((load<uint64>(p) as uint32) as int32)) * 1000) >= -2147483648` matches no obligation this step\u2026",
    "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_local_does_not_take_over_the_global_it_hides.md:35:1 mdtests/a_local_does_not_take_over_the_global_it_hides.md",
-   "id": "04debf22c393"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:21:5 mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md",
+   "id": "03773413ea6f"
   },
   {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "forall/equal:sequence",
-   "container": "mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "place": "an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5",
-   "fact": "forall (t: Tag) { [flag(t)] == [z] }",
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md",
+   "place": "mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5",
+   "fact": "retained replay: `a_signed_sum_over_a_narrowed_long_is_stated.md:28:5 (in nested)` proof step tactic 0: `requires (3 + to_integer(((load<uint64>(p) as uint32) as int32))) <= 2147483647 and (3 + to_integer(((load<uint64>(p) as uint32) as int32))) >= -2147483648` matches no obligation this step leave\u2026",
    "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "id": "0953fbad3b19"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md:28:5 mdtests/a_signed_sum_over_a_narrowed_long_is_stated.md",
+   "id": "040f9552fafe"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md",
-   "place": "iterated_ownership_is_dropped_by_publishing_its_guards.md:93:3",
-   "fact": "contains(cleared(&c->occ, got), memory(c->occ))",
-   "raised": "contains(cleared(byte_offset(c, 4), got), memory(c->occ[0..1]))",
-   "lowered": "contains(cleared(&c->occ, got), memory(c->occ))",
-   "reproduce": "click audit raise-lower --claim iterated_ownership_is_dropped_by_publishing_its_guards.md:93:3 mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md",
-   "id": "0bbc3aff6ed3"
+   "kind": "condition:Compare(int64 <=)",
+   "container": "mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+   "place": "a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5",
+   "fact": "-128i64 <= a as uint64 as int64",
+   "raised": "-128i64 as int64 <= (a as uint64)",
+   "lowered": "18446744073709551488u64 <= a as uint64",
+   "reproduce": "click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+   "id": "0eb76a34d104"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md",
-   "place": "a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md:36:5",
-   "fact": "contains(memory(q[0]), region(8).footprint)",
-   "raised": "contains(memory((((q as (void *)) as (uint8 *)) as (int32 *))[0..1]), region(8).footprint)",
-   "lowered": "contains(memory(q[0]), region(8).footprint)",
-   "reproduce": "click audit raise-lower --claim a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md:36:5 mdtests/a_call_writing_calloc_memory_through_an_interior_pointer_ends_its_zeros.md",
-   "id": "0dc3a2d72220"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/shared_heap_two_parent_caller.md",
-   "place": "mdtests/shared_heap_two_parent_caller.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_two_parent_caller.md:176:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_two_parent_caller.md:176:3 (in parent_detac\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_two_parent_caller.md",
-   "id": "0ebb5bc4c0b7"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md",
-   "place": "mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:65:5",
-   "fact": "retained replay: `iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:61:3 (in g)` proof step tactic 5: `fold(cells(data, occ)[i])` refused: the selected iterated ownership fact is not held; unfold its resource or select its saved arguments",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md:65:5 mdtests/iterated_ownership_survives_a_call_that_writes_an_open_slots_guard.md",
-   "id": "19157a3d909c"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/population_symbolic_increment_bounded.md",
-   "place": "mdtests/population_symbolic_increment_bounded.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `population_symbolic_increment_bounded.md:24:1 (in increment)` proof step implicit step (contract closing): `population_symbolic_increment_bounded.md:24:1 (in in\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/population_symbolic_increment_bounded.md",
-   "id": "19e4b50c2863"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/authority_mixed_birth_arbitrary_entry.md",
-   "place": "mdtests/authority_mixed_birth_arbitrary_entry.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `authority_mixed_birth_arbitrary_entry.md:33:3 (in increment)` proof step implicit step (contract closing): `authority_mixed_birth_arbitrary_entry.md:33:3 (in in\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/authority_mixed_birth_arbitrary_entry.md",
-   "id": "1c55d78c0a44"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "and/equal:sequence",
-   "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "place": "a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5",
-   "fact": "[flag(w)] ++ [z] == [z, z] and w == Tag::Zero",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "id": "1e0959dd33cc"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/shared_heap_population_lifecycles.md",
-   "place": "mdtests/shared_heap_population_lifecycles.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_population_lifecycles.md:299:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_population_lifecycles.md:299:3 (in pare\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_population_lifecycles.md",
-   "id": "25308d41b443"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "ResourceContains",
-   "container": "mdtests/cpp_class_object_state_beside_a_pointee.md",
-   "place": "cpp_class_object_state_beside_a_pointee.md:48:1",
-   "fact": "contains((Shape::object(&square) * memory(slot[0])), region(1).footprint)",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md",
-   "id": "25b409a3b360"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/cpp_generic_class_state_in_a_resource.md",
-   "place": "mdtests/cpp_generic_class_state_in_a_resource.md:133:17",
-   "fact": "retained replay: cpp_generic_class_state_in_a_resource.md: `cpp_generic_class_state_in_a_resource.md:128:5 (in length_nonnegative)` proof step tactic 1 > case arm tactic 4 > have body tactic 4 > have body tactic 1: could not lower `have` proposition: pure theorem `cpp_generic_class_state_in_a_resou\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_generic_class_state_in_a_resource.md:133:17 mdtests/cpp_generic_class_state_in_a_resource.md",
-   "id": "278dbfd3f6cc"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md",
-   "place": "a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md:37:5",
-   "fact": "contains(memory(q[1]), region(8).footprint)",
-   "raised": "contains(memory(((((q + 1) as (void *)) as (uint8 *)) as (int32 *))[0..1]), region(8).footprint)",
-   "lowered": "contains(memory(q[1]), region(8).footprint)",
-   "reproduce": "click audit raise-lower --claim a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md:37:5 mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md",
-   "id": "3161ef8a762f"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/condition:PointerEqual",
-   "container": "mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "place": "an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md:12:5",
-   "fact": "[a] == [p] implies a == p",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md:12:5 mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "id": "36171bec8663"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/publishing_a_cell_a_worker_clears_and_returns.md",
-   "place": "publishing_a_cell_a_worker_clears_and_returns.md:66:3",
-   "fact": "contains(payload(&c->occ), memory(c->occ))",
-   "raised": "contains(payload(&load<int32[1]>(byte_offset(c, 4))), memory(((argument as (struct channel *))->occ)[0..1]))",
-   "lowered": "contains(payload(&c->occ), memory(c->occ))",
-   "reproduce": "click audit raise-lower --claim publishing_a_cell_a_worker_clears_and_returns.md:66:3 mdtests/publishing_a_cell_a_worker_clears_and_returns.md",
-   "id": "3915712800f1"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md",
-   "place": "iterated_ownership_is_dropped_by_publishing_its_guards.md:68:3",
-   "fact": "contains(payload(&c->occ), memory(c->occ))",
-   "raised": "contains(payload(&load<int32[1]>(byte_offset(c, 4))), memory(((argument as (struct channel *))->occ)[0..1]))",
-   "lowered": "contains(payload(&c->occ), memory(c->occ))",
-   "reproduce": "click audit raise-lower --claim iterated_ownership_is_dropped_by_publishing_its_guards.md:68:3 mdtests/iterated_ownership_is_dropped_by_publishing_its_guards.md",
-   "id": "411c565a1b46"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate",
-   "container": "mdtests/a_loop_may_copy_initialized_bytes_over_initialized_ones.md",
-   "place": "a_loop_may_copy_initialized_bytes_over_initialized_ones.md:35:3",
-   "fact": "click::bytes::equal(&x, 0u64, at(loop(0).head, &y), 0u64, 8u64)",
-   "raised": "click::bytes::equal(x, 0u64, at(statement(8).statement(0).entry, y), 0u64, 8u64)",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_loop_may_copy_initialized_bytes_over_initialized_ones.md:35:3 mdtests/a_loop_may_copy_initialized_bytes_over_initialized_ones.md",
-   "id": "434a4e9fbc2e"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "equal:sequence",
-   "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "place": "a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5",
-   "fact": "[flag(w)] ++ [z] == [z, z]",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "id": "43d437275557"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/shared_heap_detach_old_resource_handoff.md",
-   "place": "mdtests/shared_heap_detach_old_resource_handoff.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_detach_old_resource_handoff.md:87:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_detach_old_resource_handoff.md:87:\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_detach_old_resource_handoff.md",
-   "id": "44da6e31a5b3"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
-   "container": "mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-   "place": "a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1",
-   "fact": "statement(3).call(geti, 0).result == at(statement(1).effect, g[0])",
-   "raised": "statement(3).call(geti, 0).result == g",
-   "lowered": "statement(3).call(geti, 0).result == 8",
-   "reproduce": "click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-   "id": "4731f762d68d"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/equal:algebraic",
-   "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "place": "a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5",
-   "fact": "[flag(w)] ++ [z] == [z, z] implies w == Tag::Zero",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "id": "4e4d0d22a3b2"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/variable_arguments_are_promoted.md",
-   "place": "mdtests/variable_arguments_are_promoted.md:80:25",
-   "fact": "expanded source: could not locate `variable_arguments_are_promoted.md:80:25` in the rewritten sidecar: ambiguous arithmetic in `pack`: write `(-7i64 : Integer)` for exact arithmetic or `(-7i64 : int64)` for machine arithmetic, converting operands explicitly when their types differ",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/variable_arguments_are_promoted.md:80:25 mdtests/variable_arguments_are_promoted.md",
-   "id": "52ed506385f7"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "ResourceContains",
-   "container": "mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-   "place": "a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1",
-   "fact": "contains(memory(g[0..1]), region(2).footprint)",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-   "id": "5fc089af8b66"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "condition:Compare(int32 ==)",
-   "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-   "place": "a_first_statement_passes_the_address_of_a_parameter.md:59:5",
-   "fact": "k == 5",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-   "id": "64b63c01740f"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate",
-   "container": "mdtests/a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md",
-   "place": "a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md:34:3",
-   "fact": "click::bytes::equal(&x, 0u64, at(loop(0).head, &y), 0u64, 8u64)",
-   "raised": "click::bytes::equal(x, 0u64, at(statement(7).statement(0).entry, y), 0u64, 8u64)",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md:34:3 mdtests/a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md",
-   "id": "664f0f22cde9"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
-   "container": "mdtests/a_local_does_not_take_over_the_global_it_hides.md",
-   "place": "a_local_does_not_take_over_the_global_it_hides.md:35:1",
-   "fact": "statement(3).call(geti, 0).result == at(statement(1).effect, g[0])",
-   "raised": "statement(3).call(geti, 0).result == g",
-   "lowered": "statement(3).call(geti, 0).result == 4",
-   "reproduce": "click audit raise-lower --claim a_local_does_not_take_over_the_global_it_hides.md:35:1 mdtests/a_local_does_not_take_over_the_global_it_hides.md",
-   "id": "69be75e81562"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
    "kind": "condition:IntegerEqual",
-   "container": "mdtests/uint8_pointer_distance_of_a_bounded_offset_uint64.md",
-   "place": "uint8_pointer_distance_of_a_bounded_offset_uint64.md:14:5",
-   "fact": "to_integer(q - p) == k",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim uint8_pointer_distance_of_a_bounded_offset_uint64.md:14:5 mdtests/uint8_pointer_distance_of_a_bounded_offset_uint64.md",
-   "id": "6bb43f0dbdba"
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5",
+   "fact": "to_integer(a as uint64 - 1i64) == -8",
+   "raised": "to_integer(((a as uint64 - 1i64) as int64)) == -(8 : Integer)",
+   "lowered": "to_integer((a as uint64 - 1u64) as int64) == -8",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "11c7343eaabd"
   },
   {
    "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "equal:sequence",
-   "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "place": "a_quantifier_opens_inside_sequences_of_any_element_type.md:40:5",
-   "fact": "[flag(t)] == [flag(t)]",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:40:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "id": "6f5fa65c2b3f"
+   "outcome": "differs",
+   "kind": "condition:Compare(int32 ==)",
+   "container": "mdtests/an_entry_read_names_the_global_a_local_hides_later.md",
+   "place": "an_entry_read_names_the_global_a_local_hides_later.md:31:3",
+   "fact": "old(*p) == 6",
+   "raised": "y == 6",
+   "lowered": "3 == 6",
+   "reproduce": "click audit raise-lower --claim an_entry_read_names_the_global_a_local_hides_later.md:31:3 mdtests/an_entry_read_names_the_global_a_local_hides_later.md",
+   "id": "1898cb2fcbf5"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
    "kind": "condition:Compare(int64 ==)",
-   "container": "mdtests/cpp_class_object_state_beside_a_pointee.md",
-   "place": "cpp_class_object_state_beside_a_pointee.md:48:1",
-   "fact": "at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == old(square->slot) as uint64",
-   "raised": "at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == (address(old(square.slot)) as int64)",
-   "lowered": "at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == old(square->slot) as uint64 as uint64",
-   "reproduce": "click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md",
-   "id": "71c4473d27c1"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "equal:sequence",
-   "container": "mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "place": "an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5",
-   "fact": "[flag(w)] == [z]",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "id": "76d5d0309d11"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "place": "mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "fact": "could not inventory smart tactics in `/home/runner/work/click/click/mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md`: ambiguous arithmetic in theorem `click::separation::separate_adjacent_ranges` argument for `I`: write `(index + 1 : Integer)` for exact arithmetic or `(index \u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/c_named_function_contract_accepts_symbolic_mutable_subrange.md",
-   "id": "795fe5539f6b"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/condition:Compare(int32 ==)",
-   "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-   "place": "a_first_statement_passes_the_address_of_a_parameter.md:59:5",
-   "fact": "8u64 == 8u64 implies k == 5",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-   "id": "7adf8380ad41"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "equal:sequence",
-   "container": "mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "place": "an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5",
-   "fact": "[flag(t)] == [z]",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "id": "8715e845c11b"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "exists/and/equal:sequence",
-   "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "place": "a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5",
-   "fact": "exists (t: Tag) { [flag(t)] ++ [z] == [z, z] and t == Tag::Zero }",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "id": "87cc1049c90f"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md",
-   "place": "cpp_returned_polymorphic_reference_to_a_live_object.md:37:5",
-   "fact": "call(same, 0).result == &square",
-   "raised": "call(same, 0).result == &square",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim cpp_returned_polymorphic_reference_to_a_live_object.md:37:5 mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md",
-   "id": "8f5e831b6eac"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/condition:PointerEqual",
-   "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "place": "a_quantifier_opens_inside_sequences_of_any_element_type.md:20:5",
-   "fact": "[a] == [p] implies a == p",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:20:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-   "id": "935d81eca0b5"
+   "container": "mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md",
+   "place": "a_value_equal_to_its_own_unsigned_difference_is_decided.md:19:5",
+   "fact": "to_integer(c as uint64 - c as uint64 / b) == 1i64",
+   "raised": "((c as uint64 - (c as uint64) / b) as uint64) == 1u64",
+   "lowered": "to_integer(c as uint64 - c as uint64 / b) == 1u64",
+   "reproduce": "click audit raise-lower --claim a_value_equal_to_its_own_unsigned_difference_is_decided.md:19:5 mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md",
+   "id": "1fd6bd3efbf1"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/publishing_a_cell_a_worker_clears_and_returns.md",
-   "place": "publishing_a_cell_a_worker_clears_and_returns.md:91:3",
-   "fact": "contains(cleared(&c->occ, got), memory(c->occ))",
-   "raised": "contains(cleared(byte_offset(c, 4), got), memory(c->occ[0..1]))",
-   "lowered": "contains(cleared(&c->occ, got), memory(c->occ))",
-   "reproduce": "click audit raise-lower --claim publishing_a_cell_a_worker_clears_and_returns.md:91:3 mdtests/publishing_a_cell_a_worker_clears_and_returns.md",
-   "id": "9adb9cd07620"
+   "kind": "condition:IntegerGreaterEqual",
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5",
+   "fact": "to_integer(18446744073709551609u64) - 1 >= -9223372036854775808",
+   "raised": "(to_integer((18446744073709551609u64 as int64)) - 1) >= -9223372036854775808",
+   "lowered": "-7 - 1 >= -9223372036854775808",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "22078d425dbc"
   },
   {
    "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/cpp_returned_polymorphic_reference_must_be_live.md",
-   "place": "cpp_returned_polymorphic_reference_must_be_live.md:41:5",
-   "fact": "call(same, 0).result == &square",
-   "raised": "call(same, 0).result == &square",
+   "outcome": "differs",
+   "kind": "ResourceSeparate",
+   "container": "mdtests/a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md",
+   "place": "a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md:9:5",
+   "fact": "separate(memory(p[(0i64 - (i as int64))..((0i64 - (i as int64)) + i)]), memory(p[-1..0]))",
+   "raised": "separate(memory(((p + (0i64 - ((i as uint32) as int64))) as (int32 *))[0..i]), memory((p as (int32 *))[-1..0]))",
+   "lowered": "separate(memory(p[(0i64 - (i as int64))][0u64..(i as uint64)]), memory(p[-1..0]))",
+   "reproduce": "click audit raise-lower --claim a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md:9:5 mdtests/a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md",
+   "id": "2458944453f8"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "implies/condition:Float64",
+   "container": "mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "place": "promises_a_library_contract_implies_are_accepted.md:33:1",
+   "fact": "x < float64_from_bits(0x0000000000000000u64) implies statement(1).call(fabs, 0).result == -x",
+   "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim cpp_returned_polymorphic_reference_must_be_live.md:41:5 mdtests/cpp_returned_polymorphic_reference_must_be_live.md",
-   "id": "9d42e9658f0d"
+   "reproduce": "click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "id": "2e00f5dd6eae"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
    "kind": "condition:Compare(int32 ==)",
-   "container": "mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-   "place": "a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1",
-   "fact": "g[0] == 3",
-   "raised": "g == 3",
-   "lowered": "7 == 3",
-   "reproduce": "click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-   "id": "ab769ffd7447"
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5",
+   "fact": "(c as uint64 * 2i64) as uint32 == 4294966696u32",
+   "raised": "(((c as uint64) * 2i64) as int32) == -600",
+   "lowered": "(c as uint64 * 2u64) as uint32 == 4294966696u32",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "3832d0c12c43"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "MemoryLoadable",
+   "container": "mdtests/resource_fact_index_and_range_of_different_signedness.md",
+   "place": "resource_fact_index_and_range_of_different_signedness.md:31:3",
+   "fact": "viewable((p as (uint8 *))[0..(4u32 as uint64 - 0u32 as uint64) * 4u64])",
+   "raised": "viewable(p[0u64..(((4u32 as uint32) as uint64) - ((0u32 as uint32) as uint64))])",
+   "lowered": "viewable((p as (uint8 *))[0..4u64 * 4u64])",
+   "reproduce": "click audit raise-lower --claim resource_fact_index_and_range_of_different_signedness.md:31:3 mdtests/resource_fact_index_and_range_of_different_signedness.md",
+   "id": "399b4877e1cf"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "place": "a_pointer_into_a_returned_struct_reads_its_values.md:41:5",
+   "fact": "statement(0).call(same, 0).result == statement(0).call(make_pair, 0).result",
+   "raised": "statement(0).call(same, 0).result == (region(1).result as (int32 *))",
+   "lowered": "statement(0).call(same, 0).result == statement(0).call(make_pair, 0).result",
+   "reproduce": "click audit raise-lower --claim a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "id": "40a991764150"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "and/condition:IntegerLessEqual",
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5",
+   "fact": "to_integer(18446744073709551609u64) - 1 <= 9223372036854775807 and to_integer(18446744073709551609u64) - 1 >= -9223372036854775808",
+   "raised": "(to_integer((18446744073709551609u64 as int64)) - 1) <= 9223372036854775807 and (to_integer((18446744073709551609u64 as int64)) - 1) >= -9223372036854775808",
+   "lowered": "-7 - 1 <= 9223372036854775807 and -7 - 1 >= -9223372036854775808",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "416d15ff78b8"
   },
   {
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "container": "mdtests/variable_arguments_are_promoted.md",
-   "place": "mdtests/variable_arguments_are_promoted.md:84:28",
-   "fact": "expanded source: could not locate `variable_arguments_are_promoted.md:84:28` in the rewritten sidecar: ambiguous arithmetic in `pack`: write `((x as int32) as int64 + 7i64 : Integer)` for exact arithmetic or `((x as int32) as int64 + 7i64 : int64)` for machine arithmetic, converting operands explic\u2026",
+   "container": "examples/rbtree/rbtree-augmented/rbtree_size_propagate.click",
+   "place": "examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23",
+   "fact": "expanded source: could not locate `rbtree-augmented/rbtree_size_propagate.click:38:3` in the rewritten sidecar: rbtree-augmented/rbtree_size_propagate.click:184: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/variable_arguments_are_promoted.md:84:28 mdtests/variable_arguments_are_promoted.md",
-   "id": "ad382222e18d"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "condition:Float64",
-   "container": "mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md",
-   "place": "c_float_negation_of_any_float_operand_keeps_signed_zero.md:37:5",
-   "fact": "statement(0).call(identity, 0).result == x",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim c_float_negation_of_any_float_operand_keeps_signed_zero.md:37:5 mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md",
-   "id": "bebb16537ba2"
+   "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23 examples/rbtree/rbtree-augmented/rbtree_size_propagate.click",
+   "id": "423823a341ea"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
    "kind": "ResourceContains",
-   "container": "mdtests/calloc_zeros_end_at_a_write_beside_a_returned_pointer.md",
-   "place": "calloc_zeros_end_at_a_write_beside_a_returned_pointer.md:26:13",
-   "fact": "contains(memory(q[1]), region(8).footprint)",
-   "raised": "contains(memory(((((q + 1) as (void *)) as (uint8 *)) as (int32 *))[0..1]), region(8).footprint)",
-   "lowered": "contains(memory(q[1]), region(8).footprint)",
-   "reproduce": "click audit raise-lower --claim calloc_zeros_end_at_a_write_beside_a_returned_pointer.md:26:13 mdtests/calloc_zeros_end_at_a_write_beside_a_returned_pointer.md",
-   "id": "c2b0b407793e"
+   "container": "mdtests/iterated_ownership_accepts_strided_elements_that_fill_a_member.md",
+   "place": "iterated_ownership_accepts_strided_elements_that_fill_a_member.md:43:3",
+   "fact": "contains(cells(p, occ), region(2).footprint)",
+   "raised": "contains(cells(p, occ), region(2).footprint)",
+   "lowered": "contains(cells(p, occ), region(2).footprint)",
+   "reproduce": "click audit raise-lower --claim iterated_ownership_accepts_strided_elements_that_fill_a_member.md:43:3 mdtests/iterated_ownership_accepts_strided_elements_that_fill_a_member.md",
+   "id": "452b35649a76"
   },
   {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "container": "mdtests/a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md",
-   "place": "a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md:39:3",
-   "fact": "statement(7).statement(0).result == a",
-   "raised": "region(9).result == a",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md:39:3 mdtests/a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md",
-   "id": "c4503cd58ba0"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "equal:sequence",
-   "container": "mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "place": "an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md:12:5",
-   "fact": "[w] == [p]",
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/snprintf_character_and_percent.md",
+   "place": "mdtests/snprintf_character_and_percent.md:31:9",
+   "fact": "retained replay: `snprintf_character_and_percent.md:27:3 (in run)` proof step tactic 6: `requires plan() == click::c::stdio::buffer_fields((\"out.c\"::run.string_literal(0) as (int8 *)), 0u64, (4u64 as int32), List<VarArg>::Cons(VarArg::Arg(CArgType::Int(), pack((321 : Integer))), List<VarArg>::Nil()\u2026",
    "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md:12:5 mdtests/an_opened_pointer_quantifier_replaces_its_variable_inside_a_sequence.md",
-   "id": "c60b2432b732"
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/snprintf_character_and_percent.md:31:9 mdtests/snprintf_character_and_percent.md",
+   "id": "4baa8a9bf9f4"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
-   "container": "mdtests/a_local_does_not_take_over_the_global_it_hides.md",
-   "place": "a_local_does_not_take_over_the_global_it_hides.md:35:1",
-   "fact": "g[0] == 3",
-   "raised": "g == 3",
-   "lowered": "7 == 3",
-   "reproduce": "click audit raise-lower --claim a_local_does_not_take_over_the_global_it_hides.md:35:1 mdtests/a_local_does_not_take_over_the_global_it_hides.md",
-   "id": "d38c54cbd2a4"
+   "kind": "condition:IntegerLessEqual",
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5",
+   "fact": "to_integer(18446744073709551316u64) * 2 <= 9223372036854775807",
+   "raised": "(to_integer((18446744073709551316u64 as int64)) * 2) <= 9223372036854775807",
+   "lowered": "-300 * 2 <= 9223372036854775807",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "4ce874fa0670"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "and/condition:IntegerLessEqual",
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5",
+   "fact": "to_integer(18446744073709551316u64) * 2 <= 9223372036854775807 and to_integer(18446744073709551316u64) * 2 >= -9223372036854775808",
+   "raised": "(to_integer((18446744073709551316u64 as int64)) * 2) <= 9223372036854775807 and (to_integer((18446744073709551316u64 as int64)) * 2) >= -9223372036854775808",
+   "lowered": "-300 * 2 <= 9223372036854775807 and -300 * 2 >= -9223372036854775808",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "5199cc3a237b"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
    "kind": "condition:AddressEqual",
-   "container": "mdtests/wide_pointer_order.md",
-   "place": "wide_pointer_order.md:46:3",
-   "fact": "address(byte_offset(old(b->p), 0u64 + 1 + n as int32)) == address(byte_offset(old(b->p), 7))",
-   "raised": "(b->p + 0u64 + 1 + n as int32) == (b->p + 7)",
-   "lowered": "address(byte_offset(old(b->p), 1 + n as int32)) == address(byte_offset(old(b->p), 7))",
-   "reproduce": "click audit raise-lower --claim wide_pointer_order.md:46:3 mdtests/wide_pointer_order.md",
-   "id": "d4fd2e1df7a3"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/shared_heap_population_certification.md",
-   "place": "mdtests/shared_heap_population_certification.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `shared_heap_population_certification.md:299:3 (in parent_detach)` proof step implicit step (contract closing): `shared_heap_population_certification.md:299:3 (i\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/shared_heap_population_certification.md",
-   "id": "e1b7078fc6f7"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/cpp_generic_stack_is_a_container.md",
-   "place": "mdtests/cpp_generic_stack_is_a_container.md:114:17",
-   "fact": "retained replay: cpp_generic_stack_is_a_container.md: `cpp_generic_stack_is_a_container.md:109:5 (in length_nonnegative)` proof step tactic 1 > case arm tactic 4 > have body tactic 4 > have body tactic 1: could not lower `have` proposition: pure theorem `cpp_generic_stack_is_a_container.md:109:5 (i\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_generic_stack_is_a_container.md:114:17 mdtests/cpp_generic_stack_is_a_container.md",
-   "id": "e830aa74f659"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/forall_viewable_range.md",
-   "place": "mdtests/forall_viewable_range.md",
-   "fact": "could not inventory smart tactics in `/home/runner/work/click/click/mdtests/forall_viewable_range.md`: ambiguous arithmetic in theorem `click::separation::contains_subrange` argument for `I`: write `(len + 1 : Integer)` for exact arithmetic or `(len + 1 : int32)` for machine arithmetic, converting \u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/forall_viewable_range.md",
-   "id": "f0ea43d2e2d7"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/cpp_generic_resource_checked_once.md",
-   "place": "mdtests/cpp_generic_resource_checked_once.md:113:17",
-   "fact": "retained replay: cpp_generic_resource_checked_once.md: `cpp_generic_resource_checked_once.md:108:5 (in length_nonnegative)` proof step tactic 1 > case arm tactic 4 > have body tactic 4 > have body tactic 1: could not lower `have` proposition: pure theorem `cpp_generic_resource_checked_once.md:108:5\u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_generic_resource_checked_once.md:113:17 mdtests/cpp_generic_resource_checked_once.md",
-   "id": "f421b3fa202b"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/condition:Compare(int32 ==)",
-   "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-   "place": "a_first_statement_passes_the_address_of_a_parameter.md:59:5",
-   "fact": "8u64 == 8u64 implies at(statement(0).entry, k) == 5",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-   "id": "f555def314cb"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "mdtests/solve_defined_count_after_a_zero_summand.md",
-   "place": "mdtests/solve_defined_count_after_a_zero_summand.md",
-   "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `solve_defined_count_after_a_zero_summand.md:30:3 (in increment)` proof step implicit step (contract closing): `solve_defined_count_after_a_zero_summand.md:30:3 \u2026",
-   "raised": "",
-   "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit mdtests/solve_defined_count_after_a_zero_summand.md",
-   "id": "f955c0e6a8f6"
+   "container": "mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md",
+   "place": "a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:20:5",
+   "fact": "address(&q[1]) == address(p)",
+   "raised": "(q + 1) as int32 == p",
+   "lowered": "&q[1] == p",
+   "reproduce": "click audit raise-lower --claim a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:20:5 mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md",
+   "id": "522f66d95513"
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "condition:Compare(int64 ==)",
-   "container": "mdtests/cpp_class_object_state_beside_a_pointee.md",
-   "place": "cpp_class_object_state_beside_a_pointee.md:48:1",
-   "fact": "at(call(store, 0).effect, square->slot) as uint64 == at(call(store, 0).exit, call(store, 0).parameter(shape).address)",
-   "raised": "(address(square.slot) as int64) == at(call(store, 0).exit, call(store, 0).parameter(shape).address)",
-   "lowered": "at(call(store, 0).effect, square->slot) as uint64 as uint64 == at(call(store, 0).exit, call(store, 0).parameter(shape).address)",
-   "reproduce": "click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md",
-   "id": "fe5e9d365c95"
+   "kind": "condition:IntegerEqual",
+   "container": "mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+   "place": "a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5",
+   "fact": "to_integer(a as uint64 + 1i64) == to_integer(a as uint64) + 1",
+   "raised": "to_integer(((a as uint64 + 1i64) as int64)) == (to_integer((a as uint64)) + 1)",
+   "lowered": "to_integer((a as uint64 + 1u64) as int64) == to_integer(a as uint64) + 1",
+   "reproduce": "click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+   "id": "5b5f3df55acd"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "ResourceContains",
+   "container": "mdtests/resource_fact_index_and_range_of_different_signedness.md",
+   "place": "resource_fact_index_and_range_of_different_signedness.md:31:3",
+   "fact": "contains(signed_index(p, 4u32, 2), memory(p[(0u32 as uint64)..(4u32 as uint64)]))",
+   "raised": "contains(signed_index(p, 4u32, 2), memory((p as (int32 *))[((0u32 as uint32) as uint64)..((4u32 as uint32) as uint64)]))",
+   "lowered": "contains(signed_index(p, 4u32, 2), memory(p[0u64..4u64]))",
+   "reproduce": "click audit raise-lower --claim resource_fact_index_and_range_of_different_signedness.md:31:3 mdtests/resource_fact_index_and_range_of_different_signedness.md",
+   "id": "5beef29d59a5"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "implies/condition:Float64",
+   "container": "mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "place": "promises_a_library_contract_implies_are_accepted.md:33:1",
+   "fact": "isnan(x) implies isnan(statement(1).call(fabs, 0).result)",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "id": "5f31ca63149a"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "predicate:internal",
+   "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "place": "a_pointer_distance_at_byte_offsets_must_fit.md:12:5",
+   "fact": "defined(&p[k] - &p[10446744073709551616u64])",
+   "raised": "defined(((p + k) as (int32 *) - (p + 10446744073709551616u64) as (int32 *)))",
+   "lowered": "defined(&p[k] - &p[10446744073709551616u64])",
+   "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "id": "5fe19476fe29"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+   "place": "a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3",
+   "fact": "((u->w & 18446744073709551612u64) as (struct n *)) == v",
+   "raised": "((load<uint64>(u) & 18446744073709551612u64) as (struct n *)) == v",
+   "lowered": "((u->w & 18446744073709551612u64) as (struct n *)) == v",
+   "reproduce": "click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+   "id": "6362065f2d58"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "MemoryLoadable",
+   "container": "mdtests/user_tactic_reshapes_owned_resources.md",
+   "place": "user_tactic_reshapes_owned_resources.md:59:3",
+   "fact": "viewable((&p->b as (uint8 *))[0..4])",
+   "raised": "viewable(p->b)",
+   "lowered": "at(function.entry, viewable((&p->b as (uint8 *))[0..4]))",
+   "reproduce": "click audit raise-lower --claim user_tactic_reshapes_owned_resources.md:59:3 mdtests/user_tactic_reshapes_owned_resources.md",
+   "id": "63d23b4a9de4"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "forall/implies/condition:Compare(int32 ==)",
+   "container": "mdtests/an_entry_read_names_the_global_a_local_hides_later.md",
+   "place": "an_entry_read_names_the_global_a_local_hides_later.md:31:3",
+   "fact": "forall (y: int32) { y == 1 implies old(*p) == 6 }",
+   "raised": "forall (x: int32) { x == 1 implies y == 6 }",
+   "lowered": "forall (y: int32) { y == 1 implies false }",
+   "reproduce": "click audit raise-lower --claim an_entry_read_names_the_global_a_local_hides_later.md:31:3 mdtests/an_entry_read_names_the_global_a_local_hides_later.md",
+   "id": "68241a440a7e"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unlowered",
+   "kind": "condition:Compare(int32 ==)",
+   "container": "mdtests/a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md",
+   "place": "a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md:54:3",
+   "fact": "*at(call(fill, 0).effect, region(5).result[0]) == 1",
+   "raised": "call(fill, 0).parameter(d).p[0] == 1",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md:54:3 mdtests/a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md",
+   "id": "72d9afeefb30"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:Compare(int32 ==)",
+   "container": "mdtests/a_call_reads_a_written_range_at_an_offset.md",
+   "place": "a_call_reads_a_written_range_at_an_offset.md:24:1",
+   "fact": "statement(0).call(at, 0).result == old(*(q[(a + 5)])) as int32",
+   "raised": "to_integer(statement(0).call(at, 0).result) == to_integer((q[(a + 5)] as int32))",
+   "lowered": "statement(0).call(at, 0).result == old(*(q[(a + 5)])) as int32",
+   "reproduce": "click audit raise-lower --claim a_call_reads_a_written_range_at_an_offset.md:24:1 mdtests/a_call_reads_a_written_range_at_an_offset.md",
+   "id": "74666195928a"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+   "place": "a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3",
+   "fact": "q == v",
+   "raised": "q == v",
+   "lowered": "q == v",
+   "reproduce": "click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+   "id": "7c8a500f28ef"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "predicate:internal",
+   "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "place": "a_pointer_distance_at_byte_offsets_must_fit.md:12:5",
+   "fact": "defined((char *)p + 8000000000000000000 - &p[10446744073709551616u64])",
+   "raised": "defined(((p + 8000000000000000000u64) as (int32 *) - (p + 10446744073709551616u64) as (int32 *)))",
+   "lowered": "defined((char *)p + 8000000000000000000 - &p[10446744073709551616u64])",
+   "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "id": "823d87c85356"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/a_struct_copy_in_a_loop_keeps_its_source.md",
+   "place": "mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5",
+   "fact": "expanded source: could not locate `a_struct_copy_in_a_loop_keeps_its_source.md:56:3` in the rewritten sidecar: a_struct_copy_in_a_loop_keeps_its_source.md:87: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_struct_copy_in_a_loop_keeps_its_source.md:57:5 mdtests/a_struct_copy_in_a_loop_keeps_its_source.md",
+   "id": "83621be71b5a"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/memcpy_record_pointer_parameter.md",
+   "place": "mdtests/memcpy_record_pointer_parameter.md:29:5",
+   "fact": "retained replay: `memcpy_record_pointer_parameter.md:29:5 (in copied_key)` proof step tactic 1: could not lower `requires` entry: local `copy` has no value at this frontier; the execution has not run its assignment yet",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/memcpy_record_pointer_parameter.md:29:5 mdtests/memcpy_record_pointer_parameter.md",
+   "id": "94c375d48806"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/memcpy_record_pointer_parameter.md",
+   "place": "mdtests/memcpy_record_pointer_parameter.md:34:5",
+   "fact": "retained replay: `memcpy_record_pointer_parameter.md:34:5 (in replaced_key)` proof step tactic 0: could not lower `requires` entry: native byte-view cast expects a scalar object pointer operand",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/memcpy_record_pointer_parameter.md:34:5 mdtests/memcpy_record_pointer_parameter.md",
+   "id": "9506c7eea7f6"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "predicate:internal",
+   "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "place": "a_pointer_distance_at_byte_offsets_must_fit.md:12:5",
+   "fact": "defined(&p[8000000000000000000i64] - &p[j])",
+   "raised": "defined(((p + 8000000000000000000i64) as (int32 *) - (p + j) as (int32 *)))",
+   "lowered": "defined((char *)p + 8000000000000000000 - &p[j])",
+   "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "id": "9cdfe4d3b8da"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "implies/condition:Float64",
+   "container": "mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "place": "promises_a_library_contract_implies_are_accepted.md:33:1",
+   "fact": "ieee_eq(x, float64_from_bits(0x0000000000000000u64)) implies statement(1).call(fabs, 0).result == float64_from_bits(0x0000000000000000u64)",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "id": "a5034bcb7547"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+   "place": "a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3",
+   "fact": "((old(v->w) & 18446744073709551612u64) as (struct n *)) == v",
+   "raised": "old(((load<uint64>(v) & 18446744073709551612u64) as (struct n *))) == v",
+   "lowered": "((old(v->w) & 18446744073709551612u64) as (struct n *)) == v",
+   "reproduce": "click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+   "id": "a6303ce95a44"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "implies/condition:Float64",
+   "container": "mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "place": "promises_a_library_contract_implies_are_accepted.md:33:1",
+   "fact": "x > float64_from_bits(0x0000000000000000u64) implies statement(1).call(fabs, 0).result == x",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md",
+   "id": "a6f280851e2e"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "and/condition:Constant",
+   "container": "mdtests/ascii_trim.md",
+   "place": "ascii_trim.md:72:5",
+   "fact": "true and (0u64 == 0u64 or 0u64 == len or not click::utf8::continuation(old(data[0u64])))",
+   "raised": "true and (0u64 == 0u64 or 0u64 == len or not click::utf8::continuation(exact(data[0u64])))",
+   "lowered": "true and (0u64 == 0u64 or 0u64 == len or not click::utf8::continuation(old(data[0])))",
+   "reproduce": "click audit raise-lower --claim ascii_trim.md:72:5 mdtests/ascii_trim.md",
+   "id": "af3a4fed2d8f"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "place": "mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5",
+   "fact": "retained replay: `a_pointer_into_a_returned_struct_reads_its_values.md:41:5 (in f)` tactic 10: `have` failed for `(to_integer(first) * 10) <= 2147483647 and (to_integer(first) * 10) >= -2147483648`: `a_pointer_into_a_returned_struct_reads_its_values.md:41:5 (in f)` proof step tactic 10 > have body \u2026",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "id": "af462bcce694"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "predicate:internal",
+   "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "place": "a_pointer_distance_at_byte_offsets_must_fit.md:12:5",
+   "fact": "defined(&p[8000000000000000000i64] - &p[10446744073709551616u64])",
+   "raised": "defined(((p + 8000000000000000000i64) as (int32 *) - (p + 10446744073709551616u64) as (int32 *)))",
+   "lowered": "defined((char *)p + 8000000000000000000 - &p[10446744073709551616u64])",
+   "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "id": "bccdb0175c63"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "predicate:internal",
+   "container": "mdtests/uint8_pointer_distance_of_a_bounded_offset_uint64.md",
+   "place": "uint8_pointer_distance_of_a_bounded_offset_uint64.md:14:5",
+   "fact": "defined(&p[k] - p)",
+   "raised": "defined(((p + k) - p))",
+   "lowered": "p != 0 and k <= 9223372036854775807u64",
+   "reproduce": "click audit raise-lower --claim uint8_pointer_distance_of_a_bounded_offset_uint64.md:14:5 mdtests/uint8_pointer_distance_of_a_bounded_offset_uint64.md",
+   "id": "c148d9a68041"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:IntegerGreaterEqual",
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5",
+   "fact": "to_integer(18446744073709551316u64) * 2 >= -9223372036854775808",
+   "raised": "(to_integer((18446744073709551316u64 as int64)) * 2) >= -9223372036854775808",
+   "lowered": "-300 * 2 >= -9223372036854775808",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "c3201ef9daf5"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:IntegerLessEqual",
+   "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "place": "a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5",
+   "fact": "to_integer(18446744073709551609u64) - 1 <= 9223372036854775807",
+   "raised": "(to_integer((18446744073709551609u64 as int64)) - 1) <= 9223372036854775807",
+   "lowered": "-7 - 1 <= 9223372036854775807",
+   "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+   "id": "e2193f4b6670"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:AddressEqual",
+   "container": "mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md",
+   "place": "a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:35:3",
+   "fact": "address(q) == address((char *)p + 17179869180)",
+   "raised": "q == (p + 4294967295u64) as uint64",
+   "lowered": "q == ((char *)p + 17179869180)",
+   "reproduce": "click audit raise-lower --claim a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:35:3 mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md",
+   "id": "f5b047275505"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/a_call_reads_a_written_range_at_an_offset.md",
+   "place": "mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1",
+   "fact": "retained replay: `a_call_reads_a_written_range_at_an_offset.md:30:3 (in prefix)` proof step tactic 0: `requires 0 <= 0 and 0 < (to_integer(n) - to_integer(i))` matches no obligation this step leaves open: it does not require it; it leaves open `0 <= i and i <= m`, `(to_integer(n) - to_integer(i)) <\u2026",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_call_reads_a_written_range_at_an_offset.md:30:1 mdtests/a_call_reads_a_written_range_at_an_offset.md",
+   "id": "f80fc2b24b3d"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:Compare(int64 <=)",
+   "container": "mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+   "place": "a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5",
+   "fact": "a as uint64 as int64 <= 127i64",
+   "raised": "(a as uint64) <= 127i64",
+   "lowered": "a as uint64 <= 127u64",
+   "reproduce": "click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+   "id": "f8d56cbbf457"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md",
+   "place": "mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1",
+   "fact": "retained replay: `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)` tactic 6: `have` failed for `result == 3`: `a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:3 (in f)` proof step tactic 6 > have body tactic 1: `close()` failed for `a_local_the\u2026",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md:41:1 mdtests/a_local_the_caller_holds_outlasts_a_call_on_a_recursive_resource.md",
+   "id": "f9cecd89686f"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "place": "a_pointer_into_a_returned_struct_reads_its_values.md:41:5",
+   "fact": "statement(1).call(same, 0).result == statement(1).call(make_pair, 0).result",
+   "raised": "statement(1).call(same, 0).result == (region(6).result as (int32 *))",
+   "lowered": "statement(1).call(same, 0).result == statement(1).call(make_pair, 0).result",
+   "reproduce": "click audit raise-lower --claim a_pointer_into_a_returned_struct_reads_its_values.md:41:5 mdtests/a_pointer_into_a_returned_struct_reads_its_values.md",
+   "id": "fcbd835da1d0"
   }
  ],
  "shapes": [
@@ -1533,21 +1163,21 @@
    "audit": "expansion",
    "outcome": "failed",
    "kind": "site",
-   "count": 15,
-   "new": 15,
+   "count": 10,
+   "new": 10,
    "example": {
-    "id": "1c55d78c0a44",
-    "container": "mdtests/authority_mixed_birth_arbitrary_entry.md",
-    "fact": "contract finalization could not prove the joint returned resources obligation; establish the required facts and resources before closing: `authority_mixed_birth_arbitrary_entry.md:33:3 (in increment)` proof step implicit step (contract closing): `authority_mixed_birth_arbitrary_entry.md:33:3 (in in\u2026",
-    "reproduce": "cargo run --release --bin click -- audit mdtests/authority_mixed_birth_arbitrary_entry.md"
+    "id": "423823a341ea",
+    "container": "examples/rbtree/rbtree-augmented/rbtree_size_propagate.click",
+    "fact": "expanded source: could not locate `rbtree-augmented/rbtree_size_propagate.click:38:3` in the rewritten sidecar: rbtree-augmented/rbtree_size_propagate.click:184: scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value",
+    "reproduce": "cargo run --release --bin click -- audit --claim examples/rbtree/rbtree-augmented/rbtree_size_propagate.click:47:23 examples/rbtree/rbtree-augmented/rbtree_size_propagate.click"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
    "kind": "ResourceContains",
-   "count": 7,
-   "new": 7,
+   "count": 9,
+   "new": 2,
    "example": {
     "id": "3161ef8a762f",
     "container": "mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md",
@@ -1557,28 +1187,41 @@
   },
   {
    "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:PointerEqual",
-   "count": 6,
+   "outcome": "differs",
+   "kind": "condition:Compare(int32 ==)",
+   "count": 7,
    "new": 3,
    "example": {
-    "id": "16a7766f530f",
-    "container": "examples/rust-field-borrow/guard.click",
-    "fact": "((char *)&first + 8) == second.slot",
-    "reproduce": "click audit raise-lower --claim guard.click:18:1 examples/rust-field-borrow/guard.click"
+    "id": "74666195928a",
+    "container": "mdtests/a_call_reads_a_written_range_at_an_offset.md",
+    "fact": "statement(0).call(at, 0).result == old(*(q[(a + 5)])) as int32",
+    "reproduce": "click audit raise-lower --claim a_call_reads_a_written_range_at_an_offset.md:24:1 mdtests/a_call_reads_a_written_range_at_an_offset.md"
    }
   },
   {
    "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "condition:IntegerEqual",
+   "outcome": "differs",
+   "kind": "condition:PointerEqual",
    "count": 6,
-   "new": 1,
+   "new": 5,
    "example": {
-    "id": "05132be9f306",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "to_integer(sum) == to_integer(value) * 10 + (to_integer(at(statement(4).statement(1).call(__rust_q_I2_u8_I14_is_ascii_digit, 0).entry, bytes[i])) - 48)",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
+    "id": "c4503cd58ba0",
+    "container": "mdtests/a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md",
+    "fact": "statement(7).statement(0).result == a",
+    "reproduce": "click audit raise-lower --claim a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md:39:3 mdtests/a_loop_cannot_memset_a_local_array_through_an_unrecognized_alias.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "predicate:internal",
+   "count": 5,
+   "new": 5,
+   "example": {
+    "id": "5fe19476fe29",
+    "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+    "fact": "defined(&p[k] - &p[10446744073709551616u64])",
+    "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md"
    }
   },
   {
@@ -1586,7 +1229,7 @@
    "outcome": "unraised",
    "kind": "equal:sequence",
    "count": 5,
-   "new": 5,
+   "new": 0,
    "example": {
     "id": "43d437275557",
     "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
@@ -1596,28 +1239,41 @@
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
+   "outcome": "unraised",
+   "kind": "implies/condition:Float64",
    "count": 4,
    "new": 4,
    "example": {
-    "id": "4731f762d68d",
-    "container": "mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
-    "fact": "statement(3).call(geti, 0).result == at(statement(1).effect, g[0])",
-    "reproduce": "click audit raise-lower --claim a_call_that_writes_a_global_keeps_a_local_of_its_name.md:37:1 mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md"
+    "id": "2e00f5dd6eae",
+    "container": "mdtests/promises_a_library_contract_implies_are_accepted.md",
+    "fact": "x < float64_from_bits(0x0000000000000000u64) implies statement(1).call(fabs, 0).result == -x",
+    "reproduce": "click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "condition:IntegerEqual",
-   "count": 4,
-   "new": 0,
+   "kind": "condition:AddressEqual",
+   "count": 3,
+   "new": 2,
    "example": {
-    "id": "cac33f727d6e",
-    "container": "mdtests/fold_reading_a_viewed_array_is_nonnegative_over_its_own_range.md",
-    "fact": "unmarked(old(v), lo, hi) == unmarked(old(v), lo, 1073741822) + to_integer(if old(v[1073741822]) == 0 { 1 } else { 0 })",
-    "reproduce": "click audit raise-lower --claim fold_reading_a_viewed_array_is_nonnegative_over_its_own_range.md:36:5 mdtests/fold_reading_a_viewed_array_is_nonnegative_over_its_own_range.md"
+    "id": "522f66d95513",
+    "container": "mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md",
+    "fact": "address(&q[1]) == address(p)",
+    "reproduce": "click audit raise-lower --claim a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md:20:5 mdtests/a_pointer_minus_an_unsigned_count_is_not_a_wrapped_forward_step.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:Compare(int64 ==)",
+   "count": 3,
+   "new": 1,
+   "example": {
+    "id": "1fd6bd3efbf1",
+    "container": "mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md",
+    "fact": "to_integer(c as uint64 - c as uint64 / b) == 1i64",
+    "reproduce": "click audit raise-lower --claim a_value_equal_to_its_own_unsigned_difference_is_decided.md:19:5 mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md"
    }
   },
   {
@@ -1625,7 +1281,7 @@
    "outcome": "unraised",
    "kind": "ResourceContains",
    "count": 3,
-   "new": 3,
+   "new": 0,
    "example": {
     "id": "5fc089af8b66",
     "container": "mdtests/a_call_that_writes_a_global_keeps_a_local_of_its_name.md",
@@ -1636,27 +1292,92 @@
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "condition:Compare(int64 ==)",
+   "kind": "MemoryLoadable",
    "count": 2,
    "new": 2,
    "example": {
-    "id": "71c4473d27c1",
-    "container": "mdtests/cpp_class_object_state_beside_a_pointee.md",
-    "fact": "at(call(store, 0).argument(0).binding.exit, call(store, 0).parameter(shape).address) == old(square->slot) as uint64",
-    "reproduce": "click audit raise-lower --claim cpp_class_object_state_beside_a_pointee.md:48:1 mdtests/cpp_class_object_state_beside_a_pointee.md"
+    "id": "399b4877e1cf",
+    "container": "mdtests/resource_fact_index_and_range_of_different_signedness.md",
+    "fact": "viewable((p as (uint8 *))[0..(4u32 as uint64 - 0u32 as uint64) * 4u64])",
+    "reproduce": "click audit raise-lower --claim resource_fact_index_and_range_of_different_signedness.md:31:3 mdtests/resource_fact_index_and_range_of_different_signedness.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "and/condition:IntegerLessEqual",
+   "count": 2,
+   "new": 2,
+   "example": {
+    "id": "416d15ff78b8",
+    "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+    "fact": "to_integer(18446744073709551609u64) - 1 <= 9223372036854775807 and to_integer(18446744073709551609u64) - 1 >= -9223372036854775808",
+    "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:Compare(int64 <=)",
+   "count": 2,
+   "new": 2,
+   "example": {
+    "id": "0eb76a34d104",
+    "container": "mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
+    "fact": "-128i64 <= a as uint64 as int64",
+    "reproduce": "click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:IntegerEqual",
+   "count": 2,
+   "new": 2,
+   "example": {
+    "id": "11c7343eaabd",
+    "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+    "fact": "to_integer(a as uint64 - 1i64) == -8",
+    "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:IntegerGreaterEqual",
+   "count": 2,
+   "new": 2,
+   "example": {
+    "id": "22078d425dbc",
+    "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+    "fact": "to_integer(18446744073709551609u64) - 1 >= -9223372036854775808",
+    "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md"
+   }
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "condition:IntegerLessEqual",
+   "count": 2,
+   "new": 2,
+   "example": {
+    "id": "4ce874fa0670",
+    "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
+    "fact": "to_integer(18446744073709551316u64) * 2 <= 9223372036854775807",
+    "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:18:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "unlowered",
-   "kind": "condition:Compare(int32 ==)",
+   "kind": "condition:PointerEqual",
    "count": 2,
    "new": 0,
    "example": {
-    "id": "5fe253dea934",
-    "container": "examples/rbtree/rbtree-augmented/rbtree_size_propagate_tree.click",
-    "fact": "sized_parent_is(right_model, __mptr) == 1",
-    "reproduce": "click audit raise-lower --claim rbtree-augmented/rbtree_size_propagate_tree.click:38:3 examples/rbtree/rbtree-augmented/rbtree_size_propagate_tree.click"
+    "id": "9d42e9658f0d",
+    "container": "mdtests/cpp_returned_polymorphic_reference_must_be_live.md",
+    "fact": "call(same, 0).result == &square",
+    "reproduce": "click audit raise-lower --claim cpp_returned_polymorphic_reference_must_be_live.md:41:5 mdtests/cpp_returned_polymorphic_reference_must_be_live.md"
    }
   },
   {
@@ -1664,7 +1385,7 @@
    "outcome": "unlowered",
    "kind": "predicate",
    "count": 2,
-   "new": 2,
+   "new": 0,
    "example": {
     "id": "664f0f22cde9",
     "container": "mdtests/a_loop_cannot_copy_unwritten_bytes_over_initialized_ones_unnoticed.md",
@@ -1675,35 +1396,9 @@
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "condition:Compare(uint8 ==)",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "347ddfdb4809",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "b == at(statement(4).statement(0).exit, bytes[i])",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "condition:PointerEqual",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "87425388cb17",
-    "container": "mdtests/a_cast_contract_a_loop_preserves_an_explicit_relationship.md",
-    "fact": "((at(loop(0).head, word) & 18446744073709551614u64) as (struct node *)) == p",
-    "reproduce": "click audit raise-lower --claim a_cast_contract_a_loop_preserves_an_explicit_relationship.md:23:3 mdtests/a_cast_contract_a_loop_preserves_an_explicit_relationship.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
    "kind": "implies/condition:Compare(int32 ==)",
    "count": 2,
-   "new": 2,
+   "new": 0,
    "example": {
     "id": "7adf8380ad41",
     "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
@@ -1716,7 +1411,7 @@
    "outcome": "unraised",
    "kind": "implies/condition:PointerEqual",
    "count": 2,
-   "new": 2,
+   "new": 0,
    "example": {
     "id": "935d81eca0b5",
     "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
@@ -1727,53 +1422,53 @@
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "condition:AddressEqual",
+   "kind": "ResourceSeparate",
    "count": 1,
    "new": 1,
    "example": {
-    "id": "d4fd2e1df7a3",
-    "container": "mdtests/wide_pointer_order.md",
-    "fact": "address(byte_offset(old(b->p), 0u64 + 1 + n as int32)) == address(byte_offset(old(b->p), 7))",
-    "reproduce": "click audit raise-lower --claim wide_pointer_order.md:46:3 mdtests/wide_pointer_order.md"
+    "id": "2458944453f8",
+    "container": "mdtests/a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md",
+    "fact": "separate(memory(p[(0i64 - (i as int64))..((0i64 - (i as int64)) + i)]), memory(p[-1..0]))",
+    "reproduce": "click audit raise-lower --claim a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md:9:5 mdtests/a_range_behind_a_pointer_by_an_unsigned_count_is_where_c_puts_it.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "equal:algebraic",
+   "kind": "and/condition:Constant",
    "count": 1,
-   "new": 0,
+   "new": 1,
    "example": {
-    "id": "72a93e2c0166",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "<unnamed A> == click::rust::u32::checked_add(product, (b - 48 as u32))",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
+    "id": "af3a4fed2d8f",
+    "container": "mdtests/ascii_trim.md",
+    "fact": "true and (0u64 == 0u64 or 0u64 == len or not click::utf8::continuation(old(data[0u64])))",
+    "reproduce": "click audit raise-lower --claim ascii_trim.md:72:5 mdtests/ascii_trim.md"
    }
   },
   {
    "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "and/and/condition:Compare(int32 <=)",
+   "outcome": "differs",
+   "kind": "forall/implies/condition:Compare(int32 ==)",
    "count": 1,
-   "new": 0,
+   "new": 1,
    "example": {
-    "id": "40e7010b76eb",
-    "container": "mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md",
-    "fact": "0 <= 0 and 0 <= n and false == true",
-    "reproduce": "click audit raise-lower --claim loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md:35:3 mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md"
+    "id": "68241a440a7e",
+    "container": "mdtests/an_entry_read_names_the_global_a_local_hides_later.md",
+    "fact": "forall (y: int32) { y == 1 implies old(*p) == 6 }",
+    "reproduce": "click audit raise-lower --claim an_entry_read_names_the_global_a_local_hides_later.md:31:3 mdtests/an_entry_read_names_the_global_a_local_hides_later.md"
    }
   },
   {
    "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "and/condition:Compare(uint8 <=)",
+   "outcome": "unlowered",
+   "kind": "condition:Compare(int32 ==)",
    "count": 1,
-   "new": 0,
+   "new": 1,
    "example": {
-    "id": "0464a23b2864",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "48 <= at(statement(4).statement(0).exit, bytes[i]) and at(statement(4).statement(0).exit, bytes[i]) <= 57",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
+    "id": "72d9afeefb30",
+    "container": "mdtests/a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md",
+    "fact": "*at(call(fill, 0).effect, region(5).result[0]) == 1",
+    "reproduce": "click audit raise-lower --claim a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md:54:3 mdtests/a_record_passed_by_value_keeps_the_place_it_names_across_a_call.md"
    }
   },
   {
@@ -1781,7 +1476,7 @@
    "outcome": "unraised",
    "kind": "and/equal:sequence",
    "count": 1,
-   "new": 1,
+   "new": 0,
    "example": {
     "id": "1e0959dd33cc",
     "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
@@ -1792,22 +1487,9 @@
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "and/implies/and/condition:Compare(uint8 <=)",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "2eeceef00c52",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "(click::bytes::ascii_digit(at(statement(4).statement(0).exit, bytes[i])) implies 48 <= at(statement(4).statement(0).exit, bytes[i]) and at(statement(4).statement(0).exit, bytes[i]) <= 57) and (48 <= at(statement(4).statement(0).exit, bytes[i]) and at(statement(4).statement(0).exit, bytes[i]) <= 57 i",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
    "kind": "condition:Compare(int32 ==)",
    "count": 1,
-   "new": 1,
+   "new": 0,
    "example": {
     "id": "64b63c01740f",
     "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
@@ -1818,22 +1500,9 @@
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "condition:Compare(uint8 <=)",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "f19a8224c644",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "48 <= at(statement(4).statement(0).exit, bytes[i])",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
    "kind": "condition:Float64",
    "count": 1,
-   "new": 1,
+   "new": 0,
    "example": {
     "id": "bebb16537ba2",
     "container": "mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md",
@@ -1846,7 +1515,7 @@
    "outcome": "unraised",
    "kind": "exists/and/equal:sequence",
    "count": 1,
-   "new": 1,
+   "new": 0,
    "example": {
     "id": "87cc1049c90f",
     "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
@@ -1859,7 +1528,7 @@
    "outcome": "unraised",
    "kind": "forall/equal:sequence",
    "count": 1,
-   "new": 1,
+   "new": 0,
    "example": {
     "id": "0953fbad3b19",
     "container": "mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
@@ -1872,25 +1541,12 @@
    "outcome": "unraised",
    "kind": "implies/equal:algebraic",
    "count": 1,
-   "new": 1,
+   "new": 0,
    "example": {
     "id": "4e4d0d22a3b2",
     "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
     "fact": "[flag(w)] ++ [z] == [z, z] implies w == Tag::Zero",
     "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "predicate",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "e74652a41c02",
-    "container": "examples/rust-parse-u32/parse.click",
-    "fact": "click::bytes::ascii_digit(at(statement(4).statement(0).exit, bytes[i]))",
-    "reproduce": "click audit raise-lower --claim parse.click:106:3 examples/rust-parse-u32/parse.click"
    }
   }
  ],
@@ -1898,18 +1554,18 @@
   {
    "audit": "fact-stability",
    "failing": 0,
-   "checked": 879756,
+   "checked": 923375,
    "tracked": 224,
-   "unexpected": 9,
+   "unexpected": 0,
    "previous_failing": 0
   },
   {
    "audit": "raise-lower",
-   "failing": 62,
-   "checked": 169505,
+   "failing": 75,
+   "checked": 177446,
    "tracked": 0,
-   "unexpected": 9,
-   "previous_failing": 29
+   "unexpected": 0,
+   "previous_failing": 62
   }
  ]
 }
