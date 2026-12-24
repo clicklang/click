@@ -263,7 +263,10 @@ fn recording_defined_members_of_a_copy_scales_with_the_promises() {
         let words = AggregateField::new("words", 0, ProgramType::Int32.array(count));
         record(&memory, vec![words], count, &facts).1
     });
-    assert!(written.iter().all(|work| *work <= written[0]), "{written:?}");
+    assert!(
+        written.iter().all(|work| *work <= written[0]),
+        "{written:?}"
+    );
     let promised = [16u32, 32, 64, 128].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new().with_block(source.base.clone(), count * 4);
