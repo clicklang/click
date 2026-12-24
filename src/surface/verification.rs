@@ -1550,6 +1550,7 @@ pub fn c_incremental_selection(
         binding_contracts,
         termination_proof,
         tactic_definitions,
+        addressed_names,
         // Compared by function below, with the parsed C bodies.
         function_blocks: _,
         verifying_sources: _,
@@ -1584,13 +1585,14 @@ pub fn c_incremental_selection(
         || *override_contracts != baseline_file.override_contracts
         || *binding_contracts != baseline_file.binding_contracts
         || *termination_proof != baseline_file.termination_proof
-        || *tactic_definitions != baseline_file.tactic_definitions;
+        || *tactic_definitions != baseline_file.tactic_definitions
+        || *addressed_names != baseline_file.addressed_names;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, or struct sizes changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the names written under `&` changed"
                     .to_string(),
             ],
             full_rebuild: true,
@@ -2259,7 +2261,7 @@ fn verify_program_in_context(
         super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
         let (file, parsed_sources) =
             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
-        record_never_address_taken_locals(&parsed_sources, session_is_fresh);
+        record_never_address_taken_locals(&parsed_sources, &file.addressed_names, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
         }
@@ -5464,6 +5466,11 @@ pub(in crate::surface) fn parse_verified_sources(
 /// So a name that survives the pass cannot be addressed by anything that runs
 /// here.
 ///
+/// A proof is not limited to the pointers the program computes: it can
+/// instantiate a quantified pointer at `&i`, so what is proved of every
+/// pointer must allow for `i`. The names whose address the proofs may form
+/// are published too, and only a program's pointer is kept apart from them.
+///
 /// A verification that joins an enclosing session (it continues from an
 /// earlier one's environment) must not raise the answer, because the memo
 /// tables may already hold one. It can only lower it, by withdrawing a name
@@ -5472,16 +5479,20 @@ pub(in crate::surface) fn parse_verified_sources(
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    addressed_names: &BTreeSet<String>,
     session_is_fresh: bool,
 ) {
     let summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
+    let proof_addressable = summary.proof_addressable(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
+        crate::kernel::limit_proof_addressable_locals(proof_addressable);
         return;
     }
-    if crate::kernel::withdraw_never_address_taken_locals(summary.taken()) {
+    let withdrawn = summary.taken().union(&proof_addressable).cloned().collect();
+    if crate::kernel::withdraw_never_address_taken_locals(&withdrawn) {
         crate::kernel::clear_memory_resolution_memos_and_caches();
     }
 }

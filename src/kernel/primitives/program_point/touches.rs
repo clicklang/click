@@ -371,7 +371,9 @@ impl TouchIndex {
     /// designates, so a read through one cannot see the change.
     fn touched(&mut self, bucket: &AddressBase, touch: &Touch) {
         if crate::kernel::primitives::memory_state::block_is_never_address_taken_local(bucket) {
-            self.hidden_latest = touch.clone();
+            if crate::kernel::primitives::memory_state::local_is_proof_addressable(bucket) {
+                self.hidden_latest = touch.clone();
+            }
             return;
         }
         self.latest = touch.clone();

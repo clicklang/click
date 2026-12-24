@@ -34,6 +34,8 @@ pub struct AddressTakenSummary {
     /// aggregate type somewhere, so that its name converts to a pointer on
     /// use, or occurring anywhere under an address-forming node.
     taken: BTreeSet<crate::kernel::BindingName>,
+    /// Whether another frontend lowered one of the bodies.
+    has_lowered_body: bool,
 }
 
 impl AddressTakenSummary {
@@ -43,6 +45,20 @@ impl AddressTakenSummary {
             .difference(&self.taken)
             .cloned()
             .collect()
+    }
+
+    /// The never-taken names whose address a proof may form, given the names
+    /// its text writes under `&`. A proof about another frontend's body can
+    /// pass a local by reference without writing `&`, so there every name is.
+    pub fn proof_addressable(
+        &self,
+        names: &BTreeSet<String>,
+    ) -> BTreeSet<crate::kernel::BindingName> {
+        let mut addressable = self.never_taken();
+        if !self.has_lowered_body {
+            addressable.retain(|declaration| names.contains(declaration.source_name()));
+        }
+        addressable
     }
 
     /// The names this bundle shows to be addressable. A name absent from both
@@ -67,10 +83,12 @@ pub fn summarize_address_taken<'a>(
     let mut summary = AddressTakenSummary {
         scalar_declarations: BTreeSet::new(),
         taken: BTreeSet::new(),
+        has_lowered_body: false,
     };
     let mut unreadable_body = false;
     for function in functions {
         if let Some(lowered) = function.prelowered_kernel_function() {
+            summary.has_lowered_body = true;
             unreadable_body |= !lowered::summarize(lowered, &mut summary);
             continue;
         }

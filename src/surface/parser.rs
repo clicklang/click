@@ -966,6 +966,49 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Every name in the operand of an `&` in `tokens`: `i` in `&i`,
+/// `&program::i`, `&(i)` and `&at(point, i)`. A binary `&` counts its right
+/// operand too. `&p->next` and `&p[n]` are addresses in what `p` points at,
+/// not of `p`.
+fn addressed_names(tokens: &[Token]) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    // Where the operand read last ends: every name in it is already counted.
+    let mut read = 0;
+    for (at, token) in tokens.iter().enumerate() {
+        if at < read || !matches!(token, Token::Amp) {
+            continue;
+        }
+        read = at + 1;
+        let path = tokens[read..]
+            .iter()
+            .take_while(|token| matches!(token, Token::Ident(_) | Token::ColonColon))
+            .count();
+        if path > 0
+            && matches!(
+                tokens.get(read + path),
+                Some(Token::Arrow | Token::LBracket)
+            )
+        {
+            continue;
+        }
+        let mut depth = 0u32;
+        while let Some(token) = tokens.get(read) {
+            match token {
+                Token::Ident(name) => {
+                    names.insert(name.clone());
+                }
+                Token::LParen | Token::LBracket => depth += 1,
+                Token::RParen | Token::RBracket if depth > 0 => depth -= 1,
+                Token::Amp | Token::Star | Token::Dot | Token::Arrow | Token::ColonColon => {}
+                _ if depth > 0 => {}
+                _ => break,
+            }
+            read += 1;
+        }
+    }
+    names
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Token {
     /// The input view carried into the loan of a generated shared pack.
@@ -3205,6 +3248,7 @@ impl Parser {
                 termination_span,
                 declaration_owners: BTreeMap::new(),
                 entry_module: None,
+                addressed_names: addressed_names(&self.tokens),
                 source_spans: std::sync::Arc::new(SourceSpans {
                     proof_blocks: std::mem::take(&mut self.proof_block_spans),
                     proof_clauses: std::mem::take(&mut self.proof_clause_spans),
@@ -20096,6 +20140,21 @@ thread_local! {
 #[cfg(test)]
 mod scaling_tests {
     include!("../scaling_tests/surface/parser.rs");
+}
+
+#[test]
+fn addressed_names_are_those_whose_own_address_is_written() {
+    let names = |source: &str| {
+        addressed_names(&Parser::new(source).unwrap().tokens)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    for source in ["&i", "&(i)", "&program::i + 1", "&*&i", "x == &(p + &i)"] {
+        assert!(names(source).contains(&"i".to_string()), "{source}");
+    }
+    assert_eq!(names("&at(before, i) == j"), ["at", "before", "i"]);
+    assert!(names("&i->next == &i[0] and i == *i").is_empty());
+    assert_eq!(names("&a[&i] == 0"), ["i"]);
 }
 
 #[test]

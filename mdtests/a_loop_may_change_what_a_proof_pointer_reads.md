@@ -30,6 +30,7 @@ int32 f(int32 n) {
     have forall (p: int32*) { at(before, p[0]) == p[0] } by {
         intro() { close(); }
     }
+    instantiate(forall (p: int32*) { at(before, p[0]) == p[0] }, &i);
     step();
     close();
 }

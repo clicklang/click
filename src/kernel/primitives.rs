@@ -411,8 +411,8 @@ pub(crate) use memory_state::{
     registered_block_alignment_charged, restore_block_registries,
 };
 pub use memory_state::{
-    register_block_alignment, registered_aggregate_argument_source, set_never_address_taken_locals,
-    withdraw_never_address_taken_locals,
+    limit_proof_addressable_locals, register_block_alignment, registered_aggregate_argument_source,
+    set_never_address_taken_locals, withdraw_never_address_taken_locals,
 };
 pub(crate) use persistent_map::{HashedOrdMap, HashedOrdMapChange, HashedOrdSet};
 pub use statement_sequence::ProgramStatementSequence;
@@ -2913,14 +2913,16 @@ impl AddressBase {
                 || !self.is_possibly_empty_heap() && !other.is_possibly_empty_heap())
     }
 
-    /// Whether a proof, not the program, may have chosen this pointer, so it
-    /// may lie in a local whose address the program never takes.
+    /// Whether a proof, not the program, may have chosen this pointer to lie
+    /// in a local whose address the program never takes. No pointer does when
+    /// the proofs form no such address.
     pub(in crate::kernel) fn is_proof_chosen(&self) -> bool {
-        match self {
+        let chosen = match self {
             Self::Symbolic(variable) => !variable.is_program_value(),
             Self::PureFunctionApplication(_) => true,
             _ => false,
-        }
+        };
+        chosen && memory_state::proofs_may_address_hidden_locals()
     }
 
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {

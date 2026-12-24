@@ -946,6 +946,9 @@ pub struct ClickFile {
     /// Where the parser read the entry module's declarations and proofs, so
     /// a tool addresses the source through what the parser read.
     source_spans: std::sync::Arc<parser::SourceSpans>,
+    /// Every name written under `&` in this file or a module it imports. A
+    /// proof can instantiate a pointer at such an object's address.
+    addressed_names: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
