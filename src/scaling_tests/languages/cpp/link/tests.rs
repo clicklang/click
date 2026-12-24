@@ -29,9 +29,11 @@ fn linking_work_scales_with_the_functions_each_source_holds() {
             library_contracts: String::new(),
             library_models: Default::default(),
             record_spellings: Default::default(),
+            cpp_record_paths: Default::default(),
             overload_paths: Default::default(),
             rust_binding_conversions: Default::default(),
             cpp_binding_conversions: Default::default(),
+            cpp_virtual_methods: Default::default(),
         };
         // The second source repeats every declaration of the first and adds
         // as many of its own.

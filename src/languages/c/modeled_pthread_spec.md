@@ -20,7 +20,9 @@ client proof. It does not certify an operating system's pthread implementation.
   Integer representations alone grant no thread authority.
 - `pthread_mutex_init` with null attributes and a selected folded, exclusive
   resource succeeds and deposits that resource in the mutex; initialization
-  is what associates the resource with this mutex. This model treats the mutex bytes as
+  is what associates the resource with this mutex. No resource inside it may
+  have a `views`: a later critical section could store a borrow there that
+  outlives its lender's call. This model treats the mutex bytes as
   opaque and creates one exclusive `mutex_live` resource for this initialization.
   Initialization without a selected protected resource creates that owner too.
   Both forms require the complete 40-byte writable storage and 8-byte alignment.
@@ -132,7 +134,9 @@ are declared with plain `int` arguments, and only Click's own declarations are
 modeled.
 
 - `atomic_init(&flag, 0)` takes `{ payload: P(args) }`, where `P` is a declared
-  resource with a body and no fields. It requires 4 bytes of explicit, writable,
+  resource with a body and no fields. Neither `P`'s body nor a resource in it
+  may have a `views`: publishing never gives `P` back, so the borrow would
+  outlive its lender's call. It requires 4 bytes of explicit, writable,
   4-byte-aligned storage at `flag` and the constant value 0, consumes that
   storage ownership, and mints `publisher(&flag, P(args))` and
   `subscriber(&flag, P(args))`. The storage stays consumed: C11 has no atomic

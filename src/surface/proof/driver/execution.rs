@@ -374,7 +374,9 @@ pub(in crate::surface::proof) fn apply_source_step_proofs<'a>(
                     &ProofHave {
                         name: None,
                         proposition: proposition.clone(),
-                        proof: SourceProof::Script(body.clone()),
+                        proof: body
+                            .expand_for_goal(proposition)
+                            .map_err(|error| error.at_declaration(proof.claim_label().owner()))?,
                     },
                 )
             },

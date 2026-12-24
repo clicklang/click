@@ -4933,6 +4933,26 @@ fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
 }
 
 #[test]
+fn generic_arithmetic_in_a_step_proof_reports_a_type_error() {
+    for case in ["ambiguous", "range"] {
+        let path =
+            crate::workspace_root().join(format!("mdtests/generic_arithmetic_step_{case}.md"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let fixture = crate::inputs::parse_mdtest(&path, &source).unwrap();
+        let click = fixture.click_source.as_deref().unwrap();
+        let sources = crate::source::source_refs(&fixture.c_sources);
+        let error = verify_c_sources(click, &sources).expect_err(case);
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{}", error.report());
+        assert_eq!(
+            error.proof_declaration(),
+            Some("check"),
+            "{}",
+            error.report()
+        );
+    }
+}
+
+#[test]
 fn a_range_over_a_function_pointer_is_a_type_error() {
     // A function pointer points to code, which has no cells, so a range
     // over one is refused in the clause, not reported as unclassified.
@@ -5247,4 +5267,44 @@ fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
     };
     assert_eq!(describe(written), "data[0u64..*len]");
     assert_eq!(describe(rooted), "data[0u64..*len]");
+}
+
+/// The last pass of a `do` loop, and a failed test that changes state, reach
+/// `loop ensuring` only through `otherwise`, so the refusal points there. A
+/// loop that has the block, or a plain test before its body, gets no such line.
+#[test]
+fn a_refused_loop_ensuring_points_to_otherwise_when_the_last_pass_is_lost() {
+    let report = |c: &str, fact: &str, otherwise: &str| {
+        let source = format!(
+            r#"verifying "count.c";
+            int32 count() {{
+                ensures true;
+            }} by {{
+                step_until(loop(0).entry);
+                loop ensuring {{ fact {fact}; }} {{
+                    invariant 0 <= i and i <= 3;
+                    decreases 4 - i;
+                    {otherwise}
+                }}
+            }}"#
+        );
+        verify_c_sources(&source, &[("count.c", c)])
+            .expect_err("the fact is not established")
+            .concise_report()
+    };
+    let do_loop = "int count(void) { int i = 0; do { i = i + 1; } while (i < 3); return i; }";
+    let assigning =
+        "int count(void) { int i = 0; int r = 0; while ((r = i) < 3) { i = i + 1; } return i; }";
+    let plain = "int count(void) { int i = 0; while (i < 3) { i = i + 1; } return i; }";
+    let help = "help: what this loop's last pass or failed test establishes";
+    for (c, fact, otherwise, expected) in [
+        (do_loop, "i == 4", "", true),
+        (assigning, "r == 4", "", true),
+        (do_loop, "i == 4", "otherwise { have i >= 3; }", false),
+        (plain, "i == 4", "", false),
+    ] {
+        let report = report(c, fact, otherwise);
+        assert!(report.contains("did not establish fact"), "{report}");
+        assert_eq!(report.contains(help), expected, "{report}");
+    }
 }

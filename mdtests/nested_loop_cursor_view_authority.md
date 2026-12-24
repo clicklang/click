@@ -52,7 +52,7 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
   have to_integer(4 * outer) <= to_integer(4 * outer + 4) by { deduce(0 <= outer, outer < 2); }
   have viewable(bytes[0..8]) by { observe(bytes[0..8]); }
   have contains(memory(bytes[0..8]), memory(bytes[4 * outer..4 * outer + 4])) by {
-   apply(separation::contains_subrange(bytes, 0, 8, 4 * outer, 4 * outer + 4));
+   apply(separation::contains_subrange(bytes, 0, 8, (4 * outer : int32), 4 * outer + 4));
   }
   have viewable(bytes[4 * outer..4 * outer + 4]) by {
    apply(separation::viewable_restrict(memory(bytes[0..8]), memory(bytes[4 * outer..4 * outer + 4])));
@@ -60,7 +60,7 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
   have viewable(chunk[0..4]) by {
    rewrite(chunk, bytes + (4 * outer));
    have contains(memory(bytes[4 * outer..4 * outer + 4]), memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)])) by {
-    apply(separation::contains_rebase(bytes, 4 * outer, 4 * outer + 4));
+    apply(separation::contains_rebase(bytes, (4 * outer : int32), 4 * outer + 4));
    }
    have viewable((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)]) by {
     apply(separation::viewable_restrict(memory(bytes[4 * outer..4 * outer + 4]), memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)])));
@@ -69,7 +69,7 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
    have 0 <= 4 by { close(); }
    have to_integer(4) <= to_integer((4 * outer + 4) - (4 * outer)) by { close(); }
    have contains(memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)]), memory((bytes + (4 * outer))[0..4])) by {
-    apply(separation::contains_subrange(bytes + (4 * outer), 0, (4 * outer + 4) - (4 * outer), 0, 4));
+    apply(separation::contains_subrange(bytes + (4 * outer), 0, ((4 * outer + 4) - (4 * outer) : int32), 0, 4));
    }
    apply(separation::viewable_restrict(memory((bytes + (4 * outer))[0..(4 * outer + 4) - (4 * outer)]), memory((bytes + (4 * outer))[0..4])));
   }

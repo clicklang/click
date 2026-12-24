@@ -125,8 +125,10 @@ it, so `at(call(put, 0).argument(0).binding.release.exit, state.value)` reads
 `mdtests/cpp_a_release_exit_does_not_name_the_instance_the_binding_consumed.md`).
 
 A statement's `.entry` is before its first atomic region, its own or a
-child's. Its `.exit` is after its `if` or loop region when it is one, after its
-last atomic region otherwise, and after its last statement when it is a block.
+child's. Its `.exit` is after its `if`, `switch` or loop region when it is one,
+after its last atomic region otherwise, and after its last statement when it is
+a block. The branch an operand makes, as in `a && f(b)`, is never its `.exit`
+(`mdtests/a_statement_exit_follows_its_operand_branches.md`).
 A chained region names the point `step()` recorded at the atomic region it
 resolves to. One that names a statement, region or call the function does not
 have is refused with what it does have
@@ -212,6 +214,26 @@ reaches its head several times, so `loop(i).head` is refused for it
 ```click
 have at(loop(0).head, n) >= 0 by close();
 ```
+
+The entry of a loop whose passes are stepped has a state only until the path
+comes back to the header.
+From then on `loop(i).entry`, and the entry of the statement that is the loop,
+are refused, also after the loop and in the clauses of a `loop` rule that proves
+the passes that are left
+(`mdtests/a_loop_rule_after_a_stepped_pass_cannot_read_its_entry.md`,
+`mdtests/a_loop_stepped_back_to_its_header_has_no_entry.md`,
+`mdtests/a_loop_statement_stepped_back_to_its_header_has_no_entry.md`). Name the
+state before the loop by the exit of the statement before it
+(`mdtests/a_loop_entry_names_the_state_before_its_first_pass.md`). A loop nested in
+another is entered anew in each outer pass, and its entry then names that
+pass's (`mdtests/a_nested_loop_entered_again_has_an_entry.md`).
+
+After a loop proved by its rule, a point inside its body names the pass that
+left the loop, and only when the loop has one way out. A test that can be
+false is a way out, and so is each `break` or `goto` that leaves. With two or
+more, reading such a point is refused
+(`mdtests/a_point_before_a_loop_s_only_way_out_names_the_last_pass.md`,
+`mdtests/a_point_before_a_break_names_no_state_when_the_test_can_end_the_loop.md`).
 
 `at(loop_label.entry, expression)` is supported inside invariants for that
 same labeled loop code region. It evaluates `expression` at the loop's entry

@@ -15,5 +15,5 @@ int32 f() { owns gx; requires gx == 0; ensures result == 7; }
 ```
 
 ```expect
-fail: a side effect and a read it may change in one initializer list are not supported
+fail: a side effect and a value it may change in one initializer list are not supported
 ```

@@ -35,6 +35,7 @@ pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceD
     }
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
+    propagate_nested_views(definitions);
     let mut pending: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -55,14 +56,47 @@ pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceD
     }
 }
 
-/// Marks each definition that is authorized, holds a population authority,
-/// or contains or names such a definition. The surface's own definition list
-/// and the kernel-installed one must agree, so both run this pass.
-pub fn propagate_population_reach(definitions: &mut [CompositeResourceDefinition]) {
-    let dependents = definition_dependents(definitions);
-    propagate_population_reach_with(definitions, &dependents);
+/// Marks each definition that owns a resource with a `views` in its body, at
+/// any depth. A `views` of a resource is a view of the marked body itself, so
+/// it starts the search but does not extend it.
+fn propagate_nested_views(definitions: &mut [CompositeResourceDefinition]) {
+    let owners = definition_dependents_through(definitions, |spec| !spec.is_view());
+    let mut pending: VecDeque<_> = definitions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, definition)| {
+            let arms = definition.matched.iter().flat_map(|body| &body.arms);
+            let mut contained = definition
+                .contains
+                .iter()
+                .chain(arms.flat_map(|arm| &arm.contains));
+            contained.any(|spec| spec.is_view()).then_some(index)
+        })
+        .collect();
+    for &index in &pending {
+        definitions[index].has_a_view = true;
+    }
+    while let Some(child) = pending.pop_front() {
+        for &parent in &owners[child] {
+            if !definitions[parent].nests_a_view {
+                definitions[parent].nests_a_view = true;
+                pending.push_back(parent);
+            }
+        }
+    }
 }
 
+/// Marks what each definition reaches through its body: a population, or a
+/// `views`. The surface's own definition list and the kernel-installed one
+/// must agree, so both run these passes.
+pub fn propagate_body_reach(definitions: &mut [CompositeResourceDefinition]) {
+    let dependents = definition_dependents(definitions);
+    propagate_population_reach_with(definitions, &dependents);
+    propagate_nested_views(definitions);
+}
+
+/// Marks each definition that is authorized, holds a population authority,
+/// or contains or names such a definition.
 fn propagate_population_reach_with(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
@@ -81,6 +115,7 @@ fn propagate_population_reach_with(
                 )
                 .any(|spec| matches!(spec.term(), super::ResourceTerm::PopulationAuthority { .. }));
     }
+    propagate_allocation_ownership_with(definitions, dependents);
     let mut reaching: VecDeque<_> = definitions
         .iter()
         .enumerate()
@@ -96,8 +131,65 @@ fn propagate_population_reach_with(
     }
 }
 
+/// Marks each definition whose body, in any arm, owns an allocation token,
+/// contains or names a definition so marked, or owns the right to receive one
+/// that is published.
+fn propagate_allocation_ownership_with(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+) {
+    let mut owning = VecDeque::new();
+    let mut receivers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        let arms = definition.matched.iter().flat_map(|body| body.arms.iter());
+        let owned = definition
+            .contains
+            .iter()
+            .chain(arms.flat_map(|arm| arm.contains.iter()))
+            .filter(|spec| spec.access() == super::ResourceAccessMode::Own);
+        let mut owns_token = false;
+        for spec in owned {
+            if let super::ResourceTerm::Publication {
+                side: super::PublicationSide::Subscriber,
+                payload,
+                ..
+            } = spec.term()
+                && let Some(name) = payload.resource.contained_definition_name()
+            {
+                receivers.entry(name.to_string()).or_default().push(index);
+            }
+            owns_token |= spec.family() == super::ResourceFamily::Token
+                && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME);
+        }
+        definition.may_own_allocation = owns_token;
+        if owns_token {
+            owning.push_back(index);
+        }
+    }
+    while let Some(child) = owning.pop_front() {
+        let receivers = receivers
+            .remove(definitions[child].name())
+            .unwrap_or_default();
+        for &parent in dependents[child].iter().chain(&receivers) {
+            if !definitions[parent].may_own_allocation {
+                definitions[parent].may_own_allocation = true;
+                owning.push_back(parent);
+            }
+        }
+    }
+}
+
 /// For each definition, the definitions that contain or name it as a child.
 fn definition_dependents(definitions: &[CompositeResourceDefinition]) -> Vec<Vec<usize>> {
+    definition_dependents_through(definitions, |_| true)
+}
+
+/// As [`definition_dependents`], following only the body clauses `follows`
+/// accepts. Named children are always followed: each is owned.
+fn definition_dependents_through(
+    definitions: &[CompositeResourceDefinition],
+    follows: impl Fn(&super::ResourceSpec) -> bool,
+) -> Vec<Vec<usize>> {
     let by_name: BTreeMap<&str, usize> = definitions
         .iter()
         .enumerate()
@@ -115,6 +207,7 @@ fn definition_dependents(definitions: &[CompositeResourceDefinition]) -> Vec<Vec
                     .flat_map(|body| body.arms.iter())
                     .flat_map(|arm| arm.contains.iter()),
             )
+            .filter(|spec| follows(spec))
             .filter_map(|spec| spec.contained_definition_name());
         let children = definition.children.iter().chain(
             definition
@@ -293,6 +386,49 @@ mod tests {
         assert_eq!(
             confined_resource_name(&wrapped, &definitions),
             Some("wrapper")
+        );
+    }
+
+    #[test]
+    fn a_nested_view_marks_every_owner_above_it_and_no_viewer() {
+        let define = |name: &str, contains: &[(ResourceAccessMode, &str)]| {
+            let contains = contains
+                .iter()
+                .map(|(mode, child)| {
+                    ResourceSpec::composite(*mode, (*child).into(), vec![], vec![])
+                })
+                .collect();
+            CompositeResourceDefinition::new(name, vec![], None, false, contains, vec![])
+        };
+        let own = ResourceAccessMode::Own;
+        let view = ResourceAccessMode::View;
+        let mut definitions = vec![
+            define("top", &[(own, "middle")]),
+            define("middle", &[(own, "borrower")]),
+            define("borrower", &[(view, "plain")]),
+            define(
+                "recursive_borrower",
+                &[(view, "plain"), (own, "recursive_borrower")],
+            ),
+            define("viewer", &[(view, "middle")]),
+            define("recursive", &[(own, "plain"), (own, "recursive")]),
+            define("plain", &[]),
+        ];
+        propagate_thread_confinement(&mut definitions);
+        let marked = |test: fn(&CompositeResourceDefinition) -> bool| {
+            definitions
+                .iter()
+                .filter(|definition| test(definition))
+                .map(CompositeResourceDefinition::name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            marked(|definition| definition.nests_a_view),
+            ["top", "middle", "recursive_borrower"]
+        );
+        assert_eq!(
+            marked(|definition| definition.has_a_view),
+            ["borrower", "recursive_borrower", "viewer"]
         );
     }
 }

@@ -208,6 +208,69 @@ fn compound_source_rewrites_import_the_selected_source_once() {
 }
 
 #[test]
+fn compound_read_rewrite_keeps_the_selected_version_and_shares_subterms() {
+    let mut samples = Vec::new();
+    for depth in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let cell = Address::symbolic(Variable(993206));
+        let read = |memory: &SymbolicMemory| {
+            KernelTerm::scalar_read_descriptor(
+                format,
+                &ProgramPoint::starting_at(memory),
+                &cell,
+                LoadKind::Bits64,
+            )
+            .unwrap()
+        };
+        let before = SymbolicMemory::new();
+        let written = read(&before);
+        let later = read(&before.store(cell.clone(), ProgramValue::uint64_literal(2)));
+        let observation =
+            SharedMachineIntegerTerm::observe_shared(format, written.clone()).unwrap();
+        let observed = observation.shared_operand().unwrap();
+        assert_ne!(observed, &written);
+
+        let difference = |word| {
+            KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Subtract,
+                [word, uint64_literal(1)],
+            )
+        };
+        let add = |a, b| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [a, b]);
+        let source = difference(observed.clone());
+        let replacement = machine_variable(format, Variable(993207));
+        // The sibling keeps its written point, even when the difference matches.
+        let hit = add(difference(written.clone()), written.clone());
+        let expected = add(replacement.clone(), written);
+        let miss = add(difference(later.clone()), later);
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (mut input, mut output, changed) in
+                [(hit, expected, true), (miss.clone(), miss, false)]
+            {
+                let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                // Several offsets in the same goal can share a growing prefix.
+                for _ in 0..depth {
+                    let result = rewrite.shared_machine_operand(&input).unwrap();
+                    assert_eq!(result, output);
+                    input = add(input.clone(), input);
+                    output = add(output.clone(), output);
+                }
+                assert_eq!(rewrite.refusal(), None);
+                assert_eq!(rewrite.replaced_anything(), changed);
+            }
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}
+
+#[test]
 fn exact_word_call_source_visits_each_unsized_prefix_once() {
     let mut samples = Vec::new();
     for depth in [16, 64, 256] {

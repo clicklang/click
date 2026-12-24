@@ -172,6 +172,21 @@ pub struct BorrowBinding {
 }
 
 impl ExecutionState {
+    /// Whether the view `occurrence` reads through a borrow the contract lent
+    /// for the whole call. Any other view can end in this function: one it
+    /// lent itself, and one opened from a resource it holds, which it can
+    /// fold again and give away for the owner.
+    pub(crate) fn view_is_lent_for_the_call(&self, occurrence: ResourceOccurrenceId) -> bool {
+        let bindings = self.borrow_bindings();
+        bindings.get(&occurrence).is_some_and(|binding| {
+            binding.hold.is_none()
+                && self
+                    .borrow_ledger()
+                    .and_then(|ledger| ledger.storage.data.borrows.get(&binding.borrow))
+                    .is_some_and(|record| record.origin == BorrowOrigin::BorrowedContractInput)
+        })
+    }
+
     /// Give up one directly held view. Its hold stays live until the last
     /// occurrence that depends on it is removed.
     pub(crate) fn release_produced_view(

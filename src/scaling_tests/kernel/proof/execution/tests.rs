@@ -1193,6 +1193,59 @@ fn an_interface_owned_export_normalizes_only_its_neighbors() {
 }
 
 #[test]
+fn a_join_finds_an_arms_lost_allocation_without_visiting_the_shared_ones() {
+    let token = |index: u64| {
+        ResourceFact::own_allocation(
+            Address::new(
+                AddressBase::Symbolic(Variable(9_000 + index)),
+                AddressOffset::constant(0),
+            ),
+            4,
+        )
+    };
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactStore::default();
+        let state = ExecutionState::new();
+        let split = ResourceContext::new_with_equalities(facts.assumptions())
+            .unchecked_with_facts((0..count).map(token));
+        let core_with = |resources: ResourceContext| {
+            ExecutionProofCore::at_entry(
+                state.clone().with_resource_context(resources),
+                ExecutionFrontier::default(),
+            )
+        };
+        let parent = core_with(split.clone());
+        let freed = core_with(
+            split
+                .clone()
+                .without_exact_representation(&token(0))
+                .expect("the token is held"),
+        );
+        let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
+            interface_join_resources(
+                &parent,
+                [&parent, &freed],
+                [&facts, &facts],
+                &[],
+                &state,
+                &facts,
+            )
+        });
+        let joined = joined.expect("the arms descend from the split");
+        assert_eq!(joined.arm_dropped_resources, [vec![token(0)], vec![]]);
+        assert_eq!(joined.expected_resources.fact_count(), count as usize - 1);
+        samples.push(work);
+    }
+    // Allow the indexed lookups to cost a little more in a deeper tree.
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 32),
+        "finding one lost allocation visited the shared ones: {samples:?}"
+    );
+}
+
+#[test]
 fn an_interface_view_check_ignores_unrelated_owned_ranges() {
     use crate::kernel::primitives::take_whole_normalization_facts;
     use crate::kernel::{MemorySegment, program_expression::int32_literal};

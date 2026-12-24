@@ -616,7 +616,16 @@ impl ExecutionValue {
 
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn into_native(self) -> ProgramValue {
-        self.try_into_native().expect("machine expression result")
+        // An indexed read has no native carrier until its load is registered.
+        let evaluated = self.shared().cloned();
+        self.try_into_native()
+            .or_else(|refusal| match evaluated {
+                Some(root) if root.register_evaluated_reads() => {
+                    Self::Shared(root).try_into_native()
+                }
+                _ => Err(refusal),
+            })
+            .expect("machine expression result")
     }
 
     /// [`Self::into_native`], with the export's refusal for a shared term

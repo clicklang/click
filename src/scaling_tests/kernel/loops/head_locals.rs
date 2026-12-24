@@ -59,7 +59,7 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
         let entry = entry.with_memory(memory);
         let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
         let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let escaped = address_escaped_locals(&entry, &body);
+            let escaped = address_escaped_locals(&entry, &body, &PureFactContext::new());
             havoc_loop_modified_locals(
                 &entry,
                 &body,
@@ -81,5 +81,30 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
     assert!(
         max - min <= 16,
         "loop-head havoc work with 4/16/64/128 private scalars: {costs:?}"
+    );
+}
+
+#[test]
+fn finding_the_locals_a_loop_writes_through_does_not_scan_the_frame() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let body = ProgramStatement::Store {
+        pointer: ProgramExpression::Variable("p".into()),
+        value: crate::kernel::program_expression::int32_literal(10),
+    };
+    let written = Address::symbolic(Variable(954_021));
+    let costs = [16, 64, 256, 1024].map(|count| {
+        let mut entry =
+            ExecutionState::new().with_local("p", ProgramValue::pointer(written.clone()));
+        for index in 0..count {
+            entry = entry.with_local(format!("other{index}"), int32(index));
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            address_escaped_locals(&entry, &body, &PureFactContext::new())
+        });
+        work
+    });
+    assert!(
+        costs[0] > 0 && costs.iter().all(|cost| *cost <= costs[0] + 4),
+        "locals a loop writes through: {costs:?}"
     );
 }

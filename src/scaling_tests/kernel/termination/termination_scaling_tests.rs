@@ -281,3 +281,58 @@ fn many_ranked_loops_in_one_function_cost_linear_termination_work() {
     report("ranked loops", &samples);
     assert_near_linear("ranked loops", &samples);
 }
+
+/// One interface with `n` implementations and `n` callers, once with every
+/// implementation returning and once with one that calls back through it.
+/// The interface is one node, so callers and implementations add up rather
+/// than multiply. The same holds of the functions a pointer call may run:
+/// every implementation makes one, and every caller's address is taken.
+#[test]
+fn recursive_dispatch_costs_linear_termination_work() {
+    let name = |kind: &str, index: usize| format!("{kind}{index:06}");
+    let named = CallDependency::from("interface");
+    let virtual_method = CallDependency::CppVirtual("interface".to_string());
+    for (interface, recursive, through_pointers) in [
+        (&named, false, false),
+        (&named, true, false),
+        (&named, false, true),
+        (&named, true, true),
+        (&virtual_method, false, false),
+        (&virtual_method, true, false),
+    ] {
+        let mut samples = Vec::new();
+        for size in SIZES {
+            let mut calls = BTreeMap::new();
+            let mut addressed = Vec::new();
+            for index in 0..size {
+                calls.insert(name("caller", index), BTreeSet::from([interface.clone()]));
+                let mut called = BTreeSet::new();
+                if through_pointers {
+                    called.insert("callback#indirect".into());
+                    addressed.push(name(if recursive { "caller" } else { "body" }, index));
+                }
+                calls.insert(name("body", index), called);
+            }
+            if recursive && !through_pointers {
+                calls.insert(
+                    name("body", size - 1),
+                    BTreeSet::from([name("caller", 0).into()]),
+                );
+            }
+            let bodies = (0..size).map(|index| name("body", index)).collect();
+            let dispatch = TerminationDispatch::from([("interface".to_string(), bodies)]);
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                recursive_dispatch(&calls, &dispatch, addressed.iter())
+            });
+            assert_eq!(found.contains("interface"), recursive);
+            samples.push(Sample {
+                size,
+                nodes: calls.len() + 1,
+                plan_work: work,
+                check_work: 0,
+            });
+        }
+        report("recursive dispatch", &samples);
+        assert_near_linear("recursive dispatch", &samples);
+    }
+}

@@ -160,12 +160,12 @@ fn fold_slot_identity_lookup_does_not_scan_other_bindings() {
     for size in [16, 64, 256] {
         for _ in 0..size {
             let name = GeneratedBinderId::fresh().binding_name();
-            spec_fold_bound_variable(&name, 0);
+            spec_fold_bound_variable(&name, 0, 0);
         }
         let selected = GeneratedBinderId::fresh().binding_name();
-        let expected = spec_fold_bound_variable(&selected, 1);
+        let expected = spec_fold_bound_variable(&selected, 1, 0);
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(spec_fold_bound_variable(&selected, 1), expected);
+            assert_eq!(spec_fold_bound_variable(&selected, 1, 0), expected);
         });
         work.push(measured);
     }

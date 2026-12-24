@@ -28,12 +28,13 @@
 //!   non-heap blocks, the heap identities that origin holds, and the
 //!   temporaries;
 //! * two different `Concrete` names are distinct, and a `StringLiteral` is
-//!   distinct from every `Concrete` block, so an access into a `Concrete`
-//!   block can alias its own block and the non-heap blocks from the
-//!   `Function` variant on (`local:` blocks also skip the two external
-//!   variants, which are distinct from them), and an access into a
-//!   `StringLiteral` block can alias the non-heap blocks from the
-//!   `StringLiteral` variant on;
+//!   distinct from every `Concrete` block except the `global:` ones, so an
+//!   access into a `Concrete` block can alias its own block and the non-heap
+//!   blocks from the `Function` variant on (`local:` blocks also skip the two
+//!   external variants, which are distinct from them; `global:` blocks also
+//!   have the literals), and an access into a `StringLiteral` block can alias
+//!   the `global:` blocks and the non-heap blocks from the `StringLiteral`
+//!   variant on;
 //! * every other access can alias at most the non-heap prefix of the map:
 //!   storage the program declares, bounded by source size and not by the
 //!   number of allocations.
@@ -200,6 +201,17 @@ fn first_string_literal() -> AddressBase {
     }
 }
 
+/// The blocks of objects with external linkage, which are contiguous because
+/// their names share a prefix. `;` is the character after `:`.
+fn external_objects() -> BlockInterval {
+    BlockInterval {
+        start: Some(AddressBase::Concrete(
+            super::GLOBAL_BLOCK_PREFIX.to_string(),
+        )),
+        end: Upper::Before(AddressBase::Concrete("global;".to_string())),
+    }
+}
+
 fn first_function() -> AddressBase {
     AddressBase::Function(String::new())
 }
@@ -329,6 +341,13 @@ impl AliasCandidates {
                     symbolic(),
                 ]
             }
+            AddressBase::Concrete(name) if AddressBase::is_global_name(name) => vec![
+                own(),
+                BlockInterval {
+                    start: Some(first_string_literal()),
+                    end: Upper::Before(first_heap()),
+                },
+            ],
             AddressBase::StaticObject { .. } | AddressBase::Concrete(_) => vec![
                 own(),
                 BlockInterval {
@@ -336,11 +355,15 @@ impl AliasCandidates {
                     end: Upper::Before(first_heap()),
                 },
             ],
-            // A literal is never a declared object.
-            AddressBase::StringLiteral { .. } => vec![BlockInterval {
-                start: Some(first_string_literal()),
-                end: Upper::Before(first_heap()),
-            }],
+            // Of the declared objects, a literal can only be one with external
+            // linkage.
+            AddressBase::StringLiteral { .. } => vec![
+                external_objects(),
+                BlockInterval {
+                    start: Some(first_string_literal()),
+                    end: Upper::Before(first_heap()),
+                },
+            ],
             AddressBase::Function(_) | AddressBase::FunctionSymbolic(_) => vec![
                 BlockInterval {
                     start: None,
@@ -672,7 +695,26 @@ mod tests {
     use crate::kernel::OffsetTree;
 
     fn sample_blocks() -> Vec<AddressBase> {
+        let load = |cell: &str| {
+            crate::kernel::Load::at(
+                crate::kernel::ProgramPoint::unplaced(&crate::kernel::intern_memory(
+                    crate::kernel::SymbolicMemory::new(),
+                )),
+                &Address::new(
+                    AddressBase::Concrete(cell.to_string()),
+                    AddressOffset::constant(0),
+                ),
+            )
+        };
         vec![
+            load("global:g").base(),
+            load("global:h").base(),
+            load("global:g").slice_data_base(),
+            load("global:h").slice_data_base(),
+            AddressBase::ReferenceCarrier {
+                referent: std::sync::Arc::new(crate::kernel::BindingName::Named("r".into())),
+                instance: crate::kernel::LocalStorageInstance::Implicit,
+            },
             AddressBase::Concrete("global:g".to_string()),
             AddressBase::Concrete("global:h".to_string()),
             AddressBase::Concrete("local:x".to_string()),
@@ -777,6 +819,39 @@ mod tests {
             }
             assert!(candidates.contains_block(access));
         }
+    }
+
+    /// A block that only names a pointer value can be any storage the program
+    /// reaches, so no rule about kinds of block may separate it from one.
+    #[test]
+    fn a_pointer_value_is_not_distinct_from_storage_by_its_kind() {
+        let blocks = sample_blocks();
+        let mut separated = Vec::new();
+        for left in &blocks {
+            for right in &blocks {
+                assert_eq!(
+                    left.proven_distinct(right),
+                    right.proven_distinct(left),
+                    "{left:?} and {right:?}"
+                );
+                if matches!(
+                    left,
+                    AddressBase::Symbolic(_)
+                        | AddressBase::Load(_)
+                        | AddressBase::SliceData(_)
+                        | AddressBase::PureFunctionApplication(_)
+                ) {
+                    // A read made before the object existed is separate from
+                    // it by its state, not by its kind.
+                    let predates = matches!(left, AddressBase::Load(load) | AddressBase::SliceData(load)
+                        if crate::kernel::eval::loaded_pointer_read_predates_block(load, right));
+                    if left.proven_distinct(right) && !predates {
+                        separated.push((left, right));
+                    }
+                }
+            }
+        }
+        assert!(separated.is_empty(), "{separated:#?}");
     }
 
     #[test]

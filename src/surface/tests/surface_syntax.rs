@@ -1359,6 +1359,34 @@ fn signed_compound_expansion_uses_ordinary_operations_and_rejects_false_goal() {
         .expect_err("the unchanged ordinary proof cannot establish a false comparison");
 }
 
+/// A struct assignment is one copy step. Its expansion replays for a struct
+/// that holds another struct, and for a struct a call takes by value.
+#[test]
+fn struct_assignment_expansions_replay() {
+    let program = r#"
+        struct inner { char c; int x; };
+        struct outer { char d; struct inner in; int y; };
+        int nested(struct outer* p, const struct outer* q) { *p = *q; return p->in.x; }
+        int member(struct outer* p, const struct outer* q) { p->in = q->in; return p->in.x; }
+        int read(struct inner value) { return value.x; }
+        int argument(const struct inner* q) { return read(*q); }
+    "#;
+    let sources = [("copy.c", program)];
+    for contracts in [
+        "int32 nested(struct outer* p, const struct outer* q) { owns *p; views *q; ensures p->y == q->y; ‸ensures result == q->in.x; }",
+        "int32 member(struct outer* p, const struct outer* q) { owns *p; views *q; ensures p->y == old(p->y); ‸ensures result == q->in.x; }",
+        "int32 read(struct inner value) { ensures result == value.x; } int32 argument(const struct inner* q) { views *q; ‸ensures result == q->x; }",
+    ] {
+        let marked = &contracts[contracts.find('‸').expect("a marked claim")..];
+        let source = format!("verifying \"copy.c\"; {}", contracts.replace('‸', ""));
+        let claim = crate::surface::claim_labels::claim(&source, &sources, marked);
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim)
+            .unwrap_or_else(|error| panic!("{contracts}: {}", error.report()));
+        crate::surface::claim_labels::replay_expanded_claim(&source, &expanded, &sources, &claim)
+            .unwrap_or_else(|error| panic!("{contracts}: {error}"));
+    }
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_11")]
 fn float_reflexive_smart_expansion_replays_as_known() {

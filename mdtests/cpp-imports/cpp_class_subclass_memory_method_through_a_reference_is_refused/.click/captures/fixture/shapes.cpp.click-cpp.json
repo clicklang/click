@@ -104,6 +104,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR9BigSquarei",
       "name": "caller",
       "parameter_type_spellings": [
         "BigSquare &",
@@ -355,6 +356,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z14through_squareRK6Squarei",
       "name": "through_square",
       "parameter_type_spellings": [
         "const Square &",
@@ -538,6 +540,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZNK6Square7doubledEv",
       "name": "Square_doubled",
       "parameter_type_spellings": [],
       "parameters": [
@@ -689,6 +692,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZNK6Square4areaEi",
       "name": "Square_area",
       "parameter_type_spellings": [
         "int"
@@ -791,6 +795,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape4areaEi",
       "name": "Shape_area",
       "parameter_type_spellings": [
         "int"
@@ -1053,6 +1058,7 @@
         "record_declaration_id": "c:@S@BigSquare",
         "record_name": "BigSquare"
       },
+      "link_symbol": "_ZNK9BigSquare4areaEi",
       "name": "BigSquare_area",
       "parameter_type_spellings": [
         "int"
@@ -1153,7 +1159,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int area(int scale) const noexcept = 0 // c9d61a090228ec8202529244521bf9e8d52121a05c21989012ddefa52228d245"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1231,7 +1240,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "int area(int scale) const noexcept override {\n    return this->side + scale;\n}\n // d20122216159619de190d8a216bb0859ae33c0f31304433f8673437cc9afefce"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1289,7 +1301,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 10
-      }
+      },
+      "virtual_methods": [
+        "int area(int scale) const noexcept override {\n    return this->side + this->extra + scale;\n}\n // cc93f307c75e3656c878630f604c258e61d314dec60fc20aaea61aa15ee30fc7"
+      ]
     }
   ],
   "schema": 62

@@ -164,35 +164,28 @@ fn walk_statement(statement: &CStatement, summary: &mut AddressTakenSummary) {
 
 /// Walks one expression, refusing every name under an address-forming node.
 ///
-/// The three address-forming nodes are `&e` and the two aggregate-place nodes
-/// the parser uses to carry a struct or union place through member selection.
-/// Dereferencing a pointer under `&` — `&(p->f)` (`Field` / `UnionField`) or
-/// `&(*p)` (`Load`) — forms the address of the pointee by reading `p` as a
-/// value and never takes the address of a local named in `p` (unless `p`
-/// itself embeds an address-forming node, such as `&*(&x)` or `&s.f` via
-/// `AggregateAddress`, which the recursive walk still catches). Every other
-/// shape under `&` refuses every mentioned name (`&x`, `&a[i]`, `&s.f`, and
-/// the index in `&a[i]`).
+/// The address-forming node is `&e`. A place under it that is reached through
+/// a pointer — `&(p->f)` (`Field` / `UnionField`), `&(p->s)` for a struct or
+/// union member (`AggregateAddress` / `UnionAddress`) or `&(*p)` (`Load`) —
+/// has the address of the pointee, computed from the value of `p`, and never
+/// takes the address of a local named in `p` (unless `p` itself embeds an
+/// address-forming node, such as `&*(&x)`, which the recursive walk still
+/// catches). The two aggregate-place nodes evaluate their pointer the same way
+/// without an `&`. A struct or union local's own name does stand for its
+/// address there, and its declaration already refuses it. Every other shape
+/// under `&` refuses every mentioned name (`&x`, `&a[i]`, and the index in
+/// `&a[i]`).
 fn walk_expression(expression: &CExpression, summary: &mut AddressTakenSummary) {
-    match expression {
-        CExpression::AddressOf(inner) => match inner.as_ref() {
+    if let CExpression::AddressOf(inner) = expression {
+        match inner.as_ref() {
             CExpression::Field { pointer, .. }
             | CExpression::UnionField { pointer, .. }
-            | CExpression::Load(pointer, _) => {
-                walk_expression(pointer, summary);
-                return;
-            }
-            _ => {
-                mentioned_names(inner, &mut summary.taken);
-                return;
-            }
-        },
-        CExpression::AggregateAddress { pointer: inner, .. }
-        | CExpression::UnionAddress { pointer: inner, .. } => {
-            mentioned_names(inner, &mut summary.taken);
-            return;
+            | CExpression::AggregateAddress { pointer, .. }
+            | CExpression::UnionAddress { pointer, .. }
+            | CExpression::Load(pointer, _) => walk_expression(pointer, summary),
+            _ => mentioned_names(inner, &mut summary.taken),
         }
-        _ => {}
+        return;
     }
     let mut expressions = Vec::new();
     let mut statements = Vec::new();
@@ -620,6 +613,46 @@ mod tests {
             !never.iter().any(|binding| binding.source_name() == "s"),
             "struct local `s` must remain taken"
         );
+    }
+
+    /// A struct or union member's address is computed from the pointer's
+    /// value, like a scalar field's. An aggregate held by value, a parameter
+    /// included, still gives its own address away.
+    #[test]
+    fn aggregate_member_address_does_not_mark_the_pointer_taken() {
+        let summary = summary(
+            "struct link { int32 a; };
+             union word { int32 w; uint8 b; };
+             struct item { struct link link; union word word; };
+             void f(struct item *p, struct item *q, struct item *r, struct item v) {
+                 struct item s;
+                 struct link *l;
+                 union word *u;
+                 int32 *w;
+                 l = &p->link;
+                 u = &q->word;
+                 w = &r->link.a;
+                 l = &s.link;
+                 l = &v.link;
+                 l = &(*(&p))->link;
+             }
+             void g(struct item *p) { struct link *l; l = &p->link; }\n",
+        );
+        let never = summary.never_taken();
+        let reported = |function: &str, name: &str| {
+            never.iter().any(|binding| {
+                binding
+                    .local_id()
+                    .is_some_and(|id| id.function() == function && id.spelling() == Some(name))
+            })
+        };
+        for (function, name) in [("f", "q"), ("f", "r"), ("g", "p")] {
+            assert!(reported(function, name), "{function}::{name}: {never:?}");
+        }
+        // `&p` occurs in `f`; `s` and `v` are objects of their own.
+        for name in ["p", "s", "v"] {
+            assert!(!reported("f", name), "f::{name}: {never:?}");
+        }
     }
 
     #[test]

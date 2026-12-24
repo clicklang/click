@@ -104,6 +104,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerRK6Squarei",
       "name": "caller",
       "parameter_type_spellings": [
         "const Square &",
@@ -290,6 +291,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5totalRK5Shapei",
       "name": "total",
       "parameter_type_spellings": [
         "const Shape &",
@@ -543,6 +545,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape5twiceEi",
       "name": "Shape_twice",
       "parameter_type_spellings": [
         "int"
@@ -616,6 +619,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape4areaEi",
       "name": "Shape_area",
       "parameter_type_spellings": [
         "int"
@@ -782,6 +786,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZNK6Square4areaEi",
       "name": "Square_area",
       "parameter_type_spellings": [
         "int"
@@ -960,6 +965,7 @@
         "record_declaration_id": "c:@S@Tile",
         "record_name": "Tile"
       },
+      "link_symbol": "_ZNK4Tile4areaEi",
       "name": "Tile_area",
       "parameter_type_spellings": [
         "int"
@@ -1060,7 +1066,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int area(int scale) const noexcept = 0 // c9d61a090228ec8202529244521bf9e8d52121a05c21989012ddefa52228d245"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1118,7 +1127,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "int area(int scale) const noexcept override {\n    return scale + 1;\n}\n // 65c022e28f54600d9746b43adc4194049d181ab900468061bb87670aad09ae97"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -1155,7 +1167,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": [
+        "int area(int scale) const noexcept override {\n    return scale + 3;\n}\n // a609ee9c4ad3d1ac994da786121d8717b566a4c3a17ed2507b9afa201188d620"
+      ]
     }
   ],
   "schema": 62

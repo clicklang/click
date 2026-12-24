@@ -20,8 +20,8 @@ void mark(int32 *next, int32 *visited) {
     ensures 0 <= next[0];
 } by {
     have at(statement(0).entry, 0 <= next[0]) by close();
-    have contains(memory(next[0..1]), memory(next[0])) by { apply(click::separation::contains_element(next, 0, 1, 0)); }
-    have contains(memory(visited[0..1]), memory(visited[0])) by { apply(click::separation::contains_element(visited, 0, 1, 0)); }
+    have contains(memory(next[0..1]), memory(next[0])) by { apply(click::separation::contains_element(next, (0 : int32), 1, 0)); }
+    have contains(memory(visited[0..1]), memory(visited[0])) by { apply(click::separation::contains_element(visited, (0 : int32), 1, 0)); }
     have separate(memory(next[0]), memory(visited[0])) by {
         apply(click::separation::separate_restrict(memory(next[0..1]), memory(visited[0..1]), memory(next[0]), memory(visited[0])));
     }

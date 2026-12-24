@@ -853,3 +853,31 @@ fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
         "loaded pointer stars: {samples:?}"
     );
 }
+
+/// A symbolic end is shared by the range and footprint indexes. A zero
+/// start uses the base, and only distinct objects need an object lookup.
+#[test]
+fn memory_index_registers_each_range_endpoint_once() {
+    use crate::kernel::equality_graph::ADDRESS_CLASS_REGISTRATIONS as registrations;
+    for count in [1_u64, 8, 64] {
+        for shared in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|i| {
+                let base = Address::symbolic(Variable(982_000 + if shared { 0 } else { i }))
+                    .with_offset(AddressOffset::constant(if shared { 0 } else { 4 }));
+                ResourceFact::view_memory(roots::int32_width_range(
+                    base,
+                    0u32,
+                    roots::int32_variable(982_200 + i),
+                    1,
+                ))
+            }));
+            let graph = PureFactContext::new().equality_graph.clone();
+            let before = registrations.get();
+            let index = resources.registered_memory_index(graph);
+            let objects = if shared { 0 } else { count };
+            assert_eq!(registrations.get() - before, (count * 2 + objects) as usize);
+            assert_eq!(index.points.entries.len(), count as usize);
+        }
+    }
+}

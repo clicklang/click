@@ -24,6 +24,11 @@ fn rust_import_refusals_name_their_place_and_construct() {
                 "nested owned field",
             ],
         ),
+        // The message is built, and its index checked, when `o` is `Some` too.
+        (
+            "pub fn bad(o: Option<u32>, i: usize) -> u32 {\n    o.expect([\"x\", \"y\"][i])\n}",
+            &["in bad:", "compact arrays require"],
+        ),
     ] {
         let error = Project::new(source).refresh().unwrap_err();
         for expected in expected {

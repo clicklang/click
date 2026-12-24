@@ -60,7 +60,7 @@ void keep(const uint8* p, int32 n, int32 i) {
                     close();
                 }
                 have contains(memory((p + i)[0..(i + 4) - i]), memory((p + i)[0..4])) by {
-                    apply(click::separation::contains_subrange(p + i, 0, (i + 4) - i, 0, 4));
+                    apply(click::separation::contains_subrange(p + i, 0, ((i + 4) - i : int32), 0, 4));
                 }
                 apply(click::separation::viewable_restrict(memory((p + i)[0..(i + 4) - i]), memory((p + i)[0..4])));
             }

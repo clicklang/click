@@ -16,7 +16,7 @@ pub(super) mod symbolic;
 use read_intervals::ReadIntervals;
 
 use super::*;
-use crate::kernel::equality_graph::{AffineOffset, EqualityGraph, PointerClassMerge};
+use crate::kernel::equality_graph::{AffineOffset, EqualityGraph, PointerClassMerge, RangeClasses};
 use crate::kernel::{OffsetTree, OffsetView};
 
 /// A selected full-pointer frame can select the same supplier without entering
@@ -571,6 +571,64 @@ struct AddressPoints {
     classes: PersistentMap<u64, AddressPointBucket>,
     entries: PersistentMap<ResourceEntryId, u64>,
 }
+
+/// A single resource delta (or a cold build) has two phases. Register
+/// every changed input, then use the final roots in that same graph.
+/// These registrations are local to this update.
+struct EntryUpdate<'a> {
+    entry: ResourceEntryId,
+    insert: bool,
+    fact: &'a ResourceFact,
+    registered: Option<Registration>,
+}
+
+enum Registration {
+    Memory(RangeClasses),
+    Shape(shape_points::RegisteredShape),
+}
+
+impl<'a> EntryUpdate<'a> {
+    fn new(entry: ResourceEntryId, insert: bool, fact: &'a ResourceFact) -> Self {
+        Self {
+            entry,
+            insert,
+            fact,
+            registered: None,
+        }
+    }
+
+    fn register(&mut self, graph: &EqualityGraph, symbolic: &mut symbolic::RangeSupports) {
+        self.registered = if let Some(range) = self.fact.memory_range() {
+            Some(Registration::Memory(symbolic.register(range, graph)))
+        } else {
+            shape_points::ShapePoints::register(self.fact, graph).map(Registration::Shape)
+        };
+    }
+
+    fn apply(
+        self,
+        graph: &EqualityGraph,
+        points: &mut AddressPoints,
+        shapes: &mut shape_points::ShapePoints,
+        symbolic: &mut symbolic::RangeSupports,
+    ) {
+        let Self {
+            entry,
+            insert,
+            fact,
+            registered,
+        } = self;
+        match registered {
+            Some(Registration::Memory(classes)) => {
+                points.update(entry, insert, fact, graph, &classes);
+                symbolic.update(entry, insert, fact, graph, classes);
+            }
+            Some(Registration::Shape(shape)) => shapes.update(entry, insert, shape, graph),
+            None => {}
+        }
+    }
+}
+
 impl AddressPoints {
     fn merge(&mut self, moved: u64, kept: u64) {
         let Some(mut smaller) = self.classes.get(&moved).cloned() else {
@@ -626,13 +684,10 @@ impl AddressPoints {
         insert: bool,
         fact: &ResourceFact,
         graph: &EqualityGraph,
+        classes: &RangeClasses,
     ) {
-        let Some(range) = fact.memory_range() else {
-            return;
-        };
         let class = if insert {
-            let start = range.start_pointer();
-            let Some(class) = graph.address_class(&start) else {
+            let Some(class) = classes.start.map(|id| graph.address_class_root(id)) else {
                 return;
             };
             self.entries.insert(entry, class);
@@ -2350,7 +2405,7 @@ impl ResourceContext {
                 };
                 crate::instrumentation::record_deterministic_work(1);
                 if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
-                    changed.push((entry, inserted, change.fact.clone()));
+                    changed.push(EntryUpdate::new(entry, inserted, &change.fact));
                 }
                 cursor = change.parent.as_ref();
             }
@@ -2374,15 +2429,9 @@ impl ResourceContext {
                 // Removed suppliers may have acquired read definitions since
                 // insertion too. Finish registering the entire selected delta
                 // before moving payloads into their new classes.
-                for (_, _, fact) in changed.iter().rev() {
-                    if index.points_initialized {
-                        shape_points::ShapePoints::register(fact, &graph);
-                    }
-                    if index.points_initialized
-                        && let Some(range) = fact.memory_range()
-                    {
-                        index.symbolic.register_object(range, &graph);
-                        symbolic::RangeSupports::register(range, &graph);
+                if index.points_initialized {
+                    for update in changed.iter_mut().rev() {
+                        update.register(&graph, &mut index.symbolic);
                     }
                 }
                 let merges = if adopt_source {
@@ -2400,12 +2449,19 @@ impl ResourceContext {
                         .pointer_merges_since(&index.indexed_graph)
                         .expect("pointer prefix")
                 };
-                for (entry, insert, fact) in changed.into_iter().rev() {
-                    if index.points_initialized {
-                        index.points.update(entry, insert, &fact, &graph);
-                        index.shapes.update(entry, insert, &fact, &graph);
-                        index.symbolic.update(entry, insert, &fact, &graph);
-                    }
+                for update in changed.into_iter().rev() {
+                    let EntryUpdate {
+                        entry,
+                        insert,
+                        fact,
+                        ..
+                    } = update;
+                    update.apply(
+                        &graph,
+                        &mut index.points,
+                        &mut index.shapes,
+                        &mut index.symbolic,
+                    );
                     let Some(range) = fact.memory_range() else {
                         continue;
                     };
@@ -2419,7 +2475,7 @@ impl ResourceContext {
                         } else {
                             &index.indexed_graph
                         },
-                        &fact,
+                        fact,
                     );
                 }
                 for merge in merges {
@@ -2530,22 +2586,20 @@ impl ResourceContext {
     /// a simple lookup. Finish registration before assigning class payloads.
     fn registered_memory_index(&self, graph: EqualityGraph) -> std::sync::Arc<PairedMemoryIndex> {
         let mut symbolic = symbolic::RangeSupports::default();
-        for (_, fact) in self.storage.facts.iter() {
-            shape_points::ShapePoints::register(fact, &graph);
-            if let Some(range) = fact.memory_range() {
-                symbolic.register_object(range, &graph);
-                symbolic::RangeSupports::register(range, &graph);
-            }
+        let mut updates = Vec::with_capacity(self.storage.facts.len());
+        for (entry, fact) in self.storage.facts.iter() {
+            let mut update = EntryUpdate::new(*entry, true, fact);
+            update.register(&graph, &mut symbolic);
+            updates.push(update);
         }
         let mut points = AddressPoints::default();
         let mut shapes = shape_points::ShapePoints::default();
         let mut addresses = MemoryAddresses::default();
-        for (entry, fact) in self.storage.facts.iter() {
-            points.update(*entry, true, fact, &graph);
-            shapes.update(*entry, true, fact, &graph);
-            symbolic.update(*entry, true, fact, &graph);
+        for update in updates {
+            let EntryUpdate { entry, fact, .. } = update;
+            update.apply(&graph, &mut points, &mut shapes, &mut symbolic);
             if let Some(range) = fact.memory_range() {
-                addresses.update_in_graph(range, fact.is_own(), *entry, true, &graph, fact);
+                addresses.update_in_graph(range, fact.is_own(), entry, true, &graph, fact);
             }
         }
         std::sync::Arc::new(PairedMemoryIndex {
@@ -3429,6 +3483,41 @@ mod tests {
             end,
             1,
         ))
+    }
+
+    #[test]
+    fn registrations_follow_merges_before_payloads_are_filed() {
+        use crate::kernel::test_terms as t;
+        let graph = PureFactContext::new().equality_graph.clone();
+        let base = Address::symbolic(Variable(983_000));
+        let other = Address::symbolic(Variable(983_001));
+        let range = |address: &Address| {
+            t::int32_width_range(address.clone(), 0u32, t::int32_variable(983_002), 1)
+        };
+        let first = ResourceFact::view_memory(range(&base));
+        let second = ResourceFact::view_memory(range(&other));
+        let mut inputs = [
+            EntryUpdate::new(1, true, &first),
+            EntryUpdate::new(2, true, &second),
+        ];
+        let mut symbolic = symbolic::RangeSupports::default();
+        let mut points = AddressPoints::default();
+        let mut shapes = shape_points::ShapePoints::default();
+        for update in &mut inputs {
+            update.register(&graph, &mut symbolic);
+        }
+        graph.add_checked_read_equality(&base, &other);
+        graph.add_checked_read_equality(&range(&base).end_pointer(), &range(&other).end_pointer());
+        for update in inputs {
+            update.apply(&graph, &mut points, &mut shapes, &mut symbolic);
+        }
+        let class = graph.address_class(&base).unwrap();
+        assert_eq!(points.classes.get(&class).unwrap().entries.len(), 2);
+        let footprint = graph.footprint_class(&range(&base)).unwrap();
+        assert_eq!(
+            symbolic.footprint_entries(footprint, false).unwrap().len(),
+            2
+        );
     }
 
     #[test]

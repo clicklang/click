@@ -42,22 +42,39 @@ fn growing_coordinate_guards_retain_shared_indices_without_exports() {
 
 #[test]
 fn ordering_independent_origins_reuses_the_selected_offsets() {
+    check_address_order_work(MachineIntegerType::Int32, false);
+}
+
+#[test]
+fn ordering_wide_offsets_reuses_the_selected_indices() {
+    check_address_order_work(MachineIntegerType::UInt64, true);
+}
+
+fn check_address_order_work(ty: MachineIntegerType, same_origin: bool) {
     let mut samples = vec![];
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let ty = MachineIntegerType::Int32;
         let mut index =
             KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(993301));
         for _ in 0..size {
             index =
                 KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [index.clone(), index]);
         }
-        let offset = AddressOffset::int32_scaled(MachineOperandView::Shared(&index).retain(ty), 4);
-        let [left, right] = [993302, 993303]
-            .map(|id| Address::new(AddressBase::Symbolic(Variable(id)), offset.clone()));
+        let index = MachineOperandView::Shared(&index).retain(ty);
+        let base = AddressBase::Symbolic(Variable(993302));
+        let [left, right] = if same_origin {
+            [
+                Address::new(base.clone(), AddressOffset::int64_scaled(index, 4, true)),
+                Address::new(base, AddressOffset::constant(0)),
+            ]
+        } else {
+            let offset = AddressOffset::int32_scaled(index, 4);
+            [base, AddressBase::Symbolic(Variable(993303))]
+                .map(|origin| Address::new(origin, offset.clone()))
+        };
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            pointer_order_condition(&left, &right, 4, ComparisonOperator::LessThan).unwrap()
+            pointer_order_condition(&left, &right, 4, ComparisonOperator::LessThan)
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);

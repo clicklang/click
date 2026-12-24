@@ -54,7 +54,7 @@ fn owned_frontier_context(
     facts: &PureFactContext,
 ) -> ResourceContext {
     capture_context(|| {
-        let frontier = crate::kernel::functions::checked_one_level_frontier(
+        let (frontier, _) = crate::kernel::functions::checked_one_level_frontier(
             head,
             std::slice::from_ref(definition),
             state,

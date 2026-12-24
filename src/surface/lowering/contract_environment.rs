@@ -34,6 +34,9 @@ pub(in crate::surface) fn contract_environment_at_state(
     state: &ExecutionState,
 ) -> (ProgramValueBindings, ClickArrayRefs) {
     let mut values = parameter_values.clone();
+    // A local that hides a parameter takes its name even before it holds a
+    // value.
+    values.retain(|name| !state.locals().hides_parameter(name));
     for (name, value) in state.locals().object_values() {
         if let Some(name) = state.locals().active_source_name(name) {
             values.insert_retained(name.to_owned(), value.clone().into_value());
@@ -42,6 +45,7 @@ pub(in crate::surface) fn contract_environment_at_state(
 
     let point = state.program_point();
     let mut state_array_refs = array_refs_at_point(array_refs, &point);
+    state_array_refs.retain(|name, _| !state.locals().hides_parameter(name));
     // A parameter's array reference is read through the variable, exactly as
     // its value is above. `array_refs` was built from the caller's arguments,
     // so after the body assigns a pointer parameter it still holds the entry
@@ -97,6 +101,12 @@ pub(in crate::surface) fn contract_environment_for_names(
     let mut array_refs = array_refs_for_values(parameter_binding, &values, &point);
     for name in names {
         crate::instrumentation::record_deterministic_work(1);
+        // As in `contract_environment_at_state`, a local that hides a
+        // parameter takes its name even before it holds a value.
+        if state.locals().hides_parameter(name) {
+            values.remove(name);
+            array_refs.remove(name);
+        }
         if let Some(value) = state.locals().get(name) {
             // As in `contract_environment_at_state`, a parameter's array
             // reference follows the variable's current pointer.
@@ -313,8 +323,12 @@ pub(in crate::surface) fn add_pointer_offset(
         OffsetView::Constant(value) => Some(value),
         _ => None,
     };
+    if let (Some(left), Some(right)) = (constant(&left), constant(&right))
+        && let Some(sum) = left.checked_add(right)
+    {
+        return AddressOffset::constant(sum);
+    }
     match (constant(&left), constant(&right)) {
-        (Some(left), Some(right)) => AddressOffset::constant(left + right),
         (Some(0), _) => right,
         (_, Some(0)) => left,
         _ => AddressOffset::raw_add(left, right),

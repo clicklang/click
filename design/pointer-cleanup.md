@@ -29,8 +29,9 @@ the C comparison. Only a shared coordinate origin allows an order test
 on displacements alone. Keep the [independent field loads](../mdtests/loaded_pointers_can_be_strictly_ordered.md)
 as a negative check. Two zero displacements can denote different addresses.
 
-Keep the [wide offset limit](../mdtests/c_pointer_comparison_offset_limit.md)
-separate from this case. Preserve refusals for
+For [wide offsets](../mdtests/c_pointer_comparison_offset_limit.md), compare
+full addresses when relative coordinates cannot be represented in 32 bits.
+Exercise [mixed-width cursor advances](../mdtests/wide_pointer_order.md). Preserve refusals for
 [null order](../mdtests/c_pointer_nullable_self_order_is_undefined.md) and
 [distance across objects](../mdtests/c_pointer_distance_rejects_distinct_objects.md).
 

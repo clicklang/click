@@ -36,3 +36,207 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
         "{samples:?}"
     );
 }
+
+/// A pointer parameter's address. All of them share one block.
+fn parameter_address(variable: u64) -> Address {
+    Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::variable(Variable(variable)),
+    )
+}
+
+/// Work of one range check at `p`, with unwritten objects in other blocks and
+/// at other parameters, and with equalities about `p` and about other pointers.
+fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: u32) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = parameter_address(990_000);
+    let other = |start: u64, index: u32| parameter_address(start + u64::from(index));
+    let mut memory = SymbolicMemory::new();
+    for index in 0..elsewhere {
+        let block = format!("local:unrelated-{index}");
+        memory = memory
+            .with_block(block.clone(), 4)
+            .with_uninitialized_object(
+                Address::new(AddressBase::Concrete(block), AddressOffset::constant(0)),
+                4,
+            );
+    }
+    for index in 0..=siblings {
+        memory = memory.with_uninitialized_object(other(1_000_000, index), 4);
+    }
+    let equate = |facts: PureFactContext, left: &Address, right: &Address| {
+        facts.assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
+    };
+    let mut assumptions = PureFactContext::new();
+    let mut previous = pointer.clone();
+    for index in 0..chain {
+        let next = other(1_100_000, index);
+        assumptions = equate(assumptions, &previous, &next);
+        previous = next;
+    }
+    for index in 0..unrelated {
+        let (left, right) = (other(1_200_000, index), other(1_300_000, index));
+        assumptions = equate(assumptions, &left, &right);
+    }
+    let range = MemoryRange::new_with_element_width(
+        pointer,
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(2),
+        4,
+    );
+    let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
+        super::unwritten_overlap::range_may_meet_unwritten_object(&memory, &range, &assumptions)
+    });
+    assert!(!meets);
+    work
+}
+
+#[test]
+fn unwritten_overlap_ignores_other_blocks_and_unrelated_equalities() {
+    let small = unwritten_overlap_work(4, 1, 1, 4);
+    for size in [32, 128, 512] {
+        assert_eq!(unwritten_overlap_work(size, 1, 1, size), small, "{size}");
+    }
+}
+
+#[test]
+fn unwritten_overlap_is_linear_in_its_block_and_its_equality_chain() {
+    for work in [
+        [32, 64, 128].map(|size| unwritten_overlap_work(1, size, 1, 1)),
+        [32, 64, 128].map(|size| unwritten_overlap_work(1, 1, size, 1)),
+    ] {
+        assert!(work[1] > work[0], "{work:?}");
+        assert!(work[2] - work[1] <= 2 * (work[1] - work[0]) + 8, "{work:?}");
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum UnwrittenPlace {
+    OtherParameter,
+    ConstantIndex,
+    SymbolicIndex,
+}
+
+/// Work of one read of `p[0]`, by the address's spelling alone and with the
+/// facts. `objects` unwritten cells lie at other parameters or past `p[0]`.
+fn unwritten_read_work(objects: u32, place: UnwrittenPlace, chain: u32) -> [usize; 2] {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = parameter_address(990_000);
+    let mut memory = SymbolicMemory::new();
+    let mut assumptions = PureFactContext::new();
+    for index in 1..=objects {
+        let variable = Variable(1_000_000 + u64::from(index));
+        let object = match place {
+            UnwrittenPlace::OtherParameter => parameter_address(variable.0),
+            UnwrittenPlace::ConstantIndex => pointer.offset_by_bytes(index * 4),
+            UnwrittenPlace::SymbolicIndex => {
+                let index = crate::kernel::test_terms::int32_var(variable);
+                assumptions = assumptions.assume_condition_field(
+                    crate::kernel::test_terms::root_condition::signed_less_equal(
+                        crate::kernel::test_terms::int32_literal(1),
+                        index.clone(),
+                    ),
+                    true,
+                );
+                pointer.with_offset(AddressOffset::add(
+                    pointer.offset.clone(),
+                    crate::kernel::test_terms::scale_int32(index, 4),
+                ))
+            }
+        };
+        memory = memory.with_uninitialized_object(object, 4);
+    }
+    let mut previous = pointer.clone();
+    for index in 0..chain {
+        let next = parameter_address(1_100_000 + u64::from(index));
+        assumptions = assumptions
+            .assume_condition_field(StoredConditionTerm::address_equal(&previous, &next), true);
+        previous = next;
+    }
+    let (spelled, before) = crate::instrumentation::measure_deterministic_work(|| {
+        memory.may_read_uninitialized_object(&pointer, 4)
+    });
+    let (meets, after) = crate::instrumentation::measure_deterministic_work(|| {
+        super::read_may_meet_unwritten_object(&memory, &pointer, 4, &assumptions)
+    });
+    assert!(!spelled && !meets);
+    [before, after]
+}
+
+#[test]
+fn reading_beside_unwritten_objects_asks_the_facts_once() {
+    let added = |place| {
+        [1, 8, 64, 512].map(|size| {
+            let [before, after] = unwritten_read_work(size, place, 1);
+            after - before
+        })
+    };
+    let elsewhere = [
+        added(UnwrittenPlace::OtherParameter),
+        added(UnwrittenPlace::ConstantIndex),
+    ];
+    let first = elsewhere[0][0];
+    assert!(
+        elsewhere.iter().flatten().all(|&work| work == first),
+        "{elsewhere:?}"
+    );
+    // Only an object at a symbolic index of the same pointer asks for its
+    // place, at a bounded cost for each.
+    let symbolic = added(UnwrittenPlace::SymbolicIndex);
+    for (size, work) in [1, 8, 64, 512].into_iter().zip(symbolic) {
+        assert!(work <= first + 13 * size, "{symbolic:?}");
+    }
+    let [before, after] = unwritten_read_work(0, UnwrittenPlace::OtherParameter, 8);
+    assert_eq!(before, after);
+}
+
+/// Work of asking whether a struct copy reads unwritten storage. The copy
+/// reads `fields` members through a pointer equal to the one that names their
+/// storage, beside `objects` unwritten cells of other pointers.
+fn struct_copy_work(fields: u32, objects: u32, written: bool) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let (source, storage) = (parameter_address(990_000), parameter_address(990_001));
+    let assumptions = PureFactContext::new()
+        .assume_condition_field(StoredConditionTerm::address_equal(&source, &storage), true);
+    let mut memory = SymbolicMemory::new().with_uninitialized_object(storage.clone(), fields * 4);
+    for index in 0..objects {
+        let other = parameter_address(1_000_000 + u64::from(index));
+        memory = memory.with_uninitialized_object(other, 4);
+    }
+    // The last member decides, so a refusal visits every member too.
+    for index in 0..fields - u32::from(!written) {
+        let value = ProgramValue::int32_literal(1);
+        memory = memory.store(storage.offset_by_bytes(index * 4), value);
+    }
+    let layout = AggregateLayout::new(
+        fields * 4,
+        4,
+        (0..fields)
+            .map(|index| AggregateField::new(format!("f{index}"), index * 4, ProgramType::Int32))
+            .collect(),
+    );
+    let point = crate::kernel::program_point::PathLink::lookup_key();
+    let (reads_unwritten, work) = crate::instrumentation::measure_deterministic_work(|| {
+        super::super::call_initialization::aggregate_copy_meets_unwritten_storage(
+            &memory,
+            &point,
+            &source,
+            &layout,
+            &assumptions,
+        )
+    });
+    assert_eq!(reads_unwritten, !written);
+    work
+}
+
+#[test]
+fn a_struct_copy_check_is_linear_in_its_members() {
+    for written in [true, false] {
+        let members = [8, 16, 32, 64, 128].map(|fields| struct_copy_work(fields, 0, written));
+        for sizes in members.windows(2) {
+            assert!(sizes[1] <= 2 * sizes[0], "{members:?}");
+        }
+        let beside = [1, 8, 64, 512].map(|objects| struct_copy_work(8, objects, written));
+        assert!(beside.iter().all(|work| *work == beside[0]), "{beside:?}");
+    }
+}

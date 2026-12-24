@@ -1891,7 +1891,12 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
     let same = Address::new("array".into(), AddressOffset::constant(0));
     let next = Address::new("array".into(), AddressOffset::constant(4));
     let other = Address::new("other".into(), AddressOffset::constant(0));
+    // The blocks exist, so both objects are live at each comparison.
+    let memory = crate::kernel::SymbolicMemory::new()
+        .with_block("array", 8)
+        .with_block("other", 4);
     let state = ExecutionState::new()
+        .with_memory(memory)
         .with_local("p", crate::kernel::test_terms::int32_pointer(p))
         .with_local("same", crate::kernel::test_terms::int32_pointer(same))
         .with_local("next", crate::kernel::test_terms::int32_pointer(next))
@@ -1932,6 +1937,33 @@ fn pointer_equality_returns_c_int32_zero_or_one() {
             }
         );
     }
+}
+
+/// An object the state does not show to be live may have ended, and its
+/// address may be the other object's.
+#[test]
+fn pointers_into_an_object_not_known_live_are_undecided() {
+    let state = ExecutionState::new()
+        .with_memory(crate::kernel::SymbolicMemory::new().with_block("live", 4))
+        .with_local(
+            "p",
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                "live".into(),
+                AddressOffset::constant(0),
+            )),
+        )
+        .with_local(
+            "q",
+            crate::kernel::test_terms::int32_pointer(Address::new(
+                "unknown".into(),
+                AddressOffset::constant(0),
+            )),
+        );
+    let comparison = crate::kernel::program_expression::equal(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::variable("q"),
+    );
+    assert!(prove_program_expression_evaluation(state, comparison).is_none());
 }
 
 #[test]
@@ -3360,10 +3392,6 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
             crate::kernel::program_expression::variable("left"),
             crate::kernel::program_expression::variable("right"),
         ),
-        crate::kernel::program_expression::subtract(
-            crate::kernel::program_expression::variable("left"),
-            crate::kernel::program_expression::variable("right"),
-        ),
     ] {
         let mut budget = ExecutionBudget::for_program_expression(&expression);
         let paths = evaluate_program_expression_paths(
@@ -3383,6 +3411,28 @@ fn pointer_order_and_subtraction_require_external_parameters_to_share_an_object(
             ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic)
         )));
     }
+
+    // A subtraction owes `defined(left - right)`, which the pair alone does
+    // not give.
+    let expression = crate::kernel::program_expression::subtract(
+        crate::kernel::program_expression::variable("left"),
+        crate::kernel::program_expression::variable("right"),
+    );
+    let mut budget = ExecutionBudget::for_program_expression(&expression);
+    let paths = evaluate_program_expression_paths(
+        &state,
+        &expression,
+        &PureFactContext::new(),
+        &mut budget,
+    )
+    .expect("external pointer subtraction should stay within its execution budget");
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|path| {
+        path.obligations.iter().any(|obligation| {
+            crate::kernel::assumptions::pointer_distance_pointers(obligation.proposition())
+                .is_some()
+        })
+    }));
 
     for expression in [
         crate::kernel::program_expression::equal(

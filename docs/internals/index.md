@@ -24,6 +24,7 @@ of them are fast and which search, and what each may cost.
 - [Object-anchored population authority](authority-establishment-review.md)
 - [Worker authority protocol](worker-authority-protocol.md)
 - [Byte representation](byte-representation.md)
+- [Library names compilers know](compiler-library-names.md)
 - [Memory derivation DAG](memory-dag.md)
 - [The resource tracker](resource-tracker.md)
 - [Fold read ranges](fold-read-ranges.md)

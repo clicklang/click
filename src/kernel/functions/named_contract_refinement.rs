@@ -506,12 +506,23 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
         None,
     );
     let result = symbolic_call_result(source.return_type(), context.result_variable);
+    let result_pointer = result.pointer().map(|pointer| pointer.address().clone());
     let mut post = entry.clone().with_memory(memory);
     // The post memory is a step from `entry`: the source's post stands there.
     let mut source_post = source_entry.clone().with_memory_of(&post);
     if source.return_type() != ProgramType::Void {
         set_contract_result(&mut post, target, result.clone());
         set_contract_result(&mut source_post, source, result);
+    }
+    // An unconditional `allocates` returns a new block, which is not null.
+    if source.fresh_result_allocation()
+        && source.fresh_result_allocation_guards().next().is_none()
+        && let Some(pointer) = result_pointer
+    {
+        assumptions = assumptions.assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::address_equal(&pointer, &Address::null()),
+            false,
+        ));
     }
     check_refinement_interfaces(
         target,
@@ -1228,7 +1239,18 @@ pub(super) fn function_refines_named_contract_in_case(
             None,
         )
     };
-    let result = symbolic_contract_result(function_interface, context.result_variable);
+    // A guarded `allocates` returns a new block only where its guard holds, so
+    // the result it leaves open may be null or an existing block.
+    let result = symbolic_contract_result_with_freshness(
+        function_interface,
+        context.result_variable,
+        function_interface.fresh_result_allocation()
+            && function_interface
+                .fresh_result_allocation_guards()
+                .next()
+                .is_none(),
+        function_interface.fresh_result_allocation_possibly_empty(),
+    );
     // The post states carry the post instances, so a guarantee written over
     // `t.model` reads the fields the call produced while `old(t.model)` still
     // reads the entry fields through the entry state passed alongside.
@@ -1277,6 +1299,7 @@ pub(super) fn function_refines_named_contract_in_case(
         function_interface,
         &contract_entry,
         &function_entry,
+        &contract_post,
         &function_post,
         &preconditions,
         budget,

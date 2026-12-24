@@ -1499,7 +1499,7 @@ fn pointer_alignment(premise: Option<&Proposition>, result: &Proposition) -> boo
             Some(u64::MAX)
         } else {
             match &goal_pointer.base {
-                AddressBase::Heap(_) => Some(crate::kernel::primitives::HEAP_ALLOCATION_ALIGNMENT),
+                block @ AddressBase::Heap(_) => block.intrinsic_alignment(),
                 block => {
                     let Some(payload) = address_base_payload(block) else {
                         return false;

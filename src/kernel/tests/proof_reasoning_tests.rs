@@ -6615,162 +6615,45 @@ fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
 }
 
 #[test]
-fn uint32_division_integer_bridges_match_unsigned_boundary_models() {
-    use num_bigint::BigInt;
-    fn integer(term: &IntegerTerm) -> BigInt {
-        match term {
-            IntegerTerm::Constant(value) => value.clone(),
-            IntegerTerm::Machine(value) => {
-                assert_eq!(value.ty(), MachineIntegerType::UInt32);
-                BigInt::from(
-                    value
-                        .operand_view()
-                        .word32_constant()
-                        .expect("constant unsigned word"),
-                )
-            }
-            IntegerTerm::TruncatingQuotient(a, b) => integer(a) / integer(b),
-            IntegerTerm::TruncatingRemainder(a, b) => integer(a) % integer(b),
-            _ => panic!("unexpected observation"),
-        }
-    }
-    for remainder in [false, true] {
-        for value in [0, 1, 2, 65520, 65521, 1 << 31, u32::MAX - 1, u32::MAX] {
-            for divisor in [0, 1, 2, 65521, 1 << 31, u32::MAX] {
-                let theorem = if remainder {
-                    prove_uint32_remainder_to_integer(
-                        view(&int32_literal(value)),
-                        view(&int32_literal(divisor)),
-                    )
-                } else {
-                    prove_uint32_divide_to_integer(
-                        view(&int32_literal(value)),
-                        view(&int32_literal(divisor)),
-                    )
-                };
-                let Proposition::Implies(native_guard, rest) = theorem.proposition() else {
-                    panic!("native guard missing");
-                };
-                assert_eq!(
-                    PureFactContext::new().proves_exact(native_guard),
-                    divisor != 0
-                );
-                if divisor == 0 {
-                    continue;
-                }
-                let Proposition::Implies(integer_guard, conclusion) = rest.as_ref() else {
-                    panic!("Integer guard missing");
-                };
-                assert!(PureFactContext::new().proves_exact(integer_guard));
-                let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
-                    conclusion.written_integer_comparison()
-                else {
-                    panic!("observation equality missing");
-                };
-                let expected = BigInt::from(if remainder {
-                    value % divisor
-                } else {
-                    value / divisor
-                });
-                assert_eq!(integer(&a), expected);
-                assert_eq!(integer(&b), expected);
-            }
-        }
-    }
-}
-
-#[test]
-fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
-    use num_bigint::BigInt;
-    fn integer(term: &IntegerTerm) -> BigInt {
-        match term {
-            IntegerTerm::Constant(value) => value.clone(),
-            IntegerTerm::Machine(value) => {
-                assert_eq!(value.ty(), MachineIntegerType::UInt64);
-                BigInt::from(
-                    value
-                        .operand_view()
-                        .uint64_constant()
-                        .expect("constant unsigned operation"),
-                )
-            }
-            IntegerTerm::Add(a, b) => integer(a) + integer(b),
-            IntegerTerm::Subtract(a, b) => integer(a) - integer(b),
-            IntegerTerm::Multiply(a, b) => integer(a) * integer(b),
-            IntegerTerm::TruncatingQuotient(a, b) => integer(a) / integer(b),
-            IntegerTerm::TruncatingRemainder(a, b) => integer(a) % integer(b),
-            _ => panic!("unexpected observation term"),
-        }
-    }
-    fn truth(proposition: &Proposition) -> bool {
-        if let Proposition::And(a, b) = proposition {
-            return truth(a) && truth(b);
-        }
-        let Proposition::ConditionIs(condition, expected) = proposition else {
-            panic!("expected atomic relation");
+fn unsigned_division_observations_match_the_boundary_models() {
+    // The generic proofs specialize to these existing concrete operations.
+    // Include both former bridges' high bits and every zero divisor.
+    use MachineIntegerType::{UInt32, UInt64};
+    for format in [UInt32, UInt64] {
+        let max = if format == UInt32 {
+            u64::from(u32::MAX)
+        } else {
+            u64::MAX
         };
-        let actual = condition.producer_view().constant().unwrap_or_else(|| {
-            let (operator, [a, b], _) = proposition
-                .written_integer_comparison()
-                .expect("Integer relation");
-            match operator {
-                IntegerComparisonOperator::NotEqual => integer(&a) != integer(&b),
-                IntegerComparisonOperator::LessEqual => integer(&a) <= integer(&b),
-                IntegerComparisonOperator::LessThan => integer(&a) < integer(&b),
-                IntegerComparisonOperator::Equal => integer(&a) == integer(&b),
-                _ => panic!("unexpected guard or equality"),
-            }
-        });
-        actual == *expected
-    }
-    for name in [
-        "click::integer::uint64_divide_to_integer",
-        "click::integer::uint64_remainder_to_integer",
-    ] {
-        for a in [
+        let samples = [
             0,
             1,
             2,
+            65520,
+            65521,
             (1 << 31) - 1,
+            1 << 31,
             (1 << 33) - 1,
             1 << 63,
-            u64::MAX - 1,
-            u64::MAX,
-        ] {
-            for b in [
-                0,
-                1,
-                2,
-                (1 << 31) - 1,
-                (1 << 33) - 1,
-                1 << 63,
-                u64::MAX - 1,
-                u64::MAX,
-            ] {
-                let theorem = prove_uint64_integer_bridge(
-                    name,
-                    view(&uint64_literal(a)),
-                    view(&uint64_literal(b)),
-                )
-                .unwrap();
-                let Proposition::Implies(guard, conclusion) = theorem.proposition() else {
-                    panic!("missing guard");
-                };
-                let allowed = b != 0;
-                assert_eq!(truth(guard), allowed, "{name}/{a}/{b}");
-                let conclusion =
-                    if let Proposition::Implies(integer_guard, body) = conclusion.as_ref() {
-                        assert_eq!(
-                            truth(integer_guard),
-                            allowed,
-                            "{name}/{a}/{b} Integer domain"
-                        );
-                        body
+            max - 1,
+            max,
+        ];
+        for a in samples.into_iter().filter(|v| *v <= max) {
+            for b in samples.into_iter().filter(|v| *v <= max) {
+                let left = KernelTerm::machine_word(format, u128::from(a));
+                let right = KernelTerm::machine_word(format, u128::from(b));
+                for (op, expected) in [
+                    (MachineBinaryOp::Divide, a.checked_div(b)),
+                    (MachineBinaryOp::Remainder, a.checked_rem(b)),
+                ] {
+                    let result =
+                        KernelTerm::machine_binary_folded(format, op, [view(&left), view(&right)]);
+                    let actual = if format == UInt32 {
+                        view(&result).word32_constant().map(u64::from)
                     } else {
-                        conclusion
+                        view(&result).uint64_constant()
                     };
-                if allowed {
-                    assert!(truth(conclusion), "{name}/{a}/{b}");
+                    assert_eq!(actual, expected, "{format:?} {a} {op:?} {b}");
                 }
             }
         }
@@ -7873,6 +7756,7 @@ fn lazy_finite_forall_certificates_require_exact_complete_instance_tables() {
     let instances = context
         .finite_forall_instantiations(&goal)
         .map(|instance| {
+            let instance = instance.expect("instance within the work budget");
             crate::kernel::search::ProofSearch::derive_proposition(&(context), &instance)
                 .expect("explicit indexed instance")
         })

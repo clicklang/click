@@ -59,7 +59,9 @@ impl ResourceCellLayout {
             return memory;
         };
         let start = constant_u32(start);
-        if end < start {
+        // A range that ends before it starts holds no cells, whichever way the
+        // words are read: `0..-1` is not 4294967295 cells.
+        if end < start || (end as i32) < (start as i32) {
             return memory;
         }
 

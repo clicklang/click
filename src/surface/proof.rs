@@ -50,6 +50,7 @@ pub(in crate::surface) use proof_object::{
     join_arm_effect_facts,
 };
 mod checked_drivers;
+mod element_size_use;
 mod execution_state;
 mod guarded_consequents;
 mod planned_steps;
@@ -2691,7 +2692,9 @@ fn evaluate_entry_resource_context(
         (resource_specs, range_sources)
     };
     let mut range_sources = range_sources;
-    if resource_specs.is_empty() {
+    // Program startup already holds every resource `main` may name, beside the
+    // static storage its contract does not name.
+    if resource_specs.is_empty() || parsed_function.program_entry_state().is_some() {
         return Ok((state, Vec::new()));
     }
 

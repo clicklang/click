@@ -61,7 +61,7 @@ impl PreparedRustImport {
             && self
                 .inner
                 .interfaces
-                .contains(crate::languages::display_source_names(name).as_ref())
+                .contains(crate::languages::rust::names::display_rust_names(name).as_ref())
     }
     pub fn identity(&self) -> &str {
         &self.inner.identity

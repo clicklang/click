@@ -224,12 +224,17 @@ pub struct PreparedExecution {
     /// it, by that spelling: a C++ class template instance,
     /// `Stored<long long>`, is laid out as `Stored__long_long`.
     pub record_spellings: std::collections::BTreeMap<String, String>,
+    /// The C++ path of each record whose layout name differs from it.
+    pub cpp_record_paths: cpp::names::RecordPaths,
     /// The importer name of each C++ declaration named otherwise because
     /// another shares its path, as overloads do, by the name it has: a head
     /// at that path selects it by signature.
     pub overload_paths: std::collections::BTreeMap<String, String>,
     pub rust_binding_conversions: std::collections::BTreeSet<crate::kernel::RustObjectConversion>,
     pub cpp_binding_conversions: std::collections::BTreeSet<crate::kernel::CppObjectConversion>,
+    /// The virtual methods each polymorphic C++ class declares, by its name;
+    /// `None` when its capture was made before they were recorded.
+    pub cpp_virtual_methods: std::collections::BTreeMap<String, Option<Vec<String>>>,
 }
 
 /// `text` with every whole importer name it contains spelled as its source

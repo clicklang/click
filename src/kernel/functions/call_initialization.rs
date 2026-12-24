@@ -15,7 +15,7 @@ use super::*;
 /// record alone: per-element `defined` evidence is looked up only for ranges
 /// this small, so the work stays proportional to the clause, not to a large
 /// array.
-const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
+pub(super) const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 
 /// Check plain memory inputs, deferring symbolic byte ranges to a checked
 /// proof obligation when their initialization records are insufficient.
@@ -149,9 +149,23 @@ fn check_range_initialization(
     } else {
         1
     };
+    // `realloc` grows a zeroed block by unwritten bytes, so a range that starts
+    // in the zeroed prefix may still end past it.
+    let heap_width = bytes.unwrap_or_else(|| {
+        let offset = start
+            .offset
+            .as_const()
+            .and_then(|at| u32::try_from(at).ok());
+        u32::MAX - offset.unwrap_or(0)
+    });
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || memory.may_read_uninitialized_object(&start, tracked_width)
-        || memory.is_uninitialized_heap_address(&start, tracked_width, assumptions);
+        || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
+        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
+        || super::unwritten_overlap::base_spellings(&start, assumptions)
+            .iter()
+            .skip(1)
+            .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
     if !tracked {
         return true;
     }
@@ -206,17 +220,27 @@ fn bytes_are_initialized(
 }
 
 /// The initialization record covers the bytes, or a cell cached at exactly
-/// this address does: a cell is evidence its bytes were written.
+/// this address does: a cell is evidence its bytes were written. Bytes an
+/// allocation zeroed count too. Bytes written through an equal pointer are the
+/// same bytes, so those spellings are asked when this one holds no record.
 fn written(
     memory: &SymbolicMemory,
     start: &Address,
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    memory.has_initialized_bytes_under(start, bytes, assumptions)
-        || memory
-            .known_value(start)
-            .is_some_and(|value| value.byte_width() >= bytes)
+    let written_at = |start: &Address| {
+        memory.has_initialized_bytes_under(start, bytes, assumptions)
+            || memory
+                .known_value(start)
+                .is_some_and(|value| value.byte_width() >= bytes)
+            || memory.is_zeroed_heap_address(start, bytes, assumptions)
+    };
+    written_at(start)
+        || super::unwritten_overlap::base_spellings(start, assumptions)
+            .iter()
+            .skip(1)
+            .any(written_at)
 }
 
 /// Each element written, or `defined` by a fact such as a callee's
@@ -240,6 +264,58 @@ fn elements_are_initialized(
                 assumptions.has_memory_read_defined_evidence(memory, point, &element, *value_type)
             })
     })
+}
+
+/// Whether a copy of the whole object at `source` reads a value nothing wrote,
+/// where only the facts show it: they state another pointer equal to `source`,
+/// or place it in an unwritten range. The copy's own check asks about the
+/// address as written. Padding holds no value, and a union needs one member.
+pub(super) fn aggregate_copy_meets_unwritten_storage(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> bool {
+    use super::unwritten_overlap::{base_spellings, read_may_meet_unwritten_object};
+    let aliases = base_spellings(source, assumptions);
+    let tracked = |offset: LayoutOffset, bytes: u32| {
+        aliases.iter().skip(1).any(|alias| {
+            memory.written_storage_may_be_uninitialized(&alias.offset_by_layout(offset), bytes)
+        }) || read_may_meet_unwritten_object(
+            memory,
+            &source.offset_by_layout(offset),
+            bytes,
+            assumptions,
+        )
+    };
+    // One question for the whole object settles nearly every copy.
+    if let LayoutSize::Bytes(size) = layout.size()
+        && !tracked(LayoutOffset::Bytes(0), size)
+    {
+        return false;
+    }
+    let unwritten = |offset: LayoutOffset, value_type: ProgramType| {
+        let (element, count) = value_type.flat_array_parts().unwrap_or((value_type, 1));
+        let (start, width) = (source.offset_by_layout(offset), element.byte_width());
+        element.is_value()
+            && !bytes_are_initialized(memory, point, &start, width * count, width, assumptions)
+            && !(count == 1
+                && assumptions.has_memory_read_defined_evidence(memory, point, &start, element))
+            // Asked last: it walks the unwritten objects.
+            && tracked(offset, width * count)
+    };
+    layout
+        .fields()
+        .iter()
+        .any(|field| unwritten(field.offset(), field.program_type()))
+        || layout.unions().iter().any(|union| {
+            !union.fields().is_empty()
+                && union.fields().iter().all(|field| {
+                    let offset = union.offset_bytes() + field.offset_bytes();
+                    unwritten(LayoutOffset::Bytes(offset), field.program_type())
+                })
+        })
 }
 
 /// The scalar types a `defined(p[k])` fact of this element width may name.

@@ -8,6 +8,14 @@ fn trait_objects_project() -> Project {
     p
 }
 
+/// `text` without the written proof of `area_twice`'s default body, which an
+/// interface file cannot hold.
+fn without_default_method_proof(text: &str) -> String {
+    let start = text.find(" by {\n        step_until").unwrap();
+    let end = start + text[start..].find("\n    }\n").unwrap() + "\n    }".len();
+    format!("{}{}", &text[..start], &text[end..])
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 14s in the parallel gate"]
@@ -23,6 +31,7 @@ fn rust_trait_implementations_use_an_imported_object_model() {
     let (head, body) = SIDECAR[start..end].split_once('\n').unwrap();
     let (model, methods) = body.split_once('\n').unwrap();
     let model = format!("{head}\n{model}\n}}");
+    let methods = without_default_method_proof(methods);
     let interface = format!("import \"model.interface.click\";\n{head}\n{methods}");
     let sidecar = format!(
         "import \"shape.interface.click\";\n{}{}",
@@ -120,10 +129,11 @@ fn charon_trait_object_functions_are_defined_per_implementation() {
             "message: ::set)`",
         ),
         // A caller of the default method can use only its declared guarantee.
-        // Weakening that guarantee leaves the caller's result unproved.
+        // Weakening that guarantee, to another the body meets, leaves the
+        // caller's result unproved.
         (
             "        ensures result == size(self) + scale + scale;",
-            "        ensures result == size(self) + scale;",
+            "        ensures scale <= 50;",
             "ensures result == 3 + scale + scale;",
         ),
         // A shared call lends the struct: the caller keeps the fields the
@@ -312,4 +322,35 @@ fn charon_trait_functions_are_defined_from_a_held_resource() {
         };
         assert!(rendered.contains(&expected), "{rendered}");
     }
+}
+
+// A default method's contract is proved of its body whether its proof is
+// written or omitted. It was only assumed when omitted, so a caller could
+// use a contract the body does not meet.
+#[test]
+fn charon_a_default_method_contract_without_a_proof_is_still_checked() {
+    let p = trait_objects_project();
+    let prepared = p.prepared().unwrap();
+    let models = &SIDECAR[..SIDECAR
+        .find("// A reference to a bound type parameter")
+        .unwrap()];
+    let omitted = without_default_method_proof(models);
+    let verify = |contract: &str| {
+        let clause = "ensures result == size(self) + scale + scale;";
+        assert!(omitted.contains(clause));
+        ProgramVerificationSession::new_program_prepared(
+            &omitted.replacen(clause, contract, 1),
+            &prepared,
+        )
+        .map(|_| ())
+        .map_err(|error| {
+            click::languages::rust::names::display_rust_names(&error.report()).into_owned()
+        })
+    };
+    verify("ensures scale <= 50;").unwrap_or_else(|error| panic!("{error}"));
+    let error = verify("ensures result == size(self) + 101;").unwrap_err();
+    assert!(
+        error.contains("trait_objects::Shape::area_twice"),
+        "{error}"
+    );
 }

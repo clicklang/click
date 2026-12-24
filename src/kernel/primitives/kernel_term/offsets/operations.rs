@@ -37,8 +37,12 @@ impl SharedAddressOffset {
     pub(crate) fn add(mut left: Self, mut right: Self) -> Self {
         loop {
             crate::instrumentation::record_deterministic_work(1);
-            if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
-                return KernelAddressOffset::Constant(a + b).into_shared().unwrap();
+            // As in `AddressOffset::add`, constants whose exact sum leaves
+            // `i64` stay unfolded.
+            if let (Some(a), Some(b)) = (left.as_const(), right.as_const())
+                && let Some(sum) = a.checked_add(b)
+            {
+                return KernelAddressOffset::Constant(sum).into_shared().unwrap();
             }
             if left.as_const() == Some(0) {
                 return right;
@@ -49,8 +53,9 @@ impl SharedAddressOffset {
             if let (KernelAddressOffset::Add([base, trailing]), KernelAddressOffset::Constant(b)) =
                 (left.node(), right.node())
                 && let Some(a) = trailing.as_const()
+                && let Some(sum) = a.checked_add(*b)
             {
-                right = KernelAddressOffset::Constant(a + b).into_shared().unwrap();
+                right = KernelAddressOffset::Constant(sum).into_shared().unwrap();
                 left = base.clone();
                 continue;
             }

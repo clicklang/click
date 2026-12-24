@@ -1,5 +1,6 @@
 //! Program storage at function entry and aggregate values: static and global initialization, symbolic materialization of arrays and aggregate fields, zero initialization, and checked aggregate copies.
 
+use super::call_initialization::aggregate_copy_meets_unwritten_storage;
 use super::*;
 
 fn bind_array_object(
@@ -86,6 +87,7 @@ enum StaticContents<'a> {
 }
 
 struct StaticObject<'a> {
+    shared: bool,
     kernel_name: &'a BindingName,
     source_name: &'a str,
     constant: bool,
@@ -105,6 +107,7 @@ fn install_static_object(
 ) {
     use StaticContents::*;
     let StaticObject {
+        shared,
         kernel_name,
         source_name,
         constant,
@@ -141,11 +144,12 @@ fn install_static_object(
     };
     if !state.memory().has_block(&slot.base) {
         stage_static_storage(
-            state.memory().clone().with_classed_block_or_read_only(
+            state.memory().clone().with_static_block(
                 slot.base.clone(),
                 declared_class(),
                 bytes,
                 constant,
+                shared,
             ),
             state,
             staged,
@@ -278,11 +282,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, global.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
                     global.declared_class(),
                     global.program_type().byte_width(),
                     global.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -339,6 +344,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.name(),
                 constant: object.is_constant(),
@@ -355,6 +361,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -371,6 +378,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -387,10 +395,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, static_local.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
+                    None,
                     static_local.program_type().byte_width(),
                     static_local.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -453,6 +463,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -469,6 +480,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -485,6 +497,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -756,6 +769,66 @@ pub(super) fn local_view_range_within_block(range: &MemoryRange, memory: &Symbol
     memory.access_in_bounds(&base, bytes)
 }
 
+/// Refuses reading the struct at `source` for a by-value copy, as an ordinary
+/// struct assignment does: outside the subobject the pointer designates,
+/// without permission to read a member, or where the facts place a member in
+/// storage nothing wrote.
+fn aggregate_read_refusal(
+    state: &ExecutionState,
+    source: &Pointer,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> Option<FunctionOutcome> {
+    if let Some(refusal) = crate::kernel::eval::subobject_access_refusal(
+        source.address(),
+        source,
+        layout.size().extent(),
+        &ExecutionFacts::new(),
+        &[],
+        assumptions,
+    ) {
+        return Some(FunctionOutcome::UndefinedBehavior(refusal));
+    }
+    if let Some(resource) = crate::kernel::eval::missing_aggregate_copy_read_resource(
+        state,
+        source,
+        layout,
+        assumptions,
+    ) {
+        return Some(FunctionOutcome::RuntimeError(
+            RuntimeError::MissingResource {
+                resource: Box::new(resource),
+            },
+        ));
+    }
+    aggregate_copy_meets_unwritten_storage(
+        state.memory(),
+        state.path_link(),
+        source.address(),
+        layout,
+        assumptions,
+    )
+    .then_some(FunctionOutcome::UndefinedBehavior(
+        UndefinedBehavior::UninitializedRead,
+    ))
+}
+
+/// Check the read a `return` of a struct value makes before its copy into the
+/// caller's result object. A result constructed in place reads nothing.
+pub(super) fn aggregate_return_read_refusal(
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    value: &StoredExecutionValue,
+    assumptions: &PureFactContext,
+) -> Option<FunctionOutcome> {
+    if function.contract_interface().aggregate_return_mode() == AggregateReturnMode::Construction {
+        return None;
+    }
+    let layout = function.return_aggregate_layout()?;
+    let source = value.pointer()?;
+    aggregate_read_refusal(state, source, layout, assumptions)
+}
+
 /// Check actual argument reads before allocating the callee's private copy.
 pub(super) fn aggregate_argument_read_refusal(
     state: &ExecutionState,
@@ -773,29 +846,9 @@ pub(super) fn aggregate_argument_read_refusal(
         if is_prepared_aggregate_argument(state, source.address(), layout) {
             continue;
         }
-        if let Some(refusal) = crate::kernel::eval::subobject_access_refusal(
-            source.address(),
-            source,
-            layout.size().extent(),
-            &ExecutionFacts::new(),
-            &[],
-            assumptions,
-        ) {
-            return Some(FunctionOutcome::UndefinedBehavior(refusal));
-        }
-        // Actual calls use the same read boundary as ordinary aggregate
-        // assignment. Entry images are evaluated values, not caller reads.
-        if let Some(resource) = crate::kernel::eval::missing_aggregate_copy_read_resource(
-            state,
-            source,
-            layout,
-            assumptions,
-        ) {
-            return Some(FunctionOutcome::RuntimeError(
-                RuntimeError::MissingResource {
-                    resource: Box::new(resource),
-                },
-            ));
+        // Entry images are evaluated values, not caller reads.
+        if let Some(refusal) = aggregate_read_refusal(state, source, layout, assumptions) {
+            return Some(refusal);
         }
         if aggregate_copy_reads_uninitialized(state.memory(), source.address(), layout) {
             return Some(FunctionOutcome::UndefinedBehavior(
@@ -824,9 +877,7 @@ pub(super) fn aggregate_copy_reads_uninitialized(
     source: &Address,
     layout: &AggregateLayout,
 ) -> bool {
-    // Mirror the carried-field classification in `copy_aggregate_fields`: a
-    // field type this copy cannot carry drops the destination cells instead
-    // of leaving them readable, so it cannot go stale here.
+    // The same element types as `copy_aggregate_fields_from` copies.
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
@@ -929,8 +980,15 @@ pub(super) fn uninitialized_aggregate_copy_source_cell(
     source_field: &Address,
     element_type: ProgramType,
 ) -> bool {
-    if memory.known_value(source_field).is_some()
-        || memory.has_initialized_bytes_at(source_field, element_type.byte_width())
+    // A narrower cell at the field's address wrote only its own bytes.
+    if memory
+        .known_value(source_field)
+        .is_some_and(|value| value.byte_width() >= element_type.byte_width())
+        || memory.has_initialized_bytes_under(
+            source_field,
+            element_type.byte_width(),
+            &PureFactContext::new(),
+        )
     {
         return false;
     }
@@ -975,7 +1033,11 @@ pub(super) fn aggregate_copy_source_holds_nothing(
             AddressBase::Symbolic(_) | AddressBase::Temporary(_)
         )
         && memory.access_in_bounds(source_field, element_type.byte_width())
-        && !memory.has_initialized_bytes_at(source_field, element_type.byte_width())
+        && !memory.has_initialized_bytes_under(
+            source_field,
+            element_type.byte_width(),
+            &PureFactContext::new(),
+        )
 }
 
 /// Every aggregate-copy path goes through this wrapper so a copy from
@@ -985,13 +1047,15 @@ pub(super) fn aggregate_copy_source_holds_nothing(
 /// other modules must use this checked form.
 ///
 /// `site` is the point the copy reads at: the point the atomic region that
-/// makes the copy began at, before any of its staged steps.
+/// makes the copy began at, before any of its staged steps. `assumptions`
+/// decide which cached cells the destination's bytes may overlap.
 pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
     state: &ExecutionState,
     site: &ProgramPoint,
     source: &Address,
     destination: &Address,
     layout: &AggregateLayout,
+    assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     // Caller storage predates this function's locals. Earlier field stores
     // into the local destination leave the caller's array bytes intact.
@@ -1005,6 +1069,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked_at(
         destination,
         layout,
         naming,
+        assumptions,
     )
 }
 
@@ -1022,7 +1087,58 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
         destination,
         layout,
         None,
+        &PureFactContext::new(),
     )
+}
+
+/// Record as written each member of `source` that a fact, such as a callee's
+/// `ensures defined(p->x)`, says is `defined` in `memory` at `site`. The copy
+/// then carries the member's value, as it does for one this function wrote.
+///
+/// This relies on written bytes staying written: a fact is held only for the
+/// memory it names, and a call that may give storage back unwritten ends it.
+pub(super) fn record_defined_members(
+    mut memory: SymbolicMemory,
+    site: &ProgramPoint,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if !assumptions.has_memory_read_defined_facts() {
+        return memory;
+    }
+    // The facts are about the memory the copy reads, not one with marks.
+    let read = memory.clone();
+    for field in layout.fields() {
+        let Some((element, count)) = aggregate_copy_elements(field.program_type()) else {
+            continue;
+        };
+        let (start, width) = (
+            source.offset_by_layout(field.offset()),
+            element.byte_width(),
+        );
+        // A written member needs no fact, and a large array is decided by its
+        // initialization record alone, as for a call's inputs.
+        if count > super::call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT
+            || read.has_initialized_bytes_under(&start, width * count, &PureFactContext::new())
+        {
+            continue;
+        }
+        for index in 0..count {
+            let member = start.offset_by_bytes(index * width);
+            if uninitialized_aggregate_copy_source_cell(&read, &member, element)
+                && assumptions.has_memory_read_defined_evidence(
+                    &read,
+                    site.path_link(),
+                    &member,
+                    element,
+                )
+            {
+                memory = memory.with_initialized_object(&member, width);
+            }
+        }
+    }
+    memory
 }
 
 fn copy_aggregate_fields_checked_from(
@@ -1032,6 +1148,7 @@ fn copy_aggregate_fields_checked_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    assumptions: &PureFactContext,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     if let Some(bytes) = layout.bit_field_bytes.as_deref() {
         return memory.copy_local_bit_field_record(
@@ -1042,7 +1159,16 @@ fn copy_aggregate_fields_checked_from(
             layout.fields(),
         );
     }
-    if aggregate_copy_reads_uninitialized(&memory, source, layout) {
+    let memory = record_defined_members(memory, site, source, layout, assumptions);
+    if aggregate_copy_reads_uninitialized(&memory, source, layout)
+        || aggregate_copy_meets_unwritten_storage(
+            &memory,
+            site.path_link(),
+            source,
+            layout,
+            assumptions,
+        )
+    {
         return Err(UndefinedBehavior::UninitializedRead);
     }
     Ok(copy_aggregate_fields_from(
@@ -1052,6 +1178,7 @@ fn copy_aggregate_fields_checked_from(
         destination,
         layout,
         naming,
+        assumptions,
     ))
 }
 
@@ -1067,11 +1194,54 @@ pub(super) fn copy_aggregate_fields(
     destination: &Address,
     layout: &AggregateLayout,
 ) -> SymbolicMemory {
-    copy_aggregate_fields_from(memory, site, source, destination, layout, None)
+    copy_aggregate_fields_from(
+        memory,
+        site,
+        source,
+        destination,
+        layout,
+        None,
+        &PureFactContext::new(),
+    )
+}
+
+/// The bytes of `layout` that belong to no field and no union, as offsets and
+/// lengths in order.
+pub(in crate::kernel) fn padding_gaps(layout: &AggregateLayout) -> Vec<(u32, u32)> {
+    let Some(size) = layout.size().bytes() else {
+        return Vec::new();
+    };
+    let unions = layout
+        .unions()
+        .iter()
+        .map(|union| (union.offset_bytes(), union.size_bytes()));
+    let mut spans = layout
+        .fields()
+        .iter()
+        .map(|field| (field.offset_bytes(), field.program_type().byte_width()))
+        .chain(unions)
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    spans.push((size, 0));
+    let mut end = 0;
+    let mut gaps = Vec::new();
+    for (start, width) in spans {
+        if start > end {
+            gaps.push((end, start - end));
+        }
+        end = end.max(start + width);
+    }
+    gaps
 }
 
 /// Read uncached source fields at `naming` when the caller supplies its
 /// point before argument preparation, or at `site` where the copy began.
+///
+/// Each field is an ordinary store: it drops every cached cell its bytes may
+/// overlap, in the destination or in storage that may alias it, and it writes
+/// the source's value or, where the source caches none of the field's type,
+/// the field's read at the source point. A field is never skipped, which
+/// would leave the destination's previous contents readable.
 pub(super) fn copy_aggregate_fields_from(
     mut memory: SymbolicMemory,
     site: &ProgramPoint,
@@ -1079,11 +1249,19 @@ pub(super) fn copy_aggregate_fields_from(
     destination: &Address,
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
+    assumptions: &PureFactContext,
 ) -> SymbolicMemory {
     // Read every source field before the copy, including union views copied
     // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
+    // The copy may leave any value in the padding. One write of the whole
+    // object says so, and the fields are stored over it.
+    if let Some(size) = layout.size().bytes()
+        && !padding_gaps(layout).is_empty()
+    {
+        memory = memory.forget_object_values(destination, size, assumptions);
+    }
     for field in layout.fields() {
         if let Some((ProgramType::UInt32, count)) = field.program_type().flat_array_parts() {
             let source_field = source.offset_by_layout(field.offset());
@@ -1096,7 +1274,7 @@ pub(super) fn copy_aggregate_fields_from(
                 ProgramValue::typed_pointer(source_field, ProgramType::UInt32.ptr()),
                 true,
                 false,
-                &PureFactContext::new(),
+                assumptions,
                 point,
             ) {
                 memory = copied;
@@ -1114,7 +1292,7 @@ pub(super) fn copy_aggregate_fields_from(
                 ),
                 true,
                 false,
-                &PureFactContext::new(),
+                assumptions,
                 point,
             ) {
                 memory = copied;
@@ -1123,10 +1301,8 @@ pub(super) fn copy_aggregate_fields_from(
         }
 
         let ty = field.program_type();
-        let Some((element_type, element_count)) = aggregate_copy_elements(ty) else {
-            memory = memory.without_field_cells(destination, field.offset_bytes(), ty);
-            continue;
-        };
+        let (element_type, element_count) = aggregate_copy_elements(ty)
+            .expect("a struct field's type, or its array's element type, has values");
         for index in 0..element_count {
             // A scalar field is at its offset, a symbolic layout's term
             // included; an array's elements are at byte offsets.
@@ -1149,16 +1325,36 @@ pub(super) fn copy_aggregate_fields_from(
                     destination.offset_by_bytes(element_offset),
                 )
             };
-            if let Some(value) = source_memory.known_retained_value(&source_field) {
-                memory = memory.store_retained(destination_field, value);
+            // A cell of another width, such as one character written into an
+            // `int` field, is not the field's value.
+            let known = source_memory.known_retained_value(&source_field);
+            let holds_other_width = known
+                .as_ref()
+                .is_some_and(|value| value.byte_width() != element_type.byte_width());
+            if let Some(value) = known.filter(|_| !holds_other_width) {
+                let value = copied_cell_value(value, source_point, &source_field);
+                memory = memory.store_retained_invalidating_with_context(
+                    destination_field,
+                    value,
+                    assumptions,
+                );
                 continue;
             }
-            let value = (|| {
-                if source_memory.is_zeroed_heap_address(
+            let zeroed = !holds_other_width
+                && source_memory.is_zeroed_heap_address(
                     &source_field,
                     element_type.byte_width(),
                     &PureFactContext::new(),
-                ) {
+                );
+            // Every copy into storage that already holds values refused such
+            // a source; a fresh object's field stays unwritten.
+            if !zeroed
+                && aggregate_copy_source_holds_nothing(&source_memory, &source_field, element_type)
+            {
+                continue;
+            }
+            let value = (|| {
+                if zeroed {
                     return match element_type {
                         ProgramType::Int8 => Some(int8(0)),
                         ProgramType::Int16 => Some(int16(0)),
@@ -1180,10 +1376,6 @@ pub(super) fn copy_aggregate_fields_from(
                         _ => None,
                     };
                 }
-                if aggregate_copy_source_holds_nothing(&source_memory, &source_field, element_type)
-                {
-                    return None;
-                }
                 match element_type {
                     ProgramType::Int8
                     | ProgramType::UInt8
@@ -1201,7 +1393,13 @@ pub(super) fn copy_aggregate_fields_from(
                             &source_field,
                             element_type,
                         )?;
-                        Some(crate::kernel::cell_run_value(element_type, read))
+                        // A copied word still represents the pointer it holds.
+                        crate::kernel::eval::complete_loaded_word(
+                            crate::kernel::cell_run_value(element_type, read),
+                            source_point,
+                            &source_field,
+                        )
+                        .ok()
                     }
                     ty if ty.is_object_pointer() => {
                         // Keep the caller's entry version or the complete
@@ -1238,15 +1436,23 @@ pub(super) fn copy_aggregate_fields_from(
                             .unwrap_or_else(|| source_point.clone().for_exact_read());
                         Some(crate::kernel::AlgebraicTermNode::parameter_load_at(
                             point,
-                            source_field,
+                            source_field.clone(),
                             parameter,
                         ))
                     }
                     _ => None,
                 }
-            })();
+            })()
+            .or_else(|| {
+                crate::kernel::eval::symbolic_storage_cell_value(
+                    source_point,
+                    &source_field,
+                    element_type,
+                )
+            });
             if let Some(value) = value {
-                memory = memory.store(destination_field, value);
+                memory =
+                    memory.store_invalidating_with_context(destination_field, value, assumptions);
             }
         }
     }
@@ -1274,9 +1480,35 @@ pub(super) fn copy_aggregate_fields_from(
                 })
             })
             .collect();
-        memory = memory.store_retained_union_views(destination_union, union.size_bytes(), views);
+        memory = memory.store_retained_union_views(
+            destination_union,
+            union.size_bytes(),
+            views,
+            assumptions,
+        );
     }
     memory
+}
+
+/// The cell a copy writes for a field whose source cell holds `value`. A
+/// 64-bit word that is itself a read keeps the pointer its bytes represent, as
+/// reading the field and storing it does.
+fn copied_cell_value(
+    value: ExecutionValue,
+    source_point: &ProgramPoint,
+    source_field: &Address,
+) -> ExecutionValue {
+    let word = match value.native().as_ref() {
+        ProgramValue::Int64(bits) if bits.written_read().is_some() => {
+            ProgramValue::Int64(bits.clone())
+        }
+        ProgramValue::UInt64(bits) if bits.written_read().is_some() => {
+            ProgramValue::UInt64(bits.clone())
+        }
+        _ => return value,
+    };
+    crate::kernel::eval::complete_loaded_word(word, source_point, source_field)
+        .map_or(value, ExecutionValue::Native)
 }
 
 fn aggregate_field_load(

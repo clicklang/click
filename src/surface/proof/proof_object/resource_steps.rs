@@ -1853,8 +1853,10 @@ impl<'a> Proof<'a> {
                         &values,
                         &algebraic_values,
                         integer_values,
+                        fixed_state.result,
                     )
                 },
+                Some(&values),
                 Some(spec_definitions),
             )
         };
@@ -1903,6 +1905,27 @@ impl<'a> Proof<'a> {
             ClickType::Program(ty) => ty.to_kernel_type() == ProgramType::Int32,
             _ => false,
         };
+        // A read through an argument at a recorded state must stay at that
+        // state. Writing the argument in the parameter's place keeps it for
+        // an element read alone.
+        let recorded = arguments
+            .iter()
+            .map(|(_, argument)| {
+                crate::surface::validation::argument_names_recorded_state(argument)
+            })
+            .collect::<Vec<_>>();
+        if recorded.contains(&true)
+            && !crate::surface::validation::reads_keep_recorded_arguments(
+                &definition,
+                &recorded,
+                spec_definitions.functions,
+            )
+        {
+            return Err(self.step_error(format!(
+                "cannot open `{0}` at an argument from an earlier state: its body reads that argument by a field, a dereference or a derived pointer, which would be read in current memory; reveal the application at the earlier state instead, as in `reveal(at(point, {0}(...)))`",
+                application.name
+            )));
+        }
         let checked_body = bound_function_body(
             definition_body,
             definition.return_type(),

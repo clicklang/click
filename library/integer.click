@@ -1,26 +1,271 @@
+// Unsigned format observations are mathematical Integers. Only the exact
+// conversion owes a range proof. The wrapping conversion takes all Integers.
+function bits<T: uintn>() -> Integer;
+function modulus<T: uintn>() -> Integer;
+function max<T: uintn>() -> Integer;
+function from_integer<T: uintn>(n: Integer) -> T;
+function wrapping_from<T: uintn>(n: Integer) -> T;
+
+// Contextual arithmetic is modular even inside generic definitions.
+function wrapping_add<T: uintn>(left: T, right: T) -> T {
+    left + right
+}
+
+function wrapping_sub<T: uintn>(left: T, right: T) -> T {
+    left - right
+}
+
+function wrapping_mul<T: uintn>(left: T, right: T) -> T {
+    left * right
+}
+
+theorem add_sub_cancel<T: uintn>(x: T, y: T) {
+    ensures (x + y - y : T) == x;
+    ensures (x + y - x : T) == y;
+}
+
+theorem add_distinct<T: uintn>(base: T, a: T, b: T) {
+    requires a != b;
+    ensures (base + a : T) != (base + b : T) by {
+        deduce(a != b);
+    }
+}
+
+theorem increment_gt<T: uintn>(x: T) {
+    requires to_integer(x) < integer::max<T>();
+    ensures (x + 1 : T) > x by {
+        deduce(to_integer(x) < integer::max<T>());
+    }
+}
+
+theorem add_to_integer<T: uintn>(x: T, y: T) {
+    requires to_integer(x) + to_integer(y) < integer::modulus<T>();
+    ensures to_integer((x + y : T)) == to_integer(x) + to_integer(y) by {
+        deduce(to_integer(x) + to_integer(y) < integer::modulus<T>());
+    }
+    ensures x <= (x + y : T) by {
+        deduce(to_integer(x) + to_integer(y) < integer::modulus<T>());
+    }
+}
+
+theorem add_with_carry<T: uintn>(x: T, y: T) {
+    requires integer::modulus<T>() <= to_integer(x) + to_integer(y);
+    ensures to_integer((x + y : T)) == to_integer(x) + to_integer(y) - integer::modulus<T>() by {
+        deduce(integer::modulus<T>() <= to_integer(x) + to_integer(y));
+    }
+    ensures (x + y : T) < x by {
+        deduce(integer::modulus<T>() <= to_integer(x) + to_integer(y));
+    }
+}
+
+theorem carry_of_add_lt<T: uintn>(x: T, y: T) {
+    requires (x + y : T) < x;
+    ensures integer::modulus<T>() <= to_integer(x) + to_integer(y) by {
+        deduce((x + y : T) < x);
+    }
+}
+
+theorem subtract_to_integer<T: uintn>(x: T, y: T) {
+    requires y <= x;
+    ensures to_integer((x - y : T)) == to_integer(x) - to_integer(y) by {
+        deduce(y <= x);
+    }
+}
+
+theorem subtract_with_borrow<T: uintn>(x: T, y: T) {
+    requires x < y;
+    ensures to_integer((x - y : T)) == to_integer(x) - to_integer(y) + integer::modulus<T>() by {
+        deduce(x < y);
+    }
+    ensures (x - y : T) > x by {
+        deduce(x < y);
+    }
+}
+
+theorem multiply_to_integer<T: uintn>(x: T, y: T) {
+    requires to_integer(x) * to_integer(y) < integer::modulus<T>();
+    ensures to_integer((x * y : T)) == to_integer(x) * to_integer(y) by {
+        deduce(to_integer(x) * to_integer(y) < integer::modulus<T>());
+    }
+}
+
+theorem difference_decreases_after_increment<T: uintn>(value: T, bound: T) {
+    requires value < bound;
+    let distance: T = bound - value;
+    ensures to_integer(((0 - value) + (bound - 1) : T)) < to_integer(((0 - value) + bound : T)) by {
+        have distance >= 1 by {
+            deduce(value < bound);
+        }
+        have ((0 - value) + (bound - 1) : T) == (distance - 1 : T) by close();
+        have ((0 - value) + bound : T) == distance by close();
+        rewrite(((0 - value) + (bound - 1) : T), (distance - 1 : T));
+        rewrite(((0 - value) + bound : T), distance);
+        deduce(distance >= 1);
+    }
+}
+
+// Word equalities hold at every bit position of a single format.
+theorem and_commute<T: uintn>(a: T, b: T) {
+    ensures (a & b : T) == (b & a : T);
+}
+
+theorem and_associate<T: uintn>(a: T, b: T, c: T) {
+    ensures ((a & b) & c : T) == (a & (b & c) : T);
+}
+
+theorem or_commute<T: uintn>(a: T, b: T) {
+    ensures (a | b : T) == (b | a : T);
+}
+
+theorem and_or<T: uintn>(a: T, b: T, mask: T) {
+    ensures ((a | b) & mask : T) == ((a & mask) | (b & mask) : T);
+}
+
+theorem or_disjoint<T: uintn>(a: T, b: T) {
+    requires (a & b : T) == 0;
+    ensures (a | b : T) == (a + b : T) by {
+        deduce((a & b : T) == 0);
+    }
+}
+
+theorem mask_keep<T: uintn>(a: T, mask: T) {
+    requires (a & (~mask) : T) == 0;
+    ensures (a & mask : T) == a by {
+        deduce((a & (~mask) : T) == 0);
+    }
+}
+
+theorem xor_cancel<T: uintn>(a: T, b: T) {
+    ensures ((a ^ b) ^ b : T) == a;
+}
+
+theorem complement_to_integer<T: uintn>(a: T) {
+    ensures to_integer((~a : T)) == integer::max<T>() - to_integer(a);
+}
+
+theorem shift_zero<T: uintn>(a: T) {
+    ensures (a << 0 : T) == a;
+    ensures (a >> 0 : T) == a;
+}
+
+theorem shift_left_mul<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a << k : T) == (a * (1 << k) : T);
+}
+
+theorem shift_left_exact<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    requires to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>();
+    ensures to_integer((a << k : T)) == to_integer(a) * to_integer((1 << k : T)) by {
+        deduce(to_integer(a) * to_integer((1 << k : T)) < integer::modulus<T>());
+    }
+}
+
+theorem shift_right_div<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) == (a / (1 << k) : T);
+}
+
+theorem shift_right_le<T: uintn>(a: T, k: T) {
+    requires to_integer(k) < integer::bits<T>();
+    ensures (a >> k : T) <= a;
+}
+
+theorem quotient_remainder<T: uintn>(a: T, b: T) {
+    requires b != 0;
+    ensures to_integer(a) == to_integer((a / b : T)) * to_integer(b) + to_integer((a % b : T)) by {
+        deduce(b != 0);
+    }
+    ensures (a % b : T) < b by {
+        deduce(b != 0);
+    }
+    ensures (a / b : T) <= a by {
+        deduce(b != 0);
+    }
+}
+
+theorem and_zero<T: uintn>(x: T) {
+    ensures (x & 0 : T) == 0;
+}
+
+theorem or_zero<T: uintn>(x: T) {
+    ensures (x | 0 : T) == x;
+}
+
+theorem mask_subset<T: uintn>(base: T, large: T, small: T) {
+    requires (base & large : T) == 0;
+    requires (large & small : T) == small;
+    ensures (base & small : T) == 0 by {
+        deduce((base & large : T) == 0, (large & small : T) == small);
+    }
+}
+
+theorem mask_add_clear<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & (~mask) : T) == 0;
+    requires (tag & mask : T) == 0;
+    ensures ((base + tag) & mask : T) == base by {
+        deduce((base & (~mask) : T) == 0, (tag & mask : T) == 0);
+    }
+}
+
+theorem or_masked<T: uintn>(base: T, tag: T, mask: T) {
+    requires (base & mask : T) == 0;
+    ensures (base | (tag & mask) : T) == (base + (tag & mask) : T) by {
+        deduce((base & mask : T) == 0);
+    }
+}
+
+theorem divide_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a / b : T)) == truncating_quotient(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+
+theorem remainder_to_integer<T: uintn>(a: T, b: T) {
+    requires to_integer(b) != 0;
+    ensures to_integer((a % b : T)) == truncating_remainder(to_integer(a), to_integer(b)) by {
+        deduce(to_integer(b) != 0);
+    }
+}
+
 // Local unsigned-word laws used by explicit tagged-address proofs. Arithmetic
 // in these laws is modulo 2^64; the mask guards are stated as word equations.
-axiom uint64_and_commute(a: uint64, b: uint64) {
-    ensures (a & b) == (b & a);
+theorem uint64_and_commute(a: uint64, b: uint64) {
+    ensures (a & b) == (b & a) by {
+        apply(integer::and_commute(a, b));
+    }
 }
-axiom uint64_and_associate(a: uint64, b: uint64, c: uint64) {
-    ensures ((a & b) & c) == (a & (b & c));
+theorem uint64_and_associate(a: uint64, b: uint64, c: uint64) {
+    ensures ((a & b) & c) == (a & (b & c)) by {
+        apply(integer::and_associate(a, b, c));
+    }
 }
-axiom uint64_or_commute(a: uint64, b: uint64) {
-    ensures (a | b) == (b | a);
+theorem uint64_or_commute(a: uint64, b: uint64) {
+    ensures (a | b) == (b | a) by {
+        apply(integer::or_commute(a, b));
+    }
 }
-axiom uint64_and_or(a: uint64, b: uint64, mask: uint64) {
-    ensures ((a | b) & mask) == ((a & mask) | (b & mask));
+theorem uint64_and_or(a: uint64, b: uint64, mask: uint64) {
+    ensures ((a | b) & mask) == ((a & mask) | (b & mask)) by {
+        apply(integer::and_or(a, b, mask));
+    }
 }
 theorem uint64_and_zero(a: uint64) {
-    ensures (a & 0u64) == 0u64 by close();
+    ensures (a & 0u64) == 0u64 by {
+        apply(integer::and_zero(a));
+    }
 }
 theorem uint64_or_zero(a: uint64) {
-    ensures (a | 0u64) == a by close();
+    ensures (a | 0u64) == a by {
+        apply(integer::or_zero(a));
+    }
 }
-axiom uint64_or_disjoint(a: uint64, b: uint64) {
+theorem uint64_or_disjoint(a: uint64, b: uint64) {
     requires (a & b) == 0u64;
-    ensures (a | b) == ((a + b) as uint64);
+    ensures (a | b) == ((a + b) as uint64) by {
+        apply(integer::or_disjoint(a, b));
+    }
 }
 axiom uint64_mask_add_low(base: uint64, tag: uint64, mask: uint64) {
     requires (mask & (mask + 1u64)) == 0u64;
@@ -37,22 +282,30 @@ axiom uint64_mask_multiple(value: uint64, factor: uint64, mask: uint64) {
     requires (factor & mask) == 0u64;
     ensures ((value * factor) & mask) == 0u64;
 }
-axiom uint64_mask_keep(base: uint64, mask: uint64) {
+theorem uint64_mask_keep(base: uint64, mask: uint64) {
     requires (base & (~mask)) == 0u64;
-    ensures (base & mask) == base;
+    ensures (base & mask) == base by {
+        apply(integer::mask_keep(base, mask));
+    }
 }
-axiom uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
+theorem uint64_mask_add_clear(base: uint64, tag: uint64, mask: uint64) {
     requires ((~mask) & ((~mask) + 1u64)) == 0u64;
     requires (base & (~mask)) == 0u64;
     requires (tag & mask) == 0u64;
-    ensures ((base + tag) & mask) == base;
+    ensures ((base + tag) & mask) == base by {
+        apply(integer::mask_add_clear(base, tag, mask));
+    }
 }
-axiom uint64_add_distinct(base: uint64, a: uint64, b: uint64) {
+theorem uint64_add_distinct(base: uint64, a: uint64, b: uint64) {
     requires a != b;
-    ensures ((base + a) as uint64) != ((base + b) as uint64);
+    ensures ((base + a) as uint64) != ((base + b) as uint64) by {
+        apply(integer::add_distinct(base, a, b));
+    }
 }
-axiom uint64_add_subtract_cancel(a: uint64, b: uint64) {
-    ensures ((((a + b) as uint64) - a) as uint64) == b;
+theorem uint64_add_subtract_cancel(a: uint64, b: uint64) {
+    ensures ((((a + b) as uint64) - a) as uint64) == b by {
+        apply(integer::add_sub_cancel(a, b));
+    }
 }
 axiom uint64_or_add_low(base: uint64, tag: uint64, bits: uint64, mask: uint64) {
     requires (mask & (mask + 1u64)) == 0u64;
@@ -65,30 +318,14 @@ theorem uint64_mask_subset(base: uint64, large: uint64, small: uint64) {
     requires (base & large) == 0u64;
     requires (large & small) == small;
     ensures (base & small) == 0u64 by {
-        apply(integer::uint64_and_associate(base, large, small));
-        apply(integer::uint64_and_commute(0u64, small));
-        rewrite(small, large & small);
-        rewrite(base & (large & small), (base & large) & small);
-        rewrite(base & large, 0u64);
-        rewrite(0u64 & small, small & 0u64);
-        close();
+        apply(integer::mask_subset(base, large, small));
     }
 }
 
 theorem uint64_or_masked(base: uint64, tag: uint64, mask: uint64) {
     requires (base & mask) == 0u64;
     ensures (base | (tag & mask)) == ((base + (tag & mask)) as uint64) by {
-        have (base & (tag & mask)) == 0u64 by {
-            apply(integer::uint64_and_commute(tag, mask));
-            apply(integer::uint64_and_associate(base, mask, tag));
-            apply(integer::uint64_and_commute(0u64, tag));
-            rewrite(tag & mask, mask & tag);
-            rewrite(base & (mask & tag), (base & mask) & tag);
-            rewrite(base & mask, 0u64);
-            rewrite(0u64 & tag, tag & 0u64);
-            close();
-        }
-        apply(integer::uint64_or_disjoint(base, tag & mask));
+        apply(integer::or_masked(base, tag, mask));
     }
 }
 
@@ -103,11 +340,14 @@ axiom uint8_pointer_add_address_uint64(p: uint8*, index: uint64) {
     ensures address(p + index) == ((address(p) + index * 1u64) as uint64);
 }
 // Two pointers into one allocation, one formed from the other by an offset,
-// are that offset apart (C11 6.5.6p9).
+// are that offset apart (C11 6.5.6p9). The offset must fit in `ptrdiff_t`:
+// the signed difference never equals a larger one.
 axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
     requires p != 0 and q != 0;
     requires same_allocation(p, q);
     requires q == p + k;
+    requires k <= 9223372036854775807u64;
+    ensures defined(q - p);
     ensures to_integer(q - p) == to_integer(k);
 }
 axiom int8_pointer_add_address_int32(p: int8*, index: int32) {
@@ -395,9 +635,11 @@ axiom round_down_le(value: Integer, bound: Integer, divisor: Integer, remainder:
 
 // Neither `bound - value` nor `(bound - 1) - value` wraps under
 // `value < bound`, so the measure drops by exactly one.
-axiom uint32_difference_decreases_after_increment(value: uint32, bound: uint32) {
+theorem uint32_difference_decreases_after_increment(value: uint32, bound: uint32) {
     requires value < bound;
-    ensures to_integer((0u32 - value) + (bound - 1u32)) < to_integer((0u32 - value) + bound);
+    ensures to_integer((0u32 - value) + (bound - 1u32)) < to_integer((0u32 - value) + bound) by {
+        apply(integer::difference_decreases_after_increment(value, bound));
+    }
 }
 
 theorem int32_eq_of_le_of_not_lt(left: int32, right: int32) {
@@ -422,9 +664,9 @@ theorem int32_lt_of_le_of_ne(left: int32, right: int32) {
     }
 }
 
-// Wrapping unsigned arithmetic, the C operation itself. A specification that
-// means C's modular result writes it with these, so it keeps that meaning
-// where `+`, `-` and `*` compare exact Integers.
+// Retain the original names and bodies for existing one-step reveals.
+// New callers can use wrapping_add, wrapping_sub and wrapping_mul at any
+// unsigned format, or a type context on the expression.
 function uint32_wrapping_add(left: uint32, right: uint32) -> uint32 {
     left + right
 }
@@ -473,14 +715,7 @@ theorem negate_order(a: Integer, b: Integer) {
 theorem uint32_add_to_integer(left: uint32, right: uint32) {
     requires to_integer(left) + to_integer(right) <= 4294967295;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 + 0 <= (to_integer(left) + to_integer(right)) by {
-            apply(integer::add_le(0, to_integer(left), 0, to_integer(right)));
-            close();
-        }
-        have 0 <= (to_integer(left) + to_integer(right)) by close();
-        close();
+        apply(integer::add_to_integer(left, right));
     }
 }
 
@@ -488,107 +723,45 @@ theorem uint32_add_to_integer(left: uint32, right: uint32) {
 theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
     requires right <= left;
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
-        have to_integer(right) <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have to_integer(left) <= 4294967295 by close();
-        have to_integer(right) + -to_integer(right) <= (to_integer(left) + -to_integer(right)) by {
-            apply(integer::add_le(to_integer(right), to_integer(left), -to_integer(right), -to_integer(right)));
-            close();
-        }
-        have 0 == to_integer(right) + -to_integer(right) by close();
-        have (to_integer(left) - to_integer(right)) == (to_integer(left) + -to_integer(right)) by close();
-        have 0 <= (to_integer(left) - to_integer(right)) by {
-            apply(integer::le_substitute(to_integer(right) + -to_integer(right), (to_integer(left) + -to_integer(right)), 0, (to_integer(left) - to_integer(right))));
-            close();
-        }
-        have -to_integer(right) <= 0 by {
-            apply(integer::negate_order(0, to_integer(right)));
-            close();
-        }
-        have (to_integer(left) + -to_integer(right)) <= 4294967295 + 0 by {
-            apply(integer::add_le(to_integer(left), 4294967295, -to_integer(right), 0));
-            close();
-        }
-        have to_integer(4294967295u64) == 4294967295 + 0 by close();
-        have (to_integer(left) - to_integer(right)) <= 4294967295 by {
-            apply(integer::le_substitute((to_integer(left) + -to_integer(right)), 4294967295 + 0, (to_integer(left) - to_integer(right)), 4294967295));
-            close();
-        }
-        close();
+        apply(integer::subtract_to_integer(left, right));
     }
 }
 
 theorem uint64_add_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) + to_integer(right) <= 18446744073709551615;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 + 0 <= (to_integer(left) + to_integer(right)) by {
-            apply(integer::add_le(0, to_integer(left), 0, to_integer(right)));
-            close();
-        }
-        have 0 <= (to_integer(left) + to_integer(right)) by close();
-        close();
+        apply(integer::add_to_integer(left, right));
     }
 }
 
 theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 * to_integer(right) <= (to_integer(left) * to_integer(right)) by {
-            apply(integer::multiply_order_nonnegative(0, to_integer(left), to_integer(right)));
-            close();
-        }
-        have 0 <= (to_integer(left) * to_integer(right)) by close();
-        close();
+        apply(integer::multiply_to_integer(left, right));
     }
 }
 
 theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
     requires to_integer(right) <= to_integer(left);
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
-        have to_integer(right) <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have to_integer(left) <= 18446744073709551615 by close();
-        have to_integer(right) + -to_integer(right) <= (to_integer(left) + -to_integer(right)) by {
-            apply(integer::add_le(to_integer(right), to_integer(left), -to_integer(right), -to_integer(right)));
-            close();
-        }
-        have 0 == to_integer(right) + -to_integer(right) by close();
-        have (to_integer(left) - to_integer(right)) == (to_integer(left) + -to_integer(right)) by close();
-        have 0 <= (to_integer(left) - to_integer(right)) by {
-            apply(integer::le_substitute(to_integer(right) + -to_integer(right), (to_integer(left) + -to_integer(right)), 0, (to_integer(left) - to_integer(right))));
-            close();
-        }
-        have -to_integer(right) <= 0 by {
-            apply(integer::negate_order(0, to_integer(right)));
-            close();
-        }
-        have (to_integer(left) + -to_integer(right)) <= 18446744073709551615 + 0 by {
-            apply(integer::add_le(to_integer(left), 18446744073709551615, -to_integer(right), 0));
-            close();
-        }
-        have to_integer(18446744073709551615u64) == 18446744073709551615 + 0 by close();
-        have (to_integer(left) - to_integer(right)) <= 18446744073709551615 by {
-            apply(integer::le_substitute((to_integer(left) + -to_integer(right)), 18446744073709551615 + 0, (to_integer(left) - to_integer(right)), 18446744073709551615));
-            close();
-        }
-        close();
+        apply(integer::subtract_to_integer(left, right));
     }
 }
 
 theorem uint64_divide_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 
 theorem uint64_remainder_to_integer(left: uint64, right: uint64) {
     requires right != 0u64;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 
 theorem uint64_le_of_to_integer_le(left: uint64, right: uint64) {
@@ -649,13 +822,17 @@ theorem uint64_not_ge_of_lt(left: uint64, right: uint64) {
 theorem uint32_divide_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right));
+    ensures to_integer(left / right) == truncating_quotient(to_integer(left), to_integer(right)) by {
+        apply(integer::divide_to_integer(left, right));
+    }
 }
 
 theorem uint32_remainder_to_integer(left: uint32, right: uint32) {
     requires right != 0u32;
     requires to_integer(right) != 0;
-    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right));
+    ensures to_integer(left % right) == truncating_remainder(to_integer(left), to_integer(right)) by {
+        apply(integer::remainder_to_integer(left, right));
+    }
 }
 
 theorem uint32_to_integer_le(left: uint32, right: uint32) {
@@ -2149,67 +2326,58 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
 theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
     requires right == 0u32 or left <= 4294967295u32 / right;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
-        have 0 <= to_integer(left) by close();
-        have 0 <= to_integer(right) by close();
-        have 0 * to_integer(right) <= (to_integer(left) * to_integer(right)) by {
-            apply(integer::multiply_order_nonnegative(0, to_integer(left), to_integer(right)));
-            close();
-        }
-        have 0 <= (to_integer(left) * to_integer(right)) by close();
-        if right == 0u32 {
-            have to_integer(right) == 0 by close();
-            have (to_integer(left) * to_integer(right)) == 0 by {
-                rewrite(to_integer(right), 0);
-                close();
-            }
-            have (to_integer(left) * to_integer(right)) <= 4294967295 by {
+        have (to_integer(left) * to_integer(right)) <= 4294967295 by {
+            if right == 0u32 {
+                have to_integer(right) == 0 by close();
+                have (to_integer(left) * to_integer(right)) == 0 by {
+                    rewrite(to_integer(right), 0);
+                    close();
+                }
                 apply(integer::le_substitute(0, 4294967295, (to_integer(left) * to_integer(right)), 4294967295));
                 close();
-            }
-            close();
-        } else {
-            have to_integer(right) != 0 by close();
-            have to_integer(left) <= to_integer(4294967295u32 / right) by {
-                cases {
-                    right == 0u32 => { close(); }
-                    to_integer(left) <= to_integer(4294967295u32 / right) => { close(); }
+            } else {
+                have 0 <= to_integer(right) by close();
+                have to_integer(right) != 0 by close();
+                have to_integer(left) <= to_integer(4294967295u32 / right) by {
+                    cases {
+                        right == 0u32 => { close(); }
+                        to_integer(left) <= to_integer(4294967295u32 / right) => { close(); }
+                    }
                 }
-            }
-            have to_integer(4294967295u32 / right) == truncating_quotient(4294967295, to_integer(right)) by {
-                apply(integer::uint32_divide_to_integer(4294967295u32, right));
-                close();
-            }
-            have to_integer(left) <= truncating_quotient(4294967295, to_integer(right)) by {
-                rewrite(truncating_quotient(4294967295, to_integer(right)), to_integer(4294967295u32 / right));
-                close();
-            }
-            have 4294967295 == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
-                apply(integer::truncation_identity(4294967295, to_integer(right)));
-                close();
-            }
-            have 0 <= truncating_remainder(4294967295, to_integer(right)) by {
-                apply(integer::nonnegative_dividend_remainder(4294967295, to_integer(right)));
-                close();
-            }
-            have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
-                apply(integer::add_le((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 0, truncating_remainder(4294967295, to_integer(right))));
-                close();
-            }
-            have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 by close();
-            have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) <= 4294967295 by {
-                apply(integer::le_substitute((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0, (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
-                close();
-            }
-            have (to_integer(left) * to_integer(right)) <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) by {
-                apply(integer::multiply_order_nonnegative(to_integer(left), truncating_quotient(4294967295, to_integer(right)), to_integer(right)));
-                close();
-            }
-            have (to_integer(left) * to_integer(right)) <= 4294967295 by {
+                have to_integer(4294967295u32 / right) == truncating_quotient(4294967295, to_integer(right)) by {
+                    apply(integer::uint32_divide_to_integer(4294967295u32, right));
+                    close();
+                }
+                have to_integer(left) <= truncating_quotient(4294967295, to_integer(right)) by {
+                    rewrite(truncating_quotient(4294967295, to_integer(right)), to_integer(4294967295u32 / right));
+                    close();
+                }
+                have 4294967295 == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
+                    apply(integer::truncation_identity(4294967295, to_integer(right)));
+                    close();
+                }
+                have 0 <= truncating_remainder(4294967295, to_integer(right)) by {
+                    apply(integer::nonnegative_dividend_remainder(4294967295, to_integer(right)));
+                    close();
+                }
+                have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)) by {
+                    apply(integer::add_le((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 0, truncating_remainder(4294967295, to_integer(right))));
+                    close();
+                }
+                have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) == (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0 by close();
+                have (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) <= 4294967295 by {
+                    apply(integer::le_substitute((truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + 0, (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) + truncating_remainder(4294967295, to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
+                    close();
+                }
+                have (to_integer(left) * to_integer(right)) <= (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)) by {
+                    apply(integer::multiply_order_nonnegative(to_integer(left), truncating_quotient(4294967295, to_integer(right)), to_integer(right)));
+                    close();
+                }
                 apply(integer::le_trans((to_integer(left) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
                 close();
             }
-            close();
         }
+        apply(integer::multiply_to_integer(left, right));
     }
 }
 
@@ -3995,6 +4163,53 @@ theorem uint64_shift_left_exact(x: uint64, k: int32) {
         apply(integer::power_of_two_positive(k));
         apply(integer::multiply_order_nonnegative(0, to_integer(x), integer::power_of_two(k)));
         apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x) * integer::power_of_two(k), 18446744073709551616, 0, to_integer(x) * integer::power_of_two(k)));
+        close();
+    }
+}
+
+theorem uint64_large_is_negative(d: uint64) {
+    requires d > 9223372036854775807u64;
+    ensures (d as int64) < 0i64 by { close(); }
+}
+theorem uint64_nonnegative_signed_bound(d: uint64) {
+    requires 0i64 <= (d as int64);
+    ensures d <= 9223372036854775807u64 by {
+        if d <= 9223372036854775807u64 {
+            close();
+        } else {
+            have d > 9223372036854775807u64 by { close(); }
+            apply(integer::uint64_large_is_negative(d));
+            have false by { deduce((d as int64) < 0i64, 0i64 <= (d as int64)); }
+            close();
+        }
+    }
+}
+theorem uint64_signed_step(d: uint64, k: uint64) {
+    requires k <= d;
+    requires d <= 9223372036854775807u64;
+    ensures to_integer(((d - k) as uint64) as int64) == to_integer(d as int64) - to_integer(k) by {
+        have to_integer((d - k) as uint64) == to_integer(d) - to_integer(k) by { close(); }
+        have to_integer(((d - k) as uint64) as int64) == to_integer((d - k) as uint64) by { close(); }
+        have to_integer(d as int64) == to_integer(d) by { close(); }
+        close();
+    }
+}
+theorem uint64_subtract_sum(a: uint64, b: uint64, c: uint64, k: uint64) {
+    requires c == ((b + k) as uint64);
+    ensures ((a - c) as uint64) == ((((a - b) as uint64) - k) as uint64) by { close(); }
+}
+// Moving the lower pointer up by `k` bytes shortens the distance by `k`.
+theorem uint8_pointer_distance_after_step(p: uint8*, e: uint8*, k: uint64) {
+    requires defined(e - p);
+    requires defined(e - (p + k));
+    requires to_integer(k) <= to_integer(e - p);
+    ensures to_integer(e - (p + k)) == to_integer(e - p) - to_integer(k) by {
+        apply(integer::uint8_pointer_add_address_uint64(p, k));
+        apply(integer::uint64_nonnegative_signed_bound((address(e) - address(p)) as uint64));
+        have to_integer(((address(e) - address(p)) as uint64) as int64)
+            == to_integer((address(e) - address(p)) as uint64) by { close(); }
+        apply(integer::uint64_signed_step((address(e) - address(p)) as uint64, k));
+        apply(integer::uint64_subtract_sum(address(e), address(p), address(p + k), k));
         close();
     }
 }

@@ -152,11 +152,9 @@ pub(super) fn library_integer_parameters()
                 ) {
                     continue;
                 }
-                if let Some(integers) = super::parser::written_integer_parameters(
-                    tokens,
-                    declaration.at + 1,
-                    declaration.kind,
-                ) {
+                if let Some(integers) =
+                    super::parser::written_integer_parameters(tokens, declaration.at + 1)
+                {
                     positions.insert(resolved_name(identity, &declaration.name), integers);
                 }
             }

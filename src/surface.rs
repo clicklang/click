@@ -349,6 +349,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "uintn",
     "unfold",
     "unpack",
     "uninitialized",
@@ -373,6 +374,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "check_termination_local",
     "check_termination_component",
     "check_termination_callbacks",
+    "check_uintn",
 ];
 
 /// Stable identifiers for the documented Surface Click declaration,
@@ -1303,10 +1305,20 @@ pub struct AlgebraicMatchArm {
     body: SyntaxTerm,
 }
 
+/// Formation rules on lexical type parameters. Each bound implies
+/// Packable. Bounds never participate in the identity of an instance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TypeBound {
+    Packable,
+    Uintn,
+}
+
+type TypeBounds = BTreeMap<String, TypeBound>;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PredicateDefinition {
     name: String,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     body: SyntaxProposition,
@@ -1315,7 +1327,7 @@ pub struct PredicateDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFunctionDefinition {
     name: String,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     return_type: ClickType,
@@ -1437,7 +1449,7 @@ pub struct TheoremDefinition {
     /// Where the parser read this theorem's clauses.
     body: parser::DeclarationBody,
     name: String,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     executes: Option<TheoremExecution>,
@@ -1804,7 +1816,7 @@ impl std::fmt::Display for ContractApplication {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionType {
     value_parameter: bool,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<ClickFunctionParameterType>,
     return_type: ClickType,
@@ -3028,7 +3040,7 @@ impl Clone for TheoremDefinition {
             generic_pointer_parameters: self.generic_pointer_parameters.clone(),
             body: self.body.clone(),
             name: self.name.clone(),
-            packable_parameters: self.packable_parameters.clone(),
+            type_bounds: self.type_bounds.clone(),
             type_parameters: self.type_parameters.clone(),
             parameters: self.parameters.clone(),
             executes: self.executes.clone(),
@@ -3317,6 +3329,16 @@ pub(crate) const RUST_STR_AS_BYTES: &str = "click::rust::str::as_bytes";
 pub(crate) const RUST_STR_FROM_UTF8_UNCHECKED: &str = "click::rust::str::from_utf8_unchecked";
 
 impl SyntaxTerm {
+    /// A scalar reference names the first element behind its carrier.
+    fn reference_read(carrier: crate::kernel::BindingName) -> Self {
+        Self::Index(
+            Box::new(Self::ProgramExpression(ProgramExpression::Variable(
+                carrier,
+            ))),
+            Box::new(Self::IntegerLiteral("0".to_owned())),
+        )
+    }
+
     fn signed_literal(value: impl Into<i128>) -> Self {
         let value = value.into();
         let magnitude = Self::IntegerLiteral(value.unsigned_abs().to_string());
@@ -3756,6 +3778,76 @@ struct RecordedHistoryMark(Option<std::sync::Arc<RecordedStateChange>>);
 
 type RecordedCallResults = crate::persistent::PersistentMap<usize, RetainedProgramValue>;
 
+/// Why a point inside a loop names no one state after it.
+#[derive(Clone, Copy)]
+struct AmbiguousExitPoint {
+    loop_index: usize,
+    /// The ways out of the loop, and how many of them recorded the point.
+    paths: usize,
+    recorded: usize,
+}
+
+/// The loops this path entered a pass of by stepping, in the order it first
+/// entered them. Reaching the header of one of them again is a return, not a
+/// new entry. A return ends the entries made after it: those loops are inside
+/// the pass that ended, and the next pass enters them anew.
+#[derive(Clone, Default)]
+struct SteppedLoops {
+    order_of: crate::persistent::PersistentMap<usize, usize>,
+    by_order: crate::persistent::PersistentMap<usize, usize>,
+    /// The loops whose header the path has come back to, for the refusal of
+    /// their entry's name while it has no state.
+    returned: crate::persistent::PersistentMap<usize, ()>,
+}
+
+impl SteppedLoops {
+    fn contains(&self, loop_index: usize) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.order_of.contains_key(&loop_index)
+    }
+
+    fn enter(&mut self, loop_index: usize) {
+        if self.contains(loop_index) {
+            return;
+        }
+        let order = self.by_order.last().map_or(0, |(last, _)| last + 1);
+        self.order_of.insert(loop_index, order);
+        self.by_order.insert(order, loop_index);
+    }
+
+    /// The loops entered, and those returned to, on either of two paths that
+    /// join. The diffs skip what the paths share.
+    fn merged_with(&self, other: &Self) -> Self {
+        let mut merged = self.clone();
+        for (_, loop_index, _) in other.by_order.diff(&self.by_order) {
+            if let Some(loop_index) = loop_index {
+                merged.enter(*loop_index);
+            }
+        }
+        for (loop_index, returned, _) in other.returned.diff(&self.returned) {
+            if returned.is_some() {
+                merged.returned.insert(*loop_index, ());
+            }
+        }
+        merged
+    }
+
+    /// Each entry is removed once, so this costs what the ended pass entered.
+    fn return_to(&mut self, loop_index: usize) {
+        let Some(&order) = self.order_of.get(&loop_index) else {
+            return;
+        };
+        self.returned.insert(loop_index, ());
+        while let Some((&last, &inner)) = self.by_order.last()
+            && last > order
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            self.by_order.remove(&last);
+            self.order_of.remove(&inner);
+        }
+    }
+}
+
 /// Points one path recorded at a range of regions, with their call results.
 #[derive(Clone, Default)]
 struct RecordedRegionPoints {
@@ -3955,14 +4047,15 @@ struct RecordedStates {
     /// Prelowered result steps retain their result table at each citable
     /// state. An `at` expression selects a table by its program point.
     call_result_snapshots: imbl::OrdMap<ProgramPointSelector, RecordedCallResults>,
-    /// The points inside a loop that left at several places, by the loop
-    /// and its number of leaving paths: each path recorded the point at its
-    /// own state, so after the loop the name has no one state.
-    ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
+    /// The points inside a loop with several ways out, by the loop and its
+    /// ways out: after the loop such a name has no one state.
+    ambiguous_exit_points:
+        crate::persistent::PersistentMap<ProgramPointSelector, AmbiguousExitPoint>,
     /// The points a branch join dropped, by why: recorded on one arm only,
     /// or by both arms each at its own state. A read of one after the join
     /// is refused naming the join, not as a point never reached.
     join_dropped_points: crate::persistent::PersistentMap<ProgramPointSelector, JoinDroppedPoint>,
+    stepped_loops: SteppedLoops,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
     /// A typed program expression must lower to the recorded carrier as well as the word.
     machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
@@ -4243,6 +4336,7 @@ impl Default for RecordedStates {
             call_result_snapshots: imbl::OrdMap::new(),
             ambiguous_exit_points: crate::persistent::PersistentMap::default(),
             join_dropped_points: crate::persistent::PersistentMap::default(),
+            stepped_loops: SteppedLoops::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
             machine_call_results: Default::default(),
             read_event_results: Default::default(),
@@ -4699,6 +4793,7 @@ impl RecordedStates {
             })),
             loop_labels: self.loop_labels.clone(),
             source_layout: self.source_layout.clone(),
+            stepped_loops: self.stepped_loops.clone(),
             loop_iterations: self.loop_iterations.clone(),
             loop_iteration_variables: self.loop_iteration_variables.clone(),
             // Shared states retain their own binding scopes.
@@ -5119,16 +5214,50 @@ impl RecordedStates {
         points
     }
 
-    /// Notes that loop `loop_index` left on several paths, which recorded
-    /// these points: each at its own state, so none is recorded here and a
-    /// read of one is refused naming the paths.
+    /// Notes that loop `loop_index` has several ways out, which recorded
+    /// these points: no one state is each point's after the loop, so none is
+    /// recorded here and a read of one is refused naming the paths.
     fn record_ambiguous_exit_points(&mut self, loop_index: usize, paths: &[RecordedRegionPoints]) {
+        let mut recorded = BTreeMap::<&ProgramPointSelector, usize>::new();
         for points in paths {
             for (selector, _, _) in &points.retained_states {
                 crate::instrumentation::record_deterministic_work(1);
-                self.ambiguous_exit_points
-                    .insert(selector.clone(), (loop_index, paths.len()));
+                *recorded.entry(selector).or_insert(0) += 1;
             }
+        }
+        for (selector, recorded) in recorded {
+            self.ambiguous_exit_points.insert(
+                selector.clone(),
+                AmbiguousExitPoint {
+                    loop_index,
+                    paths: paths.len(),
+                    recorded,
+                },
+            );
+        }
+    }
+
+    /// Notes that this path starts a pass of loop `loop_index` by stepping.
+    fn enter_stepped_pass(&mut self, loop_index: usize) {
+        self.stepped_loops.enter(loop_index);
+    }
+
+    /// The loop whose entry `selector` is, as `loop(i).entry` or as its
+    /// statement's entry.
+    fn entered_loop(&self, selector: &ProgramPointSelector) -> Option<usize> {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Entry,
+        }) = selector
+        else {
+            return None;
+        };
+        match region {
+            CodeRegionRef::Loop(index) => Some(*index),
+            CodeRegionRef::Region(index) => {
+                self.source_layout.as_ref()?.loop_index_at_header(*index)
+            }
+            _ => None,
         }
     }
 
@@ -5136,6 +5265,15 @@ impl RecordedStates {
     /// several paths, or after a branch join that dropped it, when that is
     /// the reason.
     fn unavailable_point_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+        if let Some(loop_index) = self.entered_loop(&self.recorded_spelling(selector.clone()))
+            && self.stepped_loops.returned.contains_key(&loop_index)
+        {
+            let ProgramPointSelector::ProgramPoint(point) = selector;
+            return Some(format!(
+                "`{}` names no one state: this path stepped a pass of `loop({loop_index})` and came back to its header; name the point before the loop another way, such as the exit of the statement before it",
+                crate::surface::diagnostics::describe_program_point_ref(point)
+            ));
+        }
         if let Some(dropped) = self.join_dropped_points.get(selector) {
             let named = match selector {
                 ProgramPointSelector::ProgramPoint(point) => format!(
@@ -5152,12 +5290,22 @@ impl RecordedStates {
                 ),
             });
         }
-        let (loop_index, paths) = self.ambiguous_exit_points.get(selector)?;
+        let AmbiguousExitPoint {
+            loop_index,
+            paths,
+            recorded,
+        } = self.ambiguous_exit_points.get(selector)?;
         let ProgramPointSelector::ProgramPoint(point) = selector;
-        Some(format!(
-            "`loop({loop_index})` left on {paths} paths, and each recorded `{}` at its own state, so after the loop it names no one state; a fact every leaving path states about that point is kept after the loop, so state what you need on each path before it leaves",
-            crate::surface::diagnostics::describe_program_point_ref(point)
-        ))
+        let named = crate::surface::diagnostics::describe_program_point_ref(point);
+        Some(if recorded < paths {
+            format!(
+                "`loop({loop_index})` can be left on {paths} paths, and only {recorded} of them recorded `{named}`, so after the loop it names no one state; read it inside the loop, or state what you need after the loop as an invariant that also holds where a `break` leaves"
+            )
+        } else {
+            format!(
+                "`loop({loop_index})` left on {paths} paths, and each recorded `{named}` at its own state, so after the loop it names no one state; a fact every leaving path states about that point is kept after the loop, so state what you need on each path before it leaves"
+            )
+        })
     }
 
     /// Records points another path recorded, as `recorded_since` returned
@@ -6681,6 +6829,15 @@ impl RecordedStates {
         state: ExecutionState,
     ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
+        // The path is back at the header of a loop it already entered a pass
+        // of, so the entry's name has no one state from here on.
+        if let Some(loop_index) = self.entered_loop(&selector) {
+            if self.stepped_loops.contains(loop_index) {
+                self.stepped_loops.return_to(loop_index);
+                return self.remove(&selector);
+            }
+            self.stepped_loops.returned.remove(&loop_index);
+        }
         self.ambiguous_exit_points.remove(&selector);
         self.join_dropped_points.remove(&selector);
         self.scope_at
@@ -6917,6 +7074,9 @@ impl RecordedStates {
                 common.record_loop_iterations_root(*index, iterations.clone());
             }
         }
+        // An entry both arms recorded is no return of the joined path, so the
+        // merged marks go in once the points are.
+        common.stepped_loops = SteppedLoops::default();
         for selector in changed {
             match (self.get(&selector), other.get(&selector)) {
                 (Some(left), Some(right))
@@ -6984,6 +7144,7 @@ impl RecordedStates {
                 }
             }
         }
+        common.stepped_loops = self.stepped_loops.merged_with(&other.stepped_loops);
         Some(common)
     }
 
@@ -7283,6 +7444,19 @@ impl From<SpecExpression> for SpecBinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SpecElaborationContext {
     values: PersistentBinderMap<SpecBinding>,
+    /// The shared index before entering this term's lexical bindings.
+    /// A qualified program reference still reads the selected state's name.
+    program_values: Option<PersistentBinderMap<SpecBinding>>,
+    /// The array references and array states of those same names, set with
+    /// `program_values`: a qualified pointer reads where its own array does.
+    program_arrays: Option<(
+        PersistentBinderMap<SpecArrayRef>,
+        PersistentBinderMap<SpecPoint>,
+    )>,
+    /// The names a specification `let`, match arm or C-valued fold around
+    /// this term binds by name when the kernel evaluates it. Such a binder
+    /// captures a program variable that is lowered to its bare name.
+    captured_names: PersistentBinderMap<()>,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
@@ -7299,6 +7473,12 @@ struct SpecElaborationContext {
     /// binding that names another state appears here, so an ordinary array
     /// name keeps reading at `current_point` and carries no state.
     array_points: PersistentBinderMap<SpecPoint>,
+    /// This is the body of a predicate opened from its recorded arguments,
+    /// whose arrays are at different states, or a predicate such a body
+    /// applies. Every array parameter then names its
+    /// state, and a read through a pointer that starts from none of them is
+    /// refused: the state its pointer belongs to is not known.
+    arrays_at_different_states: bool,
     current_point: SpecPoint,
     current_loop_entry: Option<usize>,
     function_contract: bool,
@@ -7335,11 +7515,15 @@ impl Default for SpecElaborationContext {
     fn default() -> Self {
         Self {
             values: PersistentBinderMap::default(),
+            program_values: None,
+            program_arrays: None,
+            captured_names: PersistentBinderMap::default(),
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
             resource_values: PersistentBinderMap::default(),
             array_points: PersistentBinderMap::default(),
+            arrays_at_different_states: false,
             current_point: SpecPoint::Current,
             current_loop_entry: None,
             at_function_entry: false,
@@ -7358,6 +7542,21 @@ impl Default for SpecElaborationContext {
 }
 
 impl SpecElaborationContext {
+    fn under_lexical_binding(&self) -> Self {
+        let mut inner = self.clone();
+        if inner.program_values.is_none() {
+            inner.program_values = Some(self.values.clone());
+            inner.program_arrays = Some((self.array_refs.clone(), self.array_points.clone()));
+        }
+        inner
+    }
+
+    /// Bind `name` as a binder the kernel evaluates by name.
+    fn bind_by_name(&mut self, name: &SurfaceBinder, ty: Option<InterfaceType>) {
+        self.values.insert(name, SpecBinding::Variable(ty));
+        self.captured_names.insert(name, ());
+    }
+
     fn with_current_point(current_point: SpecPoint) -> Self {
         Self {
             current_point,
@@ -7371,6 +7570,7 @@ impl SpecElaborationContext {
     /// context reads, as the predicate applied here would.
     fn state_only(&self) -> Self {
         Self {
+            arrays_at_different_states: self.arrays_at_different_states,
             current_point: self.current_point.clone(),
             current_loop_entry: self.current_loop_entry,
             function_contract: self.function_contract,
@@ -7400,6 +7600,48 @@ impl SpecElaborationContext {
         }
     }
 
+    /// Ends every outer meaning of `name`, in every per-name map: call it
+    /// before binding `name` inside this context, so that a binder that
+    /// reuses a name inherits nothing from it.
+    fn shadow(&mut self, name: &binders::SurfaceBinder) {
+        let Self {
+            values,
+            integer_values,
+            algebraic_values,
+            array_refs,
+            resource_values,
+            array_points,
+            proof_local_values,
+            // The program's own names from outside the binders. A qualified
+            // reference still reads them, so a binder does not end them.
+            program_values: _,
+            program_arrays: _,
+            // The kernel's own binders, which still enclose the term.
+            captured_names: _,
+            // Not keyed by name. A new map must be named here to compile.
+            arrays_at_different_states: _,
+            current_point: _,
+            current_loop_entry: _,
+            function_contract: _,
+            at_function_entry: _,
+            reference_state: _,
+            call_result_point: _,
+            contract_result_in_scope: _,
+            at_exceptional_exit: _,
+            contract_result: _,
+            contract_exception_type: _,
+            checking_definedness: _,
+            hides_declarations: _,
+        } = self;
+        values.remove(name);
+        integer_values.remove(name);
+        algebraic_values.remove(name);
+        array_refs.remove(name);
+        resource_values.remove(name);
+        array_points.remove(name);
+        proof_local_values.remove(name);
+    }
+
     fn for_function_contract() -> Self {
         Self {
             function_contract: true,
@@ -7410,16 +7652,21 @@ impl SpecElaborationContext {
     fn old_state(
         &self,
         entry_values: &ProgramValueBindings,
-        entry: Option<&crate::kernel::ProgramPoint>,
+        entry: Option<&ExecutionState>,
+        current: Option<&ExecutionState>,
     ) -> Result<Self, String> {
         if self.function_contract {
             return Ok(Self {
                 values: self.values.clone(),
+                program_values: self.program_values.clone(),
+                program_arrays: self.program_arrays.as_ref().map(|_| Default::default()),
+                captured_names: self.captured_names.clone(),
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
                 resource_values: self.resource_values.clone(),
                 array_points: PersistentBinderMap::default(),
+                arrays_at_different_states: self.arrays_at_different_states,
                 current_point: SpecPoint::FunctionEntry,
                 current_loop_entry: None,
                 function_contract: true,
@@ -7446,12 +7693,25 @@ impl SpecElaborationContext {
             })
             .collect::<BinderMap<_>>();
 
+        // `program::name` reads the entry's own bindings, without the binders
+        // around it.
+        let program_values = self.program_values.is_some().then(|| {
+            values
+                .iter()
+                .map(|(name, value)| (name, value.clone()))
+                .collect()
+        });
+
         // A `let` name the proof holds as an expression reads the same at
         // the entry. A name the entry records is a local, and a parameter's
         // binding in a proof is that local, not its argument: letting it win
         // here read `old(n)` as the current `n` once the body had reassigned
         // it, while the contract's `old(n)` correctly read the argument.
-        for (name, value) in &self.values {
+        let mut bound_here = self.values.clone();
+        if let Some(current) = current {
+            lowering::drop_locals_naming_another_object(&mut bound_here, entry, current);
+        }
+        for (name, value) in &bound_here {
             if !values.contains_key(&name) {
                 values.insert(name.clone(), value.clone());
             }
@@ -7466,12 +7726,16 @@ impl SpecElaborationContext {
                 .iter()
                 .map(|(name, value)| (name, value.clone()))
                 .collect(),
+            program_values,
+            program_arrays: self.program_arrays.as_ref().map(|_| Default::default()),
+            captured_names: self.captured_names.clone(),
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
             resource_values: self.resource_values.clone(),
             array_points: PersistentBinderMap::default(),
-            current_point: SpecPoint::At(entry.clone()),
+            arrays_at_different_states: self.arrays_at_different_states,
+            current_point: SpecPoint::At(entry.program_point()),
             current_loop_entry: None,
             function_contract: false,
             at_function_entry: true,
@@ -7659,7 +7923,12 @@ impl ContractSegment {
                 fields.first().map(|(_, ty)| ty.byte_width())
             }
             ContractSegmentSurface::RecordRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            // A type parameter's size is not the range's to give: the
+            // definitions in scope say whether its pointers step.
+            ContractSegmentSurface::Range { .. } => self
+                .element_type
+                .filter(|ty| !matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size()))
+                .map(ProgramType::byte_width),
             ContractSegmentSurface::Object(layout)
             | ContractSegmentSurface::ObjectPlace { layout, .. } => {
                 // The parser represents a zero-sized object as 0..0 in bytes.
@@ -7960,6 +8229,7 @@ pub enum ProofTactic {
     /// The parser reads its written `close()` as `Close`.
     CloseUnreachable,
     CloseByFact,
+    CheckUintn(Vec<SyntaxProposition>),
     ArithmeticUsing(Vec<SyntaxProposition>),
     /// An internal introduction step used while building a checked scope.
     Intro,
@@ -8058,6 +8328,7 @@ pub enum SimpleTactic {
     Witness,
     LetSatisfy,
     Termination,
+    CheckUintn,
     CloseByFact,
     Intro,
     Enumerate,
@@ -8415,6 +8686,12 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("check_uintn"),
+        id: "check-uintn",
+        syntax: "check_uintn(",
+        class: "simple",
+    },
+    PublicTacticForm {
         builtin_name: Some("deduce"),
         id: "deduce",
         syntax: "deduce(",
@@ -8607,6 +8884,7 @@ impl ProofTactic {
             Self::CloseByFact | Self::CloseUnreachable => {
                 TacticClass::Simple(SimpleTactic::CloseByFact)
             }
+            Self::CheckUintn(_) => TacticClass::Simple(SimpleTactic::CheckUintn),
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
             Self::Intro | Self::IntroAs(_) | Self::IntroBinder(_) => {
@@ -8655,12 +8933,52 @@ impl SmartTactic {
     }
 }
 
+/// A step's implicit goal is available only when execution reaches it.
+/// The saved expansion environment belongs to the source location, not
+/// to the proof syntax compared, printed or recorded in certificates.
+#[derive(Clone)]
+pub struct StepBody {
+    tactics: Vec<ProofTactic>,
+    scope: Option<std::sync::Arc<validation::StepScope>>,
+}
+
+impl From<Vec<ProofTactic>> for StepBody {
+    fn from(tactics: Vec<ProofTactic>) -> Self {
+        Self {
+            tactics,
+            scope: None,
+        }
+    }
+}
+
+impl std::ops::Deref for StepBody {
+    type Target = [ProofTactic];
+
+    fn deref(&self) -> &Self::Target {
+        &self.tactics
+    }
+}
+
+impl std::fmt::Debug for StepBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.tactics.fmt(f)
+    }
+}
+
+impl PartialEq for StepBody {
+    fn eq(&self, other: &Self) -> bool {
+        self.tactics == other.tactics
+    }
+}
+
+impl Eq for StepBody {}
+
 /// The proofs written on a `step` for the obligations its fast path leaves
 /// open (`docs/reference/tactics/index.md`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StepProof {
     /// `step() by ...`: the body proves the one remaining obligation.
-    By(Vec<ProofTactic>),
+    By(StepBody),
     /// `step() { requires P by ...; }`: each entry proves the obligation `P`
     /// states.
     Requires(Vec<StepRequirement>),
@@ -10136,7 +10454,13 @@ fn binding_pointer_type(
 struct SpecDefinitions<'a> {
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
-    packable_parameters: &'a BTreeSet<String>,
+    type_bounds: &'a TypeBounds,
+    /// The type parameters whose pointers step by the stand-in width: those a
+    /// generic theorem being checked has a `T*` parameter for. The theorem's
+    /// uses at another width of these are restricted
+    /// ([`proof::element_size_use`]), so a pointer to any other type
+    /// parameter, such as one a datatype holds, has no stride.
+    stand_in_elements: &'a BTreeSet<String>,
     resources: Option<&'a ResourceEnvironment>,
     record_sizes: &'a BTreeMap<ProgramType, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
@@ -10148,22 +10472,25 @@ struct SpecDefinitions<'a> {
 
 /// The struct sizes of a context that declares no C structs.
 static NO_RECORD_SIZES: BTreeMap<ProgramType, u32> = BTreeMap::new();
-static NO_PACKABLE_PARAMETERS: BTreeSet<String> = BTreeSet::new();
+static NO_TYPE_BOUNDS: TypeBounds = TypeBounds::new();
+static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
     /// Check the domain before instantiating an explicit or inferred call.
-    fn check_packable_arguments(
+    fn check_type_arguments(
         self,
-        bounds: &BTreeSet<String>,
+        bounds: &TypeBounds,
         substitution: &generics::TypeSubstitution,
     ) -> Result<(), String> {
-        for parameter in bounds {
-            let ty = substitution
-                .get(parameter)
-                .ok_or_else(|| format!("unresolved type parameter `{parameter}`"))?;
-            generics::check_packable(ty, self.functions.datatypes()?, self.packable_parameters)?;
+        if bounds.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        generics::check_bounds(
+            bounds,
+            substitution,
+            self.functions.datatypes()?,
+            self.type_bounds,
+        )
     }
 
     /// Definitions for a file whose C structs have `record_sizes`. Every
@@ -10176,7 +10503,8 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
-            packable_parameters: &NO_PACKABLE_PARAMETERS,
+            type_bounds: &NO_TYPE_BOUNDS,
+            stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
             record_sizes,
@@ -10199,7 +10527,8 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
-            packable_parameters: &NO_PACKABLE_PARAMETERS,
+            type_bounds: &NO_TYPE_BOUNDS,
+            stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
             record_sizes: &NO_RECORD_SIZES,
@@ -10272,6 +10601,21 @@ impl<'a> SpecDefinitions<'a> {
                         tag.name()
                     )
                 })?
+            }
+            ProgramType::Parameter(parameter)
+                if !(parameter.has_abstract_size()
+                    && self.stand_in_elements.contains(parameter.name())) =>
+            {
+                let name = parameter.name();
+                return Err(if parameter.has_abstract_size() {
+                    format!(
+                        "a pointer to the type parameter `{name}` has no known step: the size of `{name}` differs between its instances"
+                    )
+                } else {
+                    format!(
+                        "a pointer to `{name}` has no known step: Click does not know the size of `{name}`"
+                    )
+                });
             }
             _ => ty.byte_width(),
         };
@@ -11171,6 +11515,8 @@ struct ReportDetail {
     /// `goal:` line when no unresolved requirement carries it. Diagnostics
     /// only: no planner reads it.
     goal: Option<Proposition>,
+    /// What the source can write instead, for the report's last `help:` line.
+    help: Option<&'static str>,
     /// A written goal whose lowering had not completed when search stopped.
     written_goal: Option<String>,
     /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
@@ -12779,6 +13125,29 @@ impl StructuralClause {
         &self.items
     }
 
+    /// Whether an invariant or the `decreases` measure reads a value at this
+    /// loop's own entry.
+    fn reads_own_entry(&self) -> bool {
+        let own = |selector: &ProgramPointSelector| {
+            let ProgramPointSelector::ProgramPoint(point) = selector;
+            point.kind == ProgramPointKind::Entry
+                && match (&point.region, &self.region) {
+                    (CodeRegionRef::Loop(index), CodeRegion::Loop(own)) => index == own,
+                    (CodeRegionRef::Label(label), _) => self.label.as_ref() == Some(label),
+                    _ => false,
+                }
+        };
+        self.items
+            .iter()
+            .any(|item| validation::proposition_contains_at_expression_where(&own, &item.claim))
+            || self.decreases.as_ref().is_some_and(|measure| {
+                measure
+                    .components()
+                    .iter()
+                    .any(|component| validation::contains_at_expression_where(&own, component))
+            })
+    }
+
     /// The region's declared resource clauses, in source order.
     pub fn resources(&self) -> &[ResourceClause] {
         &self.resources
@@ -13731,6 +14100,9 @@ impl ClickError {
         {
             context.push(format!("goal: {goal}"));
         }
+        if let Some(help) = self.report_detail.as_ref().and_then(|detail| detail.help) {
+            context.push(format!("help: {help}"));
+        }
         (report, context)
     }
 
@@ -14462,6 +14834,16 @@ impl ClickError {
 
     pub(crate) fn with_context(self, prefix: impl AsRef<str>) -> Self {
         self.with_prefix(format!("{}: ", prefix.as_ref()))
+    }
+
+    /// Adds a `help:` line to the report when a requirement the source stated
+    /// was not proved; other errors are returned unchanged.
+    pub(in crate::surface) fn with_unproved_requirement_help(mut self, help: &'static str) -> Self {
+        if self.unresolved_requirement.is_some() {
+            std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).help = Some(help);
+            self.rendered = std::sync::OnceLock::new();
+        }
+        self
     }
 
     pub(crate) fn with_prefix(self, prefix: impl AsRef<str>) -> Self {

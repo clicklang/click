@@ -103,6 +103,8 @@ struct SpecScope<'a> {
     /// Lexical machine values keep their shared producer identity. Native C
     /// locals remain in `state`; only explicitly selected native consumers export.
     values: Option<&'a crate::persistent::PersistentMap<BindingName, KernelTerm>>,
+    /// The symbolic int32 folds whose bodies enclose this scope.
+    fold_binders: Option<&'a bindings::FoldBinders>,
 }
 
 static NO_ALGEBRAIC_BINDINGS: BTreeMap<BindingName, AlgebraicTerm> = BTreeMap::new();
@@ -118,6 +120,7 @@ impl<'a> SpecScope<'a> {
             loop_entry_state,
             algebraic_bindings,
             values: None,
+            fold_binders: None,
         }
     }
 
@@ -1030,6 +1033,20 @@ fn lower_spec_proposition_at_state_without_range_guards_in(
     // symbolic summary; the contained ranges supply its validity conditions.
     // Separation retains its range-validity conjuncts even in a resource
     // definition: folding establishes them and observing may expose them.
+    if let SpecProposition::ResourceViewable {
+        point: memory,
+        resource,
+    } = proposition
+    {
+        return lower_spec_resource_viewable_at_state_in(
+            SpecScope::unbound(state, loop_entry_state),
+            memory,
+            resource,
+            assumptions,
+            budget,
+            false,
+        );
+    }
     let SpecProposition::MemoryLoadable {
         point: memory,
         base,
@@ -1272,7 +1289,8 @@ fn path_conjuncts(path: &SpecPropositionPath) -> usize {
 /// The path facts of a side read only where `guard` holds. Its logical read
 /// equations stay facts, being consequences of the values read; every other
 /// condition its evaluation selected is owed where the guard holds, as its
-/// obligations are.
+/// obligations are. A certified consequence of those conditions is neither
+/// owed nor kept, since it holds only where they do.
 fn guard_right_facts(
     guard: &Proposition,
     facts: &ExecutionFacts,
@@ -1284,7 +1302,7 @@ fn guard_right_facts(
     obligations.extend(
         facts
             .iter()
-            .filter(|fact| !fact.is_logical_read_equation())
+            .filter(|fact| !fact.is_logical_read_equation() && !fact.is_certified())
             .map(|fact| {
                 ProofObligation::evaluation_domain(Proposition::Implies(
                     Box::new(guard.clone()),
@@ -1717,37 +1735,14 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
         SpecProposition::ResourceViewable {
             point: memory,
             resource,
-        } => {
-            let seen_memory;
-            let (memory, memory_point) = match memory {
-                SpecPoint::Current => (scope.state.memory(), scope.state.memory_point()),
-                SpecPoint::FunctionEntry | SpecPoint::LoopEntry => match scope.loop_entry_state {
-                    Some(entry) => (entry.memory(), entry.memory_point()),
-                    None => return Ok(Vec::new()),
-                },
-                SpecPoint::At(point) => {
-                    seen_memory = point.seen_memory();
-                    (seen_memory.memory(), point.path_link().clone())
-                }
-            };
-            let mut paths = Vec::new();
-            for (resource, facts, obligations) in
-                evaluate_spec_resource_at_state_in(scope, resource, assumptions, budget)?
-            {
-                paths.push(SpecPropositionPath {
-                    conjuncts: None,
-                    introductions: Vec::new(),
-                    proposition: crate::kernel::resource_viewable(
-                        memory,
-                        memory_point.clone(),
-                        resource,
-                    ),
-                    facts,
-                    obligations,
-                });
-            }
-            Ok(paths)
-        }
+        } => lower_spec_resource_viewable_at_state_in(
+            scope,
+            memory,
+            resource,
+            assumptions,
+            budget,
+            true,
+        ),
         SpecProposition::ResourceContains { parent, child } => {
             lower_spec_resource_relation_at_state_in(
                 scope,
@@ -1779,6 +1774,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             true,
         ),
         SpecProposition::Defined(expression) => {
+            let unevaluated_before = budget.unevaluated_spec_paths;
             let mut checked = SpecEvaluation::checked(budget);
             checked.program_definedness = true;
             let context = definedness_context(assumptions);
@@ -1788,15 +1784,10 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 &context,
                 &mut checked,
             )?;
-            // A path the kernel refused for its own reasons is neither
-            // defined nor undefined C. Lower no proposition, so lowering
-            // reports the internal error instead of `false`.
-            if paths.is_empty()
-                && matches!(
-                    checked.budget.dropped_runtime_error,
-                    Some(RuntimeError::InternalRefusal { .. })
-                )
-            {
+            // A path the kernel could not evaluate is neither defined nor
+            // undefined C. Lower no proposition, so lowering reports the
+            // error instead of a definedness claim without that path.
+            if checked.budget.unevaluated_spec_paths != unevaluated_before {
                 return Ok(Vec::new());
             }
             Ok(vec![SpecPropositionPath {
@@ -1839,9 +1830,23 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
                 .filter_map(|fact| {
                     drop_verified_load_definition_conjuncts(fact.proposition().clone())
                 })
-                .chain(path.obligations.into_iter().filter_map(|obligation| {
-                    drop_verified_load_definition_conjuncts(obligation.proposition().clone())
-                }))
+                .chain(
+                    path.obligations
+                        .into_iter()
+                        // An opaque pointer distance is owed and then kept as a
+                        // path fact; the claim states it once.
+                        .filter(|obligation| {
+                            crate::kernel::assumptions::pointer_distance_pointers(
+                                obligation.proposition(),
+                            )
+                            .is_none()
+                        })
+                        .filter_map(|obligation| {
+                            drop_verified_load_definition_conjuncts(
+                                obligation.proposition().clone(),
+                            )
+                        }),
+                )
                 .collect(),
         )
     });
@@ -2781,6 +2786,7 @@ fn evaluate_spec_integer_range_fold_indices_in(
                     if start_path.value.program_type() != expected
                         || end_path.value.program_type() != expected
                     {
+                        budget.count_unevaluated_spec_path();
                         continue;
                     }
                     let index = IntegerFoldIndexResult {
@@ -3177,6 +3183,7 @@ fn lower_spec_algebraic_comparison_at_state_in(
         };
         for right_path in right_paths {
             if left_path.value.algebraic_type() != right_path.value.algebraic_type() {
+                budget.count_unevaluated_spec_path();
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -3335,6 +3342,61 @@ fn evaluate_spec_algebraic_call_in(
     Ok(paths
         .into_iter()
         .map(|(arguments, facts, mut obligations)| {
+            use crate::kernel::machine_integer::uintn::Operator as Unsigned;
+            if let Some((Unsigned::ShiftLeft | Unsigned::ShiftRight, parameter)) =
+                Unsigned::from_name(name)
+                && let [_, count] = arguments.as_slice()
+            {
+                // The count is an unsigned word of this exact format.
+                // Its lower bound follows from the type. Its upper bound
+                // remains an obligation even for a shift of zero.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let count = count.clone().into_typed_call_operand().0;
+                let reading = |op: Unsigned, operands| {
+                    let signature = op.signature(parameter).expect("unsigned observation");
+                    SharedIntegerTerm::from_root(
+                        KernelTerm::call(&signature, operands).expect("typed unsigned observation"),
+                    )
+                };
+                let valid = StoredConditionTerm::integer_comparison(
+                    IntegerComparisonOperator::LessThan,
+                    reading(Unsigned::Observe, vec![count]),
+                    reading(Unsigned::Bits, Vec::new()),
+                );
+                retain_required_integer_obligation(
+                    &mut obligations,
+                    assumptions,
+                    Proposition::condition_is(valid, true),
+                );
+            }
+            if let Some((Unsigned::Exact, parameter)) = Unsigned::from_name(name)
+                && let [SpecCallArgument::Native(PureFunctionArgument::Integer(value))] =
+                    arguments.as_slice()
+            {
+                // As for concrete conversions, retain both range obligations.
+                // Knowing the carrier never discharges either side by itself.
+                use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+                let signature = Unsigned::Modulus
+                    .signature(parameter)
+                    .expect("modulus signature");
+                let modulus = SharedIntegerTerm::from_root(
+                    KernelTerm::call(&signature, Vec::new()).expect("nullary modulus"),
+                );
+                for (op, bound) in [
+                    (
+                        IntegerComparisonOperator::GreaterEqual,
+                        IntegerTerm::constant_i64(0).into(),
+                    ),
+                    (IntegerComparisonOperator::LessThan, modulus),
+                ] {
+                    let claim = StoredConditionTerm::integer_comparison(op, value.clone(), bound);
+                    retain_required_integer_obligation(
+                        &mut obligations,
+                        assumptions,
+                        Proposition::condition_is(claim, true),
+                    );
+                }
+            }
             if name == "to_nat"
                 && let Some(SpecCallArgument::Native(PureFunctionArgument::Integer(value))) =
                     arguments.first()
@@ -4241,6 +4303,7 @@ fn lower_spec_sequence_membership_at_state_in(
                 .ty()
                 .accepts(element_path.value.program_type())
             {
+                budget.count_unevaluated_spec_path();
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4463,6 +4526,7 @@ fn lower_spec_sequence_comparison_at_state_in(
             evaluate_spec_sequence_at_state_in(scope, right, &right_assumptions, budget, retain)?
         {
             if left_path.value.ty().common(right_path.value.ty()).is_none() {
+                budget.count_unevaluated_spec_path();
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4736,6 +4800,7 @@ fn evaluate_spec_sequence_at_state_in(
                         right_path.value,
                         retain,
                     ) else {
+                        budget.count_unevaluated_spec_path();
                         continue;
                     };
                     let Some((facts, obligations)) =
@@ -5268,6 +5333,119 @@ fn lower_spec_resource_relation_at_state_in(
     Ok(paths)
 }
 
+/// `viewable(resource)` at one point. A memory descriptor lowers to the same
+/// fact as `viewable(p[a..b])`, so it owes the same span.
+fn lower_spec_resource_viewable_at_state_in(
+    scope: SpecScope<'_>,
+    memory: &SpecPoint,
+    resource: &SpecResource,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    enforce_range_guards: bool,
+) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    let seen_memory;
+    let (memory, memory_point) = match memory {
+        SpecPoint::Current => (scope.state.memory(), scope.state.memory_point()),
+        SpecPoint::FunctionEntry | SpecPoint::LoopEntry => match scope.loop_entry_state {
+            Some(entry) => (entry.memory(), entry.memory_point()),
+            None => return Ok(Vec::new()),
+        },
+        SpecPoint::At(point) => {
+            seen_memory = point.seen_memory();
+            (seen_memory.memory(), point.path_link().clone())
+        }
+    };
+    let mut paths = Vec::new();
+    for (resource, facts, mut obligations) in
+        evaluate_spec_resource_at_state_in(scope, resource, assumptions, budget)?
+    {
+        if enforce_range_guards
+            && let Resource::Memory(range) = &resource
+            && owe_memory_range_span(range, &mut obligations, assumptions, budget).is_none()
+        {
+            continue;
+        }
+        paths.push(SpecPropositionPath {
+            conjuncts: None,
+            introductions: Vec::new(),
+            proposition: crate::kernel::resource_viewable(memory, memory_point.clone(), resource),
+            facts,
+            obligations,
+        });
+    }
+    Ok(paths)
+}
+
+/// Owe what a stated range needs to denote memory: its ends are in order and
+/// its byte count is exact, not a residue of the count's width. Every spelling
+/// of `viewable` over a range owes this at its lowering, because the lowered
+/// fact holds only the start and the wrapping byte count. Nothing is returned
+/// when the span cannot hold, which drops the path.
+fn owe_memory_range_span(
+    range: &MemoryRange,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+) -> Option<()> {
+    if range.kind() == RangeIndexKind::UInt64 {
+        for guard in crate::kernel::memory_range_span_guards(range) {
+            add_proof_obligation(obligations, assumptions, guard)?;
+        }
+        return Some(());
+    }
+    let element_width = range.element_width();
+    let endpoints = [range.start_operand(), range.end_operand()];
+    match crate::kernel::memory_range_byte_count_span_views(
+        endpoints[0],
+        endpoints[1],
+        element_width,
+    ) {
+        crate::kernel::MemoryRangeSpan::ConstantValid => {}
+        // A constant range that is reversed or wider than a `u32` byte span
+        // prunes this path. Record why: the surviving path count alone said
+        // only "no path".
+        crate::kernel::MemoryRangeSpan::ConstantInvalid {
+            element_count,
+            byte_limit,
+        } => {
+            budget.record_dropped_range_span(element_count, element_width, byte_limit);
+            return None;
+        }
+        // The span half of the stated range. It is owed here like any other
+        // side condition of the lowering, and a site assuming the lowered
+        // proposition as a hypothesis proved elsewhere assumes it with the
+        // rest.
+        crate::kernel::MemoryRangeSpan::Guards(guards) => {
+            // Past one-byte elements the unsigned `fits` half is the signed
+            // count bound, which is the spelling a proof can write and a
+            // refusal can print.
+            let guards = if element_width > 1 {
+                crate::kernel::memory_range_span_guards(range)
+            } else {
+                guards
+            };
+            let ordered = Proposition::condition_is(
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    endpoints,
+                ),
+                true,
+            );
+            for guard in guards {
+                // A guard this context refutes prunes the path; record which,
+                // as the constant case does.
+                let reversed = guard == ordered;
+                if add_proof_obligation(obligations, assumptions, guard).is_none() {
+                    budget.record_dropped_refuted_range_span(reversed);
+                    return None;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lower_spec_memory_loadable_at_state_in(
     scope: SpecScope<'_>,
@@ -5337,9 +5515,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 RangeIndexKind::UInt64,
             );
             if enforce_range_guards {
-                for guard in crate::kernel::memory_range_span_guards(&range) {
-                    add_proof_obligation(&mut obligations, assumptions, guard)?;
-                }
+                owe_memory_range_span(&range, &mut obligations, assumptions, budget)?;
             }
             return Some(SpecPropositionPath {
                 conjuncts: None,
@@ -5349,7 +5525,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 obligations,
             });
         }
-        let (start, end) = range.retained_bounds();
+        let (start, _) = range.retained_bounds();
         let base = if start.operand_view().written_input_view().written_word32() == Some(0) {
             base
         } else {
@@ -5362,55 +5538,7 @@ fn lower_spec_memory_loadable_at_state_in(
             ))
         };
         if enforce_range_guards {
-            let endpoints = [start.operand_view(), end.operand_view()];
-            match crate::kernel::memory_range_byte_count_span_views(
-                endpoints[0],
-                endpoints[1],
-                element_width,
-            ) {
-                crate::kernel::MemoryRangeSpan::ConstantValid => {}
-                // A constant range that is reversed or wider than a `u32`
-                // byte span prunes this path. Record why: the surviving
-                // path count alone said only "no path".
-                crate::kernel::MemoryRangeSpan::ConstantInvalid {
-                    element_count,
-                    byte_limit,
-                } => {
-                    budget.record_dropped_range_span(element_count, element_width, byte_limit);
-                    return None;
-                }
-                // The span half of the stated range. It is owed here
-                // like any other side condition of the lowering, and a
-                // site assuming the lowered proposition as a hypothesis
-                // proved elsewhere assumes it with the rest.
-                crate::kernel::MemoryRangeSpan::Guards(guards) => {
-                    // Past one-byte elements the unsigned `fits` half is
-                    // the signed count bound, which is the spelling a
-                    // proof can write and a refusal can print.
-                    let guards = if element_width > 1 {
-                        crate::kernel::memory_range_span_guards(&range)
-                    } else {
-                        guards
-                    };
-                    let ordered = Proposition::condition_is(
-                        StoredConditionTerm::word32_compare_views(
-                            MachineIntegerType::Int32,
-                            CompareRelation::LessEqual,
-                            endpoints,
-                        ),
-                        true,
-                    );
-                    for guard in guards {
-                        // A guard this context refutes prunes the path;
-                        // record which, as the constant case does.
-                        let reversed = guard == ordered;
-                        if add_proof_obligation(&mut obligations, assumptions, guard).is_none() {
-                            budget.record_dropped_refuted_range_span(reversed);
-                            return None;
-                        }
-                    }
-                }
-            }
+            owe_memory_range_span(&range, &mut obligations, assumptions, budget)?;
         }
         Some(SpecPropositionPath {
             conjuncts: None,
@@ -5525,8 +5653,10 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
 
 /// Fold constant byte offsets and preserve a nonconstant offset added to zero.
 fn canonical_offset_sum(left: AddressOffset, right: AddressOffset) -> AddressOffset {
-    if let (OffsetView::Constant(left), OffsetView::Constant(right)) = (left.view(), right.view()) {
-        return AddressOffset::constant(left + right);
+    if let (OffsetView::Constant(left), OffsetView::Constant(right)) = (left.view(), right.view())
+        && let Some(sum) = left.checked_add(right)
+    {
+        return AddressOffset::constant(sum);
     }
     if matches!(left.view(), OffsetView::Constant(0)) {
         return right;
@@ -5790,6 +5920,7 @@ fn lower_spec_comparison_proposition_at_state_in(
                     obligations,
                 });
             } else {
+                budget.count_unevaluated_spec_path();
                 rejected_comparison.get_or_insert((
                     left_path.value.program_type(),
                     operator,
@@ -6047,6 +6178,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                         SpecPoint::Current => state.program_point(),
                         SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
                             let Some(entry_state) = loop_entry_state else {
+                                budget.count_unevaluated_spec_path();
                                 continue;
                             };
                             entry_state.program_point()
@@ -6366,9 +6498,7 @@ fn evaluate_spec_add_chain_paths_in(
                     if !budget.machine_result_production_disabled
                         && shared_machine::call_cast_refused(&path.value, *target)
                     {
-                        budget
-                            .dropped_runtime_error
-                            .get_or_insert(RuntimeError::TypeMismatch);
+                        budget.drop_unevaluated_spec_path(RuntimeError::TypeMismatch);
                         continue;
                     }
                     if let Some(value) = shared_machine::cast_in_evaluation(
@@ -6938,6 +7068,22 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
                 |left, right, facts, obligations| {
+                    if matches!(
+                        (&left, &right),
+                        (ProgramValue::UInt128(_), ProgramValue::UInt128(_))
+                    ) {
+                        return apply_spec_arithmetic(
+                            shared_machine::operator(expression).expect("binary bitwise operation"),
+                            left,
+                            right,
+                            facts,
+                            obligations,
+                            assumptions,
+                            |a, b, f, o, assumptions| {
+                                apply_program_bitwise_binary(a, b, f, o, assumptions, op)
+                            },
+                        );
+                    }
                     apply_program_bitwise_binary(left, right, facts, obligations, assumptions, op)
                 },
             )
@@ -7015,8 +7161,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 let operand = path.value.into_kernel();
                 if let KernelTermNode::IntegerLiteral(literal) = operand.node() {
                     MachineIntegerConstant::from_integer(*destination, literal)
-                        .ok_or(ExecutionLimit::Paths)?;
-                } else {
+                        .ok_or(ExecutionLimit::IntegerConversionOutOfRange(*destination))?;
+                } else if !crate::kernel::machine_integer::uintn::canonical_residue(
+                    *destination,
+                    &operand,
+                ) {
                     let source = SharedIntegerTerm::from_root(
                         crate::kernel::machine_integer::comparison::written_integer_operand_root(
                             &operand,
@@ -7689,7 +7838,25 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
                 None,
                 Some(None),
-                apply_program_bitwise_not,
+                |value, facts, obligations| {
+                    if let ProgramValue::UInt128(_) = &value {
+                        let (format, operand) =
+                            value.written_integer_operand().expect("unsigned word");
+                        let root = KernelTerm::machine_unary_folded(
+                            format,
+                            crate::kernel::MachineUnaryOp::BitwiseNot,
+                            operand,
+                        );
+                        return vec![ExpressionPath {
+                            outcome: ExpressionOutcome::Value(
+                                ProgramValue::from_wide_root(&root).expect("unsigned complement"),
+                            ),
+                            facts,
+                            obligations,
+                        }];
+                    }
+                    apply_program_bitwise_not(value, facts, obligations)
+                },
             )?
         }
         SpecExpression::NarrowArithmetic(operation, format) => 'narrow: {
@@ -7966,14 +8133,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             )? {
                 let ty = pointer_path.value.program_type();
                 if ty.is_slice_pointer() {
-                    budget
-                        .dropped_runtime_error
-                        .get_or_insert(RuntimeError::ThinPointerRequired {
-                            operation: "a dereference",
-                        });
+                    budget.drop_unevaluated_spec_path(RuntimeError::ThinPointerRequired {
+                        operation: "a dereference",
+                    });
                     continue;
                 }
                 if !ty.is_thin_pointer() {
+                    budget.count_unevaluated_spec_path();
                     continue;
                 }
                 let pointer = match pointer_path.value {
@@ -7986,6 +8152,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     }
                     value => {
                         let ProgramValue::Pointer(pointer) = value.into_native() else {
+                            budget.count_unevaluated_spec_path();
                             continue;
                         };
                         pointer.into_pointer()
@@ -7996,6 +8163,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     SpecPoint::Current => (state.memory(), Some(state)),
                     SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
                         let Some(entry) = loop_entry_state else {
+                            budget.count_unevaluated_spec_path();
                             continue;
                         };
                         (entry.memory(), Some(entry))
@@ -8730,7 +8898,8 @@ fn evaluate_spec_pure_function_argument_paths_in(
                     .as_ref()
                     .map(|source| array_ref_argument_point(source, &path.value));
                 let value = if budget.machine_result_production_disabled
-                    || !path.value.program_type().is_thin_pointer()
+                    || !(path.value.program_type().is_thin_pointer()
+                        || path.value.program_type().is_slice_pointer())
                 {
                     SpecCallArgument::Native(PureFunctionArgument::ArrayRef {
                         point: version.clone(),
@@ -8853,17 +9022,17 @@ fn evaluate_spec_pointer_offset_paths_in(
     )? {
         let ty = pointer_path.value.program_type();
         if ty.is_slice_pointer() {
-            budget
-                .dropped_runtime_error
-                .get_or_insert(RuntimeError::ThinPointerRequired {
-                    operation: "pointer arithmetic",
-                });
+            budget.drop_unevaluated_spec_path(RuntimeError::ThinPointerRequired {
+                operation: "pointer arithmetic",
+            });
             continue;
         }
         if !ty.is_thin_pointer() {
+            budget.count_unevaluated_spec_path();
             continue;
         }
         let Some(pointer) = pointer_path.value.pointer() else {
+            budget.count_unevaluated_spec_path();
             continue;
         };
         let element_assumptions = assumptions_with_path_context(
@@ -8879,6 +9048,7 @@ fn evaluate_spec_pointer_offset_paths_in(
         )? {
             let Some(displacement) = pointer_index_displacement(&element_path.value, byte_width)
             else {
+                budget.count_unevaluated_spec_path();
                 continue;
             };
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -9021,6 +9191,7 @@ fn spec_execution_value_paths_in(
                 obligations: path.obligations,
             }),
             ExpressionOutcome::RuntimeError(error) => {
+                budget.count_unevaluated_spec_path();
                 first_error.get_or_insert(error);
             }
             ExpressionOutcome::UndefinedBehavior(behavior) => {
@@ -9298,9 +9469,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             && retained_type
                 .is_some_and(|target| shared_machine::call_cast_refused(&path.value, target))
         {
-            budget
-                .dropped_runtime_error
-                .get_or_insert(RuntimeError::TypeMismatch);
+            budget.drop_unevaluated_spec_path(RuntimeError::TypeMismatch);
             continue;
         }
         if let Some(target) = retained_type
@@ -9968,6 +10137,7 @@ fn join_spec_if_paths_in(
                                 if pointer_arm {
                                     budget.dropped_symbolic_pointer_conditional = true;
                                 }
+                                budget.count_unevaluated_spec_path();
                                 continue;
                             };
                             branch_paths.push(SpecExpressionPath {
@@ -10304,6 +10474,7 @@ fn evaluate_spec_range_fold_paths_in(
     )? {
         let start = start_path.value;
         if start.program_type() != ProgramType::Int32 {
+            budget.count_unevaluated_spec_path();
             continue;
         };
         let start_assumptions =
@@ -10316,6 +10487,7 @@ fn evaluate_spec_range_fold_paths_in(
         )? {
             let end = end_path.value;
             if end.program_type() != ProgramType::Int32 {
+                budget.count_unevaluated_spec_path();
                 continue;
             };
             let Some((bound_facts, bound_obligations)) =
@@ -10369,6 +10541,7 @@ fn evaluate_spec_range_fold_paths_in(
                     budget,
                 )?
                 else {
+                    budget.count_unevaluated_spec_path();
                     continue;
                 };
                 paths.push(path);
@@ -10437,7 +10610,7 @@ fn evaluate_spec_range_fold_body_path_in(
         // The scoped callback supplies the written term. Empty and total
         // callbacks owe no iteration obligations. Other short folds still
         // evaluate the concrete iterations below to check definedness.
-        let body_scope = symbolic_int32_fold_scope(scope, accumulator, item);
+        let (body_scope, binders) = symbolic_int32_fold_scope(scope, accumulator, item);
         let body_paths = match evaluate_spec_expression_paths_with_algebraic_bindings_in(
             body_scope.as_scope(),
             body,
@@ -10455,8 +10628,8 @@ fn evaluate_spec_range_fold_body_path_in(
                 start.clone(),
                 end.clone(),
                 initial.clone(),
-                accumulator,
-                item,
+                [accumulator, item],
+                binders,
                 body_path.value.clone(),
             )
         {
@@ -10526,7 +10699,7 @@ fn evaluate_spec_range_fold_body_path_in(
             }))
         }
         _ => {
-            let body_scope = symbolic_int32_fold_scope(scope, accumulator, item);
+            let (body_scope, binders) = symbolic_int32_fold_scope(scope, accumulator, item);
             let body_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
             let mut body_paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 body_scope.as_scope(),
@@ -10554,8 +10727,8 @@ fn evaluate_spec_range_fold_body_path_in(
                 start,
                 end,
                 initial,
-                accumulator,
-                item,
+                [accumulator, item],
+                binders,
                 body_path.value,
             ) else {
                 return Ok(None);
@@ -10570,21 +10743,18 @@ fn evaluate_spec_range_fold_body_path_in(
     }
 }
 
+/// The scope of one symbolic iteration, and the two variables it binds.
 fn symbolic_int32_fold_scope<'a>(
     scope: SpecScope<'a>,
     accumulator: &BindingName,
     item: &BindingName,
-) -> bindings::Scope<'a> {
+) -> (bindings::Scope<'a>, [Variable; 2]) {
     let mut body_scope = bindings::Scope::new(scope, [accumulator, item]);
-    body_scope.bind_program_local(
-        accumulator,
-        ProgramValue::int32_variable(spec_fold_bound_variable(accumulator, 0)).into(),
-    );
-    body_scope.bind_program_local(
-        item,
-        ProgramValue::int32_variable(spec_fold_bound_variable(item, 1)).into(),
-    );
-    body_scope
+    let binders = body_scope.enter_symbolic_fold([accumulator, item]);
+    for (name, binder) in [accumulator, item].into_iter().zip(binders) {
+        body_scope.bind_program_local(name, ProgramValue::int32_variable(binder).into());
+    }
+    (body_scope, binders)
 }
 
 pub(super) fn concrete_spec_fold_range(start: i32, end: i32) -> std::ops::Range<i32> {
@@ -10596,18 +10766,22 @@ pub(super) fn concrete_spec_fold_range(start: i32, end: i32) -> std::ops::Range<
 }
 
 /// How many specification fold binders the process may allocate: one per
-/// written binder name and role.
+/// written binder name, role and nesting level.
 pub(super) const SPEC_FOLD_BINDER_LIMIT: u64 = 1 << 40;
 
-pub(super) fn spec_fold_bound_variable(name: &BindingName, salt: u64) -> Variable {
-    type Bindings = (u64, BTreeMap<(BindingName, u64), Variable>);
+/// The variable a fold binds for `name` in one role (`salt`). `level` counts
+/// the enclosing symbolic folds that bind the same name in that role: a value
+/// from one of their bodies can reach this fold's body under another name (a
+/// callback's argument), so this fold must not bind the variable it holds.
+pub(super) fn spec_fold_bound_variable(name: &BindingName, salt: u64, level: u64) -> Variable {
+    type Bindings = (u64, BTreeMap<(BindingName, u64, u64), Variable>);
     static VARIABLES: std::sync::OnceLock<std::sync::Mutex<Bindings>> = std::sync::OnceLock::new();
     crate::instrumentation::record_deterministic_work(1);
     let mut bindings = VARIABLES
         .get_or_init(|| std::sync::Mutex::new((0, BTreeMap::new())))
         .lock()
         .unwrap();
-    let key = (name.clone(), salt);
+    let key = (name.clone(), salt, level);
     if let Some(variable) = bindings.1.get(&key) {
         return *variable;
     }
@@ -10630,8 +10804,8 @@ pub(super) fn symbolic_spec_range_fold_value(
     start: SpecValue,
     end: SpecValue,
     initial: SpecValue,
-    accumulator: &BindingName,
-    item: &BindingName,
+    names: [&BindingName; 2],
+    [accumulator, item]: [Variable; 2],
     body_value: SpecValue,
 ) -> Option<SpecValue> {
     let start = int32_fold_operand(&start)?;
@@ -10641,12 +10815,12 @@ pub(super) fn symbolic_spec_range_fold_value(
     Some(SpecValue::Shared(
         KernelFold::new(
             KernelFoldIndex::Int32,
-            spec_fold_bound_variable(accumulator, 0),
-            spec_fold_bound_variable(item, 1),
+            accumulator,
+            item,
             [start, end, initial, body],
         )
         .expect("int32 fold producer")
-        .with_names([BinderName::binding(accumulator), BinderName::binding(item)])
+        .with_names(names.map(BinderName::binding))
         .into_term(),
     ))
 }
@@ -11098,7 +11272,7 @@ pub(super) fn pointer_comparison_proposition(
                 .or_else(|| right.program_type().pointee_width())
                 .unwrap_or(1);
             (
-                pointer_order_condition(left.address(), right.address(), width, operator)?,
+                pointer_order_condition(left.address(), right.address(), width, operator),
                 true,
             )
         }

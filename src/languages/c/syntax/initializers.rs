@@ -78,48 +78,97 @@ impl Parser {
     }
 
     /// The initializers in one list are indeterminately sequenced (C11
-    /// 6.7.9p23). Lowering stores them in element order, so at most one may
-    /// have a side effect, and it must not reach what the others read.
+    /// 6.7.9p23), and lowering stores them in element order. Refuses a list
+    /// in which one element's update, or its call, may change a value another
+    /// element reads or updates. Two calls or statement expressions, whose
+    /// bodies may read anything, are accepted in element order.
     pub(super) fn validate_initializer_order<'a>(
-        &mut self,
+        &self,
         values: impl Iterator<Item = &'a CExpression>,
     ) -> Result<(), CSyntaxError> {
-        let mut effect = None;
-        let mut others = Vec::new();
-        for value in values {
-            let position =
-                first_embedded_call_position(value).or_else(|| first_assignment_position(value));
-            if position.is_none() {
-                others.push(value);
-            } else if effect.replace((value, position.clone())).is_some() {
-                return Err(self.error_at_position(
-                    position,
-                    "multiple side effects in one initializer list are not supported",
-                ));
+        // The elements with some property: whether there is one, and which it
+        // is when it is the only one.
+        #[derive(Default)]
+        struct Elements(Option<Option<usize>>);
+        impl Elements {
+            fn insert(&mut self, index: usize) {
+                self.0 = Some(match self.0 {
+                    None => Some(index),
+                    Some(only) => only.filter(|only| *only == index),
+                });
+            }
+            fn has_other_than(&self, index: usize) -> bool {
+                self.0.is_some_and(|only| only != Some(index))
             }
         }
-        let Some((value, position)) = effect else {
+        let values = values.collect::<Vec<_>>();
+        let mut updaters = BTreeMap::<BindingName, Elements>::new();
+        let mut calls = Elements::default();
+        // Updates that a call or a read through a pointer may reach, and
+        // updates through a pointer.
+        let mut reachable = Elements::default();
+        let mut through_pointer = Elements::default();
+        let mut stores_through_pointer = BTreeSet::new();
+        for (index, value) in values.iter().enumerate() {
+            if first_embedded_call_position(value).is_some() {
+                calls.insert(index);
+            }
+            if first_assignment_position(value).is_none() {
+                continue;
+            }
+            let mut updated = Vec::new();
+            if !updated_names(value, &mut updated) {
+                through_pointer.insert(index);
+                stores_through_pointer.insert(index);
+                reachable.insert(index);
+            }
+            crate::instrumentation::record_deterministic_work(updated.len());
+            for name in updated {
+                if self.name_is_addressable(&name) {
+                    reachable.insert(index);
+                }
+                updaters.entry(name).or_default().insert(index);
+            }
+        }
+        if calls.0.is_none() && updaters.is_empty() && through_pointer.0.is_none() {
             return Ok(());
-        };
-        let calls = first_embedded_call_position(value).is_some();
-        for other in others {
-            if (calls && self.expression_reads_potentially_changed_value(other))
-                || !self.updates_are_disjoint_from(value, other)
+        }
+        for (index, value) in values.iter().enumerate() {
+            let mut names = BTreeSet::new();
+            crate::languages::c::address_taken::mentioned_names(value, &mut names);
+            crate::instrumentation::record_deterministic_work(names.len() + 1);
+            // `x++` reads only `x`, which no other element can change unless
+            // something may point to it.
+            let reads_changeable = match value {
+                CExpression::ScalarUpdate { name, .. } => self.name_is_addressable(name),
+                value => self.expression_reads_potentially_changed_value(value),
+            };
+            let calls_here = first_embedded_call_position(value).is_some();
+            let reads_memory =
+                expression_reads_runtime_value(value) && self.reread_storage_names(value).is_none();
+            if names.iter().any(|name| {
+                updaters
+                    .get(name)
+                    .is_some_and(|by| by.has_other_than(index))
+            }) || reads_changeable
+                && (calls.has_other_than(index) || through_pointer.has_other_than(index))
+                || (reads_memory || calls_here || stores_through_pointer.contains(&index))
+                    && reachable.has_other_than(index)
             {
                 return Err(self.error_at_position(
-                    position,
-                    "a side effect and a read it may change in one initializer list are not supported",
+                    values.iter().find_map(|value| {
+                        first_embedded_call_position(value)
+                            .or_else(|| first_assignment_position(value))
+                    }),
+                    "a side effect and a value it may change in one initializer list are not supported",
                 ));
-            }
-            if calls {
-                self.assume_unaddressed(other);
             }
         }
         Ok(())
     }
 
     pub(super) fn finish_local_array_declaration(
-        &mut self,
+        &self,
         name: &BindingName,
         element_type: InterfaceType,
         length: u32,
@@ -241,18 +290,15 @@ impl Parser {
             .get(struct_name)
             .expect("validated local struct array has a layout")
             .size_bytes();
+        let zero_stores = if compact {
+            self.zero_struct_initializer_level(CExpression::Variable(name.clone()), struct_name)?
+        } else {
+            Vec::new()
+        };
         let zero_fill = compact
             .then(|| {
                 let count = array_shape_element_count(array_shape)?;
-                CZeroFill::from_element_stores(
-                    name,
-                    element_width,
-                    count,
-                    &self.zero_struct_initializer_level(
-                        CExpression::Variable(name.clone()),
-                        struct_name,
-                    ),
-                )
+                CZeroFill::from_element_stores(name, element_width, count, &zero_stores)
             })
             .flatten();
         let start = self.position;
@@ -426,7 +472,7 @@ impl Parser {
         length: Option<u32>,
     ) -> Result<(u32, Vec<CAggregateInitializer>), CSyntaxError> {
         self.expect(Token::LBrace)?;
-        let mut initializers = Vec::new();
+        let mut initializers = SubobjectInitializers::default();
         let mut next_element_index = 0u32;
         if self.peek() != Some(&Token::RBrace) {
             loop {
@@ -467,11 +513,10 @@ impl Parser {
                 base_offset
                     .checked_add(layout.size_bytes())
                     .ok_or_else(|| self.error_here("aggregate array initializer size overflows"))?;
-                initializers.extend(self.parse_aggregate_initializer_level(
-                    object_name,
-                    struct_name,
-                    base_offset,
-                )?);
+                initializers.set(
+                    element_index,
+                    self.parse_aggregate_initializer_level(object_name, struct_name, base_offset)?,
+                );
                 if !self.more_braced_items(format_args!(
                     "aggregate array initializer for `{object_name}`"
                 ))? {
@@ -486,7 +531,7 @@ impl Parser {
                 self.error_here("inferred aggregate array requires a non-empty initializer")
             );
         }
-        Ok((length, initializers))
+        Ok((length, initializers.into_stores()))
     }
 
     fn parse_literal_designator_index(&mut self, kind: &str) -> Result<u32, CSyntaxError> {
@@ -547,7 +592,7 @@ impl Parser {
             .fields_in_order();
 
         self.expect(Token::LBrace)?;
-        let mut initializers = Vec::new();
+        let mut initializers = SubobjectInitializers::default();
         let mut next_field_index = 0usize;
         if self.peek() != Some(&Token::RBrace) {
             loop {
@@ -577,11 +622,10 @@ impl Parser {
                     return Err(self
                         .error_here(format!("too many initializers for `struct {struct_name}`")));
                 };
-                initializers.extend(self.parse_aggregate_initializer_field(
-                    object_name,
-                    base_offset,
-                    field,
-                )?);
+                initializers.set(
+                    field_index,
+                    self.parse_aggregate_initializer_field(object_name, base_offset, field)?,
+                );
                 if !self
                     .more_braced_items(format_args!("aggregate initializer for `{object_name}`"))?
                 {
@@ -590,7 +634,7 @@ impl Parser {
             }
         }
         self.expect(Token::RBrace)?;
-        Ok(initializers)
+        Ok(initializers.into_stores())
     }
 
     pub(super) fn parse_aggregate_initializer_field(
@@ -816,12 +860,12 @@ impl Parser {
             // so every omitted member has the same semantics as a positional
             // initializer, then apply explicit stores in source order.
             let mut zero_stores =
-                self.zero_struct_initializer_level(target_pointer.clone(), struct_name);
+                self.zero_struct_initializer_level(target_pointer.clone(), struct_name)?;
             zero_stores.extend(stores);
             stores = zero_stores;
         } else {
             for (_, field) in fields.into_iter().skip(field_index) {
-                stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field));
+                stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field)?);
             }
         }
         Ok(stores)
@@ -1034,7 +1078,7 @@ impl Parser {
                 element_width,
                 &initialized_children,
                 &mut stores,
-            );
+            )?;
         }
         Ok(stores)
     }
@@ -1058,23 +1102,23 @@ impl Parser {
         &self,
         target_pointer: CExpression,
         struct_name: &str,
-    ) -> Vec<CStatement> {
+    ) -> Result<Vec<CStatement>, CSyntaxError> {
         self.structs
             .get(struct_name)
             .expect("validated struct initializer has a layout")
             .fields_in_order()
             .into_iter()
-            .flat_map(|(_, field)| {
-                self.zero_struct_initializer_field(target_pointer.clone(), field)
+            .try_fold(Vec::new(), |mut stores, (_, field)| {
+                stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field)?);
+                Ok(stores)
             })
-            .collect()
     }
 
     pub(super) fn zero_struct_initializer_field(
         &self,
         target_pointer: CExpression,
         field: &RecordField,
-    ) -> Vec<CStatement> {
+    ) -> Result<Vec<CStatement>, CSyntaxError> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
         match field_shape(field) {
             FieldShape::StructArray(struct_name, dimensions, element_width) => {
@@ -1087,15 +1131,15 @@ impl Parser {
                     element_width,
                     &BTreeSet::new(),
                     &mut stores,
-                );
-                return stores;
+                )?;
+                return Ok(stores);
             }
             FieldShape::Struct(struct_name) => {
                 return self.zero_struct_initializer_level(field_pointer, struct_name);
             }
             FieldShape::ScalarArray(element_type, dimensions) => {
                 let element_count = dimensions.iter().product::<u32>();
-                return (0..element_count)
+                return Ok((0..element_count)
                     .map(|index| {
                         field_store(
                             offset_field_pointer(
@@ -1107,16 +1151,21 @@ impl Parser {
                             zero_initializer_value(element_type),
                         )
                     })
-                    .collect();
+                    .collect());
             }
             FieldShape::Scalar => {}
         }
-        vec![field_store(
+        if matches!(field.interface_type, InterfaceType::Union(_)) {
+            return Err(self.error_here(
+                "a struct with a union member cannot be zero-initialized in this slice",
+            ));
+        }
+        Ok(vec![field_store(
             field_pointer,
             field.interface_type,
             field.pointee_constant,
             zero_initializer_value(field.interface_type),
-        )]
+        )])
     }
 
     fn zero_embedded_struct_array_initializer_level(
@@ -1128,7 +1177,7 @@ impl Parser {
         element_width: u32,
         initialized_children: &BTreeSet<u32>,
         stores: &mut Vec<CStatement>,
-    ) {
+    ) -> Result<(), CSyntaxError> {
         // Each omitted child covers a contiguous run of row-major elements.
         let width = array_shape_element_count(&dimensions[1..]).expect("validated child width");
         for child in 0..dimensions[0] {
@@ -1145,9 +1194,41 @@ impl Parser {
                     target_pointer.clone(),
                     field_element_offset(index, element_width),
                 );
-                stores.extend(self.zero_struct_initializer_level(pointer, struct_name));
+                stores.extend(self.zero_struct_initializer_level(pointer, struct_name)?);
             }
         }
+        Ok(())
+    }
+}
+
+/// The initializers of one brace level, by the element or field each one
+/// initializes. A later initializer for the same subobject overrides the
+/// earlier one completely (C11 6.7.9p19), so what only the earlier one wrote
+/// is zero. The rest stay in source order.
+struct SubobjectInitializers<Key> {
+    groups: Vec<Vec<CAggregateInitializer>>,
+    latest: BTreeMap<Key, usize>,
+}
+
+impl<Key> Default for SubobjectInitializers<Key> {
+    fn default() -> Self {
+        Self {
+            groups: Vec::new(),
+            latest: BTreeMap::new(),
+        }
+    }
+}
+
+impl<Key: Ord> SubobjectInitializers<Key> {
+    fn set(&mut self, subobject: Key, stores: Vec<CAggregateInitializer>) {
+        if let Some(earlier) = self.latest.insert(subobject, self.groups.len()) {
+            self.groups[earlier].clear();
+        }
+        self.groups.push(stores);
+    }
+
+    fn into_stores(self) -> Vec<CAggregateInitializer> {
+        self.groups.into_iter().flatten().collect()
     }
 }
 

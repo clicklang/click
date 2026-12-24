@@ -28,5 +28,5 @@ int32 static_struct_field_footprint_rejected() {
 ```
 
 ```expect
-fail: outside the owned footprint
+fail: missing resource fact `owns shared.first`
 ```

@@ -980,7 +980,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
         assert!(
             distance
                 .iter()
-                .all(|row| row[0] == "same" && row[7].contains("e - p")),
+                .all(|row| row[0] == "same" && row[7].contains("address(e) - address(p)")),
             "{distance:#?}"
         );
     }
@@ -996,12 +996,12 @@ void inspect(struct cell *slot, struct cell *replacement) {
             (
                 "a_call_result_is_spelled_by_its_call.md",
                 include_str!("../../../mdtests/a_call_result_is_spelled_by_its_call.md"),
-                "old(*statement(0).call(make, 0).result) == 7",
+                "at(statement(0).call(make, 0).effect, statement(0).call(make, 0).result[0]) == 7",
             ),
             (
                 "undeclared_aggregate_call_has_a_separate_copy.md",
                 include_str!("../../../mdtests/undeclared_aggregate_call_has_a_separate_copy.md"),
-                "old(*(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
+                "at(statement(0).call(make_pair, 0).effect, *(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
             ),
         ] {
             let lines = round_trips(name, text);
@@ -2317,23 +2317,36 @@ void check(struct link* node, struct sized* other) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: check the attempted frame proofs after a pointer overwrite"]
     fn a_preserved_pointer_field_counts_cells_of_the_field_type() {
-        let records = round_trip_records(
-            "stored_pointer_identity_rejects_overwrite_after_call.md",
-            include_str!(
-                "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+        // Both proofs refuse to frame a read across an overwrite. Even
+        // unsuccessful search must name the field's storage in both relations.
+        for (name, text, field) in [
+            (
+                "stored_pointer_identity_rejects_overwrite_after_call.md",
+                include_str!(
+                    "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+                ),
+                "memory(r->next)",
             ),
-        );
-        // The final equality is false. Even the unsuccessful search must
-        // spell the eight-byte field with its original width and carrier.
-        assert!(
-            records.iter().any(|row| {
-                row[2] == "ResourceSeparate"
-                    && row[5] == "smart"
-                    && row[6].contains("memory(r->next)")
-            }),
-            "{records:#?}"
-        );
-        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+            (
+                "a_store_to_a_retained_child_read_is_not_framed.md",
+                include_str!("../../../mdtests/a_store_to_a_retained_child_read_is_not_framed.md"),
+                "memory(n->right)",
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            for relation in ["ResourceSeparate", "ResourceContains"] {
+                assert!(
+                    records.iter().any(|row| {
+                        row[2] == relation && row[5] == "smart" && row[6].contains(field)
+                    }),
+                    "{name}: missing {relation} for {field}: {records:#?}"
+                );
+            }
+            assert!(
+                records.iter().all(|row| row[0] == "same"),
+                "{name}: {records:#?}"
+            );
+        }
     }
 
     #[test]
@@ -3332,6 +3345,43 @@ void increment(uint32* p, int32 done) {
                 "{expected}: {records:#?}"
             );
         }
+    }
+
+    #[test]
+    fn signed_offset_rewrite_replacements_round_trip() {
+        let records = round_trip_records(
+            "signed_offset_replacements.md",
+            r#"
+```click
+theorem literal_offset(i: int64*, x: int64) {
+    requires defined(x - 1i64);
+    requires (x - 1i64) == 4i64;
+    ensures i + (x - 1i64) == i + 4i64 by {
+        rewrite((x - 1i64), 4i64);
+        close();
+    }
+}
+
+theorem sum_offset(i: int64*, x: int64, y: int64) {
+    requires defined(x - 1i64);
+    requires defined(y + 2i64);
+    requires (x - 1i64) == y + 2i64;
+    requires y == 0i64;
+    ensures i + (x - 1i64) == i + (y + 2i64) by {
+        rewrite((x - 1i64), y + 2i64);
+        rewrite(y, 0i64);
+        close();
+    }
+}
+```
+"#,
+        );
+        let rewrites: Vec<_> = records
+            .iter()
+            .filter(|row| row[2] == "condition:AddressEqual" && row[4] == "rewrite")
+            .collect();
+        assert_eq!(rewrites.len(), 3, "{records:#?}");
+        assert!(rewrites.iter().all(|row| row[0] == "same"), "{rewrites:#?}");
     }
 
     #[test]
@@ -5505,6 +5555,85 @@ void check(struct node* node) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: force frame search on a refused pointer comparison"]
+    fn a_pointer_read_of_an_integer_cell_keeps_its_type_and_rewritten_domain() {
+        // Ask for the opposite comparison to force the frame search to
+        // spell its goals, including the one rewritten through child.
+        let fixture =
+            include_str!("../../../mdtests/a_packed_pointer_cast_keeps_its_complete_word_point.md")
+                .replace(
+                    "have load<uint64 *>(node) ==",
+                    "have load<uint64 *>(node) !=",
+                );
+        let records = round_trip_records("packed.md", &fixture);
+        let goals: Vec<_> = records
+            .iter()
+            .filter(|row| row[7].starts_with("load<uint64*>(node) != "))
+            .collect();
+        assert!(
+            goals
+                .iter()
+                .any(|row| row[7].contains("old(load<uint64*>(node))")),
+            "{records:#?}"
+        );
+        assert!(
+            goals
+                .iter()
+                .any(|row| row[7].contains("with_address(child,")),
+            "{records:#?}"
+        );
+        assert!(goals.iter().all(|row| row[0] == "same"), "{goals:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audit the complete loop and call fixtures"]
+    fn saved_words_and_loop_refusals_round_trip() {
+        for (name, text, needle) in [
+            (
+                "loop.md",
+                include_str!(
+                    "../../../mdtests/a_cast_contract_a_loop_preserves_an_explicit_relationship.md"
+                ),
+                "at(loop(0).head, word) &",
+            ),
+            (
+                "call.md",
+                include_str!(
+                    "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
+                ),
+                "call(copy_word, 0).result &",
+            ),
+            (
+                "model.md",
+                include_str!(
+                    "../../../mdtests/a_model_field_pointer_to_another_struct_fails_the_loop_join.md"
+                ),
+                "as (struct model_node *)) == q",
+            ),
+            (
+                "range.md",
+                include_str!(
+                    "../../../mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md"
+                ),
+                "false == true",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let selected: Vec<_> = lines
+                .iter()
+                .filter(|(_, fact)| fact.contains(needle))
+                .collect();
+            assert!(!selected.is_empty(), "{name}: {lines:#?}");
+            assert!(
+                selected.iter().all(|(outcome, _)| outcome == "same"),
+                "{name}: {selected:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",
@@ -5745,6 +5874,36 @@ struct node* list_prepend(int32 value, struct node* tail) {
             constructors.iter().all(|(outcome, _)| outcome == "same"),
             "{constructors:#?}"
         );
+    }
+
+    #[test]
+    fn raised_calls_preserve_exact_arithmetic_on_literals() {
+        let rows = round_trip_records(
+            "generic_arithmetic_literal_values.md",
+            include_str!("../../../mdtests/generic_arithmetic_literal_values.md"),
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row[7].contains("first<Integer>") && row[7].contains("2147483647 + 1")),
+            "{rows:#?}"
+        );
+        assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
+    }
+
+    #[test]
+    fn raised_calls_preserve_narrow_arithmetic_selected_by_intro() {
+        let rows = round_trip_records(
+            "generic_arithmetic_step.md",
+            include_str!("../../../mdtests/generic_arithmetic_step.md"),
+        );
+        for call in ["first<uint8>", "reflects<uint8>"] {
+            assert!(
+                rows.iter()
+                    .any(|row| row[7].contains(call) && row[7].contains(" : uint8)")),
+                "{call}: {rows:#?}"
+            );
+        }
+        assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
     }
 
     #[test]
@@ -6083,17 +6242,57 @@ int32 drain(uint32 x) {
 
     #[test]
     fn an_implicit_copy_read_uses_its_retained_point() {
+        // `*p = *q` reads `q->count` between the two calls. `result > 0`
+        // rests on that value, which only the point before the second call
+        // still names.
+        let lines = round_trips(
+            "copy_between_calls.md",
+            r#"```c filename=main.c
+struct holder { int count; };
+void change(struct holder *h) { h->count = 1; }
+int f(struct holder *p, struct holder *q) {
+    change(q);
+    *p = *q;
+    change(q);
+    return p->count;
+}
+```
+
+```click
+verifying "main.c";
+void change(struct holder* h) { owns *h; ensures h->count > 0; }
+int32 f(struct holder* p, struct holder* q) { owns *p; owns *q; ensures result > 0; }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        let fact = "at(statement(0).effect, q->count) > 0";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+        // The values copied between locals raise as the fields they came from.
         let lines = round_trips(
             "const_pointer_fields.md",
             include_str!("../../../mdtests/const_pointer_fields.md"),
         );
-        for source in ["h", "original"] {
-            let fact = format!("defined(at(statement(1).region(0).exit, {source}))");
+        for fact in ["p == h.value", "p == original.inner.value"] {
             assert!(
-                lines.contains(&("same".to_string(), fact)),
-                "{source}: {lines:#?}"
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
             );
         }
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]

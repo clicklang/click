@@ -232,7 +232,10 @@ impl<'a> Proof<'a> {
         .map_err(|error| error.with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof))
     }
 
-    /// The guard decision and whether an unresolved guard defers the claim.
+    /// The guard decision, and whether a guard the inputs leave open defers a
+    /// claim whose resource is not held: the resource transition reports that
+    /// one. Naming the result can decide such a guard, and a held resource is
+    /// then checked as an unguarded one is.
     pub(in crate::surface::proof) fn outcome_resource_guard(
         &self,
         function: &ProgramFunction,
@@ -254,7 +257,7 @@ impl<'a> Proof<'a> {
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("resource guard lost its execution"))?;
-        let decision = {
+        let (decision, deferred) = {
             let mut budget = ExecutionBudget::beside_live_state();
             // Outcome construction already imported these checked path
             // facts. Retain that context instead of folding the same
@@ -270,30 +273,41 @@ impl<'a> Proof<'a> {
                         .frontier
                         .execution_start_state(&execution.core.state)
                 });
-            let guard_post_state = match self.focused_outcome_state() {
-                Ok(FunctionOutcome::Return { state, .. }) => {
+            let (guard_post_state, result) = match self.focused_outcome_state() {
+                Ok(FunctionOutcome::Return { state, value }) => {
                     // Function exits restore caller locals. Rebind the
                     // callee parameters before lowering a guard, whose
                     // old-memory pointer still uses those names.
-                    program_function_entry_state(&state, function, context.arguments).ok_or_else(
-                        || {
-                            self.step_error(
-                                "could not bind function parameters for the resource guard",
-                            )
-                        },
-                    )?
+                    let state = program_function_entry_state(&state, function, context.arguments)
+                        .ok_or_else(|| {
+                        self.step_error("could not bind function parameters for the resource guard")
+                    })?;
+                    (state, Some(value))
                 }
-                _ => guard_state.clone(),
+                _ => (guard_state.clone(), None),
             };
-            crate::kernel::evaluate_guarded_contract_condition_with_loop_entry(
-                guard,
-                &guard_post_state,
-                Some(guard_state),
-                &guard_assumptions,
-                &mut budget,
-            )
+            let mut decide = |state: &ExecutionState| {
+                crate::kernel::evaluate_guarded_contract_condition_with_loop_entry(
+                    guard,
+                    state,
+                    Some(guard_state),
+                    &guard_assumptions,
+                    &mut budget,
+                )
+            };
+            match (decide(&guard_post_state), result) {
+                (None, Some(result)) => {
+                    let named = crate::kernel::with_program_function_result(
+                        guard_post_state,
+                        function,
+                        result,
+                    );
+                    (decide(&named), true)
+                }
+                (decision, _) => (decision, decision.is_none()),
+            }
         };
-        Ok((decision, decision.is_none()))
+        Ok((decision, deferred))
     }
 
     /// Updates the focused branch outcome goal's immutable result/state state
@@ -435,7 +449,10 @@ impl<'a> Proof<'a> {
             .with_kind(crate::surface::ClickErrorKind::Internal)
     }
 
-    fn contract_closing_error(&self, refusal: crate::kernel::ContractClosingRefusal) -> ClickError {
+    pub(in crate::surface::proof) fn contract_closing_error(
+        &self,
+        refusal: crate::kernel::ContractClosingRefusal,
+    ) -> ClickError {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return self
                 .contract_closing_internal_error("contract closing requires an execution proof");

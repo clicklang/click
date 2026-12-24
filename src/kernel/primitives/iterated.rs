@@ -9,7 +9,9 @@
 //!
 //! The fact denotes the separating conjunction, over every index `k` in
 //! `lo..hi` that is not a hole, of `base[s * k + a..s * k + b]` when the guard
-//! holds at `k` and of nothing when it does not. A hole is an index whose
+//! holds at `k` and of nothing when it does not. Every held fact's scaled
+//! indices fit in `int32` ([`IteratedMemory::index_bound_facts`]): the
+//! whole-clause fold that forms a fact requires it. A hole is an index whose
 //! element an indexed `unfold` exposed or whose guard a C store has just
 //! changed from false; the fact makes no claim about a hole. The checked
 //! operations that change holes, and the store rule that keeps the guard
@@ -272,6 +274,44 @@ impl IteratedMemory {
                 [self.upper.operand_view(), MachineOperandView::Shared(&one)],
             ),
         )
+    }
+
+    /// The bounds under which no scaled index of the fact leaves `int32`:
+    /// both `lower` and `upper` keep `stride * k + start_offset` and
+    /// `stride * (k - 1) + end_offset` in range. Element, covering, and
+    /// spanning ranges are `int32` ranges, so without these bounds two
+    /// indices could name one element, or the covering range could be shorter
+    /// than the elements it stands for. Forming a fact requires them, and a
+    /// held fact supplies them. A bound every `int32` satisfies is omitted, so
+    /// the one-cell element `base[k..k + 1]` has none.
+    pub fn index_bound_facts(&self) -> Vec<Proposition> {
+        let (minimum, maximum) = (i64::from(i32::MIN), i64::from(i32::MAX));
+        let stride = i64::from(self.stride);
+        let least = -(i64::from(self.start_offset) - minimum).div_euclid(stride);
+        let greatest = (maximum - i64::from(self.end_offset)).div_euclid(stride) + 1;
+        let at_most = |sides: [MachineOperandView<'_>; 2]| {
+            Proposition::condition_is(
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    sides,
+                ),
+                true,
+            )
+        };
+        let mut facts = Vec::new();
+        for bound in [&self.lower, &self.upper] {
+            let bound = bound.operand_view();
+            if least > minimum {
+                let least = KernelTerm::int32_literal(least as i32 as u32);
+                facts.push(at_most([MachineOperandView::Shared(&least), bound]));
+            }
+            if greatest < maximum {
+                let greatest = KernelTerm::int32_literal(greatest as i32 as u32);
+                facts.push(at_most([bound, MachineOperandView::Shared(&greatest)]));
+            }
+        }
+        facts
     }
 
     /// The address of the guard cell at `index`.

@@ -67,6 +67,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11read_signedRKj",
       "name": "read_signed",
       "parameter_type_spellings": [
         "const unsigned int &"
@@ -159,6 +160,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z13read_unsignedRKj",
       "name": "read_unsigned",
       "parameter_type_spellings": [
         "const unsigned int &"
@@ -307,6 +309,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z21store_and_read_signedRj",
       "name": "store_and_read_signed",
       "parameter_type_spellings": [
         "unsigned int &"

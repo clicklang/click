@@ -4530,7 +4530,9 @@ fn smart_container_alias_entries(
         ProofTactic::IntroBlock { body: script, .. }
         | ProofTactic::CloseInvariantsBy(script)
         | ProofTactic::StepProved {
-            proof: StepProof::By(script),
+            proof: StepProof::By(StepBody {
+                tactics: script, ..
+            }),
             ..
         } => {
             if let Some(block) = body(tactic_tokens) {

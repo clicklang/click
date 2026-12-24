@@ -112,6 +112,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probeRK4View",
       "name": "probe",
       "parameter_type_spellings": [
         "const View &"
@@ -322,6 +323,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7shorten4View",
       "name": "shorten",
       "parameter_type_spellings": [
         "View"

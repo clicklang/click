@@ -10,7 +10,7 @@
 //! Function-body scalar locals use the kernel's ordinary declaration,
 //! assignment, and call-result statements.
 
-use super::lifetime::{LifetimePlan, LifetimeState};
+use super::lifetime::{LifetimePlan, LifetimeState, LiveObject};
 use super::names::ResolvedNames;
 use super::scalar::{self, Scalar, ScalarKind};
 use crate::languages::PreparedExecution;
@@ -577,6 +577,26 @@ fn value_result(step: u32) -> ProgramExpression {
     }
 }
 
+/// The bytes of a vtable pointer, which every polymorphic object starts with.
+const VTABLE_POINTER_BYTES: u32 = 8;
+
+/// Checks that the polymorphic object at `address` is live: a reference a call
+/// returns may name one whose lifetime ended, and what is called through it
+/// takes the vtable pointer there as given.
+fn live_object_check(address: ProgramExpression, record: ProgramType) -> ProgramStatement {
+    ProgramStatement::StepValue {
+        aggregate_layout: None,
+        steps: Vec::new(),
+        expression: crate::kernel::program_expression::checked_record_address(
+            address,
+            record,
+            VTABLE_POINTER_BYTES,
+        ),
+        value_type: None,
+        pointee_constant: false,
+    }
+}
+
 impl LoweringContext<'_> {
     fn result_step(&self) -> u32 {
         let step = self.next_result_step.get();
@@ -742,6 +762,26 @@ impl LoweringContext<'_> {
             },
             address,
         ));
+    }
+
+    /// The polymorphic class a reference type names. A call through the
+    /// reference reads the object's vtable pointer, which no contract states.
+    fn dispatched_object(&self, value_type: &CppType) -> Option<ProgramType> {
+        let CppType::LvalueReference { pointee } = value_type else {
+            return None;
+        };
+        let CppType::Record {
+            declaration_id,
+            name,
+            ..
+        } = pointee.as_ref()
+        else {
+            return None;
+        };
+        self.records
+            .get(declaration_id)
+            .is_some_and(|record| record.polymorphic)
+            .then(|| ProgramType::struct_type(name))
     }
 
     /// Whether `place`, before any base edges it ends in, is a complete
@@ -1009,7 +1049,13 @@ impl LoweringContext<'_> {
                     let constant =
                         Scalar::of(&local.value_type).is_some_and(|scalar| scalar.is_const);
                     if conversions.is_empty() && !constant {
-                        return Ok(evaluation.prefix);
+                        return Ok(match self.dispatched_object(&local.value_type) {
+                            Some(record) => program_seq(
+                                evaluation.prefix,
+                                live_object_check(evaluation.value, record),
+                            ),
+                            None => evaluation.prefix,
+                        });
                     }
                     Ok(evaluate_then(
                         evaluation.prefix,
@@ -1461,7 +1507,7 @@ impl LoweringContext<'_> {
     /// an object only after its initializer; lexical exits restore a cursor.
     fn lower_sequence_with_lifetimes<'p>(
         &mut self,
-        statements: &[CppStatement],
+        statements: &'p [CppStatement],
         plan: &'p LifetimePlan,
         state: &mut LifetimeState<'p>,
         unwind_base: usize,
@@ -1474,14 +1520,14 @@ impl LoweringContext<'_> {
                 Some(previous) => program_seq(previous, current),
                 None => current,
             });
-            plan.constructed(statement, state);
+            plan.declared(statement, state);
         }
         Ok(lowered.unwrap_or_else(program_skip))
     }
 
     fn lower_statement_with_lifetimes<'p>(
         &mut self,
-        statement: &CppStatement,
+        statement: &'p CppStatement,
         plan: &'p LifetimePlan,
         state: &mut LifetimeState<'p>,
         unwind_base: usize,
@@ -1774,7 +1820,7 @@ impl LoweringContext<'_> {
     fn lower_throwing_statement<'p>(
         &mut self,
         statement: ProgramStatement,
-        cleanups: impl Iterator<Item = &'p CppCleanup>,
+        cleanups: impl Iterator<Item = LiveObject<'p>>,
     ) -> Result<ProgramStatement, String> {
         let cleanups = cleanups.collect::<Vec<_>>();
         if cleanups.is_empty() {
@@ -1787,9 +1833,9 @@ impl LoweringContext<'_> {
     }
 
     /// The destructors to run, in order, as one statement.
-    fn lower_cleanups(&mut self, cleanups: &[&CppCleanup]) -> Result<ProgramStatement, String> {
+    fn lower_cleanups(&mut self, cleanups: &[LiveObject<'_>]) -> Result<ProgramStatement, String> {
         let mut lowered = program_skip();
-        for cleanup in cleanups {
+        for &cleanup in cleanups {
             lowered = program_seq(lowered, self.lower_cleanup(cleanup)?);
         }
         Ok(lowered)
@@ -2143,8 +2189,8 @@ impl LoweringContext<'_> {
     fn lower_scalar_return(
         &mut self,
         evaluation: ScalarEvaluation,
-        cleanups: &[&CppCleanup],
-        unwind_cleanups: &[&CppCleanup],
+        cleanups: &[LiveObject<'_>],
+        unwind_cleanups: &[LiveObject<'_>],
     ) -> Result<ProgramStatement, String> {
         if cleanups.is_empty() {
             return Ok(evaluate_then(
@@ -2159,7 +2205,7 @@ impl LoweringContext<'_> {
         if evaluation.may_throw && self.unwind_cleanups && !unwind_cleanups.is_empty() {
             prefix = program_unwind_cleanup(prefix, self.lower_cleanups(unwind_cleanups)?);
         }
-        for cleanup in cleanups {
+        for &cleanup in cleanups {
             prefix = program_seq(prefix, self.lower_cleanup(cleanup)?);
         }
         Ok(program_seq(prefix, program_return(value)))
@@ -2439,7 +2485,13 @@ impl LoweringContext<'_> {
             .collect()
     }
 
-    fn lower_cleanup(&self, cleanup: &CppCleanup) -> Result<ProgramStatement, String> {
+    fn lower_cleanup(&self, object: LiveObject<'_>) -> Result<ProgramStatement, String> {
+        let cleanup = match object {
+            LiveObject::Destructible(cleanup) => cleanup,
+            LiveObject::Storage(name) => {
+                return Ok(program_end_automatic_lifetimes(vec![name.into()]));
+            }
+        };
         let CppCleanup::Destructor { object, callee, .. } = cleanup;
         let (target, _) = self
             .records

@@ -523,14 +523,14 @@ fn dependency_function(
     let Some(name) = dependency_name(krate, &f.item_meta.name, f.item_meta.span, cargo)? else {
         return Ok(None);
     };
-    let canonical = crate::languages::display_source_names(&name);
+    let canonical = crate::languages::rust::names::display_rust_names(&name);
     let name = match cargo.exports.get(canonical.as_ref()) {
         Some(alias) if !interfaces.contains(canonical.as_ref()) => {
             super::names::qualified_name(alias.split("::"))
         }
         _ => name,
     };
-    let path = crate::languages::display_source_names(&name);
+    let path = crate::languages::rust::names::display_rust_names(&name);
     if !interfaces.contains(path.as_ref()) {
         return Err(format!(
             "Cargo dependency function `{path}` requires an imported .interface.click contract"
@@ -679,7 +679,7 @@ impl Adapter<'_> {
             .iter()
             .zip(pointer.generics.types.iter())
             .map(|(parameter, argument)| match parameter {
-                Some(Type::Parameter { .. }) => match self.ty(argument)? {
+                Some(Type::Parameter { .. }) => match self.type_argument(argument)? {
                     // A call from generic code at its own type parameter,
                     // `read::<T>(cell)`, calls the instance at that abstract
                     // type.
@@ -1010,6 +1010,8 @@ struct Adapter<'a> {
     enums: BTreeMap<a::TypeDeclId, String>,
     functions: BTreeMap<a::FunDeclId, String>,
     destructors: BTreeMap<a::TypeDeclId, a::FunDeclId>,
+    /// The crate's structs with an `impl Drop`.
+    dropping_structs: BTreeSet<a::TypeDeclId>,
     /// The compiler's drop glue of each crate struct holding a box, imported
     /// as a function whose sidecar contract is `impl Destruct`'s
     /// `drop_glue`.
@@ -1089,7 +1091,7 @@ impl Adapter<'_> {
                 self.cargo,
             )?
         {
-            let path = crate::languages::display_source_names(&name);
+            let path = crate::languages::rust::names::display_rust_names(&name);
             return Err(unsupported(&format!(
                 "dependency type `{path}` (type interfaces are not yet supported)"
             )));
@@ -1349,7 +1351,7 @@ impl Adapter<'_> {
                     .generics
                     .types
                     .iter()
-                    .map(|argument| self.ty(argument))
+                    .map(|argument| self.type_argument(argument))
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut name = base.clone();
                 for argument in &arguments {
@@ -1804,6 +1806,36 @@ impl Adapter<'_> {
             _ => out::ValueDrop::Nothing,
         })
     }
+    /// The type `ty` as an argument for an abstract type parameter. Generic
+    /// code drops such a value by `mem::drop<T>`, whose contract consumes
+    /// `T(x)` and states no other effect, so a type whose drop runs a crate
+    /// struct's `Drop` or drop glue is refused: a caller would not see it.
+    fn type_argument(&self, ty: &a::Ty) -> Result<Type, String> {
+        if self.drop_runs_crate_code(ty) {
+            return Err(unsupported(&format!(
+                "type parameter instantiated at `{}`, whose drop runs a crate struct's \
+                 `Drop` or frees its box fields",
+                self.describe_type(ty)
+            )));
+        }
+        self.ty(ty)
+    }
+    /// Whether dropping a value of `ty` runs a crate struct's own `Drop` or
+    /// the drop of a box it holds, directly or through the boxes around it.
+    /// Read from the declarations, since types are named before the
+    /// functions that drop them are.
+    fn drop_runs_crate_code(&self, ty: &a::Ty) -> bool {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return false;
+        };
+        if self.dropping_structs.contains(&r.id) || self.record_holds_box(r.id) == Ok(true) {
+            return true;
+        }
+        r.generics
+            .types
+            .iter()
+            .any(|argument| self.drop_runs_crate_code(argument))
+    }
     /// Register the destructor of this concrete or abstract record instance
     /// if its fields need compiler-provided destruction.
     fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<RustDestructor>, String> {
@@ -1921,6 +1953,8 @@ fn boundary_tuple(ty: &Type) -> Result<(), String> {
 struct BodyAdapter<'a, 'b> {
     next_literal: std::cell::Cell<u32>,
     adapter: &'a Adapter<'b>,
+    /// Whether the body is the compiler's drop glue of a crate struct.
+    drop_glue: bool,
     body: &'a u::ExprBody,
     plumbing: closures::ClosurePlumbing,
     names: BTreeMap<a::LocalId, MirLocalId>,
@@ -2991,18 +3025,20 @@ impl BodyAdapter<'_, '_> {
                     target: target.index(),
                 }
             }
-            // A field of a type parameter's type, a recursive generic
-            // struct's glue dropping `self.value`, and a value of a `Copy`
-            // type parameter: the drop does nothing. A recursive struct's
+            // A field a recursive generic struct's glue drops, `self.value`
+            // of a type parameter's type, and a value of a `Copy` type
+            // parameter: the drop does nothing. A recursive struct's
             // derived type resource, which would hold the field's `T(v)`, is
             // not yet given (`design/abstract-types.md`, plan step 5).
+            // Elsewhere a drop in place, `*r = x` dropping the old `*r`, is
+            // the abstract drop below.
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
             } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { name })
-                if place.as_local().is_none()
+                if (self.drop_glue && place.as_local().is_none())
                     || self.adapter.copy_parameters.borrow().contains(&name)) =>
             {
                 T::Goto {
@@ -3594,6 +3630,10 @@ pub(super) fn decode_with_interfaces(
     {
         return Err("Charon artifact differs from the locked compiler profile".into());
     }
+    match sources {
+        Some(files) => super::symbols::check_files(files)?,
+        None => super::symbols::check([(source, source_bytes)].into_iter())?,
+    }
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -3703,6 +3743,21 @@ pub(super) fn decode_with_interfaces(
         enums: BTreeMap::new(),
         functions: BTreeMap::new(),
         destructors: BTreeMap::new(),
+        dropping_structs: krate
+            .trait_impls
+            .iter()
+            .filter(|imp| {
+                imp.item_meta.is_local
+                    && krate
+                        .trait_decls
+                        .get(imp.impl_trait.id)
+                        .is_some_and(|tr| tr.item_meta.lang_item == Some(LangItem::Drop))
+            })
+            .filter_map(|imp| match imp.impl_trait.generics.types.first()?.kind() {
+                a::TyKind::Adt(r) => Some(r.id),
+                _ => None,
+            })
+            .collect(),
         drop_glues: BTreeMap::new(),
         closure_shims: BTreeMap::new(),
         closure_declarations: krate
@@ -4181,6 +4236,14 @@ pub(super) fn decode_with_interfaces(
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
+        // A sidecar's generic block of a library function's name is the
+        // library's, so the crate `Box`'s own `new<T>` has no name to state a
+        // contract under, and its instances would take the library's.
+        if f.generics.types.iter().next().is_some()
+            && super::standard_library::is_library_generic(name)
+        {
+            return Err(unsupported("colliding proof function names"));
+        }
         // An `impl Fn` parameter's type is the callable its bound names.
         *adapter.callable_parameters.borrow_mut() =
             adapter.callable_type_parameters(&f.generics)?;
@@ -4189,7 +4252,8 @@ pub(super) fn decode_with_interfaces(
         // function covered by a project interface.
         if matches!(&f.body, a::Body::Extern(_))
             || (!interfaces.is_empty()
-                && interfaces.contains(crate::languages::display_source_names(name).as_ref()))
+                && interfaces
+                    .contains(crate::languages::rust::names::display_rust_names(name).as_ref()))
         {
             functions.push(adapter.external_function(name, f)?);
             continue;
@@ -4212,9 +4276,8 @@ pub(super) fn decode_with_interfaces(
         };
         // Drop glue's parameter is unnamed; its sidecar contract, as a
         // `Drop` method's, names it `self`.
-        if adapter.drop_glues.values().any(|(glue, _)| glue == id)
-            && let Some(receiver) = current.to_mut().locals.locals.get_mut(1)
-        {
+        let drop_glue = adapter.drop_glues.values().any(|(glue, _)| glue == id);
+        if drop_glue && let Some(receiver) = current.to_mut().locals.locals.get_mut(1) {
             receiver.name.get_or_insert_with(|| "self".into());
         }
         // A block that can only reach a panic is one obligation.
@@ -4371,6 +4434,7 @@ pub(super) fn decode_with_interfaces(
         let b = BodyAdapter {
             next_literal: Default::default(),
             adapter: &adapter,
+            drop_glue,
             body,
             plumbing,
             names,
@@ -4721,7 +4785,10 @@ pub(super) fn decode_with_interfaces(
         });
     }
     for (name, function) in adapter.core_methods.take() {
-        if used_names.contains(&name) {
+        // The crate `Box`'s own `new<T>` would take the contract of the
+        // library's, which its instances name alike, `Box::new<T>`.
+        let (generic, _) = super::names::split_type_arguments(&name);
+        if used_names.contains(&name) || used_names.contains(&generic) {
             return Err(unsupported("colliding proof function names"));
         }
         functions.push(function);

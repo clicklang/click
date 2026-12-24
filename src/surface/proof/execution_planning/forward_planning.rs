@@ -343,6 +343,27 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         });
                     }
                 }
+                // A guard that can be false before the first pass is a way out
+                // that no pass takes. It is read under this path's facts at
+                // the entry, not the pass's own, and only when it could make
+                // one recorded path two.
+                if exit_points.len() == 1
+                    && let Some(condition) = condition
+                    && crate::kernel::classify_loop_condition(
+                        &context.state,
+                        condition,
+                        &assumptions,
+                    )
+                    .map_err(|message| {
+                        ClickError::new(format!(
+                            "{}: {message}",
+                            environment.frontier_loop_source.loop_place()
+                        ))
+                    })?
+                    .may_exit()
+                {
+                    exit_points.push(RecordedRegionPoints::default());
+                }
                 final_exit_candidates_by_context.push(final_exit_candidates);
                 early_exits_by_context.push(early_exits);
                 back_edges_by_context.push(back_edges);
@@ -868,10 +889,8 @@ fn advance_execution_proof_statement(
                     if let ProgramStatement::Loop {
                         test: loop_test, ..
                     } = statement
+                        && let Some(condition) = loop_test.entry_condition()
                     {
-                        let Some(condition) = loop_test.entry_condition() else {
-                            continue;
-                        };
                         let exit_condition =
                             SyntaxProposition::Not(Box::new(surface_program_condition(
                                 condition,

@@ -166,6 +166,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 proof = proof.continue_arm_into_parent_frontier(&record)?;
             }
+            // A frame around an arm takes this transfer, so the arm finishes
+            // here instead of at its end.
+            while proof.next_statement_leaves_arm()
+                && let Some(record) = enclosing.pop_back()
+            {
+                proof = proof.leave_bounded_arm(&record, false)?;
+            }
             if let Some(StepUntilTarget::FunctionExit) = until {
                 if proof.is_at_function_exit() {
                     return Ok(Some(proof));

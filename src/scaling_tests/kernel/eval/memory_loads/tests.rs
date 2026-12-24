@@ -2279,6 +2279,63 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
     );
 }
 
+/// A read of a block does not compare its offset with the cells of a block it
+/// may or may not be: a cell of an unknown pointer forms no case. Each is
+/// passed over once per read, not once per case of the read's own block.
+#[test]
+fn a_program_read_passes_undecided_blocks_once() {
+    let index = Variable(992_111);
+    let work = |cells: u32, unknown: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = AddressBase::Heap(992_112);
+        let mut memory = SymbolicMemory::new().with_block(block.clone(), cells * 4);
+        for cell in 0..cells {
+            memory = memory.store(
+                Address::new(block.clone(), AddressOffset::constant(i64::from(cell) * 4)),
+                int32(cell),
+            );
+        }
+        // Each store through an unknown pointer forgets the cells it may
+        // reach, so the cells are recorded without a store.
+        for other in 0..unknown {
+            std::sync::Arc::make_mut(&mut memory.cells).insert(
+                Address::new(
+                    AddressBase::Symbolic(Variable(992_200 + u64::from(other))),
+                    AddressOffset::constant(0),
+                ),
+                int32(1_000 + other),
+            );
+        }
+        let pointer = Address::new(block, crate::kernel::test_terms::int32_var_offset(index, 4));
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            evaluate_memory_load_paths(
+                &memory,
+                pointer,
+                ProgramType::Int32,
+                Vec::new().into(),
+                Vec::new(),
+                &PureFactContext::new(),
+                true,
+                false,
+                None,
+                None,
+            )
+        });
+        // One case per cell of the block and the case past them.
+        assert_eq!(paths.len() as u32, cells + 1, "unknown={unknown}");
+        work
+    };
+    let cases = [2, 8, 32].map(|cells| work(cells, 4));
+    for pair in cases.windows(2) {
+        assert!(pair[1] <= 6 * pair[0], "{cases:?}");
+    }
+    // Adding undecided blocks costs the same beside many cases as few.
+    let few = work(2, 128) - work(2, 32);
+    let many = work(16, 128) - work(16, 32);
+    eprintln!("cases: {cases:?}; 96 more undecided blocks: {few}, {many}");
+    assert!(many <= 2 * few, "few={few} many={many}");
+}
+
 /// The comparison-form memo outlives a function's verification, so what
 /// earlier functions left in it must not change what asking for a form
 /// costs: a probe's key comparisons are uncharged and a hit charges the

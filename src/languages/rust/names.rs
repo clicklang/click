@@ -168,6 +168,21 @@ pub fn interface_instance(name: &str) -> Option<(String, Vec<String>)> {
     (rest.is_empty() && method).then_some((trait_name, arguments))
 }
 
+/// The method every instance of one generic trait method shares, `Scale` and
+/// `scale` of `Scale<i32>::scale`, and whether `name` is the instance at
+/// abstract types a generic implementation has, `Scale<T>::scale`. `None` for
+/// a name that is no generic trait's interface function.
+pub fn generic_interface_method(name: &str) -> Option<((String, String), bool)> {
+    let (trait_name, arguments) = interface_instance(name)?;
+    let mut instance = trait_name.clone();
+    for argument in &arguments {
+        push_type_argument(&mut instance, argument);
+    }
+    let method = name.strip_prefix(&instance)?.to_string();
+    let at_types = |argument: &String| SCALARS.contains(&argument.as_str());
+    Some(((trait_name, method), !arguments.iter().all(at_types)))
+}
+
 /// Appends the type an inherent method's `impl` block names: `_T`, the
 /// type's own importer name's length, `_`, and that name.
 pub(crate) fn push_impl_type(encoded: &mut String, type_name: &str) {

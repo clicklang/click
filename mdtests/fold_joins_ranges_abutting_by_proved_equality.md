@@ -17,6 +17,10 @@ region `[start, end)` to the free suffix `[prefix, capacity)` under
 `end == prefix`. The companion refusal is
 [`fold_join_needs_the_endpoint_equality.md`](fold_join_needs_the_endpoint_equality.md).
 
+The bound on `cap` keeps the joined range within what one `int32` range may
+hold. [`fold_join_needs_a_bound_on_the_joined_range.md`](fold_join_needs_a_bound_on_the_joined_range.md)
+is the same join without it.
+
 ```c filename=join.c
 void join(int32* data, int32 cap) {
 }
@@ -44,6 +48,7 @@ void join(int32* data, int32 cap) {
     consumes a: piece(data);
     consumes b: suffix(data, cap);
     requires a.hi == b.start;
+    requires cap <= 1073741823;
     produces c: suffix(data, cap);
     ensures c.start == old(a.lo);
 } by {

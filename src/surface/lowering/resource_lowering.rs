@@ -766,7 +766,8 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
 
 /// Visits each cell of one struct object at `element_pointer` with its
 /// type: every scalar leaf at its own offset, the fields of an embedded
-/// struct flattened to its scalar leaves, and each union field whole.
+/// struct flattened to its scalar leaves. A union field has no cell: which
+/// member its bytes hold, and so their type, is chosen by each read.
 pub(in crate::surface) fn visit_struct_object_cells(
     layout: &crate::languages::interface::RecordLayout,
     element_pointer: &Address,
@@ -781,23 +782,12 @@ pub(in crate::surface) fn visit_struct_object_cells(
             &mut visit,
         );
     }
-    for field in layout
-        .fields()
-        .values()
-        .filter(|field| field.interface_type().union_name().is_some())
-    {
-        memory = visit_typed_cells(
-            element_pointer.offset_by_bytes(field.offset_bytes()),
-            field.interface_type().to_kernel_type(),
-            memory,
-            &mut visit,
-        );
-    }
     memory
 }
 
 /// Visits the cells of one value of `field_type` at `field_pointer`: the
-/// value itself, or each element of an array.
+/// value itself, or the cells of each element of an array, whose elements
+/// can be arrays too.
 fn visit_typed_cells(
     field_pointer: Address,
     field_type: ProgramType,
@@ -808,14 +798,15 @@ fn visit_typed_cells(
         return visit(memory, field_pointer, field_type);
     };
     for index in 0..length {
-        memory = visit(
-            memory,
+        memory = visit_typed_cells(
             field_pointer.offset_by_bytes(
                 index
                     .checked_mul(element_type.byte_width())
                     .expect("validated array field stride must fit in the pointer offset"),
             ),
             element_type,
+            memory,
+            visit,
         );
     }
     memory
@@ -824,9 +815,10 @@ fn visit_typed_cells(
 /// Whether a field cell of `element_type` has a symbolic seeded value. A
 /// `void *` cell has none: its pointee has no width to scale the loaded
 /// value by, and the kernel's symbolic loads do not model one, so the cell
-/// stays unseeded, as static-storage seeding leaves it.
+/// stays unseeded, as static-storage seeding leaves it. A slice is a data
+/// pointer and a count, not one scalar cell, so it stays unseeded too.
 fn seeds_symbolic_field_cell(element_type: ProgramType) -> bool {
-    element_type != ProgramType::Void.ptr()
+    element_type != ProgramType::Void.ptr() && !element_type.is_slice_pointer()
 }
 
 fn materialize_symbolic_access_resource_cells(
@@ -3386,6 +3378,13 @@ fn untyped_segment(segment: &ContractSegment) -> ClickError {
 /// Why a range whose base points to no scalar or pointer cell names no
 /// cells, and what to write instead.
 pub(in crate::surface) fn untyped_range_message(segment: &ContractSegment) -> String {
+    if let Some(ProgramType::Parameter(parameter)) = segment.cell_type() {
+        return format!(
+            "`{}` steps over the type parameter `{}`, whose size differs between its instances",
+            crate::surface::diagnostics::describe_contract_segment(segment),
+            parameter.name()
+        );
+    }
     format!(
         "`{}` has no element type: its base does not point to an integer, float or pointer, \
          so the range names no cells (a function pointer points to code); name the pointer's \
@@ -3404,7 +3403,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .typed_leaf_fields()
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
-            let (ty, count) = ty.array_parts().unwrap_or((ty, 1));
+            let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
             (offset, ty, count)
         })
         .collect();

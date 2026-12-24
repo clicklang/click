@@ -6333,6 +6333,13 @@ mod tests {
             let mut store_state = (*after).clone();
             let address = SymbolicMemory::local_pointer("boolean_statement_cell");
             store_state.set_memory(SymbolicMemory::new().with_block(address.base.clone(), 1));
+            store_state.resources =
+                store_state
+                    .resources
+                    .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+                        address.clone(),
+                        crate::kernel::LayoutSize::Bytes(1),
+                    )));
             let statement = ProgramStatement::TypedStore {
                 pointer: ProgramExpression::value(ProgramValue::typed_pointer(
                     address.clone(),

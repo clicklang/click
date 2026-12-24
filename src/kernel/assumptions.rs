@@ -1078,6 +1078,7 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
             let (right_start, right_end) = right.retained_bounds();
             left.element_width() == right.element_width()
                 && left.kind() == right.kind()
+                && left.holes() == right.holes()
                 && resource_words_equal_ignoring_memories(
                     left_start.operand_view(),
                     right_start.operand_view(),
@@ -3966,7 +3967,9 @@ impl PureFactContext {
     /// `same_allocation(p, q)`: the two pointers were derived from one
     /// allocation, so their provenances are one class, and neither is null.
     fn adjust_same_allocation_fact(&mut self, proposition: &Proposition) {
-        let Some((left, right)) = same_allocation_pointers(proposition) else {
+        let Some((left, right)) = same_allocation_pointers(proposition)
+            .or_else(|| pointer_distance_pointers(proposition))
+        else {
             return;
         };
         self.equality_graph.admitted.provenance_graph.insert(
@@ -4594,6 +4597,36 @@ impl PureFactContext {
 
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
+    }
+
+    /// The addresses in other blocks of the pointers a fact states to be the
+    /// very pointer at `pointer`: the same address into the same object. A C
+    /// comparison states only equal addresses and is left out.
+    pub(in crate::kernel) fn stated_same_pointers<'a>(
+        &'a self,
+        pointer: &'a Address,
+    ) -> impl Iterator<Item = &'a Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.exact_pointer_aliases(pointer).filter(move |alias| {
+            let key = if pointer < *alias {
+                StoredConditionTerm::address_equal(pointer, alias)
+            } else {
+                StoredConditionTerm::address_equal(alias, pointer)
+            };
+            self.equality_graph
+                .admitted
+                .pointer_address_sources
+                .get(&key)
+                .is_some_and(|sources| {
+                    sources.iter().any(|source| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        matches!(
+                            source.pointer_equality(),
+                            Some(crate::kernel::PointerEquality::Pointer(_))
+                        )
+                    })
+                })
+        })
     }
 
     /// The pointers a chain of recorded cross-block equalities joins to
@@ -6423,7 +6456,7 @@ impl PureFactContext {
     /// block-pair index. A composition's same-block separations are not
     /// here: they are asked of the composition when a query needs one
     /// ([`Self::composition_separated_members`]).
-    pub(super) fn memory_separation_candidates(
+    pub(in crate::kernel) fn memory_separation_candidates(
         &self,
         left: &AddressBase,
         right: &AddressBase,
@@ -6499,6 +6532,9 @@ impl PureFactContext {
                 if let Some((a, b)) = source
                     .partition_memory_member_at(left, borrowed, &contains_left)
                     .zip(source.partition_memory_member_at(right, !borrowed, &contains_right))
+                    // A literal is shared storage: what this function only
+                    // views may be the literal it holds.
+                    && !(if borrowed { b } else { a }).is_string_literal()
                     && !self.memory_ranges_overlap_after_base_equality(a, b)
                 {
                     record_implicit_consulted_premises(
@@ -7406,6 +7442,9 @@ impl PureFactContext {
                 self.equality_graph.knows_pointer_predicate(proposition)
                     || same_allocation_pointers(proposition)
                         .is_some_and(|(left, right)| self.knows_same_allocation(left, right))
+                    || pointer_distance_pointers(proposition).is_some_and(|(left, right)| {
+                        crate::kernel::eval::pointer_distance_follows(self, left, right)
+                    })
             }
             Proposition::ConditionIs(condition, value)
                 if condition.producer_view().constant().is_some() =>
@@ -7515,6 +7554,17 @@ impl PureFactContext {
             .knows_overflow(format, operation, operands, value)
     }
 
+    /// Whether `condition` says that a distance stated for its two pointers,
+    /// at its width, is a whole number of elements. Its shape names the pair,
+    /// so this is one indexed lookup.
+    fn states_whole_distance(&self, condition: crate::kernel::BooleanOperandView<'_>) -> bool {
+        crate::kernel::eval::whole_distance_parts(condition).is_some_and(|(left, right, width)| {
+            self.equality_graph
+                .stated_pointer_distance(&left, &right, Some(width))
+                .is_some()
+        })
+    }
+
     fn knows_condition_or_stated_separation(
         &self,
         field: &StoredConditionTerm,
@@ -7526,6 +7576,9 @@ impl PureFactContext {
         let view = field.producer_view();
         if let Some((format, operation, operands)) = view.overflow() {
             return self.knows_overflow_in_equality_graph(format, operation, operands, value);
+        }
+        if value && self.states_whole_distance(view) {
+            return true;
         }
         let sign_bit_known = |equivalents: Vec<StoredConditionTerm>| {
             equivalents.into_iter().any(|equivalent| {
@@ -9596,6 +9649,7 @@ impl PropositionDerivation {
                     && instances.iter().all(|proof| {
                         expected
                             .next()
+                            .flatten()
                             .is_some_and(|conclusion| proof.conclusion == conclusion)
                             && proof.check(available)
                     })
@@ -10958,7 +11012,11 @@ impl ProofObligation {
                 };
                 return established_bound(first) && established_bound(second);
             }
-            if assumptions.states_required_goal(goal) || reflexive_guard(goal) {
+            if assumptions.states_required_goal(goal)
+                || reflexive_guard(goal)
+                || crate::kernel::proof::fact_reasoning::uintn::checks(goal, &[])
+                || crate::kernel::proof::fact_reasoning::uintn::stated_endpoint(goal, assumptions)
+            {
                 return true;
             }
             match goal {
@@ -16141,7 +16199,7 @@ pub(in crate::kernel) fn exact_affine_index_difference_views(
     .then_some(residue)
 }
 
-fn held_index_add_nonoverflow(
+pub(in crate::kernel) fn held_index_add_nonoverflow(
     a: &PureFactContext,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -16199,10 +16257,24 @@ fn affine_bitvector_difference_atom_views(
 pub(in crate::kernel) fn same_allocation_pointers(
     proposition: &Proposition,
 ) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::SAME_ALLOCATION_PREDICATE_NAME, proposition)
+}
+
+/// The two pointers of a retained pointer-distance fact.
+pub(in crate::kernel) fn pointer_distance_pointers(
+    proposition: &Proposition,
+) -> Option<(&Pointer, &Pointer)> {
+    pointer_pair_of(crate::kernel::POINTER_DISTANCE_PREDICATE_NAME, proposition)
+}
+
+fn pointer_pair_of<'a>(
+    predicate: &str,
+    proposition: &'a Proposition,
+) -> Option<(&'a Pointer, &'a Pointer)> {
     let Proposition::Predicate { name, arguments } = proposition else {
         return None;
     };
-    if name != crate::kernel::SAME_ALLOCATION_PREDICATE_NAME {
+    if name != predicate {
         return None;
     }
     let [_, left, right] = arguments.as_slice() else {
@@ -16219,6 +16291,11 @@ pub(in crate::kernel) fn same_allocation_pointers(
 #[cfg(test)]
 mod same_allocation_scaling_tests {
     include!("../scaling_tests/kernel/assumptions/same_allocation_tests.rs");
+}
+
+#[cfg(test)]
+mod pointer_distance_scaling_tests {
+    include!("../scaling_tests/kernel/assumptions/pointer_distance_tests.rs");
 }
 
 /// The truth-index condition and value of an algebraic equation

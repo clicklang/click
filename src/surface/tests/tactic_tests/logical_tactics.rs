@@ -3507,8 +3507,8 @@ fn pure_witness_aliases_preserve_outer_binding_and_do_not_prove_false_bodies() {
 fn pure_witness_declaration_aliases_keep_literal_types_and_source_scope() {
     let source = r#"
         theorem literals() {
-            let machine = 0;
-            let integer: Integer = 0;
+            let machine: int32 = 0;
+            let integer = 0;
             ensures exists (n: int32) { n == 0 } by { witness(machine); close(); }
             ensures exists (n: Integer) { n == 0 } by { witness(integer); close(); }
         }

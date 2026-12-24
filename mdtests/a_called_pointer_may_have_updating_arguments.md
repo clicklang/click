@@ -1,9 +1,12 @@
 # An argument may update a name the called pointer does not read
 
-
+The called pointer and its argument are unsequenced, which matters only if the
+argument can change what the call reads. `member` needs no contract: it checks
+that the store through `p` is accepted beside the local `fp`.
 
 ```c filename=order.c
 struct ops { int (*fn)(int); };
+struct pair { int a; };
 static int id(int a) { return a; }
 int f(void) {
     struct ops o;
@@ -15,6 +18,7 @@ int f(void) {
     int s = fp(i++);
     return r + s + i;
 }
+int member(struct pair *p, int (*fp)(int)) { return fp(p->a = 3); }
 ```
 
 ```click

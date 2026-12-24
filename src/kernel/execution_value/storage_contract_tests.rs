@@ -1579,6 +1579,7 @@ fn check_wide_union_read_canonicalization(
             cell.clone(),
             8,
             vec![(cell.clone(), destination, root.clone().into())],
+            &PureFactContext::new(),
         );
         let key = (cell, destination);
         if observed {
@@ -2927,6 +2928,7 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
                 address.clone(),
                 bytes,
                 vec![(address.clone(), ty, root.clone().into())],
+                &PureFactContext::new(),
             );
             let key = (address, ty);
             if observed {

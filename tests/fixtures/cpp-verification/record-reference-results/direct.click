@@ -26,7 +26,7 @@ int32 probe(Outer& outer) {
     have 0 <= 2 by { close(); }
     have 2 <= 3 by { close(); }
     have separate(memory((&outer as (int32 *))[0..2]), memory((&outer as (int32 *))[2..3])) by {
-        apply(click::separation::separate_adjacent_ranges(&outer as (int32 *), 0, 2, 3));
+        apply(click::separation::separate_adjacent_ranges(&outer as (int32 *), (0 : int32), 2, 3));
     }
     have separate(memory((&outer as (int32 *))[2..3]), memory((&outer as (int32 *))[0..2])) by {
         apply(click::separation::separate_symm(memory((&outer as (int32 *))[0..2]), memory((&outer as (int32 *))[2..3])));

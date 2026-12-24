@@ -2736,6 +2736,7 @@ mod scaling_tests;
 mod spelling_invariance_tests;
 #[path = "../scaling_tests/surface/tests/step_shape_scaling_tests.rs"]
 mod step_shape_scaling_tests;
+mod struct_member_values;
 mod surface_syntax;
 mod tactic_call_syntax;
 mod tactic_tests;

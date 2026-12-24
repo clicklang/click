@@ -212,3 +212,45 @@ fn shared_machine_prefix_registration_is_linear_and_branch_local() {
         }
     }
 }
+
+/// Only extending a shared prefix needs a checkpoint, regardless of how
+/// many terms each branch then registers before the next fork.
+#[test]
+fn registration_checkpoints_follow_forks() {
+    for count in [8, 32, 128] {
+        let mut terms = TermClasses::default();
+        assert!(terms.merges_since(&TermClasses::default()).is_none());
+        let empty = terms.clone();
+        for i in 0..count {
+            terms.intern_node(Node::Constant(i));
+        }
+        assert_eq!(terms.registration_prefixes.len(), 1);
+        assert!(terms.merges_since(&empty).unwrap().is_empty());
+        let mut branch = terms.clone();
+        branch.intern_node(Node::Constant(0));
+        assert!(branch.merges_since(&terms).unwrap().is_empty());
+        assert_eq!(branch.registration_prefixes.len(), 1);
+
+        // The only other reference to the old tip after this extension
+        // lives in the child's prefix index. It still forces a fresh tip.
+        for i in count..2 * count {
+            branch.intern_node(Node::Constant(i));
+        }
+        assert!(branch.merges_since(&terms).unwrap().is_empty());
+        assert!(terms.merges_since(&branch).is_none());
+        for i in count..2 * count {
+            terms.intern_node(Node::Constant(i));
+        }
+        assert_eq!(branch.registration_prefixes.len(), 2);
+        assert_eq!(terms.registration_prefixes.len(), 2);
+        assert!(terms.merges_since(&branch).is_none());
+        assert!(branch.merges_since(&terms).is_none());
+
+        let checkpoint = branch.clone();
+        branch.intern_node(Node::Constant(2 * count));
+        assert!(branch.merges_since(&checkpoint).unwrap().is_empty());
+        assert!(branch.merges_since(&terms).is_none());
+        assert!(branch.merges_since(&empty).unwrap().is_empty());
+        assert_eq!(branch.registration_prefixes.len(), 3);
+    }
+}

@@ -450,6 +450,11 @@ impl OrdinaryTerminationScope {
                                     });
                                 }
                             }
+                            TerminationCallObligation::RecursiveDispatch { callee } => {
+                                call_refusal.get_or_insert(TerminationRefusal::RecursiveDispatch {
+                                    callee: callee.clone(),
+                                });
+                            }
                             TerminationCallObligation::Indirect {
                                 object,
                                 diverging_contract,
@@ -748,6 +753,7 @@ mod tests {
                 plans: &[],
                 assumed_terminating: &BTreeSet::new(),
                 cpp_virtual_terminating: &BTreeSet::new(),
+                dispatch: &TerminationDispatch::new(),
                 diverging_contracts: &BTreeSet::new(),
                 has_unselected_functions: false,
             })

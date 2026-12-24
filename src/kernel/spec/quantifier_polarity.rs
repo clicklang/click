@@ -158,12 +158,9 @@ pub(super) fn lower_prefix(
     }
     // Machine binders carry their range in their format, so the body
     // uses the incoming assumptions unchanged.
-    let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-        scope,
-        body,
-        assumptions,
-        budget,
-    )?;
+    let Some(mut paths) = lower_body(scope, body, assumptions, budget)? else {
+        return Ok(Some(Vec::new()));
+    };
     if negative {
         paths = paths.into_iter().map(wrap_spec_negation_path).collect();
     }
@@ -189,12 +186,9 @@ pub(super) fn lower_single(
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
     let (binder, body) = binder(proposition)?.expect("quantified proposition");
-    let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-        scope,
-        body,
-        assumptions,
-        budget,
-    )?;
+    let Some(paths) = lower_body(scope, body, assumptions, budget)? else {
+        return Ok(Vec::new());
+    };
     let known = [
         Some(assumptions),
         budget.budget.binder_obligation_facts.as_ref(),
@@ -204,6 +198,27 @@ pub(super) fn lower_single(
         SpecProposition::ForAllMachineInteger { .. } | SpecProposition::ForAllInt32 { .. }
     );
     binder.wrap(paths, if machine_universal { &known } else { &[] })
+}
+
+/// The paths of a quantifier's body, or `None` when the kernel could not
+/// evaluate one of them. An existential is the disjunction of its body's
+/// paths, so closing it over the others would state a stronger proposition
+/// than was written, which is unsound to assume. `None` lowers to no
+/// proposition, as a body with no path does (`Binder::wrap`).
+fn lower_body(
+    scope: SpecScope<'_>,
+    body: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Option<Vec<SpecPropositionPath>>> {
+    let unevaluated_before = budget.unevaluated_spec_paths;
+    let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
+        scope,
+        body,
+        assumptions,
+        budget,
+    )?;
+    Ok((budget.unevaluated_spec_paths == unevaluated_before).then_some(paths))
 }
 
 impl Binder {
@@ -218,6 +233,11 @@ impl Binder {
                 .into_iter()
                 .map(|path| wrap_spec_universal_path(path, &data, known))
                 .collect()
+        } else if paths.is_empty() {
+            // Lowering gave the body no value. That is not a false body, so
+            // the existential has no value either and its clause is refused,
+            // as a universal's is.
+            Ok(Vec::new())
         } else {
             Ok(vec![
                 existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)

@@ -184,3 +184,30 @@ fn sibling_interface_conflicts_precede_proof_execution() {
         "{error}"
     );
 }
+
+/// Importing `g` assumes its contract, so a directory run checks that
+/// contract even where the walk does not look for sidecars.
+#[test]
+fn an_imported_contract_in_a_hidden_directory_is_checked() {
+    let verify = |claimed: u32| {
+        let directory = Directory::new();
+        fs::create_dir(directory.0.join(".lib")).unwrap();
+        directory.write(".lib/g.c", "int32 g(int32 x) { return 1; }");
+        directory.write(
+            ".lib/g.click",
+            &format!("verifying \"g.c\"; int32 g(int32 x) {{ ensures result == {claimed}; }}"),
+        );
+        directory.write("f.c", "int32 g(int32 x); int32 f(int32 x) { return g(x); }");
+        directory.write(
+            "f.click",
+            &format!(
+                "verifying \"f.c\"; verifying \".lib/g.c\"; import \".lib/g.click\"; \
+                 int32 f(int32 x) {{ ensures result == {claimed}; }}"
+            ),
+        );
+        directory.verify()
+    };
+    let error = verify(2).unwrap_err();
+    assert!(error.contains("ensures result == 2"), "{error}");
+    verify(1).unwrap();
+}

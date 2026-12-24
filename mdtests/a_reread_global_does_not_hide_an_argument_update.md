@@ -1,6 +1,7 @@
 # An argument may not update a local the other operand reads
 
-The global `gx` is read again around the call. That says nothing about the local `x`, which the argument assigns.
+The global `gx` is read again around the call. That says nothing about the local
+`x`, which the argument assigns. gcc and clang both return 6.
 
 ```c filename=order.c
 int gx;

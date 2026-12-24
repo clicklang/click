@@ -890,8 +890,9 @@ pub(super) fn lower(
                     value,
                 } if cx.scalar_operands.contains_key(name) => {
                     let (prefix, value) = cx.prepared_expr(value)?;
-                    let (step, _, ty) = cx.scalar_operands[name];
-                    program_seq(prefix, typed_value_step(vec![step], value, ty, false))
+                    let (step, last_use, ty) = cx.scalar_operands[name];
+                    let steps = last_use.map(|_| step).into_iter().collect();
+                    program_seq(prefix, typed_value_step(steps, value, ty, false))
                 }
                 S::Assign {
                     target: E::Local { name },
@@ -1432,9 +1433,10 @@ fn region(
                         .clone(),
                 );
             }
-            // The pure condition denotes the value after the header's scalar
-            // assignments. Keep those assignments before each taken body and
-            // once on the final false test, without an artificial break exit.
+            // Without a `break`, the pure condition denotes the value after the
+            // header's scalar assignments over the values before them. Keep
+            // those assignments before each taken body and once on the final
+            // false test, without an artificial break exit.
             // A body that breaks leaves without running them again, so its
             // test exits by `break` too, right after them, as the MIR does.
             let lowered = if loop_.breaks {
@@ -1546,7 +1548,8 @@ fn region(
                     && cx
                         .scalar_operands
                         .get(name)
-                        .is_some_and(|(_, last, _)| last.block == *then_target)
+                        .and_then(|(_, last, _)| last.as_ref())
+                        .is_some_and(|last| last.block == *then_target)
                 {
                     let mut operand = cx.expr(&E::Local { name: name.clone() })?;
                     if let ProgramExpression::StepResult { ends, .. } = &mut operand {

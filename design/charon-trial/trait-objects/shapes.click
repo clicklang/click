@@ -21,6 +21,10 @@ trait trait_objects::Shape {
         requires 0 <= scale and scale <= 50;
         requires 0 <= size(self) and size(self) <= 100;
         ensures result == size(self) + scale + scale;
+    } by {
+        step_until(function.exit);
+        have to_integer(scale + scale) == to_integer(scale) + to_integer(scale);
+        close();
     }
 }
 

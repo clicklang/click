@@ -1,10 +1,10 @@
-# A literal sum still supplies a type during generic inference
+# An annotated literal sum supplies a type during generic inference
 
 ```click
 function first<T>(a: T, b: T) -> T { a }
 
 theorem conflict(a: uint8) {
-    ensures type_of(first(1 + 2, a)) == type(uint8);
+    ensures type_of(first((1 + 2 : int32), a)) == type(uint8);
 }
 ```
 

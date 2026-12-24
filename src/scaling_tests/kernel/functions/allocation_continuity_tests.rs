@@ -363,3 +363,38 @@ fn exit_allocation_candidates_ignore_unrelated_token_owners() {
     }
     assert_eq!(work_by_size, [(1, 0); 3]);
 }
+
+/// Choosing the folded resources that may own an allocation visits only the
+/// members of the families asked for.
+#[test]
+fn folded_owners_of_a_family_ignore_members_of_other_families() {
+    let argument = |id: u64| {
+        vec![crate::kernel::test_terms::int32_pointer(external_pointer(
+            931_000 + id,
+        ))]
+    };
+    let mut work_by_size = Vec::new();
+    for count in [4, 16, 64] {
+        let owner = ResourceFact::own_composite("owner".into(), argument(0));
+        let resources = ResourceContext::new()
+            .unchecked_with_facts(
+                (1..=count).map(|id| ResourceFact::own_composite("plain".into(), argument(id))),
+            )
+            .unchecked_with_fact(owner.clone());
+        let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
+            resources
+                .owned_folded_of_families(|name| name == "owner")
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(selected, [owner]);
+        let (absent, absence_work) = crate::instrumentation::measure_deterministic_work(|| {
+            resources
+                .owned_folded_of_families(|name| name == "missing")
+                .count()
+        });
+        assert_eq!(absent, 0);
+        work_by_size.push((work, absence_work));
+    }
+    assert_eq!(work_by_size, [(1, 0); 3]);
+}

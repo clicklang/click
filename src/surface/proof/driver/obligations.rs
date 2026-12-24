@@ -730,7 +730,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let mut current = driver_proof.clone();
         let mut entries = Vec::with_capacity(requirements.len());
         for (index, requirement) in requirements.iter().enumerate() {
-            let Some(spelling) = driver_proof.requirement_surface(requirement, step)? else {
+            // Raise the requirement where it is proved. Its spelling can be
+            // defined only by a requirement proved before it, as `(c - 1) / 2`
+            // needs `c - 1` not to overflow before the quotient is stated.
+            let Some(spelling) = current.requirement_surface(requirement, step)? else {
                 check_verification_deadline()?;
                 return Ok(Err(MissedObligation {
                     index,
@@ -741,7 +744,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     },
                 }));
             };
-            let surface = spelling.into_implicit_goal(driver_proof, requirement);
+            let surface = spelling.into_implicit_goal(&current, requirement);
             let checkpoint = current.checkpoint();
             let have = match current.driver().open_have(surface.clone()) {
                 Ok(have) => have,

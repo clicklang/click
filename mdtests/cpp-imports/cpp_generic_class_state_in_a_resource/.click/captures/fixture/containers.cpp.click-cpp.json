@@ -103,6 +103,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR5StackIiEi",
       "name": "caller",
       "parameter_type_spellings": [
         "Stack<int> &",
@@ -434,6 +435,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z16local_round_tripi",
       "name": "local_round_trip",
       "parameter_type_spellings": [
         "int"
@@ -597,6 +599,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z11pushed_sizeR9ContainerIiEi",
       "name": "pushed_size",
       "parameter_type_spellings": [
         "Container<int> &",
@@ -719,6 +722,7 @@
           "start_line": 14
         }
       },
+      "link_symbol": "_ZN5StackIiED1Ev",
       "name": "Stack__int_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -973,6 +977,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10round_tripR9ContainerIiEi",
       "name": "round_trip",
       "parameter_type_spellings": [
         "Container<int> &",
@@ -1057,6 +1062,7 @@
           "start_line": 6
         }
       },
+      "link_symbol": "_ZN9ContainerIiE4pushEi",
       "name": "Container__int_push",
       "parameter_type_spellings": [
         "int"
@@ -1154,6 +1160,7 @@
           "start_line": 8
         }
       },
+      "link_symbol": "_ZNK9ContainerIiE4sizeEv",
       "name": "Container__int_size",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1503,6 +1510,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TED1Ev",
       "name": "Stack__param_T_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1563,6 +1571,7 @@
           "start_line": 7
         }
       },
+      "link_symbol": "_ZN9ContainerIiE3popERi",
       "name": "Container__int_pop",
       "parameter_type_spellings": [
         "int &"
@@ -1654,6 +1663,7 @@
         "record_declaration_id": "c:@S@Container>#$@S@__click_T",
         "record_name": "Container__param_T"
       },
+      "link_symbol": "_ZN9ContainerI9__click_TE4pushES0_",
       "name": "Container__param_T_push",
       "parameter_type_spellings": [
         "T"
@@ -1749,6 +1759,7 @@
           "start_line": 21
         }
       },
+      "link_symbol": "_ZN5StackIiE4pushEi",
       "name": "Stack__int_push",
       "parameter_type_spellings": [
         "int"
@@ -1835,6 +1846,7 @@
         "record_declaration_id": "c:@S@Container>#$@S@__click_T",
         "record_name": "Container__param_T"
       },
+      "link_symbol": "_ZNK9ContainerI9__click_TE4sizeEv",
       "name": "Container__param_T_size",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1916,6 +1928,7 @@
           "start_line": 36
         }
       },
+      "link_symbol": "_ZNK5StackIiE4sizeEv",
       "name": "Stack__int_size",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1986,6 +1999,7 @@
         "record_declaration_id": "c:@S@Container>#$@S@__click_T",
         "record_name": "Container__param_T"
       },
+      "link_symbol": "_ZN9ContainerI9__click_TE3popERS0_",
       "name": "Container__param_T_pop",
       "parameter_type_spellings": [
         "T &"
@@ -2086,6 +2100,7 @@
           "start_line": 25
         }
       },
+      "link_symbol": "_ZN5StackIiE3popERi",
       "name": "Stack__int_pop",
       "parameter_type_spellings": [
         "int &"
@@ -2457,6 +2472,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE4pushES0_",
       "name": "Stack__param_T_push",
       "parameter_type_spellings": [
         "T"
@@ -2593,6 +2609,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZNK5StackI9__click_TE4sizeEv",
       "name": "Stack__param_T_size",
       "parameter_type_spellings": [],
       "parameters": [
@@ -3217,6 +3234,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE3popERS0_",
       "name": "Stack__param_T_pop",
       "parameter_type_spellings": [
         "T &"
@@ -3316,7 +3334,12 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual void push(int value) noexcept = 0 // 34425ca3894cb974a35314025a02a27bd00bb74a71a205c3da51a8b6f695ee8d",
+        "virtual bool pop(int &out) noexcept = 0 // 039ad84fdff4806be63e60251b70c3dbc41d96cde6a78a2d2cd045704acd64a2",
+        "virtual unsigned long size() const noexcept = 0 // 330ab713001f77294a2bb70ab00733b2c10db9f709c7592de6f7e83d0c809163"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -3468,7 +3491,12 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 10
-      }
+      },
+      "virtual_methods": [
+        "void push(int value) noexcept override // fd2c8fcb8fcdaf4b3a241a88fb08a0445c051867a35bd3e60538196728978366",
+        "bool pop(int &out) noexcept override // da09ab4360e45faca7729a2a70f5afc6bbdea7f22002ecc4c4c5ee07f2ee2130",
+        "unsigned long size() const noexcept override // beb7ecdfd656efc0114b32936bc1c8e4d0d32f0b7bf390776c1c908254f7c82a"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -3488,7 +3516,12 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "virtual void push(T value) noexcept = 0 // 51e07f4092861edfa11e33094195bff5a75a346cb54ea4e4fcced8accd3baeb9",
+        "virtual bool pop(T &out) noexcept = 0 // edde7672c5ceba29e46e671210f4a4fc34c924f774e3f85a41e8a3321fcdeb52",
+        "virtual unsigned long size() const noexcept = 0 // c562a71e5f43414dba4f8a2a2fb05de32e2b52ac86c1220dc43467e979500187"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -3638,7 +3671,12 @@
         "file": "containers.cpp",
         "start_column": 1,
         "start_line": 10
-      }
+      },
+      "virtual_methods": [
+        "void push(T value) noexcept override // b93beb706e7d801c054be9f9d139b8adb350a00fc6c4f9509423d4b88c2775a6",
+        "bool pop(T &out) noexcept override // c644d84e8a3594c01fc1754c0913a76177c10a1018e190552f2238bda20033bf",
+        "unsigned long size() const noexcept override // 16ee176387cbc7725e02aa79eaf4675100fc6091c4d28261fb167d8e42094672"
+      ]
     }
   ],
   "schema": 62

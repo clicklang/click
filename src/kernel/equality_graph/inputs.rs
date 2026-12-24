@@ -114,13 +114,7 @@ pub(super) struct History {
 
 impl Drop for History {
     fn drop(&mut self) {
-        let mut parent = self.parent.take();
-        while let Some(node) = parent {
-            let Ok(mut node) = Arc::try_unwrap(node) else {
-                break;
-            };
-            parent = node.parent.take();
-        }
+        super::release_parents(self.parent.take(), |node| node.parent.take());
     }
 }
 

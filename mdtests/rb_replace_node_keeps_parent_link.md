@@ -180,7 +180,6 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     ensures new->__rb_parent_color == 1u64;
 } by {
     step_until(statement(2).entry);
-    have at(statement(1).region(1).exit, new->rb_left) == 0 by close();
     have new->rb_right == 0 by close();
     have new->rb_left == 0 by close();
     have new->__rb_parent_color == 1u64 by close();

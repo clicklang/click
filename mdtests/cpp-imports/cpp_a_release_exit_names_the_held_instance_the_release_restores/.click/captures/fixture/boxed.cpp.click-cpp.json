@@ -95,6 +95,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7throughR5Boxedi",
       "name": "through",
       "parameter_type_spellings": [
         "Boxed &",
@@ -269,6 +270,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3putR5Storei",
       "name": "put",
       "parameter_type_spellings": [
         "Store &",
@@ -338,6 +340,7 @@
         "record_declaration_id": "c:@S@Store",
         "record_name": "Store"
       },
+      "link_symbol": "_ZN5Store3setEi",
       "name": "Store_set",
       "parameter_type_spellings": [
         "int"
@@ -493,6 +496,7 @@
         "record_declaration_id": "c:@S@Boxed",
         "record_name": "Boxed"
       },
+      "link_symbol": "_ZN5Boxed3setEi",
       "name": "Boxed_set",
       "parameter_type_spellings": [
         "int"
@@ -661,6 +665,7 @@
         "record_declaration_id": "c:@S@Boxed",
         "record_name": "Boxed"
       },
+      "link_symbol": "_ZN5Boxed5writeEi",
       "name": "Boxed_write",
       "parameter_type_spellings": [
         "int"
@@ -740,7 +745,10 @@
         "file": "boxed.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual void set(int v) noexcept = 0 // b9bcd619648f143aa5ac689e57a07d864d1d5110f9fce1afd69c504f7a41dd45"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -801,7 +809,10 @@
         "file": "boxed.cpp",
         "start_column": 1,
         "start_line": 5
-      }
+      },
+      "virtual_methods": [
+        "void set(int v) noexcept override {\n    this->write(v);\n}\n // e7e6f2217ab19a5e48f20c40a2aa37ef347818c1e72ad04980de20a3b3cf36c9"
+      ]
     }
   ],
   "schema": 62

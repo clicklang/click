@@ -162,6 +162,64 @@ fn directory_selection_skips_declaration_modules() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// The walk skips hidden directories, `target`, and symbolic links, but a
+/// file with a claim there is selected when a selected sidecar imports it,
+/// even through a declaration module: the import assumes the claim.
+#[test]
+fn directory_selection_includes_skipped_files_a_sidecar_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "click-skipped-imports-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("test")
+    ));
+    let _ = fs::remove_dir_all(&root);
+    for directory in [".lib", "target", ".real"] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    let root = fs::canonicalize(root).unwrap();
+    let theorem = "theorem reflexive(x: int32) { ensures x == x by { close(); } }\n";
+    for file in [
+        ".lib/used.click",
+        ".lib/unused.click",
+        "target/used.click",
+        ".real/used.click",
+    ] {
+        fs::write(root.join(file), theorem).unwrap();
+    }
+    fs::write(
+        root.join(".lib/module.click"),
+        "import \"used.click\";\nimport \"module.click\";\n",
+    )
+    .unwrap();
+    let mut imports = vec![".lib/module.click", "target/used.click"];
+    let mut expected = vec![
+        root.join(".lib/used.click"),
+        root.join("entry.click"),
+        root.join("target/used.click"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(root.join(".real"), root.join("linked")).unwrap();
+        imports.push("linked/used.click");
+        expected.insert(1, root.join(".real/used.click"));
+        fs::write(root.join(".real/file.click"), theorem).unwrap();
+        symlink(root.join(".real/file.click"), root.join("file.click")).unwrap();
+        imports.push("file.click");
+        expected.insert(1, root.join(".real/file.click"));
+    }
+    let imports = imports
+        .iter()
+        .map(|import| format!("import \"{import}\";\n"))
+        .collect::<String>();
+    fs::write(root.join("entry.click"), format!("{imports}{theorem}")).unwrap();
+    let selection = select_sidecars(&root).unwrap();
+    let mut selected = selection.sidecars().collect::<Vec<_>>();
+    selected.sort();
+    assert_eq!(selected, expected);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// `click audit` and `click expand` load a lone sidecar's C sources under
 /// the target `click verify` selects, including one an imported module
 /// declares: under the kernel target, `__KERNEL__` brings in a header the
@@ -545,6 +603,46 @@ fn sidecars_load_transitive_local_headers_after_declared_sources() {
             .collect::<Vec<_>>(),
         ["main.c", "other.c", "include/types.h", "include/common.h"]
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A compiler opens `link/..` as the parent of the link's target, not as the
+/// directory that holds the link.
+#[cfg(unix)]
+#[test]
+fn an_include_may_not_step_back_over_a_symbolic_link() {
+    let root = std::env::temp_dir().join(format!("click-linked-include-{}", std::process::id()));
+    fs::create_dir_all(root.join("sub/deep")).unwrap();
+    std::os::unix::fs::symlink(root.join("sub/deep"), root.join("link")).unwrap();
+    for (directory, value) in [("", 7), ("sub/", 5), ("sub/deep/", 3)] {
+        let header = format!("static inline int32 n(void) {{ return {value}; }}\n");
+        fs::write(root.join(format!("{directory}x.h")), header).unwrap();
+    }
+    fs::write(root.join("sub/deep/back.h"), "#include \"../x.h\"\n").unwrap();
+    let load = |source: &str, text: &str| {
+        fs::write(root.join(source), text).unwrap();
+        let sidecar = format!("verifying \"{source}\";");
+        read_verifying_sources(&root.join("proof.click"), &sidecar)
+    };
+    for (source, text) in [
+        ("main.c", "#include \"link/../x.h\"\n"),
+        // The header holding the include was itself reached over the link.
+        ("main.c", "#include \"link/back.h\"\n"),
+        ("link/main.c", "#include \"../x.h\"\n"),
+    ] {
+        let error = load(source, text).expect_err(text);
+        assert!(
+            error.contains("steps back over the symbolic link `link`"),
+            "{error}"
+        );
+    }
+    for (text, value) in [
+        ("#include \"sub/deep/../x.h\"\n", "5"),
+        ("#include \"link/x.h\"\n", "3"),
+    ] {
+        let sources = load("main.c", text).unwrap();
+        assert!(sources[1].1.contains(value), "{sources:?}");
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

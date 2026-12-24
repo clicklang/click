@@ -20,6 +20,7 @@ fn function_return_lifetime_cleanup_ignores_value_only_parameters() {
         let mut state = ExecutionState::new()
             .with_local("frame:live", int32(0))
             .with_memory(SymbolicMemory::new().with_block(block.clone(), 4));
+        state = crate::kernel::test_terms::own_local_block(state, block.clone(), 4);
         for i in 0..count {
             let name = BindingName::from(format!("parameter_{i}"));
             let slot = SymbolicMemory::value_parameter_pointer(&name);
@@ -56,7 +57,7 @@ fn function_return_lifetime_cleanup_ignores_value_only_parameters() {
         assert!(after.memory().is_ended_local_block(&block));
 
         let (inline, inline_work) = crate::instrumentation::measure_deterministic_work(|| {
-            end_inline_frame_automatic_lifetimes(&state).unwrap()
+            end_inline_frame_automatic_lifetimes(&state, &SymbolicMemory::new()).unwrap()
         });
         assert_eq!(inline.retired_local_blocks, vec![block]);
         samples.push((count, return_work, inline_work));

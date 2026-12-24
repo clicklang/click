@@ -352,8 +352,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let mut sources = Vec::new();
-        for source in premises.iter().map(|premise| &premise.spelling) {
-            let Some(written) = integer_composition::canonical_surface(source) else {
+        for premise in premises {
+            // The cited fact may raise as a native comparison. Keep its source
+            // for citation, but pass Integer observations to the division laws.
+            let source = &premise.spelling;
+            let observed = observed_native_surface_comparison(&premise.kernel, source);
+            let Some(written) = integer_composition::canonical_surface(&observed) else {
                 continue;
             };
             let Some((wa, ComparisonOperator::LessEqual, wb)) =

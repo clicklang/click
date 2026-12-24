@@ -301,6 +301,42 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step_without_outcome_wrapping(step)
     }
 
+    /// Search already lowered these citations. Keep exactly their
+    /// spellings in the certificate and pass their typed identities once.
+    pub(in crate::surface::proof) fn apply_cited_uintn(
+        &self,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::CheckUintn(
+            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+        );
+        self.observe_step(step, false, |step| {
+            self.apply_unsigned_comparison(step, premises)
+        })
+    }
+
+    fn apply_unsigned_comparison(
+        &self,
+        step: ProofStep,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let proof = self.proof;
+        let claims = premises
+            .iter()
+            .map(|p| p.kernel.clone())
+            .collect::<Vec<_>>();
+        let state = proof
+            .state
+            .apply_uintn(&claims)
+            .map_err(|msg| proof.step_error(msg))?;
+        Ok(Proof {
+            site: proof.site.clone(),
+            context: proof.context.clone(),
+            state,
+            node: ProofNode::step_child(&proof.node, proof.focused_branch_id(), Arc::new(step)),
+        })
+    }
+
     /// `deduce` on premises the caller already holds as checked facts. It is
     /// observed and recorded as the written `deduce(...)` of their spellings,
     /// which are not lowered again.
@@ -476,20 +512,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // Give a binder with no source name an explicit identity for replay.
         // An internally freshened binder with a written name still introduces
         // that written name, just as a cold parse does.
+        // `result` is the exception: a proof reads it as the function's result.
         let step = if matches!(step, ProofStep::Intro)
             && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
         {
             match driver_proof.goal_spelling().as_ref() {
                 Some(SyntaxProposition::ForAll {
-                    name,
-                    written_name: None,
-                    ..
+                    name, written_name, ..
                 })
                 | Some(SyntaxProposition::RangeAll {
                     item: name,
-                    written_item: None,
+                    written_item: written_name,
                     ..
-                }) if matches!(name, SurfaceBinder::Generated(_)) => {
+                }) if matches!(name, SurfaceBinder::Generated(_))
+                    && written_name
+                        .as_deref()
+                        .is_none_or(|written| written == "result") =>
+                {
                     ProofStep::IntroBinder(name.clone())
                 }
                 _ => step,
@@ -497,6 +536,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         } else {
             step
         };
+        if let ProofStep::CheckUintn(surfaces) = &step {
+            let premises = driver_proof.cite_premises(surfaces, "check_uintn premise")?;
+            return self.apply_unsigned_comparison(step, &premises);
+        }
         let evidence_step = step.clone();
         let checked_proposition_successor = match &step {
             ProofStep::CheckTerminationLocal(function) => Some(

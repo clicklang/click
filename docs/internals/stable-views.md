@@ -38,7 +38,9 @@ cell does not protect the pointee unless the resource body includes it. An
 empty range grants no dereference, protects nothing, and proves neither
 nonnullness nor a live allocation. A call requirement whose range endpoints
 are equal under the checked context needs no backing or borrow transition,
-matching the resource algebra's empty-range entailment. Unknown endpoints
+matching the resource algebra's empty-range entailment. With 64-bit endpoints
+the context must also show that the end lies within an object, because the
+callee may use that bound and no backing supplies it. Unknown endpoints
 continue through ordinary backing checks.
 
 ## Laws
@@ -137,7 +139,14 @@ lending the requested subrange and keeping the remainder usable, from the
 caller's own view by a reborrow, from an owned composite by a composite
 lend, and from a different owned composite or the caller's owned frontier
 when the viewed composite's checked expansion is covered piecewise and its
-facts hold at the call. A quantified fact the caller states matches the
+facts hold at the call. Nobody holds the viewed composite then, so every piece
+its body writes is spent on its own, also where two name the same bytes: the
+callee may take the pieces as separate
+(`mdtests/one_cell_does_not_back_a_view_of_a_pair.md`,
+`mdtests/one_folded_cell_does_not_back_a_view_of_a_pair.md`). Pieces in locals
+or in a string literal need no owner, but have to be separate in the same way
+(`mdtests/one_local_does_not_back_a_view_of_a_pair.md`,
+`mdtests/one_string_literal_does_not_back_a_view_of_a_pair.md`). A quantified fact the caller states matches the
 body's fact up to its binder and the registered loads that binder indexes.
 
 A composite view's body facts are checked in the form lowered at the call.
@@ -322,7 +331,12 @@ the new head leaves their backing protected.
 requirement. Its normalized requirement index travels with each emitted child
 occurrence. An `owns` return carries its reserved input occurrence directly.
 The caller checks the emitted pieces against the selected borrow and attaches
-one hold per returned head. Consuming a composite releases its hold unless
+one hold per returned head. A returned head that owns a resource with a
+`views` of its own is refused: its frontier does not show that borrow, so the
+caller would release the hold while the head still views the memory.
+`CompositeResourceDefinition::nests_a_view` records this once per definition.
+A head with a `views` of its own (`has_a_view`) whose guard is undecided at the
+call is refused for the same reason: its body stays folded and shows no view. Consuming a composite releases its hold unless
 the call transfers it to a returned head. Recovery restores the owner after
 the last hold for its borrow ends.
 
@@ -365,21 +379,45 @@ permission to load needs current authority.
 A composite body's facts may be covered by a stable view when they depend
 only on memory the borrow stabilizes; a fact that counts a population or
 claims allocation liveness is not borrow-stable and such a composite cannot be
-lent. A fold whose body has facts cannot view memory the folding context
-itself owns: that view is only an observation, the owner could still write
-the bytes, and the folded facts would outlive the values they describe
-(`mdtests/fold_cannot_view_memory_its_context_owns.md`). A body without
-facts of its own may observe its context's owner. A valid context is a partition: distinct owned occurrences are
-bytewise disjoint, composites included, and the kernel does not reason
-inside a folded composite beyond its one-level frontier. Frame queries
-that keep a loaded cell's name across a call or loop havoc read indexed
-separation facts and exposed owned-memory members. They do not open recorded
-composites automatically; expose the selected ownership with explicit
-observation or unfolding when the existing facts do not establish the frame.
-The separate store path may open selected live instances through its cached-cell
-argument index. The
-viewed pieces of an observed population family, or of more than one unit, are
-observations rather than escaping borrows.
+lent. A `fold`, or the close of a `with`, stores a view only when something
+keeps the viewed memory unchanged: a tracked borrow on the view (a `views`
+input of the function has one), an owned resource this path opened that
+already held the view (`OpenedResourceViews`), or memory that nothing can
+write or end: a constant of static storage or a string literal, but not a
+`const` local, whose storage ends with its scope. A view of a range proved
+empty names no memory and may always be stored. Any other view is only an
+observation of an owner somewhere in the function. That owner could still
+write or free the memory, so the stored facts would outlive the values they
+describe. This holds however deep the owner is folded, whether a loop keeps
+it from the body, and whether or not the resource body states a fact of its
+own (`mdtests/fold_cannot_view_memory_its_context_owns.md`,
+`mdtests/a_folded_view_of_a_resource_its_context_owns_is_refused.md`). To
+store the memory, write `owns` for it in the resource body, or lend it to a
+function that takes it as a `views` input and folds there. An owner can still
+lend a resource it folds to a function that only views it, if the body owns
+the memory. For `resource tb(t: int32*)`, a body of `views *t;` is refused when
+a function that owns `*t` folds it. With this body the fold is accepted, and
+the callee's `views tb(t);` stays as it was:
+
+<!-- verified-example: mdtests/an_owner_lends_its_memory_through_a_resource_that_owns_it.md -->
+```click
+resource tb(t: int32*) {
+    owns *t;
+}
+```
+
+A valid context is a partition: distinct owned occurrences are bytewise
+disjoint, composites included, and the kernel does not reason inside a
+folded composite beyond its one-level frontier. Frame queries that keep a
+loaded cell's name across a call or loop havoc read indexed separation facts
+and exposed owned-memory members. They do not open recorded composites
+automatically; expose the selected ownership with explicit observation or
+unfolding when the existing facts do not establish the frame. The separate
+store path may open selected live instances through its cached-cell argument
+index. The viewed pieces of an observed population family, or of more than
+one unit, are observations rather than escaping borrows. A produced
+resource whose body has a `views` must be one unit of a family no population
+count observes, because `from` names one borrow for one returned resource.
 
 ## Loops and branches
 
@@ -388,6 +426,16 @@ backedge, and the loop's borrow identity, participant, and bindings must match
 at the head. A join requires identical ledger identity, participant, and
 bindings across arms, so a borrow ended on one arm cannot join into
 unconditional ownership. Proof rebases require identical borrow authority.
+
+A loop that declares resources gives its body plain views of what the function
+keeps. No borrow holds those views, and the function owns the memory again
+after the loop. Inside such a loop `fold`, and the close of a `with`, refuse to
+store a view that nothing keeps stable, as they do everywhere
+(`mdtests/a_loop_body_may_not_store_a_view_of_memory_the_function_owns.md`).
+A view of a function input carries its borrow into the loop and can be stored
+(`mdtests/a_loop_body_may_store_a_view_of_an_input.md`). So can a view that came
+out of an owned resource the body opened
+(`mdtests/a_scope_in_a_loop_may_keep_the_view_it_opened.md`).
 
 ## Certificates, diagnostics, and complexity
 

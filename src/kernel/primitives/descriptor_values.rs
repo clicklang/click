@@ -2876,7 +2876,6 @@ impl StoredConditionTerm {
         )
     }
 
-    #[cfg(test)]
     pub(crate) fn signed_subtract_overflows<'a>(
         left: impl Into<MachineOperandView<'a>>,
         right: impl Into<MachineOperandView<'a>>,

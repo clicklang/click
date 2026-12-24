@@ -58,10 +58,12 @@ pub(in crate::languages::rust) fn tested_option_box_local(condition: &E) -> Opti
 /// through its address, written by another operation, or live across a
 /// control-flow edge where other paths can enter still needs storage.
 /// A box pointer can also be retained for a single assignment or field drop.
+/// A scalar no one reads, as `let _ = a / b` writes, has no final reader: its
+/// producers evaluate it for its checks.
 pub(in crate::languages::rust) fn scalar_expression_operands(
     mir: &MirBody,
     loop_tests: &BTreeSet<usize>,
-) -> BTreeMap<MirLocalId, super::super::borrow_frontiers::MirPoint> {
+) -> BTreeMap<MirLocalId, Option<super::super::borrow_frontiers::MirPoint>> {
     use super::super::borrow_frontiers::MirPoint;
     if mir.unnamed_locals.is_empty() {
         return BTreeMap::new();
@@ -192,7 +194,11 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
             if excluded.contains(name) {
                 return None;
             }
-            let &(first, last, last_read_count, total_reads) = reads_by_local.get(name)?;
+            let Some(&(first, last, last_read_count, total_reads)) = reads_by_local.get(name)
+            else {
+                return (local.value_type.is_scalar() && definitions.contains_key(name))
+                    .then(|| (name.clone(), None));
+            };
             if last_read_count != 1 {
                 return None;
             }
@@ -218,7 +224,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                     && matches!(mir.blocks[last.block].statements.get(last.statement),
                         Some(S::Assign { target: E::Local { .. }, value: E::Local { name: source } })
                             if source == name))
-                .then(|| (name.clone(), last));
+                .then(|| (name.clone(), Some(last)));
             }
             if !local.value_type.is_scalar() {
                 let [producer] = producers else { return None };
@@ -262,7 +268,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                 }
                 _ => false,
             };
-            reaches_reader.then(|| (name.clone(), last))
+            reaches_reader.then(|| (name.clone(), Some(last)))
         })
         .collect()
 }
@@ -1676,7 +1682,7 @@ fn substitute_invariant_values(
             named.insert(destination.clone());
         }
     }
-    let unchanged = unchanged_parameters(blocks, parameters);
+    let (unchanged, settled) = unchanged_locals(blocks, locals, parameters);
     let types: BTreeMap<&MirLocalId, &super::super::schema::Type> = locals
         .iter()
         .map(|local| (&local.name, &local.value_type))
@@ -1711,6 +1717,7 @@ fn substitute_invariant_values(
             name,
             &candidates,
             &unchanged,
+            &settled,
             &types,
             &mut resolved,
             &mut BTreeSet::new(),
@@ -1782,12 +1789,13 @@ fn put_back(expression: &mut E, values: &BTreeMap<MirLocalId, E>) {
 /// value with the unchanging candidates it reads put back, when that is a
 /// literal, a copy of an `unchanged` parameter, or, for a reference, a borrow
 /// of a place rooted at a local, whose address rustc keeps for the borrow's
-/// life. A slice is a pointer and a length its readers take apart, so a
+/// life, or of an `unchanged` or `settled` slice. A slice is a pointer and a length its readers take apart, so a
 /// slice's borrow stays.
 fn resolve(
     name: &MirLocalId,
     candidates: &BTreeMap<MirLocalId, E>,
     unchanged: &BTreeSet<MirLocalId>,
+    settled: &BTreeSet<MirLocalId>,
     types: &BTreeMap<&MirLocalId, &super::super::schema::Type>,
     resolved: &mut BTreeMap<MirLocalId, Option<E>>,
     visiting: &mut BTreeSet<MirLocalId>,
@@ -1804,7 +1812,9 @@ fn resolve(
     held_locals(value, &mut reads);
     let mut inner = BTreeMap::new();
     for read in reads {
-        if let Some(read_value) = resolve(read, candidates, unchanged, types, resolved, visiting) {
+        if let Some(read_value) = resolve(
+            read, candidates, unchanged, settled, types, resolved, visiting,
+        ) {
             inner.insert(read.clone(), read_value);
         }
     }
@@ -1835,12 +1845,14 @@ fn resolve(
                         if matches!(base.as_ref(), E::Deref { reference, value_type: Type::Record { .. } }
                             if matches!(reference.as_ref(), E::Local { name } if unchanged.contains(name))))
             }
-            // A shared slice borrow of a shared slice local: its pointer
-            // and length never change while the borrow lives.
+            // A shared slice borrow of a shared slice local that holds one
+            // pointer and length. A local the body assigns again may change
+            // while the borrow lives: `f(&*s, { s = other; 0 })`.
             Some(ty) if ty.is_shared_slice() => {
                 ty == value_type
                     && matches!(place.as_ref(), E::Local { name }
-                    if types.get(name).copied() == Some(ty))
+                    if types.get(name).copied() == Some(ty)
+                        && (unchanged.contains(name) || settled.contains(name)))
             }
             _ => false,
         },
@@ -1886,11 +1898,20 @@ fn unchanging_scalar(value: &E, unchanged: &BTreeSet<MirLocalId>) -> bool {
 /// The parameters the body never changes: none is assigned (other than
 /// through a reference it holds), named by a statement or terminator field
 /// (a move, a drop, an initialization), a call's destination, or borrowed,
-/// apart from a shared borrow of a reference or slice.
-fn unchanged_parameters(
+/// apart from a shared borrow of a reference or slice. With them, the settled
+/// locals: the shared slices the body changes so at one point only. That
+/// point initializes the local, so it runs before any borrow of it, and not
+/// again while the borrow lives.
+fn unchanged_locals(
     blocks: &[MirBlock],
+    locals: &[Place],
     parameters: &BTreeMap<MirLocalId, super::super::schema::Type>,
-) -> BTreeSet<MirLocalId> {
+) -> (BTreeSet<MirLocalId>, BTreeSet<MirLocalId>) {
+    let slices: BTreeSet<&MirLocalId> = locals
+        .iter()
+        .filter(|local| local.value_type.is_shared_slice())
+        .map(|local| &local.name)
+        .collect();
     // The local a target writes, unless it writes through a reference.
     fn written(target: &E) -> Option<&MirLocalId> {
         match target {
@@ -1908,11 +1929,11 @@ fn unchanged_parameters(
         matches!(
             parameters.get(name),
             Some(super::super::schema::Type::Reference { .. })
-        )
+        ) || slices.contains(name)
     };
     fn borrowed(
         expression: &E,
-        out: &mut BTreeSet<MirLocalId>,
+        out: &mut Vec<MirLocalId>,
         pointer_like: &dyn Fn(&MirLocalId) -> bool,
     ) {
         if let E::Borrow { place, value_type } = expression
@@ -1923,7 +1944,7 @@ fn unchanged_parameters(
                 super::super::schema::Type::Reference { mutable: false, .. }
             );
             if !(shared && pointer_like(root)) {
-                out.insert(root.clone());
+                out.push(root.clone());
             }
         }
         for child in children(expression) {
@@ -1933,13 +1954,13 @@ fn unchanged_parameters(
     // What a statement or terminator names by a field (a move, an
     // initialization, a drop), the locals a target writes, and the locals
     // the body borrows other than by a shared borrow of a pointer.
-    let mut changed = BTreeSet::new();
+    let mut changed = Vec::new();
     for block in blocks {
         for statement in &block.statements {
             if let S::Assign { target, .. } = statement
                 && let Some(root) = written(target)
             {
-                changed.insert(root.clone());
+                changed.push(root.clone());
             }
             changed.extend(statement_named_locals(statement).into_iter().cloned());
             for expression in statement_expressions(statement) {
@@ -1959,21 +1980,31 @@ fn unchanged_parameters(
             ..
         } = &block.terminator
         {
-            changed.insert(destination.clone());
+            changed.push(destination.clone());
         }
     }
-    parameters
+    let mut changes = BTreeMap::<MirLocalId, usize>::new();
+    for name in changed {
+        *changes.entry(name).or_default() += 1;
+    }
+    let unchanged = parameters
         .keys()
-        .filter(|name| !changed.contains(*name))
+        .filter(|name| !changes.contains_key(*name))
         .cloned()
-        .collect()
+        .collect();
+    let settled = slices
+        .into_iter()
+        .filter(|name| changes.get(*name) == Some(&1))
+        .cloned()
+        .collect();
+    (unchanged, settled)
 }
 
 /// Removes the temporaries of `temporaries` the body never uses: those no
 /// statement or terminator names apart from their storage markers and their
-/// writes of pure values, and a `()` temporary that is only a call's
-/// destination, which the call never writes. Their storage markers and
-/// writes go with them.
+/// writes of pure values that cannot panic, and a `()` temporary that is only
+/// a call's destination, which the call never writes. Their storage markers
+/// and writes go with them.
 pub(super) fn remove_unused(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
@@ -1993,11 +2024,12 @@ pub(super) fn remove_unused(
             match statement {
                 S::BeginStorage { .. } | S::EndStorage { .. } => {}
                 // Writing a pure value to a local no one reads uses only
-                // what the value reads.
+                // what the value reads. One with a checked operator, as
+                // `let _ = a / b` writes, can panic and stays.
                 S::Assign {
                     target: E::Local { name },
                     value,
-                } if pure(value) => {
+                } if pure(value) && !checked(value) => {
                     unwritten_units.remove(name);
                     let mut reads = BTreeMap::new();
                     let mut named = BTreeSet::new();
@@ -2801,6 +2833,42 @@ fn iterator_move(statement: &S) -> Option<(IteratorKind, &MirLocalId, &MirLocalI
     }
 }
 
+/// The locals some borrow in the body names, so a reference may read them.
+fn borrowed_locals(blocks: &[MirBlock]) -> BTreeSet<MirLocalId> {
+    fn collect(expression: &E, inside: bool, borrowed: &mut BTreeSet<MirLocalId>) {
+        let inside = inside || matches!(expression, E::Borrow { .. } | E::ArrayToSlice { .. });
+        if inside && let E::Local { name } = expression {
+            borrowed.insert(name.clone());
+        }
+        for child in children(expression) {
+            collect(child, inside, borrowed);
+        }
+    }
+    let mut borrowed = BTreeSet::new();
+    for block in blocks {
+        for expression in block
+            .statements
+            .iter()
+            .flat_map(statement_expressions)
+            .chain(terminator_expressions(&block.terminator))
+        {
+            collect(expression, false, &mut borrowed);
+        }
+    }
+    borrowed
+}
+
+/// Whether `value` may read the storage of the record local `target`: it
+/// names the local, or `target` is `borrowed` and it reads through a
+/// reference.
+fn may_read_record(value: &E, target: &MirLocalId, borrowed: bool) -> bool {
+    match value {
+        E::Local { name } => name == target,
+        E::Deref { .. } | E::Index { .. } if borrowed => true,
+        _ => children(value).any(|child| may_read_record(child, target, borrowed)),
+    }
+}
+
 /// Builds each iterator in the local the program moves it into. MIR builds
 /// a `for` loop's iterator in a temporary and moves it, sometimes twice,
 /// into the loop's own: `t1 = 0..n; t2 = t1; iter = t2` is `iter = 0..n`.
@@ -2809,6 +2877,8 @@ fn iterator_move(statement: &S) -> Option<(IteratorKind, &MirLocalId, &MirLocalI
 /// that definition's place, and the temporary is gone. The definition may
 /// end a block that only jumps to the move's. A crate struct moves the same
 /// way: `t2 = Countdown { n }; t1 = t2; iter = t1` is `iter = Countdown { n }`.
+/// A constructor that reads the local it would then overwrite field by field,
+/// `t = P { x: p.y, y: p.x }; p = t`, keeps its temporary.
 pub(super) fn collapse_iterator_moves(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
@@ -2840,6 +2910,7 @@ pub(super) fn collapse_iterator_moves(
         }
         count_incoming_edges(&block.terminator, &mut predecessors);
     }
+    let borrowed = borrowed_locals(blocks);
     // The block that only jumps to `block`, when `block` has no other way in.
     let jumped_from = |blocks: &[MirBlock], block: usize| {
         if predecessors.get(block) != Some(&1) {
@@ -2903,7 +2974,16 @@ pub(super) fn collapse_iterator_moves(
                 iterator_definition(&mut blocks[from].statements[position]),
                 Some((defined, local)) if defined == kind && *local == source
             );
-            if !defines {
+            // The lowering prepares a constructor's first field before any
+            // write, and each later one after the writes before it.
+            let overwrites = matches!(
+                &blocks[from].statements[position],
+                S::Initialize { fields, .. } if fields
+                    .iter()
+                    .skip(1)
+                    .any(|value| may_read_record(value, &target, borrowed.contains(&target)))
+            );
+            if !defines || overwrites {
                 index += 1;
                 continue;
             }

@@ -228,6 +228,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR9BigSquare",
       "name": "caller",
       "parameter_type_spellings": [
         "BigSquare &"
@@ -364,6 +365,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z13through_shapeRK5Shape",
       "name": "through_shape",
       "parameter_type_spellings": [
         "const Shape &"
@@ -461,6 +463,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z14through_squareRK6Square",
       "name": "through_square",
       "parameter_type_spellings": [
         "const Square &"
@@ -515,6 +518,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZNK5Shape5shadeEv",
       "name": "Shape_shade",
       "parameter_type_spellings": [],
       "parameters": [
@@ -637,6 +641,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZNK6Square5shadeEv",
       "name": "Square_shade",
       "parameter_type_spellings": [],
       "parameters": [
@@ -717,7 +722,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 1
-      }
+      },
+      "virtual_methods": [
+        "virtual int shade() const noexcept = 0 // 33033a0969286137d7149917244456a23ddac1034197a8cde81e526e876fce34"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -795,7 +803,10 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 4
-      }
+      },
+      "virtual_methods": [
+        "int shade() const noexcept override {\n    return this->color;\n}\n // 5d4ee3fa16c37a9a7c70443bfaeaa87b3742b8832d57a09148ae3696c7e11ef9"
+      ]
     },
     {
       "alignment_bytes": 8,
@@ -853,7 +864,8 @@
         "file": "shapes.cpp",
         "start_column": 1,
         "start_line": 9
-      }
+      },
+      "virtual_methods": []
     }
   ],
   "schema": 62
