@@ -2177,13 +2177,20 @@ A resource that owns bytes of two occurrences is therefore not lent as a view
 (`mdtests/two_string_literals_do_not_back_a_view_of_a_pair.md`,
 `mdtests/a_folded_pair_of_string_literals_is_not_lent.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
-A function views its literals and those of the functions it calls directly, and
-never owns them. It cannot fold one into a resource that owns it, or `produces` it for a
+A function views its literals, those of the functions it calls directly, and
+those the contracts of these functions name
+(`mdtests/a_string_literal_returned_through_two_functions_is_read.md`), and never
+owns them. It cannot fold one into a resource that owns it, or `produces` it for a
 caller (`mdtests/a_returned_string_literal_is_not_owned.md`,
 `mdtests/two_folded_string_literals_are_not_separate.md`). A contract returns a
 literal by naming it, as in `ensures result == f.string_literal(0);`, and the
 caller can then read its bytes (`mdtests/string_literals_call.md`,
-`mdtests/a_returned_choice_of_string_literals_is_read_by_the_caller.md`).
+`mdtests/a_returned_choice_of_string_literals_is_read_by_the_caller.md`) and pass the
+pointer to a function that views them
+(`mdtests/a_returned_string_literal_is_passed_to_a_callee_that_views_it.md`).
+A view of a literal or of a file-scope constant ends inside the object
+(`mdtests/a_callee_does_not_view_a_string_literal_past_its_end.md`,
+`mdtests/a_callee_views_constant_storage_up_to_its_end.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is never a local or
