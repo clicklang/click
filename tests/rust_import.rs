@@ -3986,7 +3986,7 @@ fn charon_a_nested_call_result_is_named_by_its_call() {
 }
 
 // A call has no result at the function's entry. Opening a definition there
-// refuses the result by name, for a scalar and for an enum value.
+// is refused, for a scalar and for an enum value.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: refreshes a Charon capture"]
@@ -4017,9 +4017,17 @@ fn choice(x: Choice) -> Choice { ensures result == x; } by {
 "#;
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     let prepared = p.prepared().unwrap();
-    for (function, call) in [
-        ("scalar", "same_value(statement(0).call(0).result)"),
-        ("choice", "same_choice(statement(0).call(0).result)"),
+    for (function, call, refusal) in [
+        (
+            "scalar",
+            "same_value(statement(0).call(0).result)",
+            "has no recorded non-void result at `function.entry`",
+        ),
+        (
+            "choice",
+            "same_choice(statement(0).call(0).result)",
+            "algebraic values at unresolved program points are not supported",
+        ),
     ] {
         verify_rust_function(sidecar, &prepared, function)
             .unwrap_or_else(|error| panic!("{function}: {error:?}"));
@@ -4027,12 +4035,7 @@ fn choice(x: Choice) -> Choice { ensures result == x; } by {
         assert_ne!(at_entry, sidecar);
         let error = verify_rust_function(&at_entry, &prepared, function)
             .expect_err("a call has no result at the function's entry");
-        assert!(
-            error
-                .message()
-                .contains("has no recorded non-void result at `function.entry`"),
-            "{function}: {error:?}"
-        );
+        assert!(error.message().contains(refusal), "{function}: {error:?}");
     }
 }
 
