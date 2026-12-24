@@ -258,15 +258,8 @@ fn check_subject(
         {
             Ok(())
         }
-        // What a declared resource covers is its own body's to say.
-        ResourceSubject::Declared { .. } if !observed && !callees.theorem_clause => {
-            try_for_each_resource_input(subject, &mut |input| match input {
-                ResourceInput::Expression(argument) => {
-                    check_expression(argument, bindings, callees)
-                }
-                ResourceInput::Segment(_) => Err(()),
-            })
-        }
+        // What a declared resource covers can depend on memory its own body
+        // reads through a loaded pointer.
         _ => Err(()),
     }
 }
@@ -390,11 +383,8 @@ fn pointer_state(expression: &SyntaxTerm, bindings: &BinderMap<ReadState>) -> Re
         | SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(expression)) => {
             program_pointer_state(expression, bindings)
         }
-        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(place)) => {
-            program_pointer_state(place, bindings)
-        }
-        SyntaxTerm::ProgramExpression(ProgramExpression::Index(base, _)) => {
-            program_pointer_state(base, bindings)
+        SyntaxTerm::ProgramExpression(expression @ ProgramExpression::AddressOf(_)) => {
+            program_pointer_state(expression, bindings)
         }
         _ => ReadState::None,
     }
@@ -422,7 +412,7 @@ fn program_pointer_state(
             ProgramExpression::Index(base, _) => program_pointer_state(base, bindings),
             _ => ReadState::None,
         },
-        ProgramExpression::Index(base, _) => program_pointer_state(base, bindings),
+        // A loaded pointer, `v[0]` like `*v`, points where no name says.
         _ => ReadState::None,
     }
 }
@@ -439,6 +429,16 @@ fn check_program_expression(
             check_program_expression(pointer, bindings)
         }
         ProgramExpression::Index(base, index) => {
+            if program_pointer_state(base, bindings) != ReadState::Carried {
+                return Err(());
+            }
+            check_program_expression(base, bindings)?;
+            check_program_expression(index, bindings)
+        }
+        // An element's address reads no element.
+        ProgramExpression::AddressOf(place)
+            if let ProgramExpression::Index(base, index) = place.as_ref() =>
+        {
             check_program_expression(base, bindings)?;
             check_program_expression(index, bindings)
         }
