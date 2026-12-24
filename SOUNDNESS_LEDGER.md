@@ -2021,3 +2021,4 @@ generated in resource bodies. Speed not measured.
 - 19:29 (real): lane 24: plain master 2411003d accepts 16 of the 20 (were crashes on 9f9771bf), refuses 4 (P); underlying hole = row 303. Merge turning crash into accept being sought; 73e66d42/fff7f85f building.
 - 19:30 (real): row 295 READY pending user: b2354720 v120; two edits (arena_cells.click +5 ensures -9 proof lines; one mdtest +1 ensures); text in lane 23 message 19:30. After yes: lanes 24, 11, 19, 1 run. ASK USER.
 - 19:36 (real): #7886 fix by lane 9: +7 verifier lines (unfold publishes the memory bounds after a decided guard), 1 new fixture; asked to push now, auto-merge after must-fail+cJSON+json-c+rbtree. USER ASKED (19:32) for #295 with two edits + the five repairs.
+- 19:37 (real): lane 24 isolation DONE: 16 = master (crash turned accept, likely #7880; confirming); 4 = the 23-line repair (fff7f85f). ea46b27f refuses all, keeps 28 correct.
