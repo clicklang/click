@@ -1874,3 +1874,4 @@ generated in resource bodies. Speed not measured.
 - 14:34 (real): #7865: 191 src lines as pushed (OVER 150), 287 with mid-element fix f32f6aa463 (local). USER must approve (a) one PR of 287 (recommended) or (b) split. Fourteenth item. Row 302 350cc333 Rust 560/560.
 - 14:36 (real): #7833 repair 717371db gate 10,977 ok; nightly + 200 stress until ~16:05; lanes 1, 19 to run it.
 - 14:39 (real): cJSON 30/30: row 302 350cc333, row 72 6854c863. Building #7866 f576fecd, #7827 037be70f, 717371db.
+- 14:43 (real): #7866 f576fecd: rbtree 13/13, json-c 8/8, Bitcoin same; body updated. Left: lane 1 cJSON + user yes on proof edit.
