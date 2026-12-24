@@ -233,9 +233,11 @@ algebraic-declaration := "spec" "enum" identifier type-parameters?
 type-parameters       := "<" identifier ("," identifier)* ">"
 variant               := identifier ("(" field-type ("," field-type)* ")")?
 bound-declaration    := "bound" identifier "<" identifier ">"
-                        ("extends" parent ("," parent)*)? "{" "}"
+                        ("extends" parent ("," parent)*)? "{" bound-operation* "}"
+bound-operation      := "function" identifier parameters "->" type ";"
 parent               := identifier "<" identifier ">"
-bound-instance       := "instance" identifier "<" type ">" "{" "}"
+bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* "}"
+operation-binding    := "function" identifier "=" identifier ";"
 generic-parameters   := "<" parameter ("," parameter)* ">"
 parameter            := identifier (":" identifier ("+" identifier)*)?
 predicate-declaration := "predicate" identifier generic-parameters? parameters proposition-block
@@ -476,6 +478,21 @@ Click checks the requirements after resolving the generic arguments.
 A proof of a type equality cannot supply a bound. See
 [`bound_forwarding.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_forwarding.md) for a
 complete example and [generic calls](#generic-calls) for argument inference.
+
+A bound can declare pure operations, for example
+`bound Label<T> { function value(x: T) -> Integer; }`.
+Write `instance Label<Direction> { function value = displacement; }`.
+Give each operation exactly one ordinary function definition with the
+signature obtained by substituting the concrete type. The implementation
+must be independent of memory. A call through an operation cannot introduce
+a recursive dependency, including through a generic helper.
+
+Write `Label::value(x)` or `Label::value<T>(x)`. A nullary operation
+also has a type argument, as in `Label::start<T>()`. Qualify inherited
+operations by the declaring bound. The operation stays opaque at a type
+parameter. At a concrete type it is the chosen definition, so `reveal`
+opens that definition. See
+[`bound_operations.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_operations.md).
 
 ## Generic calls
 

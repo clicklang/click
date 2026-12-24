@@ -333,6 +333,7 @@ pub(in crate::surface) fn validate_module_definitions(
     // just their address and provenance, even when a match extracts them.
     let independent =
         memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
+    bounds::validate_functions(file, local, &click_function_definition_map, &independent)?;
     let mut function_calls = BTreeMap::new();
     for definition in function_bodies.clone() {
         crate::surface::enter_ambient_declaration(definition.name());
@@ -369,6 +370,9 @@ pub(in crate::surface) fn validate_module_definitions(
         let mut calls = BTreeSet::new();
         collect_click_function_calls(body, &mut calls);
         function_calls.insert(definition.name().to_string(), calls);
+    }
+    if !local.bounds.instances.is_empty() {
+        bounds::check_implementation_cycles(&file.bounds, &click_function_definition_map)?;
     }
     // A recursive component cannot cross the acyclic import boundary.
     validate_well_founded_click_recursion(function_bodies, &function_calls, &algebraic_types)?;

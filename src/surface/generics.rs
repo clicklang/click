@@ -167,6 +167,19 @@ pub(super) fn check_bounds(
     Ok(())
 }
 
+pub(super) fn forwarded_parameter(ty: &ClickType) -> Option<&str> {
+    match ty {
+        ClickType::Parameter(p)
+        | ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: true,
+            name: p,
+            ..
+        }) => Some(p.as_str()),
+        ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => Some(p.name()),
+        _ => None,
+    }
+}
+
 pub(super) fn check_requirements(
     required: &TypeBound,
     ty: &ClickType,
@@ -180,19 +193,7 @@ pub(super) fn check_requirements(
             "Packable" => check_packable(ty, datatypes, allowed)?,
             "uintn" => check_uintn(ty, Some(allowed))?,
             _ => {
-                let parameter = match ty {
-                    ClickType::Parameter(p)
-                    | ClickType::Algebraic(AlgebraicTypeApplication {
-                        rigid: true,
-                        name: p,
-                        ..
-                    }) => Some(p.as_str()),
-                    ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => {
-                        Some(p.name())
-                    }
-                    _ => None,
-                };
-                if let Some(p) = parameter {
+                if let Some(p) = forwarded_parameter(ty) {
                     if !allowed.get(p).is_some_and(|set| set.contains(name)) {
                         return Err(format!(
                             "type parameter `{p}` requires the bound `{p}: {name}`"
@@ -798,7 +799,7 @@ pub(super) fn instantiate_function_for_surface_call(
         argument_type,
     )?;
     definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
-    instantiate_function(definition, &substitution)
+    bounds::select_function(definitions.functions, definition, &substitution)
 }
 
 /// An explicit cast fixes the argument's logical C type. Its destination
