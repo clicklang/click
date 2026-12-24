@@ -37,14 +37,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return None;
         }
         let parameters = context.parameter_binding();
-        let clause = held_composite_resource_clause(
-            definition,
-            &arguments.native_values(),
-            parameters,
-            context.constants.function_entry_state.as_ref(),
-            state,
-        )?;
-        let lowered = lower_resource_clause_at_state(&clause, parameters, state).ok()?;
+        let clause = input.with_resource_value_names(|| {
+            held_composite_resource_clause(
+                definition,
+                &arguments.native_values(),
+                parameters,
+                context.constants.function_entry_state.as_ref(),
+                state,
+            )
+        })?;
+        let resolved = input.resolve_proof_resource_arguments(&clause).ok()?;
+        let lowered = lower_resource_clause_at_state(&resolved, parameters, state).ok()?;
         (lowered == *selected).then_some(ProofStep::UnfoldResource(clause))
     }
 
@@ -87,89 +90,96 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 context.spec_definitions,
             )
         };
-        let mut opening = None;
-        for held in state.resources().composite_facts() {
-            let ResourceFact::Own(Resource::Composite { name, arguments }, _) = held else {
-                continue;
-            };
-            let Some(definition) = context.resource_environment.get(name) else {
-                continue;
-            };
-            // Population members exchange through their authority, which
-            // this one-layer opening does not reach.
-            if definition.is_authorized() {
-                continue;
-            }
-            if definition.composite_body().is_none() {
-                continue;
-            }
-            let Some(clause) = held_composite_resource_clause(
-                definition,
-                &(arguments).native_values(),
-                parameter_binding,
-                context.constants.function_entry_state.as_ref(),
-                state,
-            ) else {
-                continue;
-            };
-            // The spelling is admitted only when it names the held resource.
-            if !lower(&clause).is_ok_and(|lowered| lowered.resource() == held.resource()) {
-                continue;
-            }
-            // The body holds `missing`, or holds a resource whose own body
-            // does: a box inside an option of one, opened one layer per
-            // retry. The children are the compiled body's at the held
-            // arguments.
-            let Ok(outer) = crate::kernel::lower_composite_resource_contained(
-                held.resource(),
-                context.function.composite_resource_definitions(),
-                state,
-                assumptions,
-            ) else {
-                continue;
-            };
-            let holds = |facts: &[ResourceFact]| {
-                crate::kernel::ResourceContext::new_with_equalities(assumptions)
-                    .unchecked_with_facts(facts.to_vec())
-                    .satisfies_fact(missing, assumptions)
-            };
-            // A resource the body holds whose pointer argument is the
-            // missing memory's base: the box inside an option of one. This
-            // only proposes the outer opening; the retried operation decides.
-            // The missing memory's base, or the allocation token's pointer.
-            let missing_base = missing
-                .memory_range()
-                .map(|range| range.base().base.clone())
-                .or_else(|| {
-                    missing
-                        .allocation_size()
-                        .map(|(base, _)| base.address().base.clone())
-                });
-            let inner_holds = || {
-                outer.iter().any(|inner| {
-                    let ResourceFact::Own(Resource::Composite { arguments, .. }, _) = inner else {
-                        return false;
-                    };
-                    arguments.native_values().iter().any(|argument| {
+        let opening = search_input.with_resource_value_names(|| {
+            let mut opening = None;
+            for held in state.resources().composite_facts() {
+                let ResourceFact::Own(Resource::Composite { name, arguments }, _) = held else {
+                    continue;
+                };
+                let Some(definition) = context.resource_environment.get(name) else {
+                    continue;
+                };
+                // Population members exchange through their authority, which
+                // this one-layer opening does not reach.
+                if definition.is_authorized() {
+                    continue;
+                }
+                if definition.composite_body().is_none() {
+                    continue;
+                }
+                let Some(clause) = held_composite_resource_clause(
+                    definition,
+                    &(arguments).native_values(),
+                    parameter_binding,
+                    context.constants.function_entry_state.as_ref(),
+                    state,
+                ) else {
+                    continue;
+                };
+                // The spelling is admitted only when it names the held resource.
+                let Ok(resolved) = search_input.resolve_proof_resource_arguments(&clause) else {
+                    continue;
+                };
+                if !lower(&resolved).is_ok_and(|lowered| lowered.resource() == held.resource()) {
+                    continue;
+                }
+                // The body holds `missing`, or holds a resource whose own body
+                // does: a box inside an option of one, opened one layer per
+                // retry. The children are the compiled body's at the held
+                // arguments.
+                let Ok(outer) = crate::kernel::lower_composite_resource_contained(
+                    held.resource(),
+                    context.function.composite_resource_definitions(),
+                    state,
+                    assumptions,
+                ) else {
+                    continue;
+                };
+                let holds = |facts: &[ResourceFact]| {
+                    crate::kernel::ResourceContext::new_with_equalities(assumptions)
+                        .unchecked_with_facts(facts.to_vec())
+                        .satisfies_fact(missing, assumptions)
+                };
+                // A resource the body holds whose pointer argument is the
+                // missing memory's base: the box inside an option of one. This
+                // only proposes the outer opening; the retried operation decides.
+                // The missing memory's base, or the allocation token's pointer.
+                let missing_base = missing
+                    .memory_range()
+                    .map(|range| range.base().base.clone())
+                    .or_else(|| {
+                        missing
+                            .allocation_size()
+                            .map(|(base, _)| base.address().base.clone())
+                    });
+                let inner_holds = || {
+                    outer.iter().any(|inner| {
+                        let ResourceFact::Own(Resource::Composite { arguments, .. }, _) = inner
+                        else {
+                            return false;
+                        };
+                        arguments.native_values().iter().any(|argument| {
                         matches!(argument, AlgebraicValue::Program(ProgramValue::Pointer(pointer))
                             if Some(&pointer.address().base) == missing_base.as_ref())
                     })
-                })
-            };
-            // The held resource's own pointer argument is the missing
-            // memory's base: a box whose contents are read.
-            let direct = (*arguments).native_values().iter().any(|argument| {
-                matches!(argument, AlgebraicValue::Program(ProgramValue::Pointer(pointer))
+                    })
+                };
+                // The held resource's own pointer argument is the missing
+                // memory's base: a box whose contents are read.
+                let direct = (*arguments).native_values().iter().any(|argument| {
+                    matches!(argument, AlgebraicValue::Program(ProgramValue::Pointer(pointer))
                     if Some(&pointer.address().base) == missing_base.as_ref())
-            });
-            if !holds(&outer) && !direct && !inner_holds() {
-                continue;
+                });
+                if !holds(&outer) && !direct && !inner_holds() {
+                    continue;
+                }
+                if opening.is_some() {
+                    return None;
+                }
+                opening = Some(clause);
             }
-            if opening.is_some() {
-                return Ok(None);
-            }
-            opening = Some(clause);
-        }
+            opening
+        });
         let Some(clause) = opening else {
             return Ok(None);
         };
