@@ -2053,3 +2053,4 @@ generated in resource bodies. Speed not measured.
 - 20:09 (real): row 312 = PR #7894 (f1a30044, v110), auto-merge OFF until lane 28 answers: names not in the import table (trait blocks, library externs, impls) skip the check silently?
 - 20:11 (real): row 309 55a0a6b4: lane 11 final attack HOLDS incl. match. ASKED USER for 366 lines + take contract. Risk note: rests on `==` in a match arm comparing only addresses at a Box. Lane 11 crash fix gate restarted (OOM).
 - 20:12 (real): row 295 b2354720 merged locally with master: lane 3 attack HOLDS (C). Waiting lane 23 final head.
+- 20:12 (real): #7894 (312) auto-merge ON: lane 28 probed traits/default methods/instances/externs/resources, no way through; resources rest on the parser refusing instances at owning types (recheck if added). TRAP: #7886 says 108 like #7893 -> re-merge to 109/111 before auto-merge.
