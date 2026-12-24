@@ -52,14 +52,44 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
-    memory.any_unwritten_object_meets(pointer, width, true, |object, size| {
+    memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
         let (bases, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
             (base_spellings(pointer, assumptions), range)
         });
-        object_may_meet(bases, range, object, size, assumptions)
+        if object_may_meet(bases, range, object, size, assumptions) {
+            return true;
+        }
+        // Missing an equality is no proof that two pointers differ, so only
+        // separate storage keeps the read out. An object of unknown length
+        // has no range to show separate.
+        if i32::try_from(size).is_err() {
+            return by_spelling;
+        }
+        !separate_from_object(object, size, pointer, width, assumptions)
     })
+}
+
+fn separate_from_object(
+    object: &Address,
+    size: u32,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (first, end) = (
+        KernelTerm::int32_literal(0),
+        KernelTerm::int32_literal(size),
+    );
+    let object = MemoryRange::new_with_element_width(object.clone(), &first, &end, 1);
+    crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(
+        &object,
+        pointer,
+        width,
+        assumptions,
+    )
+    .is_some()
 }
 
 /// Whether the facts place a read at `pointer` in a local or heap block that

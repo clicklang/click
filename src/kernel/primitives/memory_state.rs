@@ -5405,18 +5405,17 @@ impl SymbolicMemory {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
-        self.any_unwritten_object_meets(pointer, bytes, false, |_, _| false)
+        self.any_unwritten_object_meets(pointer, bytes, |_, _, by_spelling| by_spelling)
     }
 
-    /// The same query, in the same walk, where `argument_meets` may also place
-    /// a pointer parameter's read in an object its own spelling does not. With
-    /// `clauses_are_apart` it decides for every two unknown pointers.
+    /// The same query, in the same walk, where `elsewhere_meets` decides for
+    /// an object under another unknown pointer. It is told what the spellings
+    /// alone say: two pointer parameters are apart, any other two may meet.
     pub(in crate::kernel) fn any_unwritten_object_meets(
         &self,
         pointer: &Address,
         bytes: u32,
-        clauses_are_apart: bool,
-        mut argument_meets: impl FnMut(&Address, u32) -> bool,
+        mut elsewhere_meets: impl FnMut(&Address, u32, bool) -> bool,
     ) -> bool {
         if bytes == 0 {
             return false;
@@ -5447,16 +5446,13 @@ impl SymbolicMemory {
                     && pointer.base == AddressBase::ExternalArgument
                 {
                     return external_argument_offset_derives_from(base, pointer)
-                        || argument_meets(base, *size);
+                        || elsewhere_meets(base, *size, false);
                 }
-                // So is what lets a read go through any other unknown pointer,
-                // such as one loaded from memory.
-                if clauses_are_apart
-                    && base.base != pointer.base
+                if base.base != pointer.base
                     && base.has_symbolic_block()
                     && pointer.has_symbolic_block()
                 {
-                    return argument_meets(base, *size);
+                    return elsewhere_meets(base, *size, true);
                 }
                 true
             },
