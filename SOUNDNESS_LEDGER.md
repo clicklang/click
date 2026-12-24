@@ -1901,3 +1901,4 @@ generated in resource bodies. Speed not measured.
 - 15:51 (real, from the clock): the note times 15:30-16:07 above were estimates and run up to 15 min fast. Lane 11: e5bfc475 closes constant mid-element cases; variable offset (k == 2, z == x + k) still accepted, as on master -> follow-up, listed as still open.
 - 15:52 (real): #7865 WITHDRAWN from the open question: e5bfc475 misses variable offsets (as master). Lane 21 compares 191-line 03ce366c vs 287-line e5bfc475 given #7827, and lane 13's fold rule, then recommends. Open question is now FIFTEEN (sixteen minus #7865).
 - 15:57 (real): 115 READY 578ad02e, 'Refuse to lend a call unwritten bytes when its length is a variable', pr115.md, standing approval, after 305; left: attack, json-c, cJSON, Rust.
+- 15:58 (real): part A 2a786ca8: json-c 8/8, rbtree 13/13, Bitcoin same (lane 19); rerun after lane 21's heads merged.
