@@ -19,5 +19,5 @@ void half(int32* q) {
 ```
 
 ```expect
-fail: incomplete proof
+fail: as initialized memory, but has not initialized every byte of it
 ```
