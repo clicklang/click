@@ -428,7 +428,7 @@ local libc++ copy, which is not included.
 | 322 | 16 | memory moved into an abstract token with `moves_in` keeps its old value across another call that owns the token, takes the value out, changes it and puts it back; Click proves both 5 and 7 | from #7905 (merged 21:51 today); needs `moves_in`/`moves_out`; real Rust Vec being tested | OPEN, lane 16 drafting |
 | 323 | 11 | a function returns `q[0..2]` as written though the cell at `r == q + i` with `i == 1` was never written; the caller reads it | fully verified, no `extern`; on master and on #7902 (listed there as still open) | OPEN, lane 5 fix +48/-3 goes in 305's PR |
 | 324 | 24 | a string literal or file-scope `const` object can be passed to a function that views past its end; the callee reads out of bounds, all verified | on master (2411003d, 1c5aa7f8); locals are refused correctly | OPEN, lane 24 fixes on #7903's branch |
-| 325 | 3 | REGRESSION, proves `0 == 1`, no extern: `requires y + i == &gs.b + i` makes `y` equal both `&gs.a` and `&gs.b` (cancelling `i` loses the member offset) | SEVERE; on master since 178676e38b (one of #7886, #7895, #7896; #7886 likeliest); refused on 33c94d1a72 | OPEN, lane 9 confirms and fixes |
+| 325 | 3 | REGRESSION, proves `0 == 1`, no extern: `requires y + i == &gs.b + i` makes `y` equal both `&gs.a` and `&gs.b` (cancelling `i` loses the member offset) | SEVERE; on master since #7886 (bisected by lane 3); also `requires y == &gs.b + i` with i == 0 | OPEN, lane 9 confirms and fixes |
 
 ## Large findings
 
@@ -2193,3 +2193,4 @@ generated in resource bodies. Speed not measured.
 - 23:28 (real): 281+311 lane 7 3c53a8fe5f (+937/-164 vs ~860 approved): NEW: Vec<T> std allocator = 24 bytes rule (needed for user #7905 owned-vectors, 23 proofs), view read of unknown-size value (~20 kernel lines, accepts more), 8 recaptures not 5. USER asked. Gate/clippy/nightly rust running.
 - 23:30 (real): row 325 NEW, severe regression on master.
 - 23:33 (real): row 72 merged with master+#7902 01911842 = 144b1d1680 (v115), 148 mdtests ok, prior merge gate ok bar 30 s timeout, work units identical to master. Last full run after #7902 lands. rbtree 7 augmentation failures are masters (lane 19). 281+311 head bc271b6be9 (+946).
+- 23:36 (real): #7902 01911842 lane 3 attack CLEAN (~320+57 programs; 9 false ones are row 325). cJSON 30/30, CI green, clippy ok. Left: gate (21), 26, 24, 11 (Rust subset), 19, cost lane 1, USER YES. 295: equal-parameters loss (a == b, write, `produces box(*p)`) -> USER asked.
