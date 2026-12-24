@@ -2083,3 +2083,4 @@ generated in resource bodies. Speed not measured.
 - 20:53 (real): #7893 MERGED (181), master v109, 276 closed. #7894 (312) at a8f148d3ab v110, auto-merge ON. Leftover of 181(b): odd spelling WRITE_ONCE(x, n-->__value): ask lane 4 whether #7893 covers it.
 - 20:52 (real): 181 fully closed (odd spelling fixed by #7728). Lane 4 now attacks #7895 (bounds), report only.
 - 20:53 (real): 295 c67336401e: gate, audit, rbtree, 706 attacks clean; re-merging #7886 (functions.rs). ORDER: #7894 -> 295 -> 72 -> combination.
+- 20:57 (real): #7752 now 7caca18a8b (master 110ffca7, v111), representation imports tested clean, PR text corrected; lane 10 confirms local tests, then lanes 19/1/11; waits for user answer Q1. 309 e9a1697a: CI green, 307 attacks same. #7898 enqueued.
