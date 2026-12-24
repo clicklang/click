@@ -4999,6 +4999,49 @@ fn indexed_byte_bounds(
     Some((start, end))
 }
 
+/// Whether two accesses of one block miss each other whatever their indices
+/// are: they differ by whole elements and a constant, and the constant puts
+/// them in separate parts of an element, as a field and its padding are.
+pub(in crate::kernel) fn apart_in_every_element(
+    object: &AddressOffset,
+    size: u32,
+    read: &AddressOffset,
+    bytes: u32,
+) -> bool {
+    use crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant;
+    let (mut held, start) = offset_atoms_and_constant(object);
+    let (atoms, at) = offset_atoms_and_constant(read);
+    let mut moving = Vec::new();
+    for atom in atoms {
+        match held.iter().position(|other| *other == atom) {
+            Some(index) => {
+                held.swap_remove(index);
+            }
+            None => moving.push(atom),
+        }
+    }
+    let mut element = 0i64;
+    for atom in moving.iter().chain(&held) {
+        let (OffsetView::Int32Scaled { byte_width, .. }
+        | OffsetView::Int64Scaled { byte_width, .. }) = atom.view()
+        else {
+            return false;
+        };
+        let (mut left, mut right) = (element, byte_width.abs());
+        while right != 0 {
+            (left, right) = (right, left % right);
+        }
+        element = left;
+    }
+    let Some(distance) = at.checked_sub(start) else {
+        return false;
+    };
+    element > 0 && {
+        let place = distance.rem_euclid(element);
+        place >= i64::from(size) && place + i64::from(bytes) <= element
+    }
+}
+
 fn heap_allocation_may_contain_pointer(
     base: &Address,
     pointer: &Address,
@@ -5435,6 +5478,11 @@ impl SymbolicMemory {
                     )
                 {
                     return at < end && start < read_end;
+                }
+                if base.base == pointer.base
+                    && apart_in_every_element(&base.offset, *size, &pointer.offset, bytes)
+                {
+                    return false;
                 }
                 // Array parameters share the external argument block. As for
                 // a heap allocation there, a read belongs to the object only

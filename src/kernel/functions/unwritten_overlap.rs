@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::exact_shifted_range;
+use crate::kernel::primitives::{apart_in_every_element, exact_shifted_range};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -25,7 +25,7 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let bases = base_spellings(range.base(), assumptions);
-    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, assumptions))
+    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, None, assumptions))
 }
 
 fn object_may_meet(
@@ -33,11 +33,16 @@ fn object_may_meet(
     range: &MemoryRange,
     object: &Address,
     size: u32,
+    // The bytes of a single read; a clause's range may span elements.
+    read: Option<u32>,
     assumptions: &PureFactContext,
 ) -> bool {
     bases.iter().any(|base| {
         object.base == base.base
             && object.object_base() == base.object_base()
+            && !read.is_some_and(|bytes| {
+                apart_in_every_element(&object.offset, size, &base.offset, bytes)
+            })
             && !proven_apart(base, range, object, size, assumptions)
     })
 }
@@ -58,7 +63,7 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
             (base_spellings(pointer, assumptions), range)
         });
-        object_may_meet(bases, range, object, size, assumptions)
+        object_may_meet(bases, range, object, size, Some(width), assumptions)
     })
 }
 
