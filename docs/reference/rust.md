@@ -970,10 +970,11 @@ of `T`, `&T` or `&mut T`, points at one value of `T` in memory, its
 A generic struct, `struct Cell<T> { value: T, count: u32 }`, holds values of
 its type parameters in memory. Each instance a type names is a record of its
 own, written with its arguments in the sidecar, `generic_structs::Cell<T>` in
-generic code and `generic_structs::Cell<i32>` in a caller. Rust fixes no
-layout for a generic struct and safe code reads none, so Click lays each
-instance at scalar types out in declaration order, each field at its size
-and alignment; the instance at an abstract `T` has a symbolic layout, its
+generic code and `generic_structs::Cell<i32>` in a caller. An
+instance has the size and field offsets rustc gives it, which need not follow
+declaration order: `click capture` records them for each concrete instance the
+crate uses, and for the generic struct when they are the same at every type.
+Any other instance, such as one at an abstract `T`, has a symbolic layout, its
 fields at `offsetof` terms and a `T` field taking `sizeof(T)` bytes (below).
 A generic function over the
 struct, `fn read<T: Copy>(cell: &generic_structs::Cell<T>) -> T { views

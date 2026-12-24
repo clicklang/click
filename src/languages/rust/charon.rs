@@ -72,6 +72,12 @@ pub struct ExtractionArtifact {
         skip_serializing_if = "value_layouts::InstanceLayouts::is_empty"
     )]
     instance_layouts: value_layouts::InstanceLayouts,
+    /// The field offsets of the instances of the crate's generic structs.
+    #[serde(
+        default,
+        skip_serializing_if = "value_layouts::InstanceOffsets::is_empty"
+    )]
+    instance_offsets: value_layouts::InstanceOffsets,
     pub data: charon_lib::export::CrateData,
 }
 
@@ -290,10 +296,14 @@ pub(super) fn extract_crate(
     };
     let mut data = translate(&args)?;
     // Only a monomorphic translation has the layouts of generic instances.
-    let instance_layouts = if value_layouts::uses_instances(&data.translated) {
+    let (instance_layouts, instance_offsets) = if value_layouts::uses_instances(&data.translated) {
         std::fs::remove_file(&artifact).map_err(|e| e.to_string())?;
         args.insert(1, "--monomorphize".into());
-        value_layouts::InstanceLayouts::of(&translate(&args)?.translated)
+        let instances = translate(&args)?.translated;
+        (
+            value_layouts::InstanceLayouts::of(&instances),
+            value_layouts::InstanceOffsets::of(&instances),
+        )
     } else {
         Default::default()
     };
@@ -339,6 +349,7 @@ pub(super) fn extract_crate(
         crate_config: crate_config.cloned(),
         crate_profile: crate_config.map(|_| super::crate_inputs::PROFILE_ID.into()),
         instance_layouts,
+        instance_offsets,
         data,
     })
     .map_err(|e| e.to_string())
@@ -1052,6 +1063,10 @@ struct Adapter<'a> {
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
     /// The compiler's layouts of generic instances.
     instance_layouts: &'a value_layouts::InstanceLayouts,
+    instance_offsets: &'a value_layouts::InstanceOffsets,
+    /// The layout of each generic struct's instance rustc states one for, by
+    /// its name.
+    record_layouts: std::cell::RefCell<BTreeMap<String, value_layouts::RecordLayout>>,
     /// The layout of each datatype value adapted, by its type.
     value_layouts: std::cell::RefCell<BTreeMap<Type, (u32, u32)>>,
 }
@@ -1368,6 +1383,7 @@ impl Adapter<'_> {
                         })?,
                     );
                 }
+                self.record_struct_layout(t, id, &name);
                 self.record_instances
                     .borrow_mut()
                     .insert(name.clone(), (id, arguments));
@@ -3647,6 +3663,7 @@ pub(super) fn decode_with_interfaces(
         None => super::symbols::check([(source, source_bytes)].into_iter())?,
     }
     let instance_layouts = artifact.instance_layouts;
+    let instance_offsets = artifact.instance_offsets;
     let data = artifact.data;
     if data.has_errors {
         return Err("Charon partial artifact rejected".into());
@@ -3796,6 +3813,8 @@ pub(super) fn decode_with_interfaces(
         enum_instances: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
         instance_layouts: &instance_layouts,
+        instance_offsets: &instance_offsets,
+        record_layouts: std::cell::RefCell::default(),
         value_layouts: std::cell::RefCell::default(),
     };
     if crate_config.is_some() {
@@ -4834,8 +4853,7 @@ pub(super) fn decode_with_interfaces(
             ));
         }
     }
-    // Each instance of a generic struct the functions named, laid out in
-    // declaration order. A field's type at the instance's arguments may name
+    // Each instance of a generic struct the functions named. A field's type at the instance's arguments may name
     // further instances, `Option<Box<Node<T>>>`'s `Node<u32>`, which are laid
     // out in turn.
     let mut laid_out = BTreeSet::new();
@@ -4853,44 +4871,41 @@ pub(super) fn decode_with_interfaces(
                     .map(|field| adapter.ty(&field.ty))
                     .collect::<Result<Vec<_>, _>>()
             })?;
-            // A field of an abstract type takes `sizeof(T)` bytes, so the
-            // instance's size and offsets are terms: it is laid out
-            // symbolically, and the importer states no numbers for it.
-            let field_layouts = field_types
-                .iter()
-                .map(|ty| adapter.model_field_layout(ty))
-                .collect::<Result<Vec<_>, _>>()?;
-            let symbolic = field_layouts.iter().any(Option::is_none);
-            let mut fields = Vec::new();
-            let (mut size, mut alignment) = (0u32, 1u32);
-            for ((field, ty), layout) in declarations.iter().zip(field_types).zip(field_layouts) {
-                let (field_size, field_alignment) = layout.unwrap_or((
-                    crate::kernel::ABSTRACT_VALUE_WIDTH,
-                    crate::kernel::ABSTRACT_VALUE_WIDTH,
-                ));
-                let offset = size.next_multiple_of(field_alignment);
-                size = offset
-                    .checked_add(field_size)
-                    .ok_or_else(|| unsupported("large layout"))?;
-                alignment = alignment.max(field_alignment);
-                fields.push(out::Field {
-                    name: field.name.clone(),
-                    value_type: ty,
-                    offset: if symbolic { 0 } else { offset },
-                });
+            // An instance rustc states no layout for, such as one at an
+            // abstract type, has terms for its size and offsets: rustc may
+            // order its fields in any way.
+            let mut least = 1;
+            for ty in &field_types {
+                least = value_layouts::least_alignment(ty)?.max(least);
             }
+            let layout = adapter.record_layouts.borrow_mut().remove(&name);
+            let symbolic = layout.is_none();
+            let layout = layout.unwrap_or_else(|| value_layouts::RecordLayout {
+                size: 0,
+                alignment: least,
+                offsets: vec![0; field_types.len()],
+            });
+            if layout.offsets.len() != field_types.len() {
+                return Err(unsupported("generic struct layout of other fields"));
+            }
+            let fields = declarations
+                .iter()
+                .zip(field_types)
+                .zip(layout.offsets)
+                .map(|((field, value_type), offset)| out::Field {
+                    name: field.name.clone(),
+                    value_type,
+                    offset,
+                })
+                .collect();
             let destructor = adapter
                 .drop_glues
                 .contains_key(&id)
                 .then_some(out::Destructor::Implicit);
             records.push(out::Record {
                 name,
-                size: if symbolic {
-                    0
-                } else {
-                    size.next_multiple_of(alignment)
-                },
-                alignment,
+                size: layout.size,
+                alignment: layout.alignment,
                 fields,
                 destructor,
                 symbolic,

@@ -17,22 +17,68 @@ impl InstanceLayouts {
     /// The instances a monomorphic translation declares.
     pub(super) fn of(krate: &a::TranslatedCrate) -> Self {
         Self(
-            krate
-                .type_decls
-                .iter()
-                .filter(|decl| {
-                    matches!(
-                        decl.item_meta.name.name.last(),
-                        Some(a::PathElem::Instantiated(_))
-                    )
-                })
-                .filter_map(|decl| {
-                    let name = declaration_spelling(krate, decl.def_id, &[], &|_| None)?;
-                    Some((name, declared_layout(decl)?))
-                })
+            instances(krate)
+                .filter_map(|(name, decl)| Some((name, declared_layout(decl)?)))
                 .collect(),
         )
     }
+}
+
+/// The field offsets of each instance of the crate's generic structs, by its
+/// spelling, in declaration order.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(super) struct InstanceOffsets(BTreeMap<String, Vec<u32>>);
+
+impl InstanceOffsets {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The instances a monomorphic translation declares.
+    pub(super) fn of(krate: &a::TranslatedCrate) -> Self {
+        Self(
+            instances(krate)
+                .filter(|(_, decl)| {
+                    decl.item_meta.is_local && matches!(decl.kind, a::TypeDeclKind::Struct(_))
+                })
+                .filter_map(|(name, decl)| Some((name, declared_offsets(decl)?)))
+                .collect(),
+        )
+    }
+}
+
+/// Each generic instance a monomorphic translation declares, by its spelling.
+fn instances(krate: &a::TranslatedCrate) -> impl Iterator<Item = (String, &a::TypeDecl)> {
+    krate.type_decls.iter().filter_map(|decl| {
+        matches!(
+            decl.item_meta.name.name.last(),
+            Some(a::PathElem::Instantiated(_))
+        )
+        .then(|| declaration_spelling(krate, decl.def_id, &[], &|_| None))
+        .flatten()
+        .map(|name| (name, decl))
+    })
+}
+
+/// A struct's layout as rustc states it: its size, its alignment and its
+/// fields' offsets in declaration order.
+#[derive(Clone)]
+pub(super) struct RecordLayout {
+    pub(super) size: u32,
+    pub(super) alignment: u32,
+    pub(super) offsets: Vec<u32>,
+}
+
+/// The offsets rustc states for `decl`, a struct. For a generic declaration,
+/// `None` when they depend on its arguments.
+fn declared_offsets(decl: &a::TypeDecl) -> Option<Vec<u32>> {
+    let layout = decl.layout.get(out::TARGET)?;
+    let fields = &layout.variant_layouts.first()?.as_ref()?.field_offsets;
+    fields
+        .iter()
+        .map(|offset| u32::try_from(offset.chosen?).ok())
+        .collect()
 }
 
 /// Whether the crate declares or uses a generic type.
@@ -155,22 +201,49 @@ impl Adapter<'_> {
         }
     }
 
-    /// The size and alignment of a generic struct field of type `ty`. Rust
-    /// fixes no layout for a generic struct, and no safe code reads one, so
-    /// Click lays each instance out itself: a scalar or a datatype value at
-    /// its own size. `None` for a value whose size is `sizeof` its type.
-    pub(super) fn model_field_layout(&self, ty: &Type) -> Result<Option<(u32, u32)>, String> {
-        let scalar = |bytes| Ok(Some((bytes, bytes)));
-        match ty {
-            Type::Bool => scalar(1),
-            Type::Box { .. } => scalar(8),
-            Type::Parameter { .. } => Ok(None),
-            Type::Enum { .. } => Ok(self.value_layouts.borrow().get(ty).copied()),
-            integer if let Some(bits) = integer.integer_bits() => scalar(bits / 8),
-            _ => Err(unsupported(
-                "generic struct field other than a parameter, scalar, enum or box",
-            )),
+    /// Keep the layout of `t`, an instance of the crate's generic struct
+    /// `id` named `name`: the one its declaration has at every argument, or
+    /// the instance's own. An instance with neither is laid out in terms.
+    pub(super) fn record_struct_layout(&self, t: &a::Ty, id: a::TypeDeclId, name: &str) {
+        if self.record_layouts.borrow().contains_key(name) {
+            return;
         }
+        let decl = self.krate.type_decls.get(id);
+        let layout = decl
+            .and_then(|decl| Some((declared_layout(decl)?, declared_offsets(decl)?)))
+            .or_else(|| {
+                let parameters = self.callable_parameters.borrow();
+                let instance = spelling(self.krate, t, &|index| {
+                    scalar_spelling(parameters.get(index)?.as_ref()?)
+                })?;
+                Some((
+                    *self.instance_layouts.0.get(&instance)?,
+                    self.instance_offsets.0.get(&instance)?.clone(),
+                ))
+            });
+        if let Some(((size, alignment), offsets)) = layout {
+            self.record_layouts.borrow_mut().insert(
+                name.into(),
+                RecordLayout {
+                    size,
+                    alignment,
+                    offsets,
+                },
+            );
+        }
+    }
+}
+
+/// The alignment every instance of a struct with a field of type `ty` has at
+/// least.
+pub(super) fn least_alignment(ty: &Type) -> Result<u32, String> {
+    match ty {
+        Type::Bool | Type::Parameter { .. } | Type::Enum { .. } => Ok(1),
+        Type::Box { .. } => Ok(8),
+        integer if let Some(bits) = integer.integer_bits() => Ok(bits / 8),
+        _ => Err(unsupported(
+            "generic struct field other than a parameter, scalar, enum or box",
+        )),
     }
 }
 
