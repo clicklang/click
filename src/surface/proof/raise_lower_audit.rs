@@ -4559,8 +4559,46 @@ void inspect(struct node* p) {
     #[test]
     fn a_saved_pointer_range_round_trips_with_its_symbolic_endpoints() {
         let records = round_trip_records(
-            "arena_prefix_free_reads_region_arena.md",
-            include_str!("../../../mdtests/arena_prefix_free_reads_region_arena.md"),
+            "saved_pointer_range.md",
+            r#"# A range through a pointer its resource owns
+
+```c filename=saved_pointer_range.c
+struct arena { int* data; };
+struct region { struct arena* arena; int start; int end; };
+int idle(struct region* region) { return 0; }
+```
+
+```click
+resource region_body(region: struct region*) {
+    field start: int32;
+    field end: int32;
+    owns *region;
+    owns region->arena->data;
+    owns region->arena->data[start..end];
+    fact region->start == start;
+    fact region->end == end;
+    fact 0 <= start;
+    fact start < end;
+}
+
+verifying "saved_pointer_range.c";
+
+int32 idle(struct region* region) {
+    owns r: region_body(region);
+    ensures result == 0;
+} by {
+    let { start: s, end: e } = unfold(r);
+    have region->start == s;
+    step();
+    let r = fold(region_body(region), { start: s, end: e });
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
         );
         let range = records.iter().find(|fields| {
             fields[2] == "MemoryLoadable"
