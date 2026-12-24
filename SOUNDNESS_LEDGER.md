@@ -1650,3 +1650,4 @@ generated in resource bodies. Speed not measured.
 - 06:01: MERGED #7828 (row 296).
 - 06:06: row 280 OPENED as #7844 (lane 20, 6162ce0e), auto-merge OFF until cJSON and lane 20's answer on absolute -I paths outside the working directory. Struct copy goes to lane 12 instead of 20.
 - 06:06: lane 26 on #7827 (8bdc8098): accepts none of 93 false programs, and closes 3 that master accepts (simplest: `requires z == p; owns uninitialized(p[0..4]);`, read `z[1]`; belongs with 291/300). It refuses a true one: `in[i]` with `i == 3` from `views in[0..8]` beside an unwritten output. 6b49f8b6 accepts 14 of 93. #7841 Rust half clean.
+- 06:10: #7840: the three broken unit tests pass on d281905e; wider set (expansion, views, raise-lower) running at lane 19; in lane 1 second cJSON run.
