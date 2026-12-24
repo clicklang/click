@@ -428,7 +428,8 @@ local libc++ copy, which is not included.
 | 322 | 16 | memory moved into an abstract token with `moves_in` keeps its old value across another call that owns the token, takes the value out, changes it and puts it back; Click proves both 5 and 7 | from #7905 (merged 21:51 today); needs `moves_in`/`moves_out`; real Rust Vec being tested | OPEN, lane 16 drafting |
 | 323 | 11 | a function returns `q[0..2]` as written though the cell at `r == q + i` with `i == 1` was never written; the caller reads it | fully verified, no `extern`; on master and on #7902 (listed there as still open) | OPEN, lane 5 fix +48/-3 goes in 305's PR |
 | 324 | 24 | a string literal or file-scope `const` object can be passed to a function that views past its end; the callee reads out of bounds, all verified | on master (2411003d, 1c5aa7f8); locals are refused correctly | OPEN, lane 24 fixes on #7903's branch |
-| 325 | 3 | REGRESSION, proves `0 == 1`, no extern: `requires y + i == &gs.b + i` makes `y` equal both `&gs.a` and `&gs.b` (cancelling `i` loses the member offset) | SEVERE; on master since #7886 (bisected by lane 3); also `requires y == &gs.b + i` with i == 0 | OPEN, lane 9 confirms and fixes |
+| 325 | 3 | REGRESSION, proves `0 == 1`, no extern: `requires y + i == &gs.b + i` makes `y` equal both `&gs.a` and `&gs.b` (cancelling `i` loses the member offset) | SEVERE; on master since #7886 (bisected by lane 3); also `requires y == &gs.b + i` with i == 0 | FIX WRITTEN ~170 lines, claude/soundness-09-row-325, v113, gate running; USER asked (size) |
+| 326 | 9 | a sum on a CONVERTED member address claims no bound: `requires defined(&q->a) and i == 9; ensures defined((&q->a as (int8*)) + i);` accepted though `a` has 4 bytes | older, also before #7886 | OPEN, lane 9 after 325 |
 
 ## Large findings
 
@@ -2210,3 +2211,4 @@ generated in resource bodies. Speed not measured.
 - 23:53 (real): #7902 01911842 lane 19 ok (rbtree 13/13, json-c 8/8, Bitcoin 15, time level). Lane 16: user #7910/#7915 no hole (110 programs); #7915 bug: SECOND typed let of generic call = internal error, TOLD USER.
 - 23:54 (real): #7902 HEAD dd5dc0e08d (entry rule, +22/-16). All lanes told; verdicts ~00:45. Left loss: destructor whose UNWRITTEN memory is inside a named resource at entry, beside an owned global; lane 24 makes the everyday table. 01911842 rbtree time level (lane 19).
 - 23:54 (real): 305+323+chain branch claude/soundness-05-call-other-name 4da53130d6 (+140/-22, 13 mdtests), 1,369 programs ok; losses with r == q+i, i==1: pass q+1 (one have), two ints returned as q[0..3]. Re-merge on dd5dc0e08d.
+- 23:56 (real): row 325 fix written; 326 NEW.
