@@ -2147,3 +2147,4 @@ generated in resource bodies. Speed not measured.
 - 22:22 (real): row 320 cause (lane 28): range_proven_disjoint_from_pointer in assumptions/memory_reasoning.rs ignores the kept value width; present since at least 12 Dec; loops use same test. Fix <150 lines coming.
 - 22:23 (real): row 321 NEW, SEVERE, master: opaque struct pointers alias. Row 100 waits for it.
 - 22:24 (real): lane 19: 295 edc5ed91 + #7752 7caca18a together pass json-c/rbtree/Bitcoin, no slowdown. #7752 left: lane 11 Rust suite. Lane 19 next #7903.
+- 22:24 (real): row 321 cause (lane 22): parameter address = unknown x pointee size, size 0 for bodyless struct; even `return a == b` ensures result == 1 verifies. Fix ONE line in contract_environment.rs scale_int32_variable, branch claude/soundness-22-opaque-pointer-parameters, untested; gate + lanes 19, 1 then auto-merge (standing approval). Then nested structs, then 100.
