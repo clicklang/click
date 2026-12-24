@@ -1544,3 +1544,4 @@ generated in resource bodies. Speed not measured.
 - 02:27: #7822 merged (exporter 5). Next: lane 11 template repair, then lane 21 (134/191 refresh to 5) once that merges.
 - 02:34: C++ template repair (row 288) opened as #7823, auto-merge on; lane 11 watches.
 - 02:40: lane 23 BROKE the #7746 repair (fbe67b46): a call whose outputs move can write the pointer cell after the rule calls it unwritten; false claim verified (branch only, not master). Lane 8 narrows it (kept or lent cells, by-value parameter fields); lane 23 reruns. Not opened.
+- 02:46: the ten Adler/zlib failures have TWO causes: #7789 (repair ready but for its gate; fixes at least canonical_seed and full_stream), and an older break at `adler2/public-demo.click:3863` between 50b6018b and d3245084 (lane 20 bisecting). Asked the user to let the first go in alone.
