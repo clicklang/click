@@ -23,11 +23,11 @@
         "sources": {
           "src/lib.rs": {
             "artifact": {
-              "bytes": 738490,
+              "bytes": 739049,
               "path": ".click/captures/adler2/src/lib.rs.ullbc",
-              "sha256": "ba226119c1aca0f07ee1c720f8b57d325a361854577c9f8fdc8ff9d9c232f23a"
+              "sha256": "16926911f29fe7ff360fde2b0c87b4d35b074ab59995cbee57ec5337ab9e2f06"
             },
-            "identity": "ba147063687b1fb1190ca8b253ff16ed20054ecf4e12873eae17191e457e1d98",
+            "identity": "9b35e0d1ca8978f4ef32413956046bc07f9b6dffaf51cbacf456750f5b3682b6",
             "inputs": {
               "src/algo.rs": "932c2bc591d13fe4470185125617b5aaa660a3898f23b553acc85df0bf49dded",
               "src/lib.rs": "4acd41668fe30daffa37084e7e223f268957b816afc1864ffb3f5d6d7adf0890"
@@ -59,11 +59,11 @@
         "sources": {
           "project/adler2/incremental.rs": {
             "artifact": {
-              "bytes": 729275,
+              "bytes": 729834,
               "path": ".click/captures/adler_incremental/project/adler2/incremental.rs.ullbc",
-              "sha256": "f8cedbd3f3e174bf5fc4bacadd222e3d89ceb30cf110d6b257358a66f026a078"
+              "sha256": "e32b0a66b072b40a4808d3008eb39b2d6eabe2aef74b83950de2ed0b01fd6132"
             },
-            "identity": "92f1f74cced76f71ef642e80ff9f74c2dd819fc26bd05fb574f7b0751a76fda9",
+            "identity": "397c73213d6dfc40c2a9f80bc870ecd314f742846a387d7f675645d2a5dcafdb",
             "inputs": {
               "project/adler2/incremental.rs": "a024a7a3063b1903bec0e77c0453f7cc31692cbf23b160f44c01ae19453b8650",
               "vendor/adler2-2.0.1/src/algo.rs": "932c2bc591d13fe4470185125617b5aaa660a3898f23b553acc85df0bf49dded",
@@ -96,11 +96,11 @@
         "sources": {
           "project/adler2/resumed.rs": {
             "artifact": {
-              "bytes": 739892,
+              "bytes": 740451,
               "path": ".click/captures/adler_resumed/project/adler2/resumed.rs.ullbc",
-              "sha256": "1856567f8363b942ed21f4ccf5bffae14cca998ba150b62b6031a1f3692fc810"
+              "sha256": "a316e46a9632fec85a0d22aa41ae61bbfd5e854b4c80a039a10808b6f003cf1c"
             },
-            "identity": "96635f0bfb5fdbdf08e5f688cc7b8a74c49370191dfa5d8a839064e4e33390f8",
+            "identity": "1a631cb3de9b1b7af0b7fd50538cdb703e01b3c7ff7f19b064e7a0bfe5f3f231",
             "inputs": {
               "project/adler2/resumed.rs": "7a6dc9715eb70d29a658d1b06b441a436e1c6a5a2ff00a2e718817d2c5583030",
               "vendor/adler2-2.0.1/src/algo.rs": "932c2bc591d13fe4470185125617b5aaa660a3898f23b553acc85df0bf49dded",

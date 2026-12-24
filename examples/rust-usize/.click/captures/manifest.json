@@ -23,11 +23,11 @@
         "sources": {
           "arithmetic.rs": {
             "artifact": {
-              "bytes": 72212,
+              "bytes": 72282,
               "path": ".click/captures/arithmetic/arithmetic.rs.ullbc",
-              "sha256": "724ad89ae228d40999eab27227e28f0dd5b8331362f1d5641a2a65a06983f1b3"
+              "sha256": "2e3278440584699d9c3690abad313b5b7db4ba8ec2b3dca54e4ea1963ba1bab2"
             },
-            "identity": "6161e119d1eeee4c0e6524ec6c8c3a187337f82b5818cf6351015ebd2edfc53e",
+            "identity": "4afaeb414313188edf94d6a1fbcf5e981707b8c4b3995adbfc8885a930f3fe9c",
             "inputs": {
               "arithmetic.rs": "16164b8bb27a4d0c35d6fb1efc18a0cb3139fe2d8b1c116b48b44e46f146c411"
             }
