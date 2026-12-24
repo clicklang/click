@@ -91,6 +91,13 @@ pub(super) fn refinement_preserves_initialization(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<bool> {
+    // A named contract must expose the same possible loss of initialization
+    // as its implementation. Keep raw output coverage exact at this boundary.
+    if !function.resource_transfer_rule.raw_outputs.is_empty()
+        && function.resource_requires() != contract.resource_requires()
+    {
+        return Ok(false);
+    }
     if !mentions_unwritten_memory(contract) && !mentions_unwritten_memory(function) {
         return Ok(true);
     }
@@ -167,7 +174,6 @@ pub(super) fn refinement_preserves_initialization(
                 .memory_section()
                 .is_none_or(|(_, range)| !covered(&supplied_written, range))
         }),
-        false,
         assumptions,
         false,
     )

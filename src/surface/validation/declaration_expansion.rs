@@ -1103,6 +1103,7 @@ fn expand_declarations(
     locals: &BTreeMap<String, parser::FunctionLocals>,
 ) -> Result<ClickFile, ClickError> {
     crate::surface::clear_ambient_proof_source();
+    bounds::resolve(&mut file, imports)?;
     // The library itself has neither a parent library nor family rules.
     let family_rules = library.is_some();
     let inherited = library.into_iter().chain(imports);

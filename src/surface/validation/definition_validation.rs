@@ -98,6 +98,7 @@ pub(in crate::surface) fn validate_module_definitions(
     crate::surface::clear_ambient_proof_source();
     let algebraic_types = combined_algebraic_type_definitions(file)?;
     let datatypes = validate_algebraic_type_declarations(&algebraic_types)?;
+    bounds::check_parents(file, local, &datatypes)?;
     reject_unimported_library_citations(file, local)?;
     let library = &file_library(file)?.file;
     let bodies = [library, local];
@@ -196,6 +197,7 @@ pub(in crate::surface) fn validate_module_definitions(
         .map(|definition| (definition.name(), definition))
         .collect();
     validate_algebraic_type_uses(
+        &file.bounds,
         local,
         library,
         &algebraic_types,
@@ -264,6 +266,7 @@ pub(in crate::surface) fn validate_module_definitions(
             &algebraic_types,
             function_bodies.clone(),
         );
+    let click_function_environment = click_function_environment.with_bounds(file);
 
     for definition in bodies.into_iter().flat_map(ClickFile::resource_definitions) {
         crate::surface::enter_ambient_declaration(definition.name());
