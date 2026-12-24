@@ -1792,3 +1792,4 @@ generated in resource bodies. Speed not measured.
 - 10:48 (real): row 302 f23ec749 BROKEN again (lane 24): a resource field set to `&i`, kept over a loop/call, is proved != &i; also on master. Lane 20: proof-introduced values never kept apart; stop at 400 lines and cost the plain 97-line rule instead.
 - 10:49 (real): row 302 d551a940: 9 of 560 Rust tests break (expanded-proof replay only; master 560/560). Lane 20 has the list.
 - 10:54 (real): row 304 NEW. #7855 regression: a written byte read at an index known only by equality (`i == 4`), range starting past the base, is refused; ~40-line fix (lane 5, local) must land AFTER row 301.
+- 10:55 (real): row 181(a) READY for the list: 771b5241 `claude/soundness-04-rcu-assign` (+74/-12, v104), gate, integrations pass; text pr181.md in lane 4 scratchpad (ask it). Recommended.
