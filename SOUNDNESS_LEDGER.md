@@ -1641,3 +1641,4 @@ generated in resource bodies. Speed not measured.
 - 06:16: USER APPROVED the #7797 fact-stability repair (lane 5, 26bb0917): open after #7827 merges, merge once GitHub and cJSON pass.
 - 06:20: #7828 (row 296): cJSON 25/25, auto-merge ON. Row 298 fixed locally by lane 24 (9abacff5, ~120 kernel lines, 7 mdtests, no proof edits; also a fifth way in: equal string literals share storage); pushed after #7828 merges, then json-c, cJSON, and a trial merge with #7841. #7841 attack (lane 24) clean incl. Rust.
 - 05:54 (real UTC; earlier notes tonight run ~20 min fast): MERGED #7839 (row 293). #7828 queued.
+- 05:55: 6b49f8b6 (precision fix for #7827) is UNSOUND (lane 26; soundness-repro/291-precision): NOT to be merged. Lane 5 to decide by the clause that permits the read. Whether #7827 itself (8bdc8098) accepts it: lane 26 checking.
