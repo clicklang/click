@@ -1,0 +1,13 @@
+# Facts about a resource that stays held (#72, gentler rule)
+
+Checked with `claude/soundness-17-resource-moments` at dc2de94b.
+
+- `h*F`, `k1F`, `k1bF`: false or unprovable claims after the resource may have
+  changed (refold, either branch arm, loop, call). All are refused, and the
+  matching `*C` file without the claim verifies, so the refusal is of the claim.
+  Exceptions: `h5d*` and `h5e*` are refused with or without the claim, on
+  master too, because their loop exits cannot be joined.
+- `g1`, `g6` to `g9`, `k2*`, `k3*`: true, and verify.
+- `k4*`: refused on master too, for an unrelated loop-head obligation.
+- `che9`: `che8` with the missing `decreases`; its loop calls a function that
+  takes and returns the resource, so the plain invariant is refused.
