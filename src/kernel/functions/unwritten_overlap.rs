@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::{ReadAuthority, exact_shifted_range};
+use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte_bounds};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -29,6 +29,15 @@ pub(super) fn range_may_meet_unwritten_object(
         // An equality that places the object settles it, as for a read.
         inner
             .put_unwritten(memory, range, object, size, assumptions)
+            .or_else(|| {
+                InnerSpellings::placed_by_index(&inner.bases, object, assumptions).put_unwritten(
+                    memory,
+                    range,
+                    object,
+                    size,
+                    assumptions,
+                )
+            })
             .unwrap_or_else(|| {
                 object_may_meet(&inner.bases, range, object, size, assumptions)
                     // One written whole since is unwritten nowhere.
@@ -109,6 +118,37 @@ impl InnerSpellings {
             }
         }
         Self { bases, inner }
+    }
+
+    /// The places the facts give `object` on the line of `bases` by an index
+    /// whose value they know, as `r == q + i` with `i == 1` does. The other
+    /// direction would search every address `q + i` a fact names.
+    fn placed_by_index(bases: &[Address], object: &Address, assumptions: &PureFactContext) -> Self {
+        let mut inner = Vec::new();
+        for spelling in base_spellings(object, assumptions).iter().skip(1) {
+            for base in same_root(bases, spelling) {
+                let Some(displacement) = spelling.offset_from_base(base) else {
+                    continue;
+                };
+                let Some((at, end)) =
+                    indexed_byte_bounds(&base.with_offset(displacement), 0, assumptions)
+                else {
+                    continue;
+                };
+                if at == end {
+                    let at = AddressOffset::constant(at);
+                    inner.push(InnerSpelling {
+                        base: base.clone(),
+                        on_line: base.with_offset(AddressOffset::add(base.offset.clone(), at)),
+                        alias: object.clone(),
+                    });
+                }
+            }
+        }
+        Self {
+            bases: bases.to_vec(),
+            inner,
+        }
     }
 
     /// Whether they put unwritten bytes of `object` in `range`, or `None` when
