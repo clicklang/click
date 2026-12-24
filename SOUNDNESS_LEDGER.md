@@ -2175,3 +2175,4 @@ generated in resource bodies. Speed not measured.
 - 22:57 (real): #7916 CI green, auto-merge on.
 - 22:57 (real): #7902 gate 11,043/11,043 + clippy ok (e000a97a); lane 11 425 programs no new false. #7916 queued.
 - 22:58 (real): lane 16 on user #7912: no false claim. Gap, not exploitable: verify_execution_theorem never sets SpecDefinitions.proving, so `executes` proofs skip the law-rank check (one-line fix `proving: Some(theorem.name())` + must-fail test). TOLD USER, question asked.
+- 23:00 (real): Rust slice + adler2 regressions bisected to user #7808 (1c5aa7f8): memory_independent_click_functions treats all bodyless array-taking library functions as reading memory; fix ~20 lines (lane 8, asked for non-name-list form). USER decides.
