@@ -1278,6 +1278,7 @@ impl<'a> MachineOperandView<'a> {
             && root.ty() == &KernelType::Program(ty.program_type())
             && ((matches!(root.node(), KernelTermNode::Call { .. })
                 && root.declared_result().get() == Some(root.ty()))
+                || self.unary().is_some_and(|(format, _, _)| format == ty)
                 || self
                     .binary()
                     .is_some_and(|(format, op, _)| format == ty && op.is_uint128_operator()))
