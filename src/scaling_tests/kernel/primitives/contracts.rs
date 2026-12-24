@@ -142,6 +142,65 @@ fn reference_binding_rule_lookup_uses_one_conversion_key() {
 }
 
 #[test]
+fn a_seeded_entry_and_its_unfold_quote_the_same_loadability_state() {
+    let work = [1, 4, 16, 64].map(|size| {
+        let _session = VerificationSession::enter();
+        let start = crate::kernel::ExecutionState::new()
+            .begin_function_entry_setup()
+            .record_function_entry_memory();
+        let address = |i: i64| {
+            Address::new(
+                crate::kernel::AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant(4 * i),
+            )
+        };
+        // Setup also introduces storage absent from the globals-only
+        // memory that resolves the entry's own reads.
+        let mut memory = start.memory().clone().with_block("input", 4);
+        for i in 0..size {
+            memory = memory.materialize_named_cell(
+                address(i),
+                crate::kernel::test_terms::int32_literal_value(i as u32),
+            );
+        }
+        let entry = start
+            .clone()
+            .with_function_entry_memory(memory)
+            .end_function_entry_setup();
+        let mut after = entry.clone();
+        for i in size..2 * size {
+            let extra = after.memory().clone().materialize_named_cell(
+                address(i),
+                crate::kernel::test_terms::int32_literal_value(91),
+            );
+            after = after.with_materialized_memory_at_current_point(extra);
+        }
+        let quote = |state: &crate::kernel::ExecutionState| {
+            Proposition::memory_loadable(
+                state.memory(),
+                state.memory_point(),
+                address(0),
+                crate::kernel::StoredMachineTerm::from(4),
+                false,
+            )
+        };
+        let (claimed, units) = crate::instrumentation::measure_deterministic_work(|| quote(&after));
+        assert_eq!(claimed, quote(&entry));
+        let Proposition::MemoryLoadable { memory, .. } = claimed else {
+            unreachable!()
+        };
+        assert_eq!(&memory, entry.memory());
+        assert_ne!(&memory, start.memory());
+        // Sharing a point identifier does not make an arbitrary memory
+        // one of its views.
+        let other = entry.memory().clone().with_block("other", 4);
+        assert_eq!(entry.memory_point().state_memory(&other), other);
+        units
+    });
+    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
+}
+
+#[test]
 fn a_loadability_fact_quotes_its_point_state_under_stacked_views() {
     // Each proof-only view names one more cell of the same entry state. A
     // fact at that point quotes the point's own memory, at the same cost

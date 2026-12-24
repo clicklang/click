@@ -615,6 +615,9 @@ pub(super) struct TermClasses {
         crate::kernel::LoadKind,
         u32,
     )>,
+    // An exact read of a program T and the read at the last change to
+    // its object. Join them once their enclosing terms are registered.
+    pending_parameter_reads: Vec<(u64, u64)>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
@@ -1867,6 +1870,10 @@ impl TermClasses {
                 };
                 let source = self.intern_selected_read(&source);
                 self.join(MergeRule::ReadTransport, (id, source));
+                continue;
+            }
+            if let Some(pair) = self.pending_parameter_reads.pop() {
+                self.join(MergeRule::ReadTransport, pair);
                 continue;
             }
             let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {

@@ -10282,49 +10282,81 @@ fn Option::take<T>(o: &mut Option<T>) -> Option<T> {
 ```
 
 **Meaning:** `o.take()` is `mem::replace(o, None)`: it returns the option
-`*o` held and leaves `None` there. The importer declares it at a scalar
-payload, `Option::take<u32>`; an option of a box is still lowered to the move
-the call makes ([Boxes](../rust.md#boxes)).
+`*o` held and leaves `None` there. Both `Option::take<u32>` and
+`Option::take<Box<T>>` use this contract. It writes the slot and leaves
+the payload storage alone. See [type resources](../rust.md#type-resources).
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `scalar_taken` and `take_param` in [`design/charon-trial/option-take/take.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs) in `charon_option_take_moves_out_and_leaves_none`.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs)
+checks the scalar and boxed calls in [`option-take`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-take/take.rs).
+The [`owned-options` proof](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click)
+checks that a generic caller can take twice and recover the original payload.
 
 ### `Option<T>` and `Result<T, E>` unwrapping
 
 ```click
 fn Option::unwrap<T>(o: Option<T>) -> T {
+    consumes Option<T>(o);
+    produces T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::expect<T>(o: Option<T>) -> T {
+    consumes Option<T>(o);
+    produces T(result);
     requires o != Option<T>::None;
     ensures o == Option<T>::Some(result);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
 }
 fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
+    consumes Option<T>(o);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::option::unwrap_or(o, d);
+    ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
+    ensures o == Option<T>::None implies result == d;
 }
 fn Result::unwrap<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::expect<T, E>(r: Result<T, E>) -> T {
+    consumes Result<T, E>(r);
+    produces T(result);
     requires exists (value: T) { r == Result<T, E>::Ok(value) };
     ensures r == Result<T, E>::Ok(result);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
+    consumes Result<T, E>(r);
+    consumes T(d);
+    produces T(result);
     ensures result == click::rust::result::unwrap_or(r, d);
+    ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
+    ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
 }
 ```
 
 **Meaning:** `unwrap` and `expect` require `Some` or `Ok`, as Rust panics
 otherwise, and return its payload; `expect`'s message serves the panic alone
 and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
-`result::unwrap_or`. The importer declares them at a scalar payload.
+`result::unwrap_or`. The receiver transfers its active payload's resource.
+`unwrap_or` also consumes the default. Only the selected result returns
+its type resource. The equality with `old(v)` preserves the payload's
+value across the call, including the cell of a box. When the default
+is selected, `result == d` gives the corresponding guarantee for it.
+Scalar arguments transfer no resources. The error type of these `Result`
+methods must be a scalar.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
+**Verified use:** [`owned-options`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-options/slot.click) verifies the transfer at `Box<T>`.
+[`tests/rust_import/panics.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/panics.rs) verifies `unwrapped` and `expected` in [`design/charon-trial/panics/panics.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/panics/panics.rs) and refuses an unwrap not shown `Some`; [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `Result` `unwrap`, `expect` and `unwrap_or` in [`design/charon-trial/result-values/results.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.rs) in `charon_result_values_read_as_click_results`; [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `Option::unwrap_or` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs).
 
 ## Rust integer methods
 
