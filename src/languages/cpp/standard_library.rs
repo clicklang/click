@@ -177,7 +177,7 @@ const VECTOR_LIBRARY: &str = include_str!("../../../library/cpp/vector.interface
 const MEMCMP_LIBRARY: &str = include_str!("../../../library/cpp/memcmp.interface.click");
 const MEMCPY_LIBRARY: &str = include_str!("../../../library/cpp/memcpy.interface.click");
 
-/// Logical descriptor contracts, currently selected for dynamic `std::span<int>`.
+/// Copy construction and `empty()`, currently selected for dynamic `std::span<int>`.
 const SPAN_STATE_CONTRACTS: &str =
     include_str!("../../../library/cpp/span_state_contracts.interface.click");
 

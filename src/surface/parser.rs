@@ -4268,20 +4268,29 @@ impl Parser {
                 }
                 Some(body)
             }
-            // An abstract resource may declare fields, and nothing else: its
-            // instances carry them, but it has no body to fold or unfold.
+            // An abstract resource may declare fields and the memory its
+            // instances own, but it has no body to fold or unfold.
             Some(Token::LBrace) => {
                 let body = self.parse_composite_resource_body(&name)?;
                 if body.fields.is_empty()
                     || !body.children.is_empty()
                     || body.matched.is_some()
                     || body.condition.is_some()
-                    || !body.contains.is_empty()
+                    || !body.contains.iter().all(|clause| {
+                        matches!(
+                            clause,
+                            ResourceClause::OwnMemory(_)
+                                | ResourceClause::MemoryAggregate {
+                                    access: ResourceAccessMode::Own,
+                                    ..
+                                }
+                        )
+                    })
                     || !body.facts.is_empty()
                     || !body.witnesses.is_empty()
                 {
                     return Err(self.error(
-                        "an `abstract resource` body declares only fields: it has no clauses of its own",
+                        "an `abstract resource` body declares only fields and the memory its instances own",
                     ));
                 }
                 Some(body)

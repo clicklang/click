@@ -2547,7 +2547,8 @@ return, Click can automatically construct a missing token directly owed by
 Write `create(open_fd(result));` to create an intermediate token, for
 example before folding it into a composite resource.
 
-An abstract resource may declare fields, and nothing else:
+An abstract resource may declare fields, and after them the memory its
+instances own:
 `abstract resource obj(p: int32*) { field size: int32; }`. Its instances are
 named and carry their fields, as a declared resource's do, but it has no body:
 no proof folds, unfolds, or observes one. Only a contract produces or consumes
@@ -2568,6 +2569,12 @@ extern void pack(int32* p) {
     ensures o.size == old(p[0]);
 }
 ```
+
+`owns p[0..1];` after the fields makes each instance own that memory. A
+holder of the instance cannot write it, and cannot own it separately, so
+fields that describe it stay true
+(`mdtests/abstract_resource_owned_memory_is_not_writable.md`). Any other
+clause, `views`, `fact`, another resource, or a guard, is refused.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
 error. Omitting a coefficient transfers one unit. An owned user-declared

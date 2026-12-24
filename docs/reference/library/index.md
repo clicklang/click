@@ -8279,7 +8279,8 @@ destination authority.
 ### `std::vector<unsigned char>`
 
 The `click::cpp::vector_state::vector_state` resource records an existing
-byte vector's length and backing address. `size()`, `empty()`, and
+byte vector's length and backing address. It owns the vector object's 24
+bytes, so a caller holding it cannot overwrite the object. `size()`, `empty()`, and
 `data()` preserve it. Const `operator[]` preserves it too and returns a
 reference at the given byte offset when the index is less than the length.
 A caller that reads through the reference needs authority
@@ -8298,6 +8299,7 @@ through a bounded vector subscript.
 abstract resource vector_state(vector: const void*) {
     field length: uint64;
     field data: uint8*;
+    owns (vector as (uint8*))[0..24];
 }
 
 unsigned long std::vector<unsigned char>::size() const {
@@ -8334,33 +8336,24 @@ const unsigned char& std::vector<unsigned char>::operator[](unsigned long index)
 ### `std::span<T>`
 
 The catalog also supplies copy construction and `empty()` for dynamic
-`std::span<int>`. These use the logical descriptor resource
-`click::cpp::span_state::span_state`, defined in `library/cpp/span_state.click`.
-Copy construction produces a new descriptor resource with the same address
-and count while preserving the source. `empty()` observes the count and
-preserves the descriptor. The resource grants no access to backing memory.
+`std::span<int>`. They read the span's own fields through `std_span_data` and
+`std_span_size`. Copy construction initializes a new span with the source's
+address and count. Neither grants access to the backing memory.
 
 ```click
-abstract resource span_state(span: uint8*) {
-    field data: int32*;
-    field count: uint64;
-}
-
 template<class T> std::span<T>::span(const std::span<T>& source) {
-    owns input: span_state(&source as (uint8*));
-    produces copy: span_state(this as (uint8*));
-    ensures input.data == old(input.data);
-    ensures input.count == old(input.count);
-    ensures copy.data == input.data;
-    ensures copy.count == input.count;
+    views std_span_data(source);
+    views std_span_size(source);
+    consumes uninitialized(this[0..1]);
+    produces this[0..1];
+    ensures std_span_data(this) == std_span_data(source);
+    ensures std_span_size(this) == std_span_size(source);
 }
 
 template<class T> bool std::span<T>::empty() const {
-    owns state: span_state(this as (uint8*));
-    ensures state.data == old(state.data);
-    ensures state.count == old(state.count);
-    ensures state.count == 0u64 implies result;
-    ensures state.count != 0u64 implies not result;
+    views std_span_size(this);
+    ensures std_span_size(this) == 0u64 implies result;
+    ensures std_span_size(this) != 0u64 implies not result;
 }
 ```
 

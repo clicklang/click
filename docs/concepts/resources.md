@@ -420,6 +420,22 @@ body: no proof folds, unfolds, or observes an instance, so its fields are
 exactly what the contracts that produce, pass, and consume it state
 (`mdtests/abstract_resource_fields_pass_through_calls.md`).
 
+After its fields, it may state the memory its instances own:
+
+<!-- verified-example: mdtests/abstract_resource_owned_memory_stays_with_its_instance.md -->
+```click
+abstract resource obj(p: int32*) {
+    field size: int32;
+    owns p[0..1];
+}
+```
+
+An instance's fields usually describe that memory. While an instance is held,
+nobody else can own the memory, and its holder cannot write it, so the fields
+cannot go stale (`mdtests/abstract_resource_owned_memory_is_not_writable.md`).
+Without the `owns` clause the fields stay as they were when the program
+overwrites the object. Declare the memory whenever the fields describe it.
+
 Equal declared resources accumulate as an exact quantity. Duplicate clauses
 such as two `consumes open_fd(fd);` entries require two units, and a call cannot
 satisfy that requirement with one unit.

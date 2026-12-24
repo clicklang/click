@@ -31,7 +31,7 @@ dependencies of its imports.
 | `cpp/memcpy.interface.click` | C++ call to `memcpy` | Byte copy with native pointer types |
 | `cpp/vector_state.click` and `cpp/vector.interface.click` | `import click::cpp::vector_state;` for the state module, C++ calls for contracts | Logical state and accessors of `std::vector<unsigned char>` |
 | `cpp/span.interface.click` | selected when a C++ import calls one of its methods | `std::span<T>` and static-extent `std::span<T, N>` contracts, as template methods written out at each called element type and extent |
-| `cpp/span_state.click` and `cpp/span_state_contracts.interface.click` | `import click::cpp::span_state::{span_state};` | Logical state, copy construction, and `empty()` for dynamic `std::span<int>` |
+| `cpp/span_state_contracts.interface.click` | selected when a C++ import calls one of its methods | Copy construction, and `empty()` for dynamic `std::span<int>` |
 | `cpp/array.interface.click` | selected when a C++ import calls one of its methods | `std::array<T, N>` contracts, with each element accessor's `const` and mutable overload as two template methods |
 | `cpp/as_writable_bytes.interface.click` | selected when a C++ import calls it | The `std::as_writable_bytes<T, N>` contract, a function template written out at each called instance |
 | `rust/option.click` | `import click::rust::option;` | Rust's `Option::unwrap_or` proof helper |
