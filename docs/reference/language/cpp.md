@@ -184,6 +184,10 @@ ends a record with trivial destruction through the global `operator delete`,
 needing the same resources as `free`; deleting null does nothing
 (`mdtests/cpp_new_delete.md`). Array `new` and `delete[]`, placement `new`,
 class-specific allocation functions and `new` in a declaration are refused.
+`allocation(p, n)` does not record which allocator made the block, so Click
+accepts a block from `new` that a verified C function passes to `free`, or one
+from `malloc` that is passed to `delete`, both undefined in C++; match them
+yourself.
 
 A field may have a constant default member initializer, `Node* head =
 nullptr;` or `unsigned long count = 0;`. A local built by the record's implicit

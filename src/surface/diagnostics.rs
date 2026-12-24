@@ -2244,6 +2244,9 @@ fn describe_returned_borrow(
         ReturnedBorrowReason::UndecidedView => format!(
             "{prefix}: its `views` are under an `if` whose condition is not known at this call, so the caller cannot check what they borrow. Prove the condition true or false before the call"
         ),
+        ReturnedBorrowReason::CountedView => format!(
+            "{prefix}: its body has a `views`, and `from` names the borrow of one resource, not of a counted one. Return each unit with its own `produces ... from ...`, or write `owns` for the memory in the resource body"
+        ),
         ReturnedBorrowReason::UnevaluableSource => {
             format!("{prefix}. The input view named by `from` could not be evaluated at entry.")
         }

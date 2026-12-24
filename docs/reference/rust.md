@@ -2350,7 +2350,9 @@ address; `Box::new(R { a, b })` builds the record in a local first.
 result is ([Fresh allocations](language/c.md#fresh-allocations)), so a
 field the proof knows keeps its value across the caller's later stores.
 Allocation failure aborts the process, so `Box::new` returns only a non-null
-box. The compiler places the drop: a box of a struct with drop glue or a
+box. Click assumes the program's global allocator is correct, for `Vec` as for
+`Box`: a `#[global_allocator]`, in the crate or in a dependency, is neither
+checked nor reported. The compiler places the drop: a box of a struct with drop glue or a
 `Drop` of its own calls that destructor on the contents first, then
 `Box::drop`, which needs only the box's storage, initialized or not, and
 frees it; the fixture's `latched` drops a boxed `Latch` through `Latch`'s

@@ -1,7 +1,8 @@
 # A result is new where its own condition holds
 
 `make` returns a new block when `n > 0`, whatever it does with `o`'s
-allocation, so `use` may rely on a nonnull result that is not `o`.
+allocation, so `use` may rely on a nonnull result that is not `o`. The `views`
+says `o` points to a live object; a freed `o` could have the new address.
 
 ```c filename=alloc.c
 #include <stdlib.h>
@@ -28,6 +29,7 @@ extern int32* make(int32 n, int32 m, int32* o) {
     }
 }
 int32 use(int32* o) {
+    views o[0..1];
     ensures result == 0;
 }
 ```
