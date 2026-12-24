@@ -1830,3 +1830,4 @@ generated in resource bodies. Speed not measured.
 - 12:34 (real): #7827 aa3cd84e attacked by lane 21 (540 programs): no new hole; ONE more correct form refused (view nested in a resource, read through equal pointer beside unrelated unwritten buffer); lane 5 asked to fix or document + rbtree.
 - 12:40 (real): #7771 repair NEW HEAD 31d2cd8e (second commit, +27 src lines, fixes snprintf_character_and_percent; total +116/-42 non-test); full checks ~13:45 UTC, then updated text replaces pr7771.md. DO NOT open f58c7a0b.
 - 12:42 (real): #7865 repair found: checks for really-unwritten cells first, else master route; rbtree_insert 28/28; new head after 13 rbtree files + gate; then row 301 rebases.
+- 12:44 (real): #7866 b8c02a55 json-c 8/8, rbtree 13/13, Bitcoin same; only cJSON left.
