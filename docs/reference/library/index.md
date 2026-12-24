@@ -1178,7 +1178,11 @@ Both bounds are required, including when the final program result is in range.
 theorem uint32_add_to_integer(left: uint32, right: uint32) {
     requires to_integer(left) + to_integer(right) <= 4294967295;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint32>() by {
+            deduce(to_integer(left) + to_integer(right) <= 4294967295);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1194,6 +1198,7 @@ theorem uint32_subtract_to_integer(left: uint32, right: uint32) {
     requires right <= left;
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1287,7 +1292,11 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
                 close();
             }
         }
+        have to_integer(left) * to_integer(right) < integer::modulus<uint32>() by {
+            deduce((to_integer(left) * to_integer(right)) <= 4294967295);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1336,7 +1345,11 @@ A mathematical product bound establishes the native checked-multiplication guard
 theorem uint64_add_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) + to_integer(right) <= 18446744073709551615;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
+        have to_integer(left) + to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) + to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::add_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1517,7 +1530,11 @@ and the incremented word remains at most the upper bound.
 theorem uint64_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by {
+        have to_integer(left) * to_integer(right) < integer::modulus<uint64>() by {
+            deduce(to_integer(left) * to_integer(right) <= 18446744073709551615);
+        }
         apply(integer::multiply_to_integer(left, right));
+        close();
     }
 }
 ```
@@ -1568,6 +1585,7 @@ theorem uint64_subtract_to_integer(left: uint64, right: uint64) {
     requires to_integer(right) <= to_integer(left);
     ensures to_integer(left - right) == to_integer(left) - to_integer(right) by {
         apply(integer::subtract_to_integer(left, right));
+        close();
     }
 }
 ```
