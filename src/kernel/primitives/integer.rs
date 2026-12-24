@@ -5774,7 +5774,8 @@ mod tests {
         let word =
             crate::kernel::test_terms::machine_variable(MachineIntegerType::Int64, Variable(7833));
         let observation =
-            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::UInt64, word).unwrap();
+            SharedMachineIntegerTerm::observe_shared_same_width(MachineIntegerType::UInt64, &word)
+                .unwrap();
         let read = || {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
