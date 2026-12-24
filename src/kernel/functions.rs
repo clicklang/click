@@ -4472,6 +4472,7 @@ fn execute_verified_function_applications_with_suspension(
                 &entry_contract_state,
                 interface,
                 &transfer,
+                &argument_values,
                 result_identity,
                 &effective_assumptions,
                 &mut variables,
@@ -9442,6 +9443,7 @@ fn forget_produced_memory(
     entry: &ExecutionState,
     interface: &FunctionContractInterface,
     transfer: &FunctionResourceTransfer,
+    argument_values: &VerifiedCallArguments,
     result_identity: Variable,
     assumptions: &PureFactContext,
     variables: &mut KernelVariableGenerator,
@@ -9455,9 +9457,31 @@ fn forget_produced_memory(
     {
         return Ok((memory, Vec::new()));
     }
+    // Built only for a loaded pointer or memory to forget: most calls have
+    // neither, and it depends on what the caller holds.
+    let kept = std::cell::LazyCell::new(|| {
+        // The frame the call's own write set is checked against.
+        let caller_frame = caller_state
+            .owners_kept_outside_open_members(
+                &transfer.caller_resources_after_requirements,
+                assumptions,
+            )
+            .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
+        call_kept_ownership(
+            &caller_frame,
+            &interface.composite_resource_definitions,
+            assumptions,
+        )
+        .with_caller_before_transfer(caller_state.resources())
+        .keeping_cells()
+    });
+    let held = |cell: &Address| {
+        kept.member_holding(cell, crate::kernel::C_POINTER_BYTE_WIDTH, assumptions)
+            .is_some()
+    };
     let mut at_effect = post_state.clone();
     at_effect.complete_staged_memory();
-    let clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
+    let mut clauses = produced_memory_ranges(entry, &at_effect, interface, assumptions, budget)?;
     // A loaded pointer is a fixed value only when the caller had it before
     // the call: any other was read from memory the call may have changed.
     let loaded = |range: &MemoryRange| {
@@ -9471,14 +9495,21 @@ fn forget_produced_memory(
     } else {
         Vec::new()
     };
-    let known = known.iter().flatten().collect::<BTreeSet<_>>();
+    settle_loaded_ranges(&mut clauses, &known, &held);
+    let known = known
+        .iter()
+        .flatten()
+        .map(MemoryRange::base)
+        .collect::<BTreeSet<_>>();
+    let placed = |ranges: &[MemoryRange]| {
+        ranges.iter().all(|range| {
+            !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range.base()))
+        })
+    };
     let anywhere = || vec![MemoryRange::unnamed_footprint()];
     let mut produced = BTreeSet::new();
     for ranges in &clauses {
-        if ranges
-            .iter()
-            .all(|range| !range.is_unnamed_footprint() && (!loaded(range) || known.contains(range)))
-        {
+        if placed(ranges) {
             produced.extend(ranges.iter().cloned());
         } else {
             // The clause, a plain range or a named resource alike, hands
@@ -9501,17 +9532,6 @@ fn forget_produced_memory(
     // A reader of the history has no facts, so a local handed back through a
     // pointer is forgotten under its own address too.
     produced.extend(local_alias_ranges(&produced, assumptions));
-    let caller_frame = transfer
-        .caller_resources_after_requirements
-        .clone()
-        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned());
-    let kept = call_kept_ownership(
-        &caller_frame,
-        &interface.composite_resource_definitions,
-        assumptions,
-    )
-    .with_caller_before_transfer(caller_state.resources())
-    .keeping_cells();
     let identity = variables.next_in(budget)?;
     let forget = |ranges: &[MemoryRange]| {
         memory.clone().with_bounded_call_memory_havoc(
@@ -9523,19 +9543,166 @@ fn forget_produced_memory(
             None,
         )
     };
-    let forgotten = forget(&produced);
     // Memory whose place is read from memory the call hands back is at another
     // place than the one read before that memory was forgotten.
     if !produced.iter().any(MemoryRange::is_unnamed_footprint) {
+        let forgotten = forget(&produced);
         let mut after = post_state.clone();
         after.stage_memory(forgotten.clone());
         after.complete_staged_memory();
-        let reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
-        if clauses != reread {
-            return Ok((forget(&anywhere()), anywhere()));
+        let mut reread = produced_memory_ranges(entry, &after, interface, assumptions, budget)?;
+        settle_loaded_ranges(&mut reread, &clauses, &held);
+        if clauses.iter().zip(&reread).any(|(before, after)| {
+            !(before.len() == after.len()
+                && before.iter().zip(after).all(|(l, r)| l.names_same_bytes(r)))
+        }) {
+            produced = anywhere();
+        } else {
+            return Ok((forgotten, produced));
         }
     }
-    Ok((forgotten, produced))
+    // The contract may still say where the memory lies.
+    let probe = memory.clone().with_bounded_call_memory_havoc(
+        variables.next_in(budget)?,
+        &produced,
+        assumptions,
+        Some(&kept),
+        None,
+        None,
+    );
+    let places = produced_places_by_contract(
+        post_state,
+        probe,
+        entry,
+        interface,
+        transfer,
+        argument_values,
+        assumptions,
+        budget,
+    )?;
+    let Some(mut places) = places else {
+        return Ok((forget(&produced), produced));
+    };
+    if places.is_empty() {
+        return Ok((memory, places));
+    }
+    places.extend(local_alias_ranges(&places, assumptions));
+    Ok((forget(&places), places))
+}
+
+/// The places outside the call's inputs where its outputs lie, as its
+/// contract tells them, or `None` when it does not. `probe` is the memory
+/// after the call with nothing known of what the callee could write, so what
+/// the contract's ensures prove there holds in whatever memory the call
+/// leaves. An output range then lies inside an input, which is forgotten
+/// already, or is one the caller could name before the call: the same clause's
+/// earlier range, or a fixed-size range at an argument.
+#[allow(clippy::too_many_arguments)]
+fn produced_places_by_contract(
+    post_state: &ExecutionState,
+    probe: SymbolicMemory,
+    entry: &ExecutionState,
+    interface: &FunctionContractInterface,
+    transfer: &FunctionResourceTransfer,
+    argument_values: &VerifiedCallArguments,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Vec<MemoryRange>>> {
+    let mut after = post_state.clone();
+    after.stage_memory(probe);
+    after.complete_staged_memory();
+    let after = with_bound_contract_interface_argument_views(&after, interface, argument_values);
+    let at_entry = entry
+        .clone()
+        .with_resource_context(transfer.callee_resources.clone());
+    let mut facts = ExecutionFacts::new();
+    add_verified_function_ensure_facts_selected_with_interface(
+        &mut facts,
+        &[],
+        &after,
+        &at_entry,
+        interface,
+        interface
+            .contract_ensures_with_identities()
+            .filter(|marked| memory_coordinate_ensure(marked.ensure)),
+        EnsureLowering::Whole,
+        assumptions,
+        budget,
+    )?;
+    let stated = assumptions_with_path_context(assumptions, &facts, &[]);
+    let outputs = produced_memory_ranges(entry, &after, interface, &stated, budget)?;
+    let earlier = produced_memory_ranges(entry, entry, interface, assumptions, budget)?;
+    let arguments = argument_values.native_values().unwrap_or_default();
+    let mut places = BTreeSet::new();
+    for (clause, earlier) in outputs.iter().zip(&earlier) {
+        for (index, range) in clause.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            if range.is_unnamed_footprint() {
+                return Ok(None);
+            }
+            if transfer
+                .memory_effects
+                .iter()
+                .any(|input| memory_range_covers(input, range, &stated))
+            {
+                continue;
+            }
+            let same = |place: &MemoryRange| {
+                !place.is_unnamed_footprint()
+                    && place
+                        .with_base(range.base().clone())
+                        .names_same_bytes(range)
+                    && stated.pointers_known_equal(place.base(), range.base())
+            };
+            if earlier.len() == clause.len() && same(&earlier[index]) {
+                places.insert(earlier[index].clone());
+                continue;
+            }
+            let at_argument = range
+                .constant_byte_count()
+                .and_then(|_| {
+                    arguments
+                        .iter()
+                        .filter_map(|value| value.pointer())
+                        .find(|pointer| {
+                            stated.pointers_known_equal(pointer.address(), range.base())
+                        })
+                })
+                .map(|pointer| range.with_base(pointer.address().clone()));
+            let Some(place) = at_argument else {
+                return Ok(None);
+            };
+            places.insert(place);
+        }
+    }
+    Ok(Some(places.into_iter().collect()))
+}
+
+/// Gives each range of `after` whose base was loaded from a cell the caller
+/// `held` through the call the base `before` has: the call could not write
+/// the cell, so both reads give one pointer. Both lists hold the same
+/// clauses. A field of a class passed by value is such a cell, since the
+/// parameter is an object of the caller's. That a cell lies outside the
+/// places the outputs had before is no evidence, because an output moves
+/// with the pointer it is named by.
+fn settle_loaded_ranges(
+    after: &mut [Vec<MemoryRange>],
+    before: &[Vec<MemoryRange>],
+    held: &dyn Fn(&Address) -> bool,
+) {
+    for (after, before) in after.iter_mut().zip(before) {
+        for (after, before) in after.iter_mut().zip(before) {
+            let (now, then) = (after.base(), before.base());
+            if let (AddressBase::Load(load), AddressBase::Load(earlier)) = (&now.base, &then.base)
+                && load != earlier
+                && load.cell() == earlier.cell()
+                && now.offset == then.offset
+                && held(load.cell())
+            {
+                *after = after.with_base(then.clone());
+            }
+        }
+    }
 }
 
 /// The memory `interface` hands its caller through `produces` clauses, with
@@ -10970,6 +11137,16 @@ fn add_verified_function_ensure_facts(
         effective_assumptions,
         budget,
     )
+}
+
+/// A coordinate ensure that reads no field of a named resource, so it can be
+/// stated before the call's outputs exist.
+fn memory_coordinate_ensure(ensure: &SpecProposition) -> bool {
+    return_coordinate_ensure(ensure)
+        && spec_tree_all(SpecNode::Proposition(ensure), |node| match node {
+            SpecNode::Expression(SpecExpression::ResourceField { .. }) => Visit::Stop(()),
+            _ => Visit::Descend,
+        })
 }
 
 fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {

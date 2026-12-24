@@ -6056,6 +6056,32 @@ fn raise_call_at_state(
         .iter()
         .map(|argument| raise_call_argument(argument, inputs))
         .collect::<Option<Vec<_>>>()?;
+    raised_call(name, values)
+}
+
+// Construct the result after raising all the children. Temporary SyntaxTerms
+// for a word operator must not occupy each recursive call's stack frame.
+fn raised_call(name: &str, values: Vec<SyntaxTerm>) -> Option<SyntaxTerm> {
+    use crate::kernel::machine_integer::uintn::Operator as U;
+    if let Some((op, parameter)) = U::from_name(name) {
+        let mut values = values.into_iter();
+        let expression = match op {
+            U::Observe => {
+                return Some(SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![values.next()?].into(),
+                });
+            }
+            U::Literal => values.next()?,
+            U::Add => SyntaxTerm::Add(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Subtract => SyntaxTerm::Subtract(Box::new(values.next()?), Box::new(values.next()?)),
+            U::Multiply => SyntaxTerm::Multiply(Box::new(values.next()?), Box::new(values.next()?)),
+        };
+        return Some(SyntaxTerm::MachineContext(
+            InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(parameter)),
+            Box::new(expression),
+        ));
+    }
     let (name, arguments) = generics::raise_call(name, values)?;
     Some(SyntaxTerm::Call { name, arguments })
 }
@@ -6295,8 +6321,12 @@ fn raise_kernel_term_unaudited(
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             let mut expression = inputs.term(child)?;
-            // The low-word cast decides the C type of the whole operation.
-            if *format == MachineIntegerType::Int32 {
+            // The low-word cast decides the C type of the whole operation. A
+            // 32-bit operation can wrap as `uint32` under this same format, so
+            // its own type says which one was written.
+            if *format == MachineIntegerType::Int32
+                && term.ty() == &KernelType::Program(ProgramType::Int32)
+            {
                 spell_signed_low_word_operand(MachineOperandView::Shared(child), &mut expression);
             }
             if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {

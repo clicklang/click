@@ -708,6 +708,22 @@ storage, which Click refuses to prove. The three safety options turn off the
 remaining assumptions Click does not make: type-based aliasing, overflow, and
 null-check deletion.
 
+Clang does assume, from `-O1` and in C11 and later, that a C loop ends when its
+controlling expression is not a constant. What Click proves about a `diverges`
+function holds for a Clang build only with `-fno-finite-loops`.
+
+Click rounds each floating-point operation separately, and a compiler may
+instead compute `a * b + c` in one step, rounding once. Build C that uses
+`float` or `double` with `-ffp-contract=off`. Clang contracts by default: from
+`-O1` it does so when it folds constants, and it does so in any build for a
+processor with fused multiply-add. GCC contracts for such a processor
+(`-mfma`, `-march=haswell`) unless it is given an ISO standard such as
+`-std=c11`. Without the flag a verified result can differ from the program's:
+`a * a + c == 0.0` with `a = 1.0000000000000002` and
+`c = -1.0000000000000004` is true to Click and false from Clang at `-O2`.
+A capture runs GCC with `-std=c11` or `-std=gnu11` and refuses the options that
+select such a processor or relax floating point, such as `-ffast-math`.
+
 ## Dependency-closure projection
 
 By default Click imports the complete preprocessed C translation unit.
@@ -759,12 +775,14 @@ Three rules keep the omission checked rather than permissive:
   without being named.
 - Omitted assembly must not be able to change a symbol the closure uses, since
   the claim is about the functions the retained names reach. Assembly the
-  compiler emits may hold instructions, labels the closure does not use, data,
-  `.globl`, `.type`, `.size` and `.align`, and may place data in another section
-  if it returns to the one it found. The projection is refused for every other
-  directive or symbol assignment, for a used label or asm label, and for a
-  section name with characters other than letters, digits, `_`, `.`, `$` and
-  `-`. Some harmless assembly is refused too, such as a file-scope `.set` of a
+  compiler emits may hold instructions, labels and `.type` for symbols the
+  closure does not use, data, `.globl`, `.size` and `.align`, and may place data
+  in another section if it returns to the one it found. The projection is refused
+  for any other directive, for a comment, symbol assignment or unpaired quote,
+  for an asm label that names a used symbol, and for a section name with
+  characters other than letters, digits, `_`, `.`, `$` and `-`. An asm label that
+  names an unused symbol, as glibc writes for `sscanf` in C89 mode, is accepted.
+  Some harmless assembly is refused too, such as a file-scope `.set` of a
   private label. The body of an inline function counts only if the compiler
   emits it.
 
