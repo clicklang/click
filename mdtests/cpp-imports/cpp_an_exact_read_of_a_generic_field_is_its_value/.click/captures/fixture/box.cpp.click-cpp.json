@@ -56,6 +56,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3useR3BoxIiE",
       "name": "use",
       "parameter_type_spellings": [
         "Box<int> &"
@@ -160,6 +161,7 @@
           "start_line": 10
         }
       },
+      "link_symbol": "_ZN3BoxIiE4peekEv",
       "name": "Box__int_peek",
       "parameter_type_spellings": [],
       "parameters": [
@@ -338,6 +340,7 @@
         "record_declaration_id": "c:@S@Box>#$@S@__click_T",
         "record_name": "Box__param_T"
       },
+      "link_symbol": "_ZN3BoxI9__click_TE4peekEv",
       "name": "Box__param_T_peek",
       "parameter_type_spellings": [],
       "parameters": [

@@ -90,17 +90,17 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "b692fa5bcce6c0ada4ed2a45a88153a168f73115d7320fd2bfe3763be67abe00",
+          "identity": "425f3a7a914c26b7176fbc20d35182309a9bee4453f10854623becafbd356cbf",
           "name": "clang"
         },
         "sources": {
           "client.cpp": {
             "artifact": {
-              "bytes": 14246,
+              "bytes": 14424,
               "path": ".click/captures/counters/client.cpp.click-cpp.json",
-              "sha256": "33162ce66c06449c059415f460faae6ed994a35f70ce8ed7cdaad19c37a6b733"
+              "sha256": "ccbca7e0c872d6c9ae8be467fc2c80d9be1e49da97fb0202e7f75ed9f586af66"
             },
-            "identity": "e8c758344e589c87a84f1716f3c00ab89fb007ee9e9c9502c6b29ff41241f378",
+            "identity": "33daa78d3897ab87ed3bbc859c56afcce8fee68e2f7c91b0cd652890192b07c5",
             "inputs": {
               "$unit/client.cpp": "a98afac98f7d33fc31594f3f8abb45b9e4c0b82c0b9f31d73ae54c63cec4bea7",
               "$unit/counter.h": "7ae072b831f19b16d5b488847c887671eee0f823236a5aca2b1c8ca070a3eddb"
@@ -108,11 +108,11 @@
           },
           "counter.cpp": {
             "artifact": {
-              "bytes": 11912,
+              "bytes": 12000,
               "path": ".click/captures/counters/counter.cpp.click-cpp.json",
-              "sha256": "af79a3be9aed034d0aa5f81c5273ee8da362ddf62be4e02a3696917e2bcc8af7"
+              "sha256": "5dc62edd1bf4476a9163820b476b6936715511bcfc79622b47ccbc0e553be008"
             },
-            "identity": "f1543823be6b1aeec4a44180b86230015c5ee3cf9d95d01559403f07c76a33a3",
+            "identity": "1a3232678ccb39a2be81f6d5f5baa7c955f57d19db93e996762c90567ba8303f",
             "inputs": {
               "$unit/counter.cpp": "63e57aa316b5fd310b416f4be6d5e515a9a24f6303f167d768d6fbcb8980e4bd",
               "$unit/counter.h": "7ae072b831f19b16d5b488847c887671eee0f823236a5aca2b1c8ca070a3eddb"
