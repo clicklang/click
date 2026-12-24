@@ -1916,6 +1916,24 @@ mod tests {
     }
 
     #[test]
+    fn raised_uint128_literals_reparse_in_proof_source() {
+        let word = |n| {
+            SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint128_literal(n))
+        };
+        let proposition = SyntaxProposition::Comparison {
+            left: word(1 << 127),
+            operator: ComparisonOperator::LessEqual,
+            right: word(u128::MAX),
+        };
+        let source = source_click_proposition(&proposition);
+        assert!(
+            source.contains(&format!("({} : uint128)", u128::MAX)),
+            "{source}"
+        );
+        parser::parse(&format!("theorem wide() {{ ensures {source}; }}")).unwrap();
+    }
+
+    #[test]
     fn negative_int64_source_barrier_does_not_change_diagnostic_spelling() {
         let word = |n| {
             SyntaxTerm::ProgramExpression(ProgramExpression::value(

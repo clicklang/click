@@ -300,6 +300,10 @@ its signature says `diverges`. See [C termination](#c-termination). Checked
 undefined behavior, resource authority, and declared write footprints remain
 safety properties of every finite execution prefix, including prefixes of an
 execution that never returns, which is what a `diverges` contract keeps.
+A verified C++ function cannot be declared `diverges`: C++ makes an endless
+loop or recursion without I/O, volatile access or synchronization undefined
+behavior, and Clang and GCC delete such loops at `-O2`. An `extern` contract in
+a C++ project may carry the marker, but no verified C++ function can call it.
 
 ### Exceptional results
 
@@ -1060,7 +1064,8 @@ test as a match on `unpack<T>(a)`, whose result is `Option<T>`. Only
 `Option::Some(value)` binds a payload.
 
 Use the built-in bound `T: Packable` when forming or matching a package at
-an arbitrary type parameter. Machine numbers, mathematical integers,
+an arbitrary type parameter. The [unsigned bound](grammar.md#generic-calls)
+`T: uintn` also suffices. Machine numbers, mathematical integers,
 booleans, modeled data pointers, `type`, `any` and first-order
 specification data are eligible. A list stores its element type, so even packing
 `List<T>::Nil` requires the bound on `T`. A parameter unused by any
@@ -1217,13 +1222,33 @@ See `mdtests/machine_context_boundaries.md`,
 `mdtests/machine_context_scoped_binding.md`, `mdtests/machine_context_parameter.md`,
 `mdtests/machine_context_states.md` and `mdtests/machine_context_contracts.md`.
 
+For a [bounded parameter](grammar.md#generic-calls) `T: uintn`, a return
+type, typed binding, call argument or `(e : T)` annotation selects
+wrapping addition, subtraction, multiplication and negation. Each
+intermediate result has type `T`. A literal used there must fit every
+instance, so `255` works and `256` fails. A concrete call such as
+`plus<uint16>(256, 1)` checks at the written format. An untyped
+`let y = x + 1;` remains ambiguous. Write `let y: T = x + 1;` for the
+word or `let y: Integer = x + 1;` for the exact sum
+(`mdtests/uintn_calculations.md`, `mdtests/uintn_literal_outside.md`,
+`mdtests/uintn_no_context.md`).
+
+Compare two words of that same type directly. Their order agrees with
+the order of their `to_integer` observations. As with a concrete word,
+`x + 1 > x` compares the exact sum, while `(x + 1 : T) > x` compares
+the wrapping result (`mdtests/uintn_comparisons.md`). A second
+parameter `U: uintn` supplies no evidence that it equals `T`
+(`mdtests/uintn_independent.md`).
+
 `type_of((x + 1 : int32))` for `x: int32` checks the expression without
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
-(`mdtests/machine_context_signed.md`). A 128-bit annotation can name a
-value or literal. Click refuses the four arithmetic operations above at
-that width (`mdtests/machine_context_unsupported.md`).
+(`mdtests/machine_context_signed.md`). At `uint128`, addition,
+subtraction, multiplication and negation wrap at 128 bits, including at
+intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
+annotation can name a value or literal. It still refuses those four
+operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
 zero divisor leaves the kernel's opaque quotient or remainder: a fixed value
