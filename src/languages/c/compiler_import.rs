@@ -198,6 +198,11 @@ struct LockedSource {
     /// the SHA-256 of the text it read.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     click_headers: BTreeMap<String, String>,
+    /// Project and unit headers the compiler opened through a symbolic link,
+    /// by the path it opened, with their digests. `dependencies` names a
+    /// link's target, so it cannot tell that the link has moved.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    linked_headers: BTreeMap<String, String>,
 }
 
 /// A C unit's section of its project lock entry: what the envelope's common
@@ -235,6 +240,8 @@ struct SectionSource {
     unit_dependencies: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     click_headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    linked_headers: BTreeMap<String, String>,
 }
 
 const LANGUAGE: &str = "c";
@@ -266,6 +273,7 @@ fn lock_entry(lock: Lock) -> Entry {
             local_dependencies: locked.local_dependencies,
             unit_dependencies: locked.unit_dependencies,
             click_headers: locked.click_headers,
+            linked_headers: locked.linked_headers,
         });
     }
     let section = Section {
@@ -325,6 +333,7 @@ fn entry_lock(entry: &Entry) -> Result<Lock, String> {
             local_dependencies: part.local_dependencies,
             unit_dependencies: part.unit_dependencies,
             click_headers: part.click_headers,
+            linked_headers: part.linked_headers,
         });
     }
     Ok(Lock {
@@ -357,6 +366,7 @@ struct Preprocessed {
     local_dependencies: BTreeMap<String, String>,
     unit_dependencies: BTreeMap<String, String>,
     click_headers: BTreeMap<String, String>,
+    linked_headers: BTreeMap<String, String>,
     source_sha256: String,
 }
 
@@ -669,6 +679,7 @@ fn build_lock(config: &Config<'_>) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), St
             local_dependencies: result.local_dependencies,
             unit_dependencies: result.unit_dependencies,
             click_headers: result.click_headers,
+            linked_headers: result.linked_headers,
         });
         artifacts.push((resolve_artifact(config, &source.artifact)?, result.artifact));
     }
@@ -815,7 +826,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
             )
         ));
     }
-    let (dependencies, click_headers) = parse_dependencies(
+    let [dependencies, click_headers, mut linked_headers] = parse_dependencies(
         &dep,
         &source_path,
         &context.config.working_directory,
@@ -828,6 +839,14 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
     let source_sha256 = file_digest(&source_path)?;
     let project_root = fs::canonicalize(context.config.config_directory)
         .map_err(|error| format!("resolve project root: {error}"))?;
+    // Like the inventories below, only what a verification host also holds.
+    let unit_root = context.config.unit_directory.as_deref();
+    let held = |path: &Path| {
+        path.starts_with(&project_root) || unit_root.is_some_and(|root| path.starts_with(root))
+    };
+    linked_headers.retain(|opened, _| {
+        held(Path::new(opened)) && fs::canonicalize(opened).is_ok_and(|target| held(&target))
+    });
     Ok(Preprocessed {
         local_dependencies: relative_dependencies(&dependencies, Some(&project_root)),
         unit_dependencies: relative_dependencies(
@@ -837,6 +856,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         artifact,
         dependencies,
         click_headers,
+        linked_headers,
         source_sha256,
     })
 }
@@ -987,6 +1007,23 @@ fn validate_locked_source(
             }
         }
     }
+    for (recorded, base) in [
+        (
+            Some(lock.config_directory.as_str()),
+            Some(config.config_directory),
+        ),
+        (lock.unit_directory.as_deref(), unit_root),
+    ] {
+        let linked = relative_dependencies(&locked.linked_headers, recorded.map(Path::new));
+        for (opened, expected) in linked {
+            let base = base.ok_or("import lock unit root does not match the project")?;
+            if file_digest(&base.join(&opened))? != expected {
+                return Err(format!(
+                    "`{opened}` differs from the header its import lock recorded through a symbolic link"
+                ));
+            }
+        }
+    }
     if !locked.click_headers.is_empty() {
         let current = header_digests
             .get_or_insert_with(|| system_headers::modeled_header_digests(config.unit.target));
@@ -1039,7 +1076,7 @@ fn parse_dependencies(
     roots: &[PathBuf],
     exclusions: &BTreeSet<PathBuf>,
     click_headers: &ClickHeaderDir,
-) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>), String> {
+) -> Result<[BTreeMap<String, String>; 3], String> {
     let text =
         std::str::from_utf8(bytes).map_err(|e| format!("dependency output is not UTF-8: {e}"))?;
     let mut tokens = dep_tokens(text)?;
@@ -1051,6 +1088,7 @@ fn parse_dependencies(
         .map_err(|e| format!("canonicalize source {}: {e}", source.display()))?;
     let mut result = BTreeMap::new();
     let mut opened_click_headers = BTreeMap::new();
+    let mut linked_headers = BTreeMap::new();
     for token in tokens {
         let path = absolute_path(Path::new(&token), Path::new(cwd))?;
         let canonical = fs::canonicalize(&path)
@@ -1084,12 +1122,19 @@ fn parse_dependencies(
         if result.len() >= MAX_DEPENDENCIES {
             return Err("dependency inventory exceeds bound".into());
         }
+        // The input roots themselves are never symbolic links.
+        if path.ancestors().any(Path::is_symlink) {
+            linked_headers.insert(
+                path.to_string_lossy().into_owned(),
+                file_digest(&canonical)?,
+            );
+        }
         let key = canonical.to_string_lossy().into_owned();
         if let std::collections::btree_map::Entry::Vacant(entry) = result.entry(key) {
             entry.insert(file_digest(&path)?);
         }
     }
-    Ok((result, opened_click_headers))
+    Ok([result, opened_click_headers, linked_headers])
 }
 
 /// Writes Click's system headers for `target` to a fresh private directory.
@@ -2168,6 +2213,7 @@ pub fn external_unit_lock(
         local_dependencies: BTreeMap::new(),
         unit_dependencies,
         click_headers: BTreeMap::new(),
+        linked_headers: BTreeMap::new(),
     };
     let lock = Lock {
         schema: LOCK_SCHEMA,
@@ -2609,6 +2655,103 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_file(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn headers_opened_through_a_symlink_are_recorded_by_the_opened_path() {
+        let root = std::env::temp_dir().join(format!("click-import-linked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("sub/deep")).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
+        for file in ["x.c", "plain.h", "sub/x.h"] {
+            fs::write(root.join(file), file).unwrap();
+        }
+        std::os::unix::fs::symlink("sub/x.h", root.join("y.h")).unwrap();
+        std::os::unix::fs::symlink("sub/deep", root.join("link")).unwrap();
+        let [inputs, _, linked] = parse_dependencies(
+            format!(
+                "x.o: x.c plain.h sub/deep/../x.h y.h link/../x.h {0}/y.h {0}/sub/x.h\n",
+                root.display()
+            )
+            .as_bytes(),
+            &root.join("x.c"),
+            root.to_str().unwrap(),
+            std::slice::from_ref(&root),
+            &BTreeSet::new(),
+            &materialize_click_headers(CTarget::X86_64LinuxUserspace).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(inputs.len(), 2);
+        let digest = hex_digest(b"sub/x.h");
+        let path = |name| root.join(name).to_string_lossy().into_owned();
+        assert_eq!(
+            linked,
+            BTreeMap::from([(path("link/../x.h"), digest.clone()), (path("y.h"), digest)])
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: runs GCC"]
+    fn moving_a_header_symlink_refuses_the_locked_unit() {
+        let base = std::env::temp_dir().join(format!("click-import-moved-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for directory in ["project/include", "project/build", "upstream"] {
+            fs::create_dir_all(base.join(directory)).unwrap();
+        }
+        let base = fs::canonicalize(&base).unwrap();
+        let project_root = base.join("project");
+        let include = project_root.join("include");
+        fs::write(include.join("seven.h"), "#define VALUE 7\n").unwrap();
+        fs::write(include.join("five.h"), "#define VALUE 5\n").unwrap();
+        let point = |target| {
+            let _ = fs::remove_file(include.join("y.h"));
+            std::os::unix::fs::symlink(target, include.join("y.h")).unwrap();
+        };
+        let absolute = include.to_string_lossy().into_owned();
+        // The working directory is the unit's root, which need not hold the
+        // header, or even lie in the project.
+        for (root, include) in [
+            (".", "include"),
+            ("build", "../include"),
+            ("build", &absolute),
+            ("../upstream", &absolute),
+        ] {
+            point("seven.h");
+            let unit = project_root.join(root);
+            fs::write(unit.join("x.c"), "#include \"y.h\"\nint v = VALUE;\n").unwrap();
+            let project_file = project_root.join(crate::project::FILE_NAME);
+            fs::write(
+                &project_file,
+                serde_json::json!({"units": {"x": {
+                    "language": "c",
+                    "root": root,
+                    "compiler": "/usr/bin/gcc",
+                    "env": {"PATH": "/usr/bin:/bin"},
+                    "args": [format!("-I{include}")],
+                    "sources": {"x.c": {}}
+                }}})
+                .to_string(),
+            )
+            .unwrap();
+            let project = crate::project::Project::load(&project_file).unwrap();
+            project.lock().unwrap();
+            let load = || {
+                let source = fs::canonicalize(unit.join("x.c")).ok();
+                project.prepared_sources(&[("x.c".into(), source)])
+            };
+            assert!(load().is_ok(), "{root} {include}");
+            point("five.h");
+            let error = load().expect_err("the link moved");
+            assert!(
+                error.contains("through a symbolic link"),
+                "{root} {include}: {error}"
+            );
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 
     // macOS `/usr/bin/gcc` is Apple Clang and has no GNU `cc1` executable.
