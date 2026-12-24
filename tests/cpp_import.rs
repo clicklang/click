@@ -912,6 +912,11 @@ int32* probe(struct Node& target, const struct Node& source) {
  requires source.self == &source.value;
  ensures target.self == source.self;
  ensures result == &source.value;
+} by {
+ step();
+ have source.self == old(source.self);
+ step_until(function.exit);
+ close();
 }
 "#;
     check_first_claim_certificate(&project, &import, proof);
@@ -20244,12 +20249,17 @@ int32& probe(struct View& view, int32 n) {
   ));
   close();
  }
- have separate(region(7).footprint, memory((&back)[0..1])) by {
-  deduce(
-   separate(memory(view.data), memory((&back)[0..1])),
-   separate(memory((&view.size)[0..1]), memory((&back)[0..1]))
-  );
+ // The copy writes the padding after `size` too.
+ have separate(memory((&view as (uint8 *))[0..16]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((&view as (uint8 *))[0..16]),
+   memory((&back)[0..1])
+  ));
+  close();
  }
+ have separate(region(7).footprint, memory((&back)[0..1])) by { close(); }
  have back == at(region(7).entry, back) by {
   close();
  }
