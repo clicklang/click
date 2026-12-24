@@ -2053,14 +2053,16 @@ fn composite_resource_body_is_active_with_assumptions(
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<bool, String> {
-    try_select_composite_resource_body(definition, composite, compiled, state, assumptions)?
-    .ok_or_else(|| {
-        format!(
-            "resource `{}` condition is undecided: prove it or its negation before using its body",
-            definition.name()
-        )
-    })
+) -> Result<bool, ClickError> {
+    try_select_composite_resource_body(definition, composite, compiled, state, assumptions)
+        .map_err(ClickError::new)?
+        .ok_or_else(|| {
+            ClickError::new(format!(
+                "resource `{}` condition is undecided: prove it or its negation before using its body",
+                definition.name()
+            ))
+            .with_proof_refusal(ProofRefusal::Tactic)
+        })
 }
 
 enum CompositeObservation<'a> {
@@ -2719,9 +2721,9 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &state,
         available_pure_facts.assumptions(),
     )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body: {message}",
+    .map_err(|error| {
+        error.with_context(format!(
+            "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body",
             describe_resource_clause(source_resource)
         ))
     })?;
@@ -3614,9 +3616,9 @@ fn fold_composite_resources_on_outcome_with_facts(
             state,
             pure_facts.assumptions(),
         )
-        .map_err(|message| {
-            ClickError::new(format!(
-                "`{claim_label}` path {path_index}: could not select `fold({})` body: {message}",
+        .map_err(|error| {
+            error.with_context(format!(
+                "`{claim_label}` path {path_index}: could not select `fold({})` body",
                 describe_resource_clause(resource)
             ))
         })?;
