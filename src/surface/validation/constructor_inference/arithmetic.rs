@@ -140,7 +140,7 @@ impl ConstructorTypes {
             T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => {
                 let a = self.calculation(a, steps);
                 let b = self.calculation(b, steps);
-                let result = a.operation(term, b);
+                let result = a.operation(term, b, |name| self.is_unsigned_parameter(name));
                 if matches!(result, Known(ClickType::Program(_)) | Native(_)) {
                     // Native offsets stay inside the observed distance.
                     steps.truncate(start + 1);
@@ -150,7 +150,7 @@ impl ConstructorTypes {
             }
             T::Negate(value) => {
                 let operand = self.calculation(value, steps);
-                operand.operation(term, Literals)
+                operand.operation(term, Literals, |name| self.is_unsigned_parameter(name))
             }
             T::Old(value)
             | T::At {
@@ -253,6 +253,10 @@ impl ConstructorTypes {
                 let exact = std::mem::replace(argument, T::ResourceWildcard);
                 *argument = T::IntegerContext(Box::new(exact));
             }
+            ClickType::Parameter(name) if self.is_unsigned_parameter(name) => {
+                let written = std::mem::replace(argument, T::ResourceWildcard);
+                *argument = machine_context::annotate_parameter(name, written)?;
+            }
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(*ty) => {
                 let written = std::mem::replace(argument, T::ResourceWildcard);
                 *argument = machine_context::annotate_in_scope(*ty, written, &|operand| {
@@ -276,6 +280,14 @@ impl ConstructorTypes {
         if contextual(&value) {
             let mut steps = Vec::new();
             match self.calculation(&value, &mut steps) {
+                Evidence::Choice(Some(InterfaceType::Parameter(ty)))
+                    if let Site::Let(name) = site =>
+                {
+                    return Err(ClickError::new(format!(
+                        "ambiguous arithmetic in `let {name}`: write `let {name}: Integer = ...;` for the exact value or `let {name}: {} = ...;` for wrapping arithmetic",
+                        ty.name()
+                    )));
+                }
                 Evidence::Choice(ty) if let Site::Let(name) = site => {
                     let machine = ty
                         .map(|ty| diagnostics::describe_let_type(&ClickType::Program(ty)))

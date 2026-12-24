@@ -547,9 +547,13 @@ fn rewrite_with_admitted_equality(
         && condition.operand_view().is_integer_comparison()
     {
         // A residue projection requires every machine observation in the
-        // equality to have the target width, so 32-bit and 64-bit projections
-        // are mutually exclusive: stop after the matching width.
-        for width in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
+        // equality to have the target width. Projections at distinct
+        // widths are mutually exclusive, so stop at the matching width.
+        for width in [
+            MachineIntegerType::UInt32,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt128,
+        ] {
             if let Some((wrapped, written)) =
                 modular::rewrite_equality_at(width, condition.producer_view(), *truth)
             {

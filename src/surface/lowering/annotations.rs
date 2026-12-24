@@ -784,7 +784,8 @@ fn contract_expression_is_algebraic(
         SyntaxTerm::ResourceField(access) => {
             matches!(access.click_type, Some(ClickType::Algebraic(_)))
         }
-        SyntaxTerm::Package { .. }
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(_), _)
+        | SyntaxTerm::Package { .. }
         | SyntaxTerm::TypeValue(_)
         | SyntaxTerm::TypeOf(_)
         | SyntaxTerm::AlgebraicConstructor { .. }
@@ -7291,6 +7292,11 @@ impl AnnotationLowerer<'_> {
                 Ok(ResolvedProgramPoint::FunctionEntry)
             }
             (CodeRegion::Loop(index), ProgramPointKind::Entry) => {
+                if let Some(refusal) = self.retained_states.and_then(|retained_states| {
+                    retained_states.unavailable_point_refusal(&program_point.clone().into())
+                }) {
+                    return Err(refusal);
+                }
                 Ok(ResolvedProgramPoint::LoopEntry(index))
             }
             // Each finished path reads its own exit state. Only a returning
