@@ -2134,9 +2134,15 @@ occurrences `separate` (`mdtests/equal_string_literals_are_not_separate.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
-through that pointer is undefined behavior. A literal is an object of its own,
-never a declared object, so a store to a local or static object does not
-change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
+through that pointer is undefined behavior. A literal is never a local or
+`static` object, so a store to one does not change it
+(`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). Clang can store
+a literal and a `const` object with external linkage once, so Click leaves
+undecided whether the two share storage
+(`mdtests/a_string_literal_may_be_an_external_constant_array.md`). A pointer
+comparison tells a literal from a writable object with external linkage
+(`mdtests/a_string_literal_is_not_a_writable_external_array.md`), but a
+comparison of their `uint64` addresses does not. The
 existing `viewable` byte-range interface can describe reads from the literal.
 
 A literal may also initialize an element of a `static`
