@@ -8917,8 +8917,7 @@ fn function_contract_requirement_is_proven(
             else {
                 return Ok(false);
             };
-            let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),)
-            else {
+            let Some(pointer) = term_source_0.pointer_value() else {
                 return Ok(false);
             };
             // Contract formation checks the complete value's graph class.
