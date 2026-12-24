@@ -1875,3 +1875,4 @@ generated in resource bodies. Speed not measured.
 - 14:36 (real): #7833 repair 717371db gate 10,977 ok; nightly + 200 stress until ~16:05; lanes 1, 19 to run it.
 - 14:39 (real): cJSON 30/30: row 302 350cc333, row 72 6854c863. Building #7866 f576fecd, #7827 037be70f, 717371db.
 - 14:43 (real): #7866 f576fecd: rbtree 13/13, json-c 8/8, Bitcoin same; body updated. Left: lane 1 cJSON + user yes on proof edit.
+- 14:47 (real): row 305 READY e2c0e29f (v113) on claude/soundness-05-call-other-name, text pr305.md, title "Refuse to lend a call unwritten bytes under another name"; after #7827; lane 26 attacks; json-c/cJSON/Rust to run. Part A 57e436f58d after 7827, 305, 303, 301.
