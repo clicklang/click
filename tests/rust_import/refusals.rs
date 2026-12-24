@@ -36,3 +36,36 @@ fn rust_import_refusals_name_their_place_and_construct() {
         }
     }
 }
+
+/// `Box<[u32]>` is 16 bytes, so a generic parameter that may be unsized
+/// cannot be imported as one whose boxes are addresses. Before this was
+/// refused, `claim` below verified with `?Sized` too, where it is false.
+#[test]
+fn rust_import_refuses_a_type_parameter_that_may_be_unsized() {
+    let claim = "verifying \"borrow.rs\";\n\nfn borrow::set<T>(p: &mut borrow::Pair<T>) {\n    owns *p;\n    ensures (p as (uint64 *))[1] == 1u64;\n}\n";
+    let import = |bound: &str, source: &str| {
+        let p = Project::new(&source.replace("BOUND", bound));
+        fs::write(
+            p.project_file(),
+            r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}},
+                "crate": {"name": "borrow", "edition": "2024", "features": [],
+                    "roots": ["borrow::set"], "files": ["borrow.rs"]}}}}"#,
+        )
+        .unwrap();
+        fs::write(p.root.join("borrow.click"), claim).unwrap();
+        p.refresh().map(|()| p)
+    };
+    let pair = "#[repr(C)]\npub struct Pair<TBOUND> { pub first: Box<T>, pub second: u64 }\npub fn set<TBOUND>(p: &mut Pair<T>) { p.second = 1; }";
+    let sized = import("", pair).unwrap();
+    ProgramVerificationSession::new_program_prepared(claim, &sized.prepared().unwrap()).unwrap();
+    for source in [
+        pair,
+        "pub fn set<TBOUND>(p: &mut Option<Box<T>>, q: &mut Option<Box<T>>) { std::mem::swap(p, q); }",
+        "pub fn set<TBOUND>(p: &T) -> &T { p }",
+    ] {
+        let error = import(": ?Sized", source)
+            .err()
+            .expect("an unsized parameter");
+        assert!(error.contains("may be unsized (`?Sized`)"), "{error}");
+    }
+}
