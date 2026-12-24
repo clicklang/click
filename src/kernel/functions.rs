@@ -18994,6 +18994,30 @@ impl ReturnResourceEntry {
     }
 }
 
+/// Why a returned clause of `function` has no meaning at this outcome: its
+/// place or bounds may have undefined behavior the facts do not rule out. An
+/// empty range has no byte to miss, so only this evaluation refuses it.
+pub(super) fn undefined_return_resource_clause(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+    outcome: &FunctionOutcome,
+    assumptions: &PureFactContext,
+    prepared_entry: Option<&ReturnResourceEntry>,
+) -> Option<Box<RuntimeError>> {
+    function_return_resources_definitionally_established(
+        caller_state,
+        function,
+        arguments,
+        outcome,
+        assumptions,
+        prepared_entry,
+    )
+    .err()
+    .flatten()
+    .filter(|error| matches!(**error, RuntimeError::InvalidContractResource(_)))
+}
+
 /// Whether a body outcome establishes every resource the contract returns,
 /// by the rule contract certification applies to a `produces` claim: each
 /// returned resource, read as one jointly returned context, is satisfied by
@@ -19001,6 +19025,8 @@ impl ReturnResourceEntry {
 /// and facts the body holds counts as returned, and a duplicable body such
 /// as a view yields any quantity, while a consumed cell the body no longer
 /// holds does not.
+/// Checks that the outcome holds what `function` returns. The error is the
+/// refused evaluation of a returned clause, when that is the reason.
 pub(super) fn function_return_resources_definitionally_established(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -19008,18 +19034,18 @@ pub(super) fn function_return_resources_definitionally_established(
     outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
     prepared_entry: Option<&ReturnResourceEntry>,
-) -> bool {
+) -> Result<(), Option<Box<RuntimeError>>> {
     let (value, return_state, exceptional) = match outcome {
         FunctionOutcome::Return { value, state } => (value, state, false),
         FunctionOutcome::Throw { value, state } => (value, state, true),
-        _ => return false,
+        _ => return Err(None),
     };
     let bound;
     let entry = if let Some(entry) = prepared_entry {
         entry
     } else {
         let Some(entry) = ReturnResourceEntry::bind(caller_state, function, arguments) else {
-            return false;
+            return Err(None);
         };
         bound = entry;
         &bound
@@ -19028,7 +19054,7 @@ pub(super) fn function_return_resources_definitionally_established(
         return_state.memory().clone()
     } else {
         let Ok(memory) = function_exit_memory(caller_state, return_state, value, function) else {
-            return false;
+            return Err(None);
         };
         memory
     };
@@ -19044,10 +19070,17 @@ pub(super) fn function_return_resources_definitionally_established(
         )
     };
     let Some(post_resources) = post_resources else {
-        return false;
+        return Err(None);
     };
     let post_resource_facts = post_resources.observable_facts_assuming_valid(assumptions);
     let assumptions = assumptions_with_propositions(assumptions, &post_resource_facts);
+    // The memory held here was obtained through places already shown.
+    let assumptions = post_resources
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_range)
+        .flat_map(|range| range.formation_coverage.iter().cloned())
+        .fold(assumptions, PureFactContext::assume_proposition);
     let mut post_state = entry.callee.clone().with_memory_and_resources_continuing(
         &claim_return_state,
         exit_memory,
@@ -19082,7 +19115,7 @@ pub(super) fn function_return_resources_definitionally_established(
     )
     .is_err()
     {
-        return false;
+        return Err(None);
     }
     if !matches!(
         check_wildcard_consumption_at_return(
@@ -19104,9 +19137,9 @@ pub(super) fn function_return_resources_definitionally_established(
         ),
         Ok(Ok(()))
     ) {
-        return false;
+        return Err(None);
     }
-    let Ok(Ok(expected)) = evaluate_function_return_resource_context(
+    let expected = match evaluate_function_return_resource_context(
         function,
         (&[], caller_state.resources()),
         &entry.resource_view,
@@ -19114,19 +19147,21 @@ pub(super) fn function_return_resources_definitionally_established(
         function.resource_ensures().len(),
         &assumptions,
         &mut budget,
-    ) else {
-        return false;
+    ) {
+        Ok(Ok(expected)) => expected,
+        Ok(Err(error)) => return Err(Some(Box::new(error))),
+        Err(_) => return Err(None),
     };
     for fact in expected.facts() {
         if let Resource::MutexUse(identity) = fact.resource() {
             let Some(binding) = identity.binding else {
-                return false;
+                return Err(None);
             };
             let (Some(ledger), Some(holder)) = (
                 return_state.borrow_ledger(),
                 return_state.borrow_participant(),
             ) else {
-                return false;
+                return Err(None);
             };
             if super::mutexes::helper_contracts::permits_return(return_state) {
                 continue;
@@ -19135,7 +19170,7 @@ pub(super) fn function_return_resources_definitionally_established(
                 .check_assumed_mutex_use_return(binding, holder, claim_return_state.resources())
                 .is_err()
             {
-                return false;
+                return Err(None);
             }
         }
     }
@@ -19148,20 +19183,24 @@ pub(super) fn function_return_resources_definitionally_established(
             &assumptions,
         )
     }) {
-        return false;
+        return Err(None);
     }
     // Definitional validation answers each returned clause from the whole
     // exit state and so cannot see one exclusive unit counted twice, such as
     // a folded composite returned beside one of its own body children. The
     // returned units are one multiset under both resource semantics: consume
     // them jointly.
-    jointly_consume_returned_resource_units(
+    if jointly_consume_returned_resource_units(
         claim_return_state.resources(),
         &expected,
         &post_state,
         function.contract_interface(),
         &assumptions,
-    )
+    ) {
+        Ok(())
+    } else {
+        Err(None)
+    }
 }
 
 /// Definitional fact validation does not make exclusive units duplicable.

@@ -5095,6 +5095,7 @@ pub fn program_function_return_resources_definitionally_established(
                 assumptions,
                 None,
             )
+            .is_ok()
         },
     )
 }

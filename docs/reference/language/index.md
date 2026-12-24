@@ -2192,9 +2192,10 @@ pointer; state the requirement.
 A memory clause whose place selects a member, such as `views q->a[0..n]`, also
 tells whoever holds it that the member lies in `q`'s object, even where the
 range is empty. So a call, a fold and a contract refinement show that when they
-supply the clause, and so does a call or an exit that assembles a resource from
-its pieces with no written `fold`
+supply the clause, and so does a function that produces it, or a call or an exit
+that assembles a resource from its pieces with no written `fold`
 (`mdtests/an_empty_range_of_a_member_is_shown_at_the_call_rejected.md`,
+`mdtests/a_function_producing_an_empty_member_range_shows_the_member_rejected.md`,
 `mdtests/a_fold_shows_the_member_its_empty_range_names_rejected.md`,
 `mdtests/an_implicit_fold_shows_the_member_its_empty_range_names_rejected.md`). Any
 other clause that mentions `&q->c`, such as `&q->c != 0`, claims nothing about

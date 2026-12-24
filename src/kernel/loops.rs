@@ -7844,12 +7844,16 @@ fn evaluate_loop_effect_segment_value_retained_capturing(
                 "{label} could not establish that the memory location contains an initialized value"
             ))))
         }
-        ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-            Ok(Err(ValueRefusal::from(format!(
+        ExpressionOutcome::UndefinedBehavior(undefined_behavior) => Ok(Err(ValueRefusal {
+            message: format!(
                 "{label} produced undefined behavior: {}",
                 undefined_behavior.description()
-            ))))
-        }
+            ),
+            undefined_behavior: matches!(
+                undefined_behavior,
+                UndefinedBehavior::SubobjectAccess { .. }
+            ),
+        })),
         ExpressionOutcome::RuntimeError(error) => {
             if let RuntimeError::MissingResource { resource } = &error {
                 crate::kernel::functions::record_resource_dependency(*resource.clone());

@@ -334,6 +334,7 @@ impl ContractExitObligations {
                         assumptions,
                         Some(entry),
                     )
+                    .is_ok()
                 })
         {
             return Err(
@@ -365,6 +366,37 @@ impl ContractExitObligations {
             },
             outcome,
         ))
+    }
+
+    /// Refuses a resource claim whose contract returns a clause with no
+    /// meaning at this outcome. The checked transition evaluated every clause.
+    pub fn check_returned_clauses_defined(
+        &self,
+        outcome: &FunctionOutcome,
+        assumptions: &PureFactContext,
+    ) -> Result<(), RuntimeError> {
+        if self.checked_transition.is_some() {
+            return Ok(());
+        }
+        let context = &self.context;
+        let entry = context.transition_entry.get_or_init(|| {
+            crate::kernel::functions::ReturnResourceEntry::bind(
+                &context.transition_caller,
+                &context.function,
+                &context.arguments,
+            )
+        });
+        match crate::kernel::functions::undefined_return_resource_clause(
+            &context.transition_caller,
+            &context.function,
+            &context.arguments,
+            outcome,
+            assumptions,
+            entry.as_ref(),
+        ) {
+            Some(error) => Err(*error),
+            None => Ok(()),
+        }
     }
 
     /// The ordinary closer reads its own outcome's producer publication,
