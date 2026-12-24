@@ -56,9 +56,10 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
-    memory.any_unwritten_object_meets(pointer, width, |object, size, _| {
+    memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
         // What permits the read may hold none of the object, at any index.
-        if authority.is_apart_from(object, size, assumptions) {
+        if !left_to_a_proof(size, by_spelling) && authority.is_apart_from(object, size, assumptions)
+        {
             return false;
         }
         let (bases, range) = read.get_or_insert_with(|| {
@@ -83,6 +84,12 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     })
 }
 
+/// An object of unknown length whose spelling alone may meet the bytes asks
+/// for a proof that they are written, as proofs of such steps supply.
+fn left_to_a_proof(size: u32, by_spelling: bool) -> bool {
+    size == SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN && by_spelling
+}
+
 /// The same for a range of unknown length lent to a call, by the clause that
 /// covers all of it.
 pub(super) fn input_may_meet_unwritten_object(
@@ -93,7 +100,10 @@ pub(super) fn input_may_meet_unwritten_object(
 ) -> bool {
     let start = range.start_pointer();
     let mut lent = None;
-    memory.any_unwritten_object_meets(&start, 1, |object, size, _| {
+    memory.any_unwritten_object_meets(&start, 1, |object, size, by_spelling| {
+        if left_to_a_proof(size, by_spelling) {
+            return true;
+        }
         let (bases, authority) = lent.get_or_insert_with(|| {
             (
                 base_spellings(range.base(), assumptions),
