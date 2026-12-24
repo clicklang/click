@@ -1597,3 +1597,4 @@ generated in resource bodies. Speed not measured.
 - 04:34: lane 12 test-only repairs READY: claude/soundness-12-nightly-test-repairs cb369d00 (+30/-7, two test files). Asked the user as item 7.
 - 04:37: row 296 OPENED as #7828 (lane 24, 190abfb5; 9 kernel lines, 5 mdtests), auto-merge OFF until json-c (19) and cJSON (1).
 - 04:39: lane 11 CONFIRMED six nightly Rust generics tests fail on master (#7815 message, locals of type-parameter type). Returned address: gate, C/C++ nightlies, json-c, audits pass; slow Rust reruns and cJSON left.
+- 04:42: row 293 fix READY: claude/soundness-09-displaced-member fa0a12ca (14 source lines, 3 mdtests). Lane 9 already holds draft #7773, so lane 26 attacks it, takes it over, and then I open it with auto-merge (PR text in lane 9's 04:40 message).
