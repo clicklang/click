@@ -2099,6 +2099,18 @@ fn integer_type_bits(interface_type: InterfaceType) -> Option<u32> {
     }
 }
 
+/// The value of GCC's `long __builtin_expect(long value, long hint)`.
+fn expected_value(value: CExpression) -> CExpression {
+    CExpression::Cast {
+        expression: Box::new(value),
+        interface_type: InterfaceType::Int64(LongRank::Long),
+        struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
 /// C's null pointer constant: the integer constant `0`, or that constant
 /// cast to `void *`.
 fn is_null_pointer_constant(expression: &CExpression) -> bool {
@@ -9311,6 +9323,7 @@ impl Parser {
             closure_captures: 0,
             trait_interface: None,
             pure_cpp_override: false,
+            pure_virtual: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
@@ -17421,13 +17434,24 @@ impl Parser {
                     return Err(wrong_arity(1));
                 };
                 self.validate_kernel_condition(condition, source_name, position.clone())?;
-                Ok(Some(condition.clone()))
+                // `__builtin_expect(!!(x), 1)`.
+                let truth = CExpression::Not(Box::new(CExpression::Not(Box::new(condition.clone()))));
+                Ok(Some(expected_value(truth)))
             }
             "__builtin_expect" => {
                 let [condition, expected] = arguments else {
                     return Err(wrong_arity(2));
                 };
                 self.validate_kernel_condition(condition, source_name, position.clone())?;
+                if self
+                    .source_expression_type(condition)
+                    .is_none_or(|ty| !ty.is_c_arithmetic())
+                {
+                    return Err(self.error_at_position(
+                        position,
+                        "`__builtin_expect` takes a `long` value, and a pointer does not convert to one",
+                    ));
+                }
                 let Some(expected_type) = self.source_expression_type(expected) else {
                     return Err(self.error_at_position(
                         position.clone(),
@@ -17452,7 +17476,7 @@ impl Parser {
                         "`__builtin_expect` requires an integer constant prediction",
                     ));
                 }
-                Ok(Some(condition.clone()))
+                Ok(Some(expected_value(condition.clone())))
             }
             "rcu_assign_pointer" => Err(self.error_at_position(
                 position,

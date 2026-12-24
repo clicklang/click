@@ -2929,3 +2929,92 @@ int32 f(Buf* b, Buf* s, uint8* a, uint64 n) {
     let imports = load_imports(&project.config()).unwrap();
     verify_c_prepared_sources(proof, &imports).unwrap();
 }
+
+#[test]
+fn replay_regression_entry_views_survive_parameter_increment() {
+    for extra_view in ["", "views y[0..1];"] {
+        let project = Project::new();
+        configure_userspace(&project);
+        // Taking q's address makes both assignments require separation
+        // from the same borrowed bytes, even after x advances.
+        let c = r"void f(unsigned char *x, unsigned char *y) {
+    unsigned char q = 0;
+    x++;
+    q = 1;
+    (void)&q;
+}
+";
+        let proof = format!(
+            r#"verifying "main.c";
+void f(uint8* x, uint8* y) {{
+    {extra_view}
+    views x[0..2];
+    ensures true;
+}} by {{
+    step_until(function.exit);
+}}
+"#
+        );
+        fs::write(project.0.join("main.c"), c).unwrap();
+        create_lock(&project.config()).unwrap();
+        let imports = load_imports(&project.config()).unwrap();
+        let inputs = ProgramInputs::Prepared(&imports);
+        let label = claims::claim(&proof, &inputs, "} ‸by");
+        let expanded =
+            click::surface::expand_c_prepared_claim_source_by_label(&proof, &imports, &label)
+                .unwrap();
+        click::surface::without_implicit_solve_for_claim(&label, || {
+            verify_c_prepared_sources(&expanded, &imports).map_err(|error| error.report())
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn replay_regression_native_heap_offset_after_input_cursor_equality() {
+    let project = Project::new();
+    configure_userspace(&project);
+    let c = r#"typedef struct { unsigned char *data; unsigned long off; void *(*allocate)(unsigned long); } Buf;
+unsigned char put(unsigned char *x, unsigned char **q);
+unsigned char *f(Buf *b){unsigned char *x=b->data+b->off+1;unsigned char *p=b->allocate(8);if(!p)return 0;unsigned char *q=p;*q++=*x++;put(x,&q);*q=0;return p;}
+"#;
+    let proof = r#"verifying "main.c";
+extern uint8 put(uint8* x, uint8** q) {
+    views x[0..6];
+    owns q[0..1];
+    owns uninitialized(q[0][0..4]);
+    let out: uint8* = old(q[0]);
+    ensures result == 6;
+    ensures q[0] == out + 1u64;
+}
+contract void* Allocate(uint64 size) {
+    requires size == 8u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+uint8* f(Buf* b) {
+    views b->allocate;
+    requires Allocate(b->allocate);
+    owns b->off;
+    requires b->off == 0u64;
+    views b->data;
+    views b->data[0u64..9u64];
+    if result != 0 { produces allocation(result, 8u64); }
+} by {
+    step_until(statement(2).entry);
+    branch { true => { step_until(function.exit); } false => {} }
+    step_until(statement(4).region(6).entry);
+    have program::x == b->data + 2u64 by { close(); }
+    step_until(statement(6).entry);
+    have program::q == program::p + 2u64 by { close(); }
+    step();
+    step_until(function.exit);
+}
+"#;
+    fs::write(project.0.join("main.c"), c).unwrap();
+    create_lock(&project.config()).unwrap();
+    let imports = load_imports(&project.config()).unwrap();
+    verify_c_prepared_sources(proof, &imports).unwrap();
+}
