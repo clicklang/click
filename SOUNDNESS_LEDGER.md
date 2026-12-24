@@ -1939,3 +1939,4 @@ generated in resource bodies. Speed not measured.
 - 17:43 (real): MERGED 7884 (v102, rows 151/160). #7877 re-merged as v103, auto-merge on. Next: 7868 (104), 7882 (105), 7827, 7866.
 - 17:48 (real): row 306 = PR #7885 (bc7913c8, v116; standing approval), auto-merge waits for cJSON, json-c/rbtree, Rust.
 - 17:49 (real): row 309 (d) ready locally in lane 20 (v119, predicate route closed; by-value x==old(x) is fine); push to its own branch only after #7882 merges; user hasn't chosen.
+- 17:49 (real): MERGED 7876, 7878, 7879. 7885 conflicts only on the version line; its turn after 7866.
