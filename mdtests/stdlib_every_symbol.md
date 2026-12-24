@@ -5,6 +5,12 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The unsigned arithmetic laws `integer::increment_gt`,
+`integer::add_to_integer`, `integer::add_with_carry`,
+`integer::carry_of_add_lt`, `integer::subtract_to_integer`,
+`integer::subtract_with_borrow` and `integer::multiply_to_integer` are
+exercised in [uintn_library.md](uintn_library.md).
+
 The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
 [utf8_ranges.md](utf8_ranges.md).
 
@@ -920,6 +926,22 @@ theorem docs_unsigned_formats() {
     ensures integer::max<uint8>() == 255;
     ensures integer::from_integer<uint16>(256) == 256;
     ensures integer::wrapping_from<uint8>(-1) == 255;
+}
+
+theorem docs_unsigned_operations(a: uint16, b: uint16) {
+    requires a != b;
+    ensures (a + b - b : uint16) == a by { apply(integer::add_sub_cancel(a, b)); }
+    ensures (a + a : uint16) != (a + b : uint16) by { apply(integer::add_distinct(a, a, b)); }
+    ensures integer::wrapping_add(a, b) == (a + b : uint16) by { reveal(integer::wrapping_add(a, b)); close(); }
+    ensures integer::wrapping_sub(a, b) == (a - b : uint16) by { reveal(integer::wrapping_sub(a, b)); close(); }
+    ensures integer::wrapping_mul(a, b) == (a * b : uint16) by { reveal(integer::wrapping_mul(a, b)); close(); }
+}
+
+theorem docs_distance(x: uint8, limit: uint8) {
+    requires x < limit;
+    ensures to_integer(((0 - x) + (limit - 1) : uint8)) < to_integer(((0 - x) + limit : uint8)) by {
+        apply(integer::difference_decreases_after_increment(x, limit));
+    }
 }
 
 predicate docs_use_uint32_wrapping_add(left: uint32, right: uint32) {
