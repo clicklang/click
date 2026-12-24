@@ -1595,3 +1595,4 @@ generated in resource bodies. Speed not measured.
 - 04:30: row 291 OPENED as #7827 (8bdc809880), auto-merge OFF until cJSON (lane 1) and lane 5's slow reruns are in; then edit the body's last lines.
 - 04:33: all eight failing nightly unit tests traced: #7771 four (lane 22 repairs), #7654 three (lane 19, item 6), #7694 one (lane 12, test edit).
 - 04:34: lane 12 test-only repairs READY: claude/soundness-12-nightly-test-repairs cb369d00 (+30/-7, two test files). Asked the user as item 7.
+- 04:37: row 296 OPENED as #7828 (lane 24, 190abfb5; 9 kernel lines, 5 mdtests), auto-merge OFF until json-c (19) and cJSON (1).
