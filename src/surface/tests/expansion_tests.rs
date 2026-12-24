@@ -27076,6 +27076,68 @@ int32 distinct(int32* q, int32 j) {
     );
 }
 
+/// memcpy's non-null requirement names `&copy` as a byte pointer. Lowering
+/// refuses `&copy as (uint8 *)` where `copy` is itself a pointer.
+#[test]
+fn a_non_null_requirement_on_a_pointer_variables_address_expands_and_replays() {
+    let (source, sources) = mdtest_sources("mdtests/memcpy_record_pointer_parameter.md");
+    let sources = crate::source::source_refs(&sources);
+    for (claim, requirement) in [
+        (
+            "ensures result == p->key",
+            "((&copy as (void *)) as (uint8 *)) != 0",
+        ),
+        (
+            "ensures result == next->key",
+            "((&p as (void *)) as (uint8 *)) != 0",
+        ),
+    ] {
+        let claim = crate::surface::claim_labels::claim(&source, &sources, claim);
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+        assert!(expanded.contains(requirement), "{expanded}");
+        crate::surface::claim_labels::replay_expanded_claim(&source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
+/// The same requirement where the byte pointer views a pointer parameter's
+/// element or a record's pointer member.
+#[test]
+fn a_non_null_requirement_on_a_stored_pointer_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 element(struct node **d, struct node **s) {
+    views s[0..1];
+    owns d[0..1];
+    ensures result == 0;
+}
+
+int32 member(struct holder *h, struct node *p) {
+    owns h->n;
+    ensures result == 1;
+}
+"#;
+    let sources = [(
+        "a.c",
+        r#"#include <string.h>
+struct node { long stamp; int key; };
+struct holder { long k; struct node *n; };
+int element(struct node **d, struct node **s) { memcpy(d, s, sizeof(*d)); return 0; }
+int member(struct holder *h, struct node *p) { memcpy(&h->n, &p, sizeof(p)); return 1; }
+"#,
+    )];
+    for (claim, requirement) in [
+        ("ensures result == 0", "((d as (void *)) as (uint8 *)) != 0"),
+        ("ensures result == 1", "as (void *)) as (uint8 *)) != 0"),
+    ] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        assert!(expanded.contains(requirement), "{expanded}");
+        crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: element address disequality variants expand and cold replay"]
