@@ -147,7 +147,7 @@ pub(in crate::surface) fn verify_theorem_definition(
         verify_concrete_theorem_definition(
             &symbolic,
             SpecDefinitions {
-                packable_parameters: &theorem.packable_parameters,
+                type_bounds: &theorem.type_bounds,
                 stand_in_elements: &pointer_elements,
                 ..spec_definitions
             },
@@ -4272,7 +4272,7 @@ mod tests {
             .push(crate::surface::ClickFunctionDefinition {
                 name: "observe".into(),
                 type_parameters: Vec::new(),
-                packable_parameters: Default::default(),
+                type_bounds: Default::default(),
                 parameters,
                 return_type: ClickType::Integer,
                 return_object_class: None,

@@ -12,7 +12,7 @@
 //!
 //! Each family/format pair is proved or excluded. An excluded statement does
 //! not apply there ([`Exclusion`]), for example a signed-only law, which is
-//! false at an unsigned format, or a 128-bit operation, which has no node to
+//! false at an unsigned format, or a signed 128-bit ring operation, which has no node to
 //! lower to.
 //!
 //! The gate proves every remaining pair, one test per format; a format added
@@ -65,7 +65,7 @@ impl Format {
 /// Why a family does not apply at a format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Exclusion {
-    /// The format has no ring operations to lower to: 128 bits
+    /// The format has no ring operations to lower to: signed 128 bits
     /// (`representation::word_bits`, `OPERATION_GAPS` in `matrix_tests.rs`).
     NoOperations,
     /// A signed-only law: at an unsigned format the operation wraps and the
@@ -76,8 +76,8 @@ enum Exclusion {
     SignedFormat,
     /// Surface `defined(...)` is about undefined behavior, which C has only
     /// for `int32` and `int64` arithmetic (`representation::files_definedness`):
-    /// narrow operands are promoted, unsigned arithmetic wraps, and 128-bit
-    /// values have no arithmetic.
+    /// narrow operands are promoted, unsigned arithmetic wraps, and signed 128-bit
+    /// products use their own range checks.
     NoDefinedness,
 }
 

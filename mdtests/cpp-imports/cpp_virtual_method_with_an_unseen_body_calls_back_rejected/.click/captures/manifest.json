@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "put.cpp": {
+              "compilation_database_sha256": "4ab8411caf9af5ed66e111cbd848eb1f7ec366e9fbd34a6df16c9af09d11a9f8",
+              "dependencies": {},
+              "logical_source_sha256": "4afb2d07850c9f0e4b8764f0764f516a39e5ca16502e86ac793cb49553cdb988",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "put.cpp",
+                  "-o",
+                  "put.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "put.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "4afb2d07850c9f0e4b8764f0764f516a39e5ca16502e86ac793cb49553cdb988"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "425f3a7a914c26b7176fbc20d35182309a9bee4453f10854623becafbd356cbf",
+          "name": "clang"
+        },
+        "sources": {
+          "put.cpp": {
+            "artifact": {
+              "bytes": 32745,
+              "path": ".click/captures/fixture/put.cpp.click-cpp.json",
+              "sha256": "ca9b4bbef0b161a4d5a69cd9d3ec0b7413017570d2e06af6916c0fada6568a34"
+            },
+            "identity": "db71ed18ba347c54410cf1ec1f8628596a83477a2b527ef64588ebe780341ed9",
+            "inputs": {
+              "$unit/put.cpp": "4afb2d07850c9f0e4b8764f0764f516a39e5ca16502e86ac793cb49553cdb988"
+            }
+          }
+        },
+        "unit": "0ffb919c91eb07ec5241334abcc44ca30632031d4ad77d87e7d7ce0cb593112b"
+      }
+    }
+  }
+}

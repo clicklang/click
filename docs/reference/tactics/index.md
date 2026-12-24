@@ -2565,11 +2565,12 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   `x < n` give `y < n`. It substitutes exact occurrences inside products,
   sums, negations, differences, truncating quotient/remainder terms and
   pure-function arguments; an exact whole-fold occurrence is replaced.
-- A mathematical equality over observations of one 32- or 64-bit width and
+- A mathematical equality over observations of one 32-, 64- or 128-bit width and
   `+`, `-`, `*`, or negation also rewrites the corresponding machine terms:
   equality implies equality modulo that width. This direction requires no
   range premise and does not turn a machine equality into an Integer one.
-  The conversion is bounded to 64 nodes in the cited equality.
+  The conversion is bounded to 64 nodes in the cited equality. At 128 bits
+  the modular operators are unsigned (`mdtests/uint128_calculations.md`).
   For `i: uint32*`, `rewrite((i[0] - 1u32), 0u32)` rewrites
   `i + (i[0] - 1u32)` to `i`. The same rule applies to `int64*` offsets
   with `1i64` and `0i64`. The goal still requires proof that the signed

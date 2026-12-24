@@ -131,6 +131,7 @@ documentation inventory keep the following accepted words synchronized.
 | `abstract`, `resource`, `authorized` | Abstract and composite resource declarations. `authorized resource` (or `authorized abstract resource`) marks a family that takes part in population accounting, so `authority(...)` and `count(...)` may name it. In a proof, `authority(R(anchor, _, ...))` is also a resource subject of `contains`, `separate` and `*`. |
 | `type` | The specification type of [type values](index.md#type-values). Write `type(A)` for the value identifying the resolved type `A`. |
 | `type_of` | Quotes the static type of an unevaluated expression. |
+| `uintn` | [Bound on a type parameter](#generic-calls) restricting instances to unsigned machine integers. |
 | `pack`, `tag`, `unpack`, `Packable` | [Packages](index.md#packages) hold first-order specification values. A typed `match` on a package requires a final `_` arm. |
 | `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `int64`, `uint64`, `short`, `int`, `signed int`, `long`, `long long`, `int8_t`, `int16_t`, `int32_t`, `int64_t`, `ssize_t`, `signed char`, `unsigned char`, `unsigned short`, `unsigned int`, `unsigned long`, `unsigned long long`, `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t`, `size_t`, `void`, `struct` | Type words. The standard names alias the modeled Click's C types; `void` is available only where the detailed type rules allow it. |
 | `let`, `where` | Value abbreviation and existential-binding forms. |
@@ -456,7 +457,17 @@ value arguments. A result annotation, a `type` value or a proof about an
 another argument for the same parameter. If none fixes it, write the
 type list or annotate the expression. When all the direct arguments for
 a parameter are unsuffixed numerals or calculations on them alone, the
-parameter defaults to `Integer` (`mdtests/generic_arithmetic_defaults.md`).
+unconstrained parameter defaults to `Integer`
+(`mdtests/generic_arithmetic_defaults.md`).
+
+The built-in bound `T: uintn` admits precisely `uint8`, `uint16`, `uint32`,
+`uint64` and `uint128`. Each is [packable](index.md#packages). Pass a
+typed operand or specify the format explicitly. Two bare numerals alone
+cannot select an unsigned format. A forwarded parameter needs its own
+`uintn` bound, including when the parameter occurs only in the type
+argument list. Equalities of type values supply no bounds. An explicit
+and an inferred call at the same type name the same instance
+(`mdtests/uintn_bound.md`).
 
 <!-- verified-example: mdtests/explicit_generic_calls.md -->
 ```click
@@ -503,10 +514,11 @@ predicate is_empty<T>(xs: TestList<T>) {
 
 Inference rejects both unconstrained parameters and conflicting arguments.
 Generic theorem declarations, including their proofs, are checked with rigid
-arbitrary type parameters. An unused invalid proof is rejected. A parameter
-supports typed symbolic values and equality, not arithmetic or constructor
-elimination. At `apply`, Click checks the written or inferred types and
-substitutes them through the verified theorem's statement. Distinct
+arbitrary type parameters. An unused invalid proof is rejected. An
+unbounded parameter supports typed symbolic values and equality. It supplies
+neither arithmetic nor constructor elimination. At `apply`, Click checks
+the written or inferred types and substitutes them through the verified
+theorem's statement. Distinct
 applications such as `TestList<int32>` and `TestList<int32*>` select
 distinct instances.
 
