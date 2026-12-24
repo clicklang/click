@@ -1892,10 +1892,9 @@ fn record_point_read_effect(
             let bucket = read_bucket(&pointer.base).expect("indexed write bucket");
             // A symbolic-size write can overlap other fields of the object
             // even when its modeled carrier width does not.
-            if indexed_local(&pointer.base)
-                && step
-                    .single_write_extent()
-                    .is_some_and(|(_, extent)| extent.bytes().is_none())
+            if step
+                .single_write_extent()
+                .is_some_and(|(_, extent)| extent.bytes().is_none())
             {
                 index.blocks.remove(bucket);
             }
