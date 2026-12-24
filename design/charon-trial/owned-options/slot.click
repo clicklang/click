@@ -218,3 +218,36 @@ fn owned_options::owner_trip(x: u32) -> u32 {
     fold(Box<u32>(out.value));
     step_until(function.exit);
 }
+
+// Move T across the allocation boundary, preserving its value and ownership.
+fn owned_options::unbox_some<T>(slot: Option<Box<T>>) -> Option<T> {
+    ensures slot == Option<Box<T>>::None implies result == Option<T>::None;
+    ensures forall (p: Box<T>) {
+        slot == Option<Box<T>>::Some(p) implies result == Option<T>::Some(old(*p))
+    };
+}
+
+fn owned_options::box_some<T>(slot: Option<T>) -> Option<Box<T>> {
+    ensures slot == Option<T>::None implies result == Option<Box<T>>::None;
+    ensures forall (x: T) {
+        slot == Option<T>::Some(x) implies exists (p: Box<T>) {
+            result == Option<Box<T>>::Some(p) and *p == x
+        }
+    };
+} by {
+    match slot {
+        Option::Some(v) => {
+            step_until(function.exit);
+            have forall (x: T) {
+                slot == Option<T>::Some(x) implies exists (p: Box<T>) {
+                    result == Option<Box<T>>::Some(p) and *p == x
+                }
+            } by {
+                intro(y) {
+                    intro() { witness(call(Box::new<T>, 0).result); }
+                }
+            }
+        },
+        Option::None => { step_until(function.exit); },
+    }
+}

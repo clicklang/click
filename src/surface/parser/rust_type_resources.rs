@@ -386,9 +386,9 @@ impl Types<'_> {
 /// type's value holds.
 struct Writer<'a> {
     types: Types<'a>,
-    /// The resource instances named, each defined once, and those still to
-    /// define.
-    defined: BTreeSet<String>,
+    /// Emit generated declarations in name order. An expanded proof can
+    /// mention a nested owner before its enclosing type's definition does.
+    definitions: BTreeMap<String, Vec<Spanned>>,
     pending: Vec<(String, Owned)>,
     /// The type parameters whose abstract type resource, `T(v)`, is named.
     abstract_owners: BTreeSet<String>,
@@ -404,7 +404,10 @@ impl Writer<'_> {
                 Some(parameter.clone())
             }
             Owned::Declared(name) | Owned::Enum { name, .. } => {
-                if self.defined.insert(name.clone()) {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    self.definitions.entry(name.clone())
+                {
+                    slot.insert(Vec::new());
                     self.pending.push((name.clone(), owned.clone()));
                 }
                 Some(name.clone())
@@ -888,7 +891,7 @@ pub(super) fn write_type_resources(
             parameters: type_parameters(&source)?,
             declared,
         },
-        defined: BTreeSet::new(),
+        definitions: BTreeMap::new(),
         pending: Vec::new(),
         abstract_owners: BTreeSet::new(),
     };
@@ -899,8 +902,11 @@ pub(super) fn write_type_resources(
     // Each resource instance named is defined, and each one a definition
     // names in turn, a box of a box's inner box.
     while let Some((name, owned)) = writer.pending.pop() {
-        writer.define(&name, &owned, &position, &mut output)?;
+        let mut definition = Vec::new();
+        writer.define(&name, &owned, &position, &mut definition)?;
+        writer.definitions.insert(name, definition);
     }
+    output.extend(writer.definitions.into_values().flatten());
     // A type parameter's abstract type resource: what a value of it owns,
     // opaque in generic code, which only contracts move.
     for parameter in writer.abstract_owners.difference(&writer.types.declared) {

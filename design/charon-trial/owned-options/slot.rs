@@ -87,3 +87,17 @@ pub fn owner_trip(x: u32) -> u32 {
     let out = round_trip(wrapped);
     *out.value
 }
+
+pub fn unbox_some<T>(slot: Option<Box<T>>) -> Option<T> {
+    match slot {
+        Some(b) => Some(*b),
+        None => None,
+    }
+}
+
+pub fn box_some<T>(slot: Option<T>) -> Option<Box<T>> {
+    match slot {
+        Some(x) => Some(Box::new(x)),
+        None => None,
+    }
+}

@@ -6364,7 +6364,24 @@ fn charon_owned_option_proofs_expand_and_replay() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust enum method certificates"]
 fn charon_owned_option_methods_expand_and_replay() {
-    replay_owned_options(&["dispose", "direct", "or_default", "drop_result"]);
+    replay_owned_options(&["dispose", "direct", "or_default", "drop_result", "box_some"]);
+
+    // In isolation only the enum names its nested owner. Expansion
+    // mentions Box<T> directly, which must leave the derived declarations
+    // in the same order for the retained verification session.
+    let start = OWNED_OPTIONS_SIDECAR
+        .find("fn owned_options::unbox_some")
+        .unwrap();
+    let contract = OWNED_OPTIONS_SIDECAR[start..].split_once("\n}").unwrap().0;
+    let source = format!("verifying \"slot.rs\";\n{contract}\n}}\n");
+    let p = Project::from_fixture("design/charon-trial/owned-options");
+    fs::write(p.root.join("borrow.click"), &source).unwrap();
+    verify_and_replay_rust_contract_at(
+        &source,
+        &p.prepared().unwrap(),
+        "fn ‸owned_options::unbox_some",
+        "\n} ‸by {",
+    );
 }
 
 #[cfg(not(feature = "fast-gate"))]
@@ -6412,6 +6429,16 @@ fn verify_and_replay_rust_contract(
     prepared: &click::languages::rust::PreparedRustImport,
     site: &str,
 ) {
+    verify_and_replay_rust_contract_at(source, prepared, site, site);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn verify_and_replay_rust_contract_at(
+    source: &str,
+    prepared: &click::languages::rust::PreparedRustImport,
+    site: &str,
+    expanded_site: &str,
+) {
     let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
         .unwrap_or_else(|error| panic!("{}", error.report()));
     let claim = claims::claim_prepared(source, prepared, site);
@@ -6419,10 +6446,13 @@ fn verify_and_replay_rust_contract(
         click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(
-        !expanded.contains("Box_A") && !expanded.contains("__rust_q_"),
+        !["Box_A", "Option_A", "Result_A", "__rust_q_"]
+            .iter()
+            .any(|name| expanded.contains(name)),
         "expanded proof exposed importer names: {expanded}"
     );
-    let (line, column) = claims::position(&expanded, site);
+    let claim = claims::claim_prepared(&expanded, prepared, expanded_site);
+    let (line, column) = claims::position(&expanded, expanded_site);
     click::surface::without_proof_search_for_claim(&claim, || {
         session
             .verify_at_prepared(&expanded, line, column)

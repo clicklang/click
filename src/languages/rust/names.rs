@@ -548,7 +548,6 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
         }
         let word = &text[start..at];
         if word.contains("_A")
-            && (word.contains(PREFIX) || word.contains("Box_A"))
             && let Some(display) = resource_instance_display(word)
         {
             output.push_str(&text[copied..start]);
@@ -564,8 +563,8 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
 }
 
 /// The sidecar spelling of `name` when it is a generic resource's instance
-/// whose every type argument is a Rust item or another such instance:
-/// `Box<box_fields::Cell>` for `Box_A31___rust_q_I10_box_fields_I4_Cell`.
+/// at Rust types. A library type can own an abstract parameter directly,
+/// as in `Option<T>`, without a qualified crate path anywhere in its name.
 pub fn resource_instance_display(name: &str) -> Option<String> {
     if name.starts_with(PREFIX) {
         return None;
@@ -573,6 +572,13 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
     name.match_indices("_A").find_map(|(split, _)| {
         let base = &name[..split];
         if base.is_empty() || base.contains(PREFIX) {
+            return None;
+        }
+        let rust_instance = name.contains("Box_A")
+            || name.contains(PREFIX)
+            || is_option_path(&[base])
+            || is_result_path(&[base]);
+        if !rust_instance {
             return None;
         }
         let spelled = instance_type_arguments(name, base)?
@@ -588,8 +594,7 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
                             .next()
                             .is_some_and(|first| first.is_ascii_uppercase())
                             && argument.chars().all(|c| c.is_ascii_alphanumeric());
-                        ((name.contains("Box_A") || name.contains(PREFIX))
-                            && (SCALAR_NAMES.contains(&argument.as_str()) || type_parameter))
+                        (SCALAR_NAMES.contains(&argument.as_str()) || type_parameter)
                             .then(|| argument.to_string())
                     })
             })
@@ -601,7 +606,7 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
 /// `text` with every whole importer name it contains spelled as its path.
 pub fn display_rust_names(text: &str) -> Cow<'_, str> {
     if !text.contains(PREFIX) {
-        if text.contains("Box_A") {
+        if text.contains("_A") {
             return display_resource_instances(text);
         }
         return Cow::Borrowed(text);
@@ -634,6 +639,10 @@ mod tests {
         );
         // A name whose arguments are not Rust items is kept.
         assert_eq!(display_rust_names("cell_A3_i32(p)"), "cell_A3_i32(p)");
+        assert_eq!(
+            display_rust_names("fold(Option_A1_T(o)); unfold(Result_A1_T_A3_u32(r));"),
+            "fold(Option<T>(o)); unfold(Result<T, u32>(r));"
+        );
         // A box of a type parameter.
         let mut generic = "Box".to_string();
         push_type_argument(&mut generic, "T");

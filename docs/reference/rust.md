@@ -2497,6 +2497,13 @@ Rust moves into `drop(slot)` and opens both resources in the `Some` arm.
 `drop_result` uses the same derivation at `Result<Box<T>, u32>`, and
 `extract_ok` returns an abstract `T` from `Result<T, u32>`.
 
+`box_some` and `unbox_some` move a payload between `Option<T>` and
+`Option<Box<T>>`. Both preserve `None`. In the `Some` arm of `box_some`,
+the proof uses the result of `Box::new<T>` as the witness for a box
+containing the original value. In the other direction, `unbox_some`
+specifies the returned value with `old(*p)` because the allocation has
+been freed by the time the function returns.
+
 Both `pass` and `scalar` call `forward<U>(Option<U>)`. At `U = Box<T>` its
 argument transfers the box when present. At `U = u32` the argument and
 result transfer no resource. `extract` uses `unwrap` with a proof that

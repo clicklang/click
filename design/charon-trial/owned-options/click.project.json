@@ -25,7 +25,9 @@
           "owned_options::marker_trip",
           "owned_options::extract_ok",
           "owned_options::drop_result",
-          "owned_options::owner_trip"
+          "owned_options::owner_trip",
+          "owned_options::unbox_some",
+          "owned_options::box_some"
         ],
         "files": ["slot.rs"]
       }
