@@ -193,16 +193,24 @@ fn type_at(source: &[Spanned], at: &mut usize, pending: &mut usize) -> Option<St
     {
         *at += 2;
     }
-    let path = source[start..*at]
+    let segments = source[start..*at]
         .iter()
-        .map(|(token, _)| token.clone())
+        .step_by(2)
+        .map(|(token, _)| match token {
+            Token::Ident(word) => word.as_str(),
+            _ => unreachable!("a type path segment is an identifier"),
+        })
         .collect::<Vec<_>>();
-    let mut name = path_type_name(&path)?;
+    let mut name = crate::languages::rust::names::library_type(&segments)
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::languages::rust::names::path_name(&segments));
     if token(*at) == Some(&Token::LessThan) {
         *at += 1;
         loop {
             crate::instrumentation::record_deterministic_work(1);
             let argument = type_at(source, at, pending)?;
+            let (base, arguments) = split_type(&argument);
+            let argument = instance_name(&argument, base, &arguments);
             crate::languages::rust::names::push_type_argument(&mut name, &argument);
             // An inner `>>` closed this list too.
             if *pending > 0 {
@@ -296,8 +304,15 @@ impl Types<'_> {
         }
         let (base, arguments) = split_type(name);
         if !arguments.is_empty() {
-            if super::rust_reference_authority::declares_type_resource(&base) {
-                return Some(Owned::Declared(name.to_string()));
+            // A nested argument carries its full importer path, even
+            // when the enclosing type was written with a short name.
+            let declared = crate::languages::rust::names::library_type_base(&base).unwrap_or(&base);
+            if super::rust_reference_authority::declares_type_resource(declared) {
+                let mut resource = declared.to_string();
+                for argument in &arguments {
+                    crate::languages::rust::names::push_type_argument(&mut resource, argument);
+                }
+                return Some(Owned::Declared(resource));
             }
             // Resolve this instance's fields directly. A crate may only
             // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
@@ -518,7 +533,10 @@ impl Writer<'_> {
             }
             let access = match &source[index].0 {
                 Token::Ident(word)
-                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces") =>
+                    if matches!(
+                        word.as_str(),
+                        "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"
+                    ) =>
                 {
                     Some(word.clone())
                 }
@@ -603,17 +621,16 @@ impl Writer<'_> {
         let (Owned::Declared(name) | Owned::Enum { name, .. }) = owned else {
             return Ok(());
         };
-        let arguments = split_type(name).1;
+        let (base, arguments) = split_type(name);
         for argument in arguments {
             if self.types.owned(&argument).is_some() {
                 continue;
             }
             let written = crate::languages::rust::names::display_rust_names(&argument);
+            let owner = crate::languages::rust::names::display_rust_names(&base);
             return Err(ClickError::new(format!(
-                "{}: `{written}` is not a type a box can hold here: a box holds a struct of the \
-                 crate, a Rust scalar such as u32, another box, or a type parameter a function \
-                 of this file declares",
-                source[index].1
+                "{}: `{written}` is not a supported Rust type argument of `{owner}` here",
+                source[index].1,
             ))
             .with_kind(ClickErrorKind::Type));
         }
@@ -642,6 +659,19 @@ impl Writer<'_> {
         let mut definition = vec![Token::Ident("resource".into()), Token::Ident(name.into())];
         if !parameters.is_empty() {
             definition.extend(text(format!("<{}>", parameters.join(", ")))?);
+        }
+        if matches!(owned, Owned::Declared(_))
+            && super::rust_reference_authority::abstract_type_resource(&base)
+        {
+            let instance = instance_name(name, base, &arguments);
+            definition.insert(0, Token::Ident("abstract".into()));
+            definition.extend(text(format!("(v: {instance});"))?);
+            output.extend(
+                definition
+                    .into_iter()
+                    .map(|token| (token, position.clone())),
+            );
+            return Ok(());
         }
         let mut body = Vec::new();
         match owned {
@@ -837,7 +867,10 @@ fn owned_field<'a>(
     let Some((Token::Ident(access), _)) = source.get(index) else {
         return None;
     };
-    if !matches!(access.as_str(), "owns" | "views" | "consumes" | "produces") {
+    if !matches!(
+        access.as_str(),
+        "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out"
+    ) {
         return None;
     }
     let (
@@ -961,8 +994,22 @@ mod tests {
         let message = error.to_string();
         assert!(
             message.contains("line 3")
-                && message.contains("`Integer` is not a type a box can hold"),
+                && message.contains("`Integer` is not a supported Rust type argument of `Box`"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_nested_library_owner_uses_its_declared_name() {
+        assert!(written("fn f<T>(v: Vec<Vec<T>>) { consumes Vec<Vec<T>>(v); }").is_ok());
+        for argument in ["Integer", "other::Vec<u32>"] {
+            let source = format!("fn f(v: Vec<u32>) {{ consumes Vec<{argument}>(v); }}");
+            let error = written(&source).unwrap_err();
+            assert_eq!(error.kind(), ClickErrorKind::Type);
+            assert!(
+                error.message().contains("type argument of `Vec`"),
+                "{error}"
+            );
+        }
     }
 }

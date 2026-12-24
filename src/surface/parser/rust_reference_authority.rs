@@ -367,6 +367,15 @@ pub(in crate::surface) fn declared_owning_comparison(
         .then_some(declared)
 }
 
+/// A declaration with just `abstract;` seals the resource of a whole
+/// imported value. It has no client-visible fields or pointer representation.
+pub(super) fn abstract_type_resource(name: &str) -> bool {
+    type_resources().get(name).is_some_and(|resource| {
+        matches!(resource.clauses.as_slice(), [clause]
+            if matches!(clause.as_slice(), [Token::Ident(word)] if word == "abstract"))
+    })
+}
+
 /// Whether the library declares a type resource for the type `name`.
 pub(super) fn declares_type_resource(name: &str) -> bool {
     type_resources().contains_key(name)
@@ -822,7 +831,7 @@ fn reference_parameter(
         ] if rust_syntax::rust_scalar_type(scalar).is_some() && !length.is_empty() => {
             Referent::Array(length.iter().map(|(token, _)| token.clone()).collect())
         }
-        ty if imported_enum(ty, types) => {
+        ty if imported_value(ty, types) => {
             Referent::Enum(ty.iter().map(|(token, _)| token.clone()).collect())
         }
         // An option of a scalar is one value of the library's `Option<T>`.
@@ -893,6 +902,9 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
         return None;
     };
     let resource = type_resources().get(name)?;
+    if abstract_type_resource(name) {
+        return None;
+    }
     let mut arguments = vec![Vec::new()];
     let mut depth = 0usize;
     for (token, _) in inner {
@@ -925,10 +937,10 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
     })
 }
 
-fn imported_enum(tokens: &[Spanned], types: Types<'_>) -> bool {
+fn imported_value(tokens: &[Spanned], types: Types<'_>) -> bool {
     super::rust_type_resources::signature_type(tokens)
         .and_then(|name| types.enums.get(&name))
-        .is_some_and(|ty| ty.is_enum())
+        .is_some_and(|ty| ty.is_enum() || ty.primitive_instance().is_some())
 }
 
 /// A value that moves its type resource into or out of the function.
@@ -937,7 +949,7 @@ fn owned_value(
     types: Types<'_>,
     callable_type_parameters: &BTreeSet<String>,
 ) -> Option<Grant> {
-    if imported_enum(tokens, types) {
+    if imported_value(tokens, types) {
         return Some(Grant::Owned {
             owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
         });
@@ -1001,7 +1013,7 @@ fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>
 fn resource_clause(clause: &[Spanned]) -> bool {
     clause.iter().any(|(token, _)| {
         matches!(token, Token::Ident(word)
-            if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "allocates"))
+            if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "moves_in" | "moves_out" | "allocates"))
     })
 }
 

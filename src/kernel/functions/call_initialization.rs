@@ -246,9 +246,8 @@ pub(super) fn call_input_initialization<'a>(
             &state.memory_point(),
             range,
             segment.and_then(MemorySegment::value_runs),
-            caller,
             assumptions,
-            false,
+            Asked::Lent(caller),
         ) {
             continue;
         }
@@ -301,7 +300,44 @@ pub fn memory_range_is_initialized(
     value_runs: Option<&[(u32, u32)]>,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, value_runs, None, assumptions, false)
+    check_range_initialization(
+        memory,
+        point,
+        range,
+        value_runs,
+        assumptions,
+        Asked::Lent(None),
+    )
+}
+
+/// The same for a range a function hands back. The function owns it, so
+/// unwritten memory of another block is no part of it unless a stated
+/// equality says so.
+pub fn returned_range_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    value_runs: Option<&[(u32, u32)]>,
+    assumptions: &PureFactContext,
+) -> bool {
+    check_range_initialization(
+        memory,
+        point,
+        range,
+        value_runs,
+        assumptions,
+        Asked::Returned,
+    )
+}
+
+/// What a range is asked about for.
+#[derive(Clone, Copy)]
+enum Asked<'a> {
+    /// A call's input, with what the caller holds where that is known.
+    Lent(Option<&'a ResourceContext>),
+    Returned,
+    /// The source of a copy, unwritten bytes included.
+    Copied,
 }
 
 /// A copy can turn previously written bytes into unwritten bytes. Before
@@ -313,7 +349,7 @@ fn representation_copy_source_is_initialized(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    check_range_initialization(memory, point, range, None, None, assumptions, true)
+    check_range_initialization(memory, point, range, None, assumptions, Asked::Copied)
 }
 
 fn check_range_initialization(
@@ -321,13 +357,12 @@ fn check_range_initialization(
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
-    caller: Option<&ResourceContext>,
     assumptions: &PureFactContext,
-    check_whole_span: bool,
+    asked: Asked<'_>,
 ) -> bool {
     let start = range.start_pointer();
     let bytes = range.constant_byte_count();
-    let tracked_width = if check_whole_span {
+    let tracked_width = if matches!(asked, Asked::Copied) {
         bytes.unwrap_or(u32::MAX)
     } else {
         1
@@ -344,19 +379,21 @@ fn check_range_initialization(
     // A call's input is apart from unwritten bytes as a read of it would be:
     // by the caller's clause that supplies it.
     let meets_unwritten = || {
-        let (Some(bytes), Some(resources)) = (bytes, caller) else {
-            return match caller {
-                Some(caller) => super::unwritten_overlap::input_may_meet_unwritten_object(
-                    memory,
-                    range,
-                    caller,
-                    assumptions,
-                ),
+        let (Some(bytes), Asked::Lent(Some(resources))) = (bytes, asked) else {
+            return match asked {
+                Asked::Lent(Some(caller)) => {
+                    super::unwritten_overlap::input_may_meet_unwritten_object(
+                        memory,
+                        range,
+                        caller,
+                        assumptions,
+                    )
+                }
                 // The range question below places the objects of this block.
-                None if bytes.is_none() && start.base == AddressBase::ExternalArgument => {
+                _ if bytes.is_none() && start.base == AddressBase::ExternalArgument => {
                     memory.another_block_may_be_unwritten(&start.base)
                 }
-                None => memory.may_read_uninitialized_object(&start, tracked_width),
+                _ => memory.may_read_uninitialized_object(&start, tracked_width),
             };
         };
         let meets = |&(offset, length): &(u32, u32)| {
@@ -377,7 +414,14 @@ fn check_range_initialization(
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || meets_unwritten()
+        || match asked {
+            Asked::Returned => super::unwritten_overlap::stated_range_meets_unwritten_object(
+                memory,
+                range,
+                assumptions,
+            ),
+            Asked::Lent(_) | Asked::Copied => meets_unwritten(),
+        }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
         || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
         || super::unwritten_overlap::base_spellings(&start, assumptions)
@@ -425,14 +469,7 @@ fn check_range_initialization(
                         rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
                     }),
                 _ => false,
-            }) || bounded_range_is_initialized(
-                memory,
-                point,
-                range,
-                caller,
-                assumptions,
-                check_whole_span,
-            )
+            }) || bounded_range_is_initialized(memory, point, range, assumptions, asked)
         }
     }
 }
@@ -443,9 +480,8 @@ fn bounded_range_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
-    caller: Option<&ResourceContext>,
     assumptions: &PureFactContext,
-    check_whole_span: bool,
+    asked: Asked<'_>,
 ) -> bool {
     let Some((first, end)) = super::unwritten_overlap::byte_bounds(range, assumptions) else {
         return false;
@@ -468,15 +504,7 @@ fn bounded_range_is_initialized(
         &KernelTerm::int32_literal(length),
         1,
     );
-    check_range_initialization(
-        memory,
-        point,
-        &longest,
-        None,
-        caller,
-        assumptions,
-        check_whole_span,
-    )
+    check_range_initialization(memory, point, &longest, None, assumptions, asked)
 }
 
 /// The bytes written, or each `width`-byte element of them written or
