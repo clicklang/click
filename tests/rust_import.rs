@@ -3985,6 +3985,57 @@ fn charon_a_nested_call_result_is_named_by_its_call() {
     assert!(rendered.contains("1 time(s)"), "{rendered}");
 }
 
+// A call has no result at the function's entry. Opening a definition there
+// refuses the result by name, for a scalar and for an enum value.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refreshes a Charon capture"]
+fn a_call_result_is_refused_in_a_definition_opened_at_entry() {
+    let p = Project::new(
+        "pub enum Choice { Some(u32), None }
+         fn same(x: u32) -> u32 { x }
+         pub fn scalar(x: u32) -> u32 { let r = same(x); r }
+         fn keep(x: Choice) -> Choice { x }
+         pub fn choice(x: Choice) -> Choice { let r = keep(x); r }",
+    );
+    p.refresh().unwrap();
+    let sidecar = r#"verifying "borrow.rs";
+function same_value(a: u32) -> u32 { a }
+function same_choice(a: Choice) -> Choice { a }
+fn same(x: u32) -> u32 { ensures result == x; }
+fn scalar(x: u32) -> u32 { ensures result == x; } by {
+    step_until(function.exit);
+    reveal(same_value(statement(0).call(0).result));
+    close();
+}
+fn keep(x: Choice) -> Choice { ensures result == x; }
+fn choice(x: Choice) -> Choice { ensures result == x; } by {
+    step_until(function.exit);
+    reveal(same_choice(statement(0).call(0).result));
+    close();
+}
+"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    for (function, call) in [
+        ("scalar", "same_value(statement(0).call(0).result)"),
+        ("choice", "same_choice(statement(0).call(0).result)"),
+    ] {
+        verify_rust_function(sidecar, &prepared, function)
+            .unwrap_or_else(|error| panic!("{function}: {error:?}"));
+        let at_entry = sidecar.replacen(call, &format!("old({call})"), 1);
+        assert_ne!(at_entry, sidecar);
+        let error = verify_rust_function(&at_entry, &prepared, function)
+            .expect_err("a call has no result at the function's entry");
+        assert!(
+            error
+                .message()
+                .contains("has no recorded non-void result at `function.entry`"),
+            "{function}: {error:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: refreshes a Charon capture"]
