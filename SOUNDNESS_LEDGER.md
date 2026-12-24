@@ -1732,3 +1732,4 @@ generated in resource bodies. Speed not measured.
 - 08:42 (real): #7816 must raise the version (98) and merge master; lane 1 doing it.
 - 08:46 (real): #7752 (82/253/285): json-c 8/8, cJSON 27/27; lane 10 merges master, checks version (99), final summary. Tomorrow.
 - 08:48 (real): MERGED #7854 (struct copy). All nine of the user's batch are merged.
+- 08:49 (real): row 228 is a hole in Rust too: 9 of 38 false claims verify on master, trial 9a088fda refuses all 38 (lane 11; gaps: if joins, recursive owners, Vec, enums, Rc/Arc).
