@@ -395,6 +395,18 @@ pub(in crate::surface) fn validate_module_definitions(
         })?;
     }
 
+    bounds::validate_laws(
+        file,
+        local,
+        SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.record_sizes,
+        ),
+        &independent,
+        theorem_definitions.iter(),
+    )?;
+
     let user_click_functions = file
         .click_function_definitions()
         .iter()
