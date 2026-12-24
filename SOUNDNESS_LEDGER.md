@@ -2040,3 +2040,4 @@ generated in resource bodies. Speed not measured.
 - 19:54 (real): row 72 head 60834abe passes lane 3 recheck (only 313/314 open). 315 also via `branch ensuring` joins (lane 3). Debug-only panic annotations.rs:5992 with predicate in requires (unfiled list).
 - 19:55 (real): lane 19: e8df7f64 clean (rbtree, json-c, Bitcoin, 8 tests, Clippy); raise-lower 116 vs 76 (lane 15 fix); json-c 49-50 s vs 38-41 s maybe drift, being timed.
 - 19:55 (real): lane 21 merge with #7808 written, not built (v120; clears other names in both cases, ~27 lines). 309 final candidate 55a0a6b4; lane 20 prepares merge with 1c5aa7f8.
+- 19:55 (real): #7752 b9ff2e9d: fifth refused kind is WIDER than user approved (most Rust functions copied to a different source path refused, not only with locals; 22 of 23 designs). ASKED USER: merge as is + follow-up fix (recommended) or fix first. Lane 10 merges #7808.
