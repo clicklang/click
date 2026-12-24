@@ -6720,7 +6720,7 @@ fn synthesize_pointer_equality_proposition(
 
     let [left, right] = match pair {
         PointerEquality::Address(pair) => {
-            let mut raised = operands(pair, |address| {
+            let raised = operands(pair, |address| {
                 if let Some(result) = function_result_pointer_name(|pointer| {
                     pointer.address().shared().syntax_equal(address)
                 }) {
@@ -6754,6 +6754,23 @@ fn synthesize_pointer_equality_proposition(
                     bound_variables,
                 )
             })?;
+            // The comparison printer gives C arithmetic a machine cast.
+            // Here the sum or difference is a pointer, even beside a bare zero.
+            let mut raised = raised.map(|operand| match operand {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) => {
+                    SyntaxTerm::Add(
+                        Box::new(SyntaxTerm::ProgramExpression(*base)),
+                        Box::new(SyntaxTerm::ProgramExpression(*index)),
+                    )
+                }
+                SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(base, index)) => {
+                    SyntaxTerm::Subtract(
+                        Box::new(SyntaxTerm::ProgramExpression(*base)),
+                        Box::new(SyntaxTerm::ProgramExpression(*index)),
+                    )
+                }
+                operand => operand,
+            });
             // A heterogeneous address comparison can use the character
             // view already supplied by one of its operands.
             if let [Some(left), Some(right)] = raised

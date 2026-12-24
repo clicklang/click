@@ -32323,3 +32323,49 @@ termination by {
     let error = replay(&omitted).unwrap_err();
     assert!(error.contains("termination_callbacks()"), "{error}");
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay two countdown proofs"]
+fn loop_initialization_can_use_a_contract_value_parameter() {
+    let program = [("count.c", "int f(int x) { while (x > 0) x--; return x; }")];
+    for (maintain, tail) in [("maintain by { step(); }", "step();"), ("", "")] {
+        let source = format!(
+            r#"verifying "count.c";
+int f(int x) {{
+    let bound: int32;
+    requires x == bound;
+    requires x >= 0;
+    ensures result == 0;
+}} by {{
+    have exists (v: int32) {{ v == bound }} by {{ witness(bound); close(); }}
+    let n = obtain(exists (v: int32) {{ v == bound }});
+    loop {{
+        invariant x >= 0;
+        invariant x <= n;
+        decreases x;
+        {maintain}
+    }}
+    {tail}
+}}"#
+        );
+        let expanded = checked_branch_expansion(&source, &program, "ensures result == 0;");
+        assert!(expanded.contains("initialize by"), "{expanded}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay the pointer comparison"]
+fn an_expanded_pointer_sum_compares_to_null_without_integer_truncation() {
+    let source = r#"theorem f(q: uint8*, j: uint64) {
+    requires q != 0 and q + 1 != 0;
+    requires q + 1 == q + j;
+    requires j < 100u64;
+    ensures j <= 100u64 by { close(); }
+}"#;
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    assert!(!expanded.contains("(q + 1) as int32"), "{expanded}");
+    replay_expanded_theorem(source, &expanded, &claim).unwrap();
+}
