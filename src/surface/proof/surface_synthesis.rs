@@ -9593,12 +9593,13 @@ fn synthesize_observation_operand(
                 format,
             )?))
         }
-        // A load through a historical address can still read in this
-        // point. Bind the raw pointer before casting it, preserving both
-        // the address's point and the load's decoding.
+        // A load through a historical address, or an element at an index
+        // read there (`to + at(loop(0).head, i)`), can still belong to this
+        // point. The parser refuses a pointer cast of such an operand, so
+        // bind the pointer before casting it, preserving each read's point
+        // and decoding.
         expression
             if format.pointee().is_some()
-                && is_raw_pointer_load_spelling(&expression)
                 && crate::surface::parser::cast_operand_reads_another_point(&expression) =>
         {
             synthesize_raw_pointer_view(expression, format)?
@@ -15657,17 +15658,17 @@ fn synthesize_integer_pointer_cast(
     }
     let struct_target = matches!(target_type.pointee(), Some(ProgramType::Struct(_)));
     let cast = |mut read: SyntaxTerm| {
-        // The parser refuses a struct pointer cast of a word read through
-        // another point's address, so that address is bound first.
-        let allow_saved_address = allow_saved_address
-            || struct_target && crate::surface::parser::cast_operand_reads_another_point(&read);
+        // The parser refuses a pointer cast of a word read through another
+        // point's address, so that address is bound first.
+        let bind_address = allow_saved_address && mask.is_some()
+            || crate::surface::parser::cast_operand_reads_another_point(&read);
         let name = "saved_pointer";
         let mut place = &mut read;
         let mut saved_pointer = None;
         // Comparisons of two pointers at the same address can distinguish
         // their complete C representations. They require the cast's
         // original read and keep the existing spelling path.
-        while allow_saved_address && mask.is_some() {
+        while bind_address {
             let pointer = match place {
                 SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
                 SyntaxTerm::CUnary {
