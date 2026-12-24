@@ -7298,6 +7298,8 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         copy: Option<&RepresentationCopyRange>,
     ) -> Self {
+        let copy = copy.cloned().map(CopiedInitialization::AsRecorded);
+        let copy = copy.as_ref();
         self.with_bounded_call_memory_havoc(variable, mutable_ranges, assumptions, kept, copy, None)
     }
 
@@ -7309,7 +7311,7 @@ impl SymbolicMemory {
         mutable_ranges: &[MemoryRange],
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
-        copy: Option<&RepresentationCopyRange>,
+        copy: Option<&CopiedInitialization>,
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         self.with_memory_havoc(
@@ -7331,7 +7333,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
-        copy: Option<&RepresentationCopyRange>,
+        copy: Option<&CopiedInitialization>,
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
@@ -7398,7 +7400,16 @@ impl SymbolicMemory {
             },
         );
         if let (Some(copy), Some(before)) = (copy, &base) {
-            self.replace_initialization_for_representation_copy(before, copy);
+            match copy {
+                CopiedInitialization::AsRecorded(copy) => {
+                    self.replace_initialization_for_representation_copy(before, copy);
+                }
+                CopiedInitialization::Holes {
+                    destinations,
+                    bytes,
+                    unwritten,
+                } => self.leave_copied_holes_unwritten(destinations, *bytes, unwritten),
+            }
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -7443,32 +7454,26 @@ impl SymbolicMemory {
         source_memory: &SymbolicMemory,
         copy: &RepresentationCopyRange,
     ) {
-        let (destination, source, bytes) = match copy {
-            RepresentationCopyRange::Exact {
-                destination,
-                source,
-                bytes,
-            } => (destination, source, bytes),
-            RepresentationCopyRange::Holes {
-                destinations,
-                bytes,
-                unwritten,
-            } => {
-                self.leave_copied_holes_unwritten(destinations, *bytes, unwritten);
-                return;
-            }
-        };
-        let source_start = source.offset.as_const().expect("exact source");
-        let source_end = source_start + i64::from(*bytes);
-        let destination_start = destination.offset.as_const().expect("exact destination");
-        let at = |offset| source.with_offset(AddressOffset::constant(offset));
+        let source_start = copy.source.offset.as_const().expect("exact source");
+        let source_end = source_start + i64::from(copy.bytes);
+        let destination_start = copy
+            .destination
+            .offset
+            .as_const()
+            .expect("exact destination");
+        let at = |offset| copy.source.with_offset(AddressOffset::constant(offset));
         let mut initialized = self.heap.initialized.clone();
         initialized
-            .copy_exact_range_from(&source_memory.heap.initialized, source, destination, *bytes)
+            .copy_exact_range_from(
+                &source_memory.heap.initialized,
+                &copy.source,
+                &copy.destination,
+                copy.bytes,
+            )
             .expect("checked representation copy range");
-        initialized.forget_symbolic_offsets(&destination.base);
+        initialized.forget_symbolic_offsets(&copy.destination.base);
         let mut record = |start: i64, bytes| {
-            let address = destination.with_offset(AddressOffset::constant(
+            let address = copy.destination.with_offset(AddressOffset::constant(
                 destination_start + (start - source_start),
             ));
             initialized.record(&address, bytes);
@@ -7494,18 +7499,18 @@ impl SymbolicMemory {
         }
         let heap = Arc::make_mut(&mut self.heap);
         heap.initialized = initialized;
-        if !destination.base.is_local_block() {
+        if !copy.destination.base.is_local_block() {
             // A zeroed allocation, for example, may not already have an
             // unwritten marker. The copy creates an initialization history
             // for the destination span even in that case.
             let width = heap
                 .uninitialized_objects
-                .get(destination)
+                .get(&copy.destination)
                 .copied()
                 .unwrap_or(0)
-                .max(*bytes);
+                .max(copy.bytes);
             heap.uninitialized_objects
-                .insert(destination.clone(), width);
+                .insert(copy.destination.clone(), width);
         }
     }
 

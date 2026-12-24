@@ -3404,7 +3404,7 @@ fn representation_copy_initialization(
     inputs: &[CheckedResourceFact],
     caller: &ResourceContext,
     assumptions: &PureFactContext,
-) -> Result<Option<RepresentationCopyRange>, RuntimeError> {
+) -> Result<Option<CopiedInitialization>, RuntimeError> {
     let refusal = || {
         RuntimeError::FunctionContract("memcpy with a possibly uninitialized source requires exact offsets and length and an automatic or heap destination".into())
     };
@@ -3458,11 +3458,13 @@ fn representation_copy_initialization(
             .and_then(|start| start.checked_add(i64::from(bytes)))
             .ok_or_else(refusal)?;
     }
-    Ok(Some(RepresentationCopyRange::Exact {
-        destination: destination.clone(),
-        source: source.clone(),
-        bytes,
-    }))
+    Ok(Some(CopiedInitialization::AsRecorded(
+        RepresentationCopyRange {
+            destination: destination.clone(),
+            source: source.clone(),
+            bytes,
+        },
+    )))
 }
 
 /// A copy whose source is initialized but for unwritten objects at known
@@ -3475,7 +3477,7 @@ fn copy_with_holes(
     source_view: &MemoryRange,
     caller: &ResourceContext,
     assumptions: &PureFactContext,
-) -> Option<RepresentationCopyRange> {
+) -> Option<CopiedInitialization> {
     let bytes = source_view.constant_byte_count()?;
     let unwritten = unwritten_overlap::unwritten_runs_at(memory, source, bytes, assumptions);
     if unwritten.is_empty() {
@@ -3497,7 +3499,7 @@ fn copy_with_holes(
         caller,
         assumptions,
     )
-    .then(|| RepresentationCopyRange::Holes {
+    .then(|| CopiedInitialization::Holes {
         destinations: unwritten_overlap::base_spellings(destination, assumptions),
         bytes,
         unwritten,
