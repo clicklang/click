@@ -883,6 +883,14 @@ fn check_macro_tests(
     });
     for name in tested.chain(read) {
         let name = name.trim();
+        // GCC defines its own macros as the dialect requires, except the ones
+        // it reads from `<stdc-predef.h>`.
+        if name.starts_with("__STDC_")
+            && !name.starts_with("__STDC_IEC_")
+            && name != "__STDC_ISO_10646__"
+        {
+            continue;
+        }
         if let Some(origin) =
             standard_macro_origin(name, |header| click_headers.contains_key(header))
         {

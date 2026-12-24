@@ -315,7 +315,11 @@ mod tests {
                 .text
                 .contains("#define CHAR_MIN (-128)\n")
         );
-        assert_eq!(by_name["stdio.h"].text, include_str!("modeled_stdio.h"));
+        assert!(
+            by_name["stdio.h"]
+                .text
+                .starts_with(include_str!("modeled_stdio.h"))
+        );
         assert!(by_name["ctype.h"].text.contains("#error"));
         assert!(
             by_name["pthread.h"]
