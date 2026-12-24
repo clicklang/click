@@ -841,6 +841,10 @@ pub(super) fn parse_file_items_for_module(
             ImportedCallee::Function(block) => (false, *block),
             ImportedCallee::Tactic(tactic) => (false, tactic.function_block()),
             ImportedCallee::Contract(definition) => {
+                parser.contract_parameter_types.insert(
+                    definition.name().to_string(),
+                    spec_parameter_types(definition.function_block().signature().parameters()),
+                );
                 parser.contract_proof_bindings.insert(
                     definition.name().to_string(),
                     definition.proof_parameters.clone().unwrap_or_default(),
@@ -1344,6 +1348,9 @@ struct Parser {
     /// can tell `name(args)` applying one from other syntax.
     tactic_names: BTreeSet<String>,
     contract_proof_bindings: BTreeMap<String, Vec<ResourceClause>>,
+    /// The parameter types of each named contract. A proof that a function
+    /// meets a contract reads the contract's parameters by name.
+    contract_parameter_types: BTreeMap<String, BinderMap<InterfaceType>>,
     resource_ids: crate::kernel::ResourceBinderIds,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
     /// Inside one, a resource instance name whose block has ended names
@@ -2450,6 +2457,7 @@ impl Parser {
             signature_name: None,
             tactic_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
+            contract_parameter_types: BTreeMap::new(),
             resource_ids: Default::default(),
             at_depth: 0,
             child_slot_identities: BTreeSet::new(),
@@ -3463,6 +3471,10 @@ impl Parser {
             self.contract_resource_binders
                 .entry(name.clone())
                 .or_default();
+            self.contract_parameter_types.insert(
+                name.clone(),
+                spec_parameter_types(definition.function_block().signature().parameters()),
+            );
             self.contract_proof_bindings.insert(
                 name,
                 definition.proof_parameters.clone().unwrap_or_default(),
@@ -6000,7 +6012,10 @@ impl Parser {
                     if self.value_binder_follows(true) {
                         return Err(self.value_binder_refusal(true));
                     }
-                    let resource = self.parse_resource_target(ResourceAccessMode::View)?;
+                    self.uninitialized_memory_allowed = true;
+                    let resource = self.parse_resource_target(ResourceAccessMode::View);
+                    self.uninitialized_memory_allowed = false;
+                    let resource = resource?;
                     if self.peek_ident() == Some("as") {
                         self.position += 1;
                         if !matches!(
@@ -8445,19 +8460,14 @@ impl Parser {
     }
 
     /// `uninitialized(p[a..b])`: memory held with no claim that its bytes
-    /// are initialized. A viewed range is read, so it is always initialized.
+    /// are initialized. A raw view authorizes a snapshot, never a load.
     fn parse_uninitialized_memory_target(
         &mut self,
         access: ResourceAccessMode,
     ) -> Result<ResourceClause, ClickError> {
-        if access == ResourceAccessMode::View {
-            return Err(self.error(
-                "a viewed range is read, so its bytes are initialized: write `views p[a..b]`; `uninitialized(p[a..b])` is for owned memory",
-            ));
-        }
         if !self.uninitialized_memory_allowed {
             return Err(self.error(
-                "`uninitialized(p[a..b])` is accepted only in a function contract's `owns`, `consumes`, or `produces` clause",
+                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause",
             ));
         }
         self.position += 2;
@@ -8472,12 +8482,14 @@ impl Parser {
         if segments.len() > 1 {
             return Ok(ResourceClause::MemoryAggregate { access, segments });
         }
-        Ok(ResourceClause::OwnMemory(
-            segments
-                .into_iter()
-                .next()
-                .expect("resource target parser returns at least one segment"),
-        ))
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("resource target parser returns at least one segment");
+        Ok(match access {
+            ResourceAccessMode::View => ResourceClause::ViewMemory(segment),
+            ResourceAccessMode::Own => ResourceClause::OwnMemory(segment),
+        })
     }
 
     fn parse_named_call_step(
@@ -9796,6 +9808,16 @@ impl Parser {
             Some(names) => self.introduce_execution_target_instances(&ensure, names)?,
             None => Vec::new(),
         };
+        // The proof that a function meets a named contract is written in the
+        // contract's scope.
+        if self.in_pure_theorem
+            && let Ensure::Proposition(SyntaxProposition::PredicateCall { name, .. }) = &ensure
+            && let Some(parameters) = self.contract_parameter_types.get(name).cloned()
+        {
+            for (name, ty) in parameters.iter() {
+                self.names.set_scoped_spec_type(name, Some(*ty));
+            }
+        }
         let proof = self.parse_proof_clause_or_default();
         self.names.end_declaration(scope);
         let proof = proof?;
@@ -10812,7 +10834,25 @@ impl Parser {
         } else {
             Box::default()
         };
-        let arguments = self.parse_call_argument_list()?;
+        // A byte span is shorthand for the three arguments of the ordinary
+        // snapshot function. In particular, old(...) scopes the entire call.
+        let arguments = if name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+            && matches!(
+                &self.tokens[self.position..],
+                [Token::LParen, Token::Ident(_), Token::LBracket, ..]
+            ) {
+            self.expect(Token::LParen)?;
+            let base = self.parse_contract_non_match_primary()?;
+            self.expect(Token::LBracket)?;
+            let lo = self.parse_contract_expression()?;
+            self.expect(Token::DotDot)?;
+            let hi = self.parse_contract_expression()?;
+            self.expect(Token::RBracket)?;
+            self.expect(Token::RParen)?;
+            vec![base, lo, hi]
+        } else {
+            self.parse_call_argument_list()?
+        };
         let arguments = self.observe_integer_arguments(&name, types, arguments)?;
         Ok((name, arguments))
     }
@@ -20759,14 +20799,16 @@ mod integer_quantifier_parser_tests {
 /// element is already at the base, so `p[0].f` designates exactly the
 /// subobject of `p->f`, even when only that field is held. The written
 /// subscripts remain on the surface term. For a displacement, match
-/// the source's widened byte stride and restore the record pointer.
+/// the source's widened byte stride and restore the record pointer. As in
+/// the source, scaling only retypes the pointer: it is no conversion to a
+/// character pointer, which would forget the bounds of `p`.
 fn record_element_address(
     base: ProgramExpression,
     index: ProgramExpression,
     tag: &str,
     width: u32,
 ) -> ProgramExpression {
-    use crate::kernel::program_expression::cast;
+    use crate::kernel::program_expression::{array_data, cast};
     if let ProgramExpression::Value(value) = &index
         && value
             .machine_literal()
@@ -20781,10 +20823,10 @@ fn record_element_address(
         )),
     );
     let bytes = ProgramExpression::Add(
-        Box::new(cast(base, ProgramType::UInt8.ptr())),
+        Box::new(array_data(base, ProgramType::UInt8)),
         Box::new(stride),
     );
-    cast(bytes, ProgramType::struct_type(tag).ptr())
+    array_data(bytes, ProgramType::struct_type(tag))
 }
 
 #[cfg(test)]

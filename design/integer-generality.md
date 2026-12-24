@@ -13,6 +13,10 @@ queries and conversions, wrapping functions and checked laws. See
 [bitwise, shift and division proofs](../mdtests/uintn_word_laws.md)
 for generic and concrete use.
 
+The [typeclass proposal](typeclasses.md#the-machine-integer-families)
+describes how `uintn` and a future `intn` could share range and conversion
+proofs while retaining their own arithmetic rules.
+
 ## Design check
 
 - **Part** — Fast Surface elaboration, generic instantiation and printing.
