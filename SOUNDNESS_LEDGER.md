@@ -1873,3 +1873,4 @@ generated in resource bodies. Speed not measured.
 - 14:26 (real, clock checked; notes 14:12-14:28 ran a few min fast): master still 98b485c2 v98; nightly 51597555142 running on it. Next check-in 17:00 UTC.
 - 14:34 (real): #7865: 191 src lines as pushed (OVER 150), 287 with mid-element fix f32f6aa463 (local). USER must approve (a) one PR of 287 (recommended) or (b) split. Fourteenth item. Row 302 350cc333 Rust 560/560.
 - 14:36 (real): #7833 repair 717371db gate 10,977 ok; nightly + 200 stress until ~16:05; lanes 1, 19 to run it.
+- 14:39 (real): cJSON 30/30: row 302 350cc333, row 72 6854c863. Building #7866 f576fecd, #7827 037be70f, 717371db.
