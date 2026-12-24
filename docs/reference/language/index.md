@@ -4797,7 +4797,8 @@ int32 bounded_increment(int32 x) {
 Contract-level lets are immutable lexical abbreviations. They are visible to
 later clauses in the same function block, including `requires`, `ensures`,
 `owns`, `views`, and region proof blocks. A contract-level let cannot reuse a C
-parameter name or an earlier contract-level let name. Explicit type annotations
+parameter name or an earlier contract-level let name, and cannot be named
+`result`, which the contract already binds. Explicit type annotations
 are checked when the binding is evaluated, and a value that does arithmetic on
 a machine value requires one
 ([Integer specification arithmetic](#integer-specification-arithmetic)).

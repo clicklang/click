@@ -1468,7 +1468,6 @@ struct Parser {
     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
     /// The signature takes precedence over body locals of the same name.
     locals_by_function: BTreeMap<String, FunctionLocals>,
-    current_reference_result: bool,
     /// An unnamed introduction gets its binder from the focused goal
     /// during declaration expansion. Keep bare reference names lexical
     /// until then. Explicit addresses still name their pointer carriers.
@@ -2479,7 +2478,6 @@ impl Parser {
             symbols,
             object_declarations_by_function,
             locals_by_function: BTreeMap::new(),
-            current_reference_result: false,
             implicit_intro: false,
             current_result_interface_type: None,
             names: NameTable::default(),
@@ -5521,9 +5519,13 @@ impl Parser {
         let previous_reference_params = self
             .names
             .replace(NameKind::ReferenceParameter, reference_params);
-        let previous_reference_result = std::mem::replace(
-            &mut self.current_reference_result,
-            signature.returns_reference(),
+        let previous_reference_result = self.names.replace(
+            NameKind::ReferenceResult,
+            signature
+                .returns_reference()
+                .then(|| "result".to_string())
+                .into_iter()
+                .collect(),
         );
         let previous_result_c_type = self
             .current_result_interface_type
@@ -6204,7 +6206,8 @@ impl Parser {
         self.names.object_declarations = previous_objects;
         self.names
             .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.current_reference_result = previous_reference_result;
+        self.names
+            .replace(NameKind::ReferenceResult, previous_reference_result);
         self.current_result_interface_type = previous_result_c_type;
         self.names
             .replace(NameKind::IntegerParameter, previous_integer_params);
@@ -16355,11 +16358,11 @@ impl Parser {
     /// Native parameter and result aliases name their referents.
     fn is_reference_binding(&self, name: &str) -> bool {
         self.names.contains(NameKind::ReferenceParameter, name)
-            || (self.current_reference_result && name == "result")
+            || self.names.contains(NameKind::ReferenceResult, name)
     }
 
     fn reference_binding_carrier(&self, name: &str) -> crate::kernel::BindingName {
-        if self.current_reference_result && name == "result" {
+        if self.names.contains(NameKind::ReferenceResult, name) {
             "result".into()
         } else {
             crate::kernel::BindingName::reference_carrier(name)
