@@ -5144,6 +5144,31 @@ impl PureFactContext {
         self.opaque_domain_covers(origin, value.address(), position, bytes)
     }
 
+    /// A member's coverage claim, `defined(&p->f)`, from the coverage the
+    /// state already has of the same bounds: a held range publishes its own.
+    /// C's member selection reads the same evidence (`subobject_paths`).
+    pub(in crate::kernel) fn knows_member_coverage(&self, claim: &Proposition) -> bool {
+        let Proposition::Predicate { arguments, .. } = claim else {
+            return false;
+        };
+        let Some(ProgramValue::Pointer(origin)) = arguments
+            .first()
+            .and_then(|argument| argument.program_value_native())
+        else {
+            return false;
+        };
+        if let Some([from, to]) = SubobjectBounds::claimed_position(claim) {
+            return self.opaque_domain_covers(origin.address(), from, to, 0);
+        }
+        let Some((start, count, 1)) = SubobjectBounds::covered_range(claim) else {
+            return false;
+        };
+        let Some(bytes) = count.operand_view().word32_constant() else {
+            return false;
+        };
+        self.opaque_domain_covers(origin.address(), &start, &start, bytes)
+    }
+
     /// Coverage evidence that the opaque domain `origin` contains the
     /// `bytes` at `position`, for a pointer at `address` in that domain.
     pub(in crate::kernel) fn opaque_domain_covers(
@@ -5171,7 +5196,9 @@ impl PureFactContext {
                 if !self.bounds_owners_equal(origin, source.address()) {
                     return false;
                 }
-                let covered = if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
+                let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
+                    bytes == 0 && (position == to || self.pointers_known_equal(position, to))
+                } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
                     // A field of the symbolic object these bounds cover is
                     // inside it, by the layout's rule.
                     if crate::kernel::primitives::symbolic_object_covers_field(
