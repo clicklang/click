@@ -1827,3 +1827,4 @@ generated in resource bodies. Speed not measured.
 - 12:24 (real): #7865 ca96700d json-c 8/8, no slowdown; only cJSON left (combined run by lane 1).
 - 12:29 (real): row 302 981c14da: 7 of 9 Rust failures fixed, 2 remain (Adler expansion audits: expansion writes a local address the source did not); lane 20 on it. NOT READY.
 - 12:32 (real): HOLD #7865 (303): refuses linux-rbtree rbtree_insert.click __rb_insert (passes on master); made draft; lane 21 repairs, row 301 rebases on it. RULE: linux-rbtree too before merging anything that changes acceptance.
+- 12:34 (real): #7827 aa3cd84e attacked by lane 21 (540 programs): no new hole; ONE more correct form refused (view nested in a resource, read through equal pointer beside unrelated unwritten buffer); lane 5 asked to fix or document + rbtree.
