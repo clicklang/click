@@ -1829,3 +1829,4 @@ generated in resource bodies. Speed not measured.
 - 12:32 (real): HOLD #7865 (303): refuses linux-rbtree rbtree_insert.click __rb_insert (passes on master); made draft; lane 21 repairs, row 301 rebases on it. RULE: linux-rbtree too before merging anything that changes acceptance.
 - 12:34 (real): #7827 aa3cd84e attacked by lane 21 (540 programs): no new hole; ONE more correct form refused (view nested in a resource, read through equal pointer beside unrelated unwritten buffer); lane 5 asked to fix or document + rbtree.
 - 12:40 (real): #7771 repair NEW HEAD 31d2cd8e (second commit, +27 src lines, fixes snprintf_character_and_percent; total +116/-42 non-test); full checks ~13:45 UTC, then updated text replaces pr7771.md. DO NOT open f58c7a0b.
+- 12:42 (real): #7865 repair found: checks for really-unwritten cells first, else master route; rbtree_insert 28/28; new head after 13 rbtree files + gate; then row 301 rebases.
