@@ -2100,3 +2100,4 @@ generated in resource bodies. Speed not measured.
 - 21:15 (real): lane 21 byte-walk halving (~20 lines) = FOLLOW-UP after #7902, not in it. cJSON on a9274537 ~21:55.
 - 21:16 (real): 309: 4 charon-trial failures also on plain 110ffca7. Internal error "native byte-view cast expects a scalar object pointer operand" on plain master (representation at T=Box<u32>), lane 20 sizes fixes, local only -> user.
 - 21:18 (real): FULL expansion audit on master 1c5aa7f8: 32,871/32,875, only the 4 that #7900 fixes; #7808 raise gap breaks no expansion. Lane 19 on 9f42a064 vs d144cd4a: verdicts 21:45, times 22:15; then 295. Lane 11 master answer ~21:40.
+- 21:21 (real): lane 14: blunt rule holds vs 326+ attacks; two gaps to close (iterated clause, no compiled definitions), 3 own true twins become refusals; approved -> writes it properly on row 72. #7902 gets a 1-line clippy fix, then gate on the final head.
