@@ -225,19 +225,61 @@ fn check_range_initialization(
         }
         // A length known only at the call: every byte from the start to the
         // end of a constant-size object covers it.
-        (None, _) => match (
-            start.offset.as_const(),
-            memory.block_allocation_size(&start.base),
-        ) {
-            (Some(offset), Some(size)) => size
-                .constant_bytes()
-                .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
-                .is_some_and(|rest| {
-                    rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
-                }),
-            _ => false,
-        },
+        (None, _) => {
+            (match (
+                start.offset.as_const(),
+                memory.block_allocation_size(&start.base),
+            ) {
+                (Some(offset), Some(size)) => size
+                    .constant_bytes()
+                    .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
+                    .is_some_and(|rest| {
+                        rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
+                    }),
+                _ => false,
+            }) || each_bounded_byte_is_initialized(
+                memory,
+                point,
+                range,
+                caller,
+                assumptions,
+                check_whole_span,
+            )
+        }
     }
+}
+
+/// A length known only at the call, whose ends the facts bound: each byte the
+/// range can hold passes as a range of its own.
+fn each_bounded_byte_is_initialized(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    range: &MemoryRange,
+    caller: Option<&ResourceContext>,
+    assumptions: &PureFactContext,
+    check_whole_span: bool,
+) -> bool {
+    let Some((first, end)) = super::unwritten_overlap::byte_bounds(range, assumptions) else {
+        return false;
+    };
+    if end.saturating_sub(first) > i64::from(DEFINED_EVIDENCE_ELEMENT_LIMIT) {
+        return false;
+    }
+    let (zero, one) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
+    (first..end).all(|at| {
+        let offset = AddressOffset::add(range.base().offset.clone(), AddressOffset::constant(at));
+        let byte = range.base().with_offset(offset);
+        let byte = MemoryRange::new_with_element_width(byte, &zero, &one, 1);
+        check_range_initialization(
+            memory,
+            point,
+            &byte,
+            None,
+            caller,
+            assumptions,
+            check_whole_span,
+        )
+    })
 }
 
 /// The bytes written, or each `width`-byte element of them written or
