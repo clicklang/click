@@ -1,4 +1,4 @@
-# a fact about a resource folded again needs its name
+# a fact about a resource folded again is refused
 
 The second `r(0)` hides `b`, so it is separate from the cell the first one held, but
 `r(0)` does not say which one is meant. This true fact is refused.

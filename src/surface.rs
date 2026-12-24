@@ -2579,6 +2579,8 @@ pub enum ResourceSubject {
     Emp,
     Instance {
         name: String,
+        /// The declared resource the binder is an instance of.
+        family: String,
         identity: crate::kernel::InstanceId,
         /// `at(point, name)`: the instance as it was held at that recorded
         /// state, for an instance the current state no longer holds.

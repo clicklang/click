@@ -3258,26 +3258,21 @@ for a resource whose body owns one that binds a witness, at any depth
 as a count, `3 of r(0)`, have no order: `unfold(r(0))` takes one out, whose
 witness is a new pointer (`mdtests/one_of_several_units_opens_and_closes.md`).
 
-A `separate`, `contains`, or `viewable` proposition cannot name such a resource
-by its arguments, since they do not say which one it means or what it covers.
-That holds in a proof, contract, predicate, theorem, or body `fact`, and for a
-resource that owns or views one that binds a witness
+A `separate`, `contains`, or `viewable` proposition cannot name such a resource,
+by its arguments or by an instance name, nor a resource that owns or views one.
+Neither says what the resource covers, and a fact about it would still be there
+after it was folded around another pointer
 (`mdtests/a_separation_fact_does_not_outlive_a_refold_rejected.md`,
-`mdtests/a_body_fact_cannot_name_a_resource_that_hides_a_pointer.md`). Name the
-instance instead. A true fact is refused without one
-(`mdtests/one_of_two_equal_resources_contains_what_it_opened_rejected.md`):
+`mdtests/a_named_resource_does_not_keep_a_fact_about_its_nested_pointer.md`).
+This holds in a proof, contract, loop invariant, predicate, theorem, or body
+`fact`, and refuses true facts too
+(`mdtests/one_of_two_equal_resources_contains_what_it_opened_rejected.md`). Open
+the resource and name what it holds:
 
-<!-- verified-example: mdtests/two_named_resources_with_equal_arguments_are_separate.md -->
+<!-- verified-example: mdtests/a_cell_taken_out_of_a_resource_that_hides_its_pointer_is_separate.md -->
 ```click
-int32 f() {
-    consumes s: r(0);
-    consumes t: r(0);
-    ensures result == 1;
-} by {
-    have separate(s, t) by close();
-    step();
-    close();
-}
+let { q: x } = unfold(holds(0));
+have separate(cell(x), memory(*b)) by close();
 ```
 
 A resource parameter serves the same purpose when the packed pointer is already

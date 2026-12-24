@@ -1,4 +1,4 @@
-# a fact about an opened resource needs its name
+# a fact about an opened resource that hides a pointer is refused
 
 Two `r(0)` are held. The one that is opened contains `cell(x)`, but `r(0)` does not
 say which one is meant, so this true fact is refused.
