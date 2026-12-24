@@ -2317,23 +2317,36 @@ void check(struct link* node, struct sized* other) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: check the attempted frame proofs after a pointer overwrite"]
     fn a_preserved_pointer_field_counts_cells_of_the_field_type() {
-        let records = round_trip_records(
-            "stored_pointer_identity_rejects_overwrite_after_call.md",
-            include_str!(
-                "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+        // Both proofs refuse to frame a read across an overwrite. Even
+        // unsuccessful search must name the field's storage in both relations.
+        for (name, text, field) in [
+            (
+                "stored_pointer_identity_rejects_overwrite_after_call.md",
+                include_str!(
+                    "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+                ),
+                "memory(r->next)",
             ),
-        );
-        // The final equality is false. Even the unsuccessful search must
-        // spell the eight-byte field with its original width and carrier.
-        assert!(
-            records.iter().any(|row| {
-                row[2] == "ResourceSeparate"
-                    && row[5] == "smart"
-                    && row[6].contains("memory(r->next)")
-            }),
-            "{records:#?}"
-        );
-        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+            (
+                "a_store_to_a_retained_child_read_is_not_framed.md",
+                include_str!("../../../mdtests/a_store_to_a_retained_child_read_is_not_framed.md"),
+                "memory(n->right)",
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            for relation in ["ResourceSeparate", "ResourceContains"] {
+                assert!(
+                    records.iter().any(|row| {
+                        row[2] == relation && row[5] == "smart" && row[6].contains(field)
+                    }),
+                    "{name}: missing {relation} for {field}: {records:#?}"
+                );
+            }
+            assert!(
+                records.iter().all(|row| row[0] == "same"),
+                "{name}: {records:#?}"
+            );
+        }
     }
 
     #[test]
@@ -3332,6 +3345,43 @@ void increment(uint32* p, int32 done) {
                 "{expected}: {records:#?}"
             );
         }
+    }
+
+    #[test]
+    fn signed_offset_rewrite_replacements_round_trip() {
+        let records = round_trip_records(
+            "signed_offset_replacements.md",
+            r#"
+```click
+theorem literal_offset(i: int64*, x: int64) {
+    requires defined(x - 1i64);
+    requires (x - 1i64) == 4i64;
+    ensures i + (x - 1i64) == i + 4i64 by {
+        rewrite((x - 1i64), 4i64);
+        close();
+    }
+}
+
+theorem sum_offset(i: int64*, x: int64, y: int64) {
+    requires defined(x - 1i64);
+    requires defined(y + 2i64);
+    requires (x - 1i64) == y + 2i64;
+    requires y == 0i64;
+    ensures i + (x - 1i64) == i + (y + 2i64) by {
+        rewrite((x - 1i64), y + 2i64);
+        rewrite(y, 0i64);
+        close();
+    }
+}
+```
+"#,
+        );
+        let rewrites: Vec<_> = records
+            .iter()
+            .filter(|row| row[2] == "condition:AddressEqual" && row[4] == "rewrite")
+            .collect();
+        assert_eq!(rewrites.len(), 3, "{records:#?}");
+        assert!(rewrites.iter().all(|row| row[0] == "same"), "{rewrites:#?}");
     }
 
     #[test]
@@ -5502,6 +5552,85 @@ void check(struct node* node) {
             call[7].contains("((node as (uint8 *)) as (struct node *))"),
             "{call:#?}"
         );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: force frame search on a refused pointer comparison"]
+    fn a_pointer_read_of_an_integer_cell_keeps_its_type_and_rewritten_domain() {
+        // Ask for the opposite comparison to force the frame search to
+        // spell its goals, including the one rewritten through child.
+        let fixture =
+            include_str!("../../../mdtests/a_packed_pointer_cast_keeps_its_complete_word_point.md")
+                .replace(
+                    "have load<uint64 *>(node) ==",
+                    "have load<uint64 *>(node) !=",
+                );
+        let records = round_trip_records("packed.md", &fixture);
+        let goals: Vec<_> = records
+            .iter()
+            .filter(|row| row[7].starts_with("load<uint64*>(node) != "))
+            .collect();
+        assert!(
+            goals
+                .iter()
+                .any(|row| row[7].contains("old(load<uint64*>(node))")),
+            "{records:#?}"
+        );
+        assert!(
+            goals
+                .iter()
+                .any(|row| row[7].contains("with_address(child,")),
+            "{records:#?}"
+        );
+        assert!(goals.iter().all(|row| row[0] == "same"), "{goals:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audit the complete loop and call fixtures"]
+    fn saved_words_and_loop_refusals_round_trip() {
+        for (name, text, needle) in [
+            (
+                "loop.md",
+                include_str!(
+                    "../../../mdtests/a_cast_contract_a_loop_preserves_an_explicit_relationship.md"
+                ),
+                "at(loop(0).head, word) &",
+            ),
+            (
+                "call.md",
+                include_str!(
+                    "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
+                ),
+                "call(copy_word, 0).result &",
+            ),
+            (
+                "model.md",
+                include_str!(
+                    "../../../mdtests/a_model_field_pointer_to_another_struct_fails_the_loop_join.md"
+                ),
+                "as (struct model_node *)) == q",
+            ),
+            (
+                "range.md",
+                include_str!(
+                    "../../../mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md"
+                ),
+                "false == true",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let selected: Vec<_> = lines
+                .iter()
+                .filter(|(_, fact)| fact.contains(needle))
+                .collect();
+            assert!(!selected.is_empty(), "{name}: {lines:#?}");
+            assert!(
+                selected.iter().all(|(outcome, _)| outcome == "same"),
+                "{name}: {selected:#?}"
+            );
+        }
     }
 
     #[test]

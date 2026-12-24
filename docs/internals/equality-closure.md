@@ -397,9 +397,9 @@ class, never the destination type's class. A bare address remains unclassified,
 and unavailable origin evidence cannot supply a class. Loop
 object-class joins and incompatible-access checks remain in force.
 
-A `Bits64` read uses its selected version and numeric cell address,
+A `Bits64` read uses its selected version and structured cell address,
 with an eight-byte producer-width check for named scalar reads. It is a
-separate application sort from pointer reads and int32 values. Equal addresses
+separate application sort from pointer reads and int32 values. Equal pointers
 at that state therefore produce equal words, and the ordinary parent-use
 index propagates that equality through surrounding expressions. Different
 states are not unified by this registration; existing checked frame or
@@ -454,20 +454,19 @@ interface above uses the same closure. `pointer_is_classed` and
 `pointer_spellings` serve pointer-specific consumers.
 
 `terms/reads.rs` identifies an observation by its version point, decoding
-and cell. Scalar, floating-point and algebraic reads and the address of a
-loaded pointer use the numeric cell address, `UInt64Address(address class)`.
-Provenance and bounds use the structured source cell. A slice count
+and cell. Every read uses the structured source cell, that is, the
+class of the pointer it goes through, never its integer address. A slice count
 observes the entire sixteen-byte record. A descriptor that can also name
 a pointer-sized access needs width evidence to enter the four-byte scalar
-index. A numerical comparison of C pointers can therefore identify reads
-of the same kind at the same version. It supplies neither provenance nor
-access rights. Equal pointers have equal numeric addresses by congruence.
+index. A numerical comparison of C pointers therefore identifies no reads: a
+freed block's address can be a later block's, and frames keep the two blocks'
+cells apart, so merging their reads carries a value across a write to one of
+them. Equal pointers have equal numeric addresses by congruence.
 For a displaced address `AddressShift(base, k)`, its numeric observation
-has the equation `UInt64Address(base) + k`. Equal numerical bases therefore
-relate reads of the same field. Regressions include
-`reads_at_equal_addresses_are_equal_without_equal_pointers`,
-`mdtests/pointer_loads_equal_after_late_address_equality.md` and
-`mdtests/pointer_field_loads_equal_after_late_address_equality.md`.
+has the equation `UInt64Address(base) + k`. Regressions include
+`mdtests/equal_addresses_do_not_give_equal_contents.md`,
+`mdtests/a_reused_blocks_contents_are_not_a_freed_pointers.md` and
+`mdtests/pointer_loads_equal_after_late_address_equality.md`.
 
 Term interning and affine decomposition run under the graph mutex and do not
 canonicalize memory or traverse its history. Public scalar and offset equality
@@ -1021,8 +1020,8 @@ uses the graph's explicit loaded-pointer node as the C execution value, its
 constructor, decoder, substitution, provenance, and rendering consumers must
 be reviewed together. The current equality query requires none of that.
 
-Equal addresses at one state imply equal compatible loads. This must hold
-whether the loads were registered before or after the integer address equality, and
+Equal pointers at one state imply equal compatible loads. This must hold
+whether the loads were registered before or after the pointer equality, and
 whether either load already belongs to another explicit class. For example:
 
 ```text
@@ -1037,7 +1036,7 @@ The answer must survive extra facts and all insertion orders. Nested loads
 must obey the same rule without a fixed nesting-depth limit.
 
 For 8-, 16-, 32-, and 64-bit integer reads, a recorded store equation
-`load(M, p) == value` and the integer address equality `p == id` establish
+`load(M, p) == value` and the pointer equality `p == id` establish
 `load(M, id) == value` by ordinary congruence. Registering the read alone
 supplies no cached value. Lowering keeps the read's own term and does not
 respell the address through the equality (lowering is fact-stable,
@@ -2023,8 +2022,8 @@ This does not recover a provenance, bounds, or memory permission from numbers.
 A logical word cast names its address as `$integer-address(bits)`. Registering
 that constructor joins its numeric address to `bits` in the uint64 classes,
 using the existing iterative dependency worklist once per constructor. Byte
-displacements and compatible same-state reads therefore use the same
-classes as the original word. Complete pointer-value applications use the numeric
+displacements therefore use the same classes as the original word. Reads do
+not: they are keyed by the pointer. Complete pointer-value applications use the numeric
 address as one operand, alongside independent provenance and bounds operands;
 integer address equality cannot merge those other operands. Complete-value comparisons whose provenance and
 bounds already match reduce the remaining zero-offset constructor comparison to

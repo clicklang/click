@@ -3874,10 +3874,12 @@ pub(super) fn prepare_indexed_entry_value(
     let lvalue = LValue::memory_with_volatile(address.clone(), value_type, false)
         .with_bounds_of(base)
         .with_access_class(CAccessClass::of_kernel_type(value_type));
-    if state
-        .memory()
-        .may_read_uninitialized_object(&address, width)
-        || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
+    if crate::kernel::functions::read_may_meet_unwritten_object(
+        state.memory(),
+        &address,
+        width,
+        assumptions,
+    ) || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
     {
         return Ok(None);
     }
@@ -4244,7 +4246,7 @@ fn read_retained_lvalue_paths_without_ranges(
                     }]);
                 }
                 let is_external = is_external_memory_pointer(pointer)
-                    || state.memory().requires_explicit_scalar_ownership(pointer)
+                    || state.memory().requires_explicit_read_authority(pointer)
                     || lvalue.provenance.as_ref().is_some_and(|origin| {
                         !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
                             || !lvalue.bounds_known() && lvalue.bounds_owner().is_some()

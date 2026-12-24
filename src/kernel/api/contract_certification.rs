@@ -1052,6 +1052,9 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
             format!("wrong argument count: expected {expected}, got {actual}")
         }
         RuntimeError::MissingReturn => "missing return".to_string(),
+        RuntimeError::AutomaticStorageOwnerMissing { local } => {
+            format!("the lifetime of local `{local}` ends while its complete storage is not owned here; unfold the resource that holds it before its scope ends")
+        }
         RuntimeError::MutexStorageScopeEnd { local, .. } => format!("initialized mutex storage must outlive local `{local}`"),
         RuntimeError::MutexStorageInUse { .. } => "allocation storage still contains an initialized mutex".into(),
         RuntimeError::MutexStorageSeparationRequired { .. } => "requires separation between retired allocation and initialized mutex storage".into(),

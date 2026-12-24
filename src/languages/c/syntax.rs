@@ -3497,9 +3497,10 @@ impl ImportedFunction {
 
     fn with_kernel_static_storage(
         &self,
-        mut function: crate::kernel::ProgramFunction,
+        function: crate::kernel::ProgramFunction,
         include_globals: bool,
     ) -> crate::kernel::ProgramFunction {
+        let mut function = function.with_shared_static_storage(self.shared_static_storage);
         if include_globals {
             function = function
                 .with_global_variables(
@@ -9260,6 +9261,7 @@ impl Parser {
             cpp_virtual: false,
             receiver_calls: Vec::new(),
             program_entry_state: None,
+            shared_static_storage: false,
             callee_static_storage: Vec::new(),
             prelowered_kernel_function: None,
             opaque_exception_constructor: None,

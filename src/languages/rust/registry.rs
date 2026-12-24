@@ -505,10 +505,8 @@ fn compile(
             .trim(),
     );
     let mut env = cargo_environment();
-    env.insert(
-        "RUSTC".into(),
-        sysroot.join("bin/rustc").display().to_string(),
-    );
+    let rustc = sysroot.join("bin/rustc").display().to_string();
+    env.insert("RUSTC".into(), rustc.clone());
     for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
         if let Some(value) = runtime.environment.get(key) {
             env.insert(key.into(), value.clone());
@@ -541,16 +539,17 @@ fn compile(
         ));
     }
     env.insert("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f"));
+    let package = &meta
+        .packages
+        .iter()
+        .find(|p| p.id == root_id)
+        .ok_or("missing root package")?
+        .name;
     let args = unit.arguments(&[
         "build",
         "--lib",
         "--package",
-        &meta
-            .packages
-            .iter()
-            .find(|p| p.id == root_id)
-            .ok_or("missing root package")?
-            .name,
+        package,
         "--locked",
         "--offline",
         "--manifest-path",
@@ -627,7 +626,80 @@ fn compile(
             Message::Other => {}
         }
     }
+    check_configured_cfgs(runtime, root, unit, package, &rustc, &result)?;
     Ok(result)
+}
+
+/// Cargo's configuration can set `--cfg` for every crate it builds. Click
+/// compiles with its own flags, so a setting it did not use would select
+/// source `cargo build` does not compile. Ask Cargo which settings are in
+/// effect, from the selected package's directory; it builds nothing.
+fn check_configured_cfgs(
+    runtime: &Runtime,
+    root: &Path,
+    unit: &CargoUnit,
+    package: &str,
+    rustc: &str,
+    outputs: &Outputs,
+) -> Result<(), String> {
+    let settings = |stdout: Vec<u8>| -> Result<BTreeSet<String>, String> {
+        let text = String::from_utf8(stdout).map_err(|_| "invalid compiler cfg output")?;
+        Ok(text.lines().map(str::to_owned).collect())
+    };
+    let name = |cfg: &str| cfg.split('=').next().unwrap_or_default().to_owned();
+    let mut args: Vec<_> = super::profile::get()
+        .flags
+        .iter()
+        .filter(|flag| !flag.starts_with("--edition="))
+        .cloned()
+        .collect();
+    args.push("--print=cfg".into());
+    // rustc sets these itself and rejects a `--cfg` that names one.
+    let builtin: BTreeSet<_> = settings(runtime.run_rustc(&args, root, LIMITS)?.stdout)?
+        .iter()
+        .map(|cfg| name(cfg))
+        .collect();
+    let mut env = cargo_environment();
+    env.insert("RUSTC".into(), rustc.into());
+    // Printing the settings is an unstable Cargo option.
+    env.insert("RUSTC_BOOTSTRAP".into(), "1".into());
+    let manifest = root.join(&unit.path);
+    let args = [
+        "-Zunstable-options",
+        "rustc",
+        "--print=cfg",
+        "--lib",
+        "--package",
+        package,
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        manifest.to_str().ok_or("invalid Cargo manifest path")?,
+        "--target",
+        TARGET,
+    ]
+    .map(str::to_owned);
+    let directory = manifest.parent().ok_or("missing package root")?;
+    let configured = run_compiler(Path::new("cargo"), &args, directory, &env, LIMITS)
+        .map_err(|e| format!("Cargo could not report its configured rustflags: {e}"))?;
+    let mut compiled: BTreeSet<_> = outputs.cfgs.iter().cloned().collect();
+    for feature in outputs.root_features.iter().flatten() {
+        compiled.insert(format!("feature=\"{feature}\""));
+    }
+    let missing: Vec<_> = settings(configured.stdout)?
+        .into_iter()
+        .filter(|cfg| !builtin.contains(&name(cfg)) && !compiled.contains(cfg))
+        .map(|cfg| format!("`--cfg {cfg}`"))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Cargo's configured rustflags set {}, which Click does not compile with, so the proof \
+         could cover code `cargo build` leaves out; set it from the package's build script with \
+         `cargo::rustc-cfg`, or remove it",
+        missing.join(", ")
+    ))
 }
 
 fn relative_input(root: &Path, path: &Path) -> Result<String, String> {

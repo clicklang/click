@@ -11,6 +11,7 @@ use std::fmt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
+use super::standard_macros::standard_macro_origin;
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -559,7 +560,14 @@ fn expand_source<'a>(
                     active,
                     source_path,
                     line_number,
-                    |condition, name| evaluate_condition(condition, name, macros),
+                    |condition, name| {
+                        // Click's own headers ask what Click defines.
+                        if source_path.starts_with('<') {
+                            Ok(evaluate_condition_for_discovery(condition, macros, false))
+                        } else {
+                            evaluate_condition(condition, name, macros)
+                        }
+                    },
                 )?;
             }
             _ if active == ConditionalTruth::False => {}
@@ -595,6 +603,9 @@ fn expand_source<'a>(
                 continue;
             }
             SourceDirective::SystemInclude(header) => {
+                if !source_path.starts_with('<') {
+                    macros.insert(included_marker(header), MacroDefinition::HeaderGuard);
+                }
                 let modeled = match (target, header.as_str()) {
                     (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
                     (super::target::CTarget::X86_64LinuxUserspace, "stddef.h") => {
@@ -914,6 +925,30 @@ fn defined_truth(defined: bool, may_have_external_macros: bool) -> ConditionalTr
     }
 }
 
+/// Whether `name` is defined here. A standard macro that a compiler defines at
+/// this point and Click leaves out is refused: Click cannot say it is
+/// undefined without selecting a branch the compiler does not.
+fn condition_defines(
+    name: &str,
+    macros: &BTreeMap<String, MacroDefinition>,
+) -> Result<bool, String> {
+    if macros.contains_key(name) {
+        return Ok(true);
+    }
+    match standard_macro_origin(name, |header| macros.contains_key(&included_marker(header))) {
+        Some(origin) => Err(format!(
+            "a conditional cannot test the standard macro `{name}`: {origin}, but Click does not"
+        )),
+        None => Ok(false),
+    }
+}
+
+/// The key that records in a macro table that `<header>` has been read. No
+/// macro can have this name.
+fn included_marker(header: &str) -> String {
+    format!("<{header}>")
+}
+
 fn evaluate_condition(
     condition: &Conditional,
     directive_name: &str,
@@ -929,7 +964,7 @@ fn evaluate_condition(
             "unsupported conditional expression `#{directive_name} {value}`; expected `0` or `1`, or a supported comparison"
         )),
         Conditional::Macro(name) => {
-            if !macros.contains_key(name) {
+            if !condition_defines(name, macros)? {
                 return Ok(ConditionalTruth::False);
             }
             let Some(value) = macros.get(name).and_then(MacroDefinition::object_value) else {
@@ -944,10 +979,10 @@ fn evaluate_condition(
             })
         }
         Conditional::Ifdef(name) | Conditional::Defined(name) => {
-            Ok(defined_truth(macros.contains_key(name), false))
+            Ok(defined_truth(condition_defines(name, macros)?, false))
         }
         Conditional::Ifndef(name) => Ok(negate_truth(defined_truth(
-            macros.contains_key(name),
+            condition_defines(name, macros)?,
             false,
         ))),
         Conditional::Not(condition) => {
@@ -1057,7 +1092,7 @@ fn evaluate_comparison_operand(
             )
         }),
         Conditional::Macro(name) => {
-            if !macros.contains_key(name) {
+            if !condition_defines(name, macros)? {
                 return Ok(0);
             }
             let Some(value) = macros.get(name).and_then(MacroDefinition::object_value) else {
@@ -1071,7 +1106,7 @@ fn evaluate_comparison_operand(
                 )
             })
         }
-        Conditional::Defined(name) => Ok(u64::from(macros.contains_key(name))),
+        Conditional::Defined(name) => Ok(u64::from(condition_defines(name, macros)?)),
         _ => Err(format!(
             "unsupported conditional expression `#{directive_name}`; comparison operands must be literal values or macro names"
         )),
@@ -3413,6 +3448,63 @@ int32 wrong_not_defined_branch(void) { return 0; }
         assert!(expanded.source().contains("int32 not_defined_branch(void)"));
         assert!(!expanded.source().contains("wrong_defined_branch"));
         assert!(!expanded.source().contains("wrong_not_defined_branch"));
+    }
+
+    #[test]
+    fn conditions_refuse_standard_macros_that_click_leaves_out() {
+        let expand = |source: &str| {
+            expand_includes("main.c", &BTreeMap::from([("main.c", source)]))
+                .map(|expanded| expanded.source().to_string())
+                .map_err(|error| error.to_string())
+        };
+        for (header, name) in [
+            ("stdint.h", "INT32_MAX"),
+            ("inttypes.h", "UINT64_MAX"),
+            ("inttypes.h", "PRIuLEAST16"),
+            ("stdbool.h", "bool"),
+            ("limits.h", "PATH_MAX"),
+            ("unistd.h", "_SC_NPROCESSORS_ONLN"),
+            ("unistd.h", "NULL"),
+            ("errno.h", "EACCES"),
+        ] {
+            let test = format!("#ifdef {name}\nint yes;\n#else\nint no;\n#endif\n");
+            // Without the header the name is undefined in C too.
+            assert!(expand(&test).expect(name).contains("int no;"));
+            for test in [
+                test,
+                format!("#ifndef {name}\n#define {name} 1\n#endif\n"),
+                format!("#if {name}\n#endif\n"),
+                format!("#if 1 && !defined({name})\n#endif\n"),
+                format!("#if {name} == 0\n#endif\n"),
+            ] {
+                let error = expand(&format!("#include <{header}>\n{test}")).unwrap_err();
+                assert!(
+                    error.contains(&format!("cannot test the standard macro `{name}`"))
+                        && error.contains(&format!("<{header}>")),
+                    "{test}: {error}"
+                );
+            }
+            // The program's own definition answers the test.
+            let own =
+                format!("#define {name} 1\n#include <{header}>\n#ifdef {name}\nint yes;\n#endif\n");
+            assert!(expand(&own).expect(name).contains("int yes;"));
+        }
+        for name in ["__STDC__", "__STDC_VERSION__", "__LINE__"] {
+            let error = expand(&format!("#ifdef {name}\n#endif\n")).unwrap_err();
+            assert!(
+                error.contains(&format!("standard macro `{name}`")),
+                "{error}"
+            );
+        }
+        // Click defines these, the compiler does not, or they are not standard.
+        let answered = expand(
+            "#include <stdlib.h>\n#include <unistd.h>\n#include <stdlib.h>\n#include <limits.h>\n#include <stdint.h>\n\
+             #if !defined(NULL) || !defined(INT_MAX) || !defined(STDIN_FILENO)\nint wrong;\n#endif\n\
+             #if defined(__cplusplus) || defined(__STDC_NO_ATOMICS__) || defined(__GNUC__) || defined(INT32_LIMIT)\nint wrong;\n#endif\n\
+             #if 0 && defined(INT32_MAX)\nint wrong;\n#endif\n",
+        )
+        .expect("answered conditions");
+        assert!(!answered.contains("wrong"), "{answered}");
     }
 
     #[test]
