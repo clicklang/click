@@ -237,7 +237,7 @@ fn check_range_initialization(
                         rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)
                     }),
                 _ => false,
-            }) || each_bounded_byte_is_initialized(
+            }) || bounded_range_is_initialized(
                 memory,
                 point,
                 range,
@@ -249,9 +249,14 @@ fn check_range_initialization(
     }
 }
 
-/// A length known only at the call, whose ends the facts bound: each byte the
-/// range can hold passes as a range of its own.
-fn each_bounded_byte_is_initialized(
+/// The longest range of bounded length whose bytes are asked about one by one.
+const BOUNDED_RANGE_BYTE_LIMIT: i64 = 64;
+
+/// A length known only at the call, whose ends the facts bound: the longest
+/// range they allow passes, as a call of that constant length would, or each
+/// of its bytes does. Some bytes may be written and others held apart from the
+/// unwritten ones, which no one question covers.
+fn bounded_range_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
@@ -262,24 +267,35 @@ fn each_bounded_byte_is_initialized(
     let Some((first, end)) = super::unwritten_overlap::byte_bounds(range, assumptions) else {
         return false;
     };
-    if end.saturating_sub(first) > i64::from(DEFINED_EVIDENCE_ELEMENT_LIMIT) {
-        return false;
-    }
-    let (zero, one) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
-    (first..end).all(|at| {
+    let passes = |at: i64, bytes: i64| {
+        // A range's bounds are signed 32-bit indices.
+        let Some(bytes) = i32::try_from(bytes)
+            .ok()
+            .and_then(|bytes| u32::try_from(bytes).ok())
+        else {
+            return false;
+        };
         let offset = AddressOffset::add(range.base().offset.clone(), AddressOffset::constant(at));
-        let byte = range.base().with_offset(offset);
-        let byte = MemoryRange::new_with_element_width(byte, &zero, &one, 1);
+        let (zero, bytes) = (
+            KernelTerm::int32_literal(0),
+            KernelTerm::int32_literal(bytes),
+        );
+        let part =
+            MemoryRange::new_with_element_width(range.base().with_offset(offset), &zero, &bytes, 1);
         check_range_initialization(
             memory,
             point,
-            &byte,
+            &part,
             None,
             caller,
             assumptions,
             check_whole_span,
         )
-    })
+    };
+    let length = end.saturating_sub(first);
+    length <= 0
+        || passes(first, length)
+        || (2..=BOUNDED_RANGE_BYTE_LIMIT).contains(&length) && (first..end).all(|at| passes(at, 1))
 }
 
 /// The bytes written, or each `width`-byte element of them written or
