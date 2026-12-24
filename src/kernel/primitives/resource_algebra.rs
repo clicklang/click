@@ -5194,6 +5194,7 @@ impl ResourceContext {
         after: &SymbolicMemory,
         stores_checked: bool,
         caller: Option<(&ResourceContext, &PureFactContext)>,
+        exit: Option<&program_point::PathLink>,
     ) -> Self {
         if !self.has_iterated_facts() || before.diagnostic_identity() == after.diagnostic_identity()
         {
@@ -5211,6 +5212,9 @@ impl ResourceContext {
         // side reads.
         let mut before_side = crate::kernel::intern_memory_ref(before);
         let mut after_side = crate::kernel::intern_memory_ref(after);
+        // Use the call's own edge when it connects these exact endpoints.
+        // A canonical snapshot can have a different, older predecessor.
+        let direct = exit.and_then(|point| point.direct_call_havoc(&before_side, &after_side));
         let unchanged_cell = |pointer: &Address| {
             matches!(
                 (before.cells.get(pointer), after.cells.get(pointer)),
@@ -5226,7 +5230,7 @@ impl ResourceContext {
             } else {
                 &before_side
             };
-            let Some(derivation) = current.derivation() else {
+            let Some(derivation) = direct.clone().or_else(|| current.derivation()) else {
                 break;
             };
             // A seeded run is the stores it stands for, each judged as one.
@@ -5327,6 +5331,9 @@ impl ResourceContext {
                 | MemoryDerivation::ObjectInitializationRecorded { .. }
                 | MemoryDerivation::CellObserved { .. }
                 | MemoryDerivation::CellsForgotten { .. } => {}
+            }
+            if direct.is_some() {
+                break;
             }
             let base = derivation.base().clone();
             if step_after {

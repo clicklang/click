@@ -996,12 +996,12 @@ void inspect(struct cell *slot, struct cell *replacement) {
             (
                 "a_call_result_is_spelled_by_its_call.md",
                 include_str!("../../../mdtests/a_call_result_is_spelled_by_its_call.md"),
-                "old(*statement(0).call(make, 0).result) == 7",
+                "at(statement(0).call(make, 0).effect, statement(0).call(make, 0).result[0]) == 7",
             ),
             (
                 "undeclared_aggregate_call_has_a_separate_copy.md",
                 include_str!("../../../mdtests/undeclared_aggregate_call_has_a_separate_copy.md"),
-                "old(*(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
+                "at(statement(0).call(make_pair, 0).effect, *(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
             ),
         ] {
             let lines = round_trips(name, text);
@@ -3332,6 +3332,43 @@ void increment(uint32* p, int32 done) {
                 "{expected}: {records:#?}"
             );
         }
+    }
+
+    #[test]
+    fn signed_offset_rewrite_replacements_round_trip() {
+        let records = round_trip_records(
+            "signed_offset_replacements.md",
+            r#"
+```click
+theorem literal_offset(i: int64*, x: int64) {
+    requires defined(x - 1i64);
+    requires (x - 1i64) == 4i64;
+    ensures i + (x - 1i64) == i + 4i64 by {
+        rewrite((x - 1i64), 4i64);
+        close();
+    }
+}
+
+theorem sum_offset(i: int64*, x: int64, y: int64) {
+    requires defined(x - 1i64);
+    requires defined(y + 2i64);
+    requires (x - 1i64) == y + 2i64;
+    requires y == 0i64;
+    ensures i + (x - 1i64) == i + (y + 2i64) by {
+        rewrite((x - 1i64), y + 2i64);
+        rewrite(y, 0i64);
+        close();
+    }
+}
+```
+"#,
+        );
+        let rewrites: Vec<_> = records
+            .iter()
+            .filter(|row| row[2] == "condition:AddressEqual" && row[4] == "rewrite")
+            .collect();
+        assert_eq!(rewrites.len(), 3, "{records:#?}");
+        assert!(rewrites.iter().all(|row| row[0] == "same"), "{rewrites:#?}");
     }
 
     #[test]

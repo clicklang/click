@@ -3429,3 +3429,36 @@ int32 count(int32 n) {
 }"#;
     verify_c_sources(click, &[("named.c", c)]).unwrap();
 }
+
+#[test]
+fn loop_with_fallthrough_and_goto_explains_how_to_finish_the_guard() {
+    let sources = [(
+        "scan.c",
+        "int f(int n) { while (n) { goto fail; } return 1; fail: return 0; }",
+    )];
+    let proof = r#"verifying "scan.c";
+int32 f(int32 n) {
+    ensures (n == 0 implies result == 1) and (n != 0 implies result == 0);
+} by {
+    loop {
+        decreases 0;
+        otherwise { finish(); step(); close(); }
+    }
+}"#;
+    let unsplit = proof.replace("otherwise { finish(); step(); close(); }", "");
+    let error = verify_c_sources(&unsplit, &sources).unwrap_err();
+    let message = error.message();
+    assert!(message.contains("multiple continuing exits"), "{message}");
+    assert!(message.contains("otherwise { finish();"), "{message}");
+    assert!(!message.contains("unnamed"), "{message}");
+    assert!(!message.contains("missing exact prerequisite"), "{message}");
+
+    verify_c_sources(proof, &sources).unwrap();
+    for wrong in ["result == 0", "result == 1"] {
+        let claim = proof.replace(
+            "(n == 0 implies result == 1) and (n != 0 implies result == 0)",
+            wrong,
+        );
+        assert!(verify_c_sources(&claim, &sources).is_err());
+    }
+}

@@ -991,6 +991,284 @@
         "start_column": 5,
         "start_line": 3
       }
+    },
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 70,
+            "end_line": 11,
+            "file": "shapes.cpp",
+            "start_column": 51,
+            "start_line": 11
+          },
+          "value": {
+            "kind": "binary",
+            "left": {
+              "field": {
+                "declaration_id": "c:@S@Square@FI@side",
+                "name": "side",
+                "record_declaration_id": "c:@S@Square",
+                "span": {
+                  "end_column": 62,
+                  "end_line": 11,
+                  "file": "shapes.cpp",
+                  "start_column": 58,
+                  "start_line": 11
+                }
+              },
+              "kind": "member_load",
+              "object": {
+                "declaration_id": "c:@S@Square@F@area#I#1@this",
+                "name": "self",
+                "span": {
+                  "end_column": 13,
+                  "end_line": 11,
+                  "file": "shapes.cpp",
+                  "start_column": 9,
+                  "start_line": 11
+                }
+              },
+              "span": {
+                "end_column": 62,
+                "end_line": 11,
+                "file": "shapes.cpp",
+                "start_column": 58,
+                "start_line": 11
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "operator": "add",
+            "right": {
+              "kind": "load",
+              "place": {
+                "declaration_id": "c:shapes.cpp@352@S@Square@F@area#I#1@scale",
+                "name": "scale",
+                "span": {
+                  "end_column": 70,
+                  "end_line": 11,
+                  "file": "shapes.cpp",
+                  "start_column": 65,
+                  "start_line": 11
+                }
+              },
+              "span": {
+                "end_column": 70,
+                "end_line": 11,
+                "file": "shapes.cpp",
+                "start_column": 65,
+                "start_line": 11
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "span": {
+              "end_column": 70,
+              "end_line": 11,
+              "file": "shapes.cpp",
+              "start_column": 58,
+              "start_line": 11
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Square@F@area#I#1",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": true,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Square",
+        "record_name": "Square"
+      },
+      "name": "Square_area",
+      "parameter_type_spellings": [
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Square@F@area#I#1@this",
+          "name": "self",
+          "span": {
+            "end_column": 13,
+            "end_line": 11,
+            "file": "shapes.cpp",
+            "start_column": 9,
+            "start_line": 11
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Square",
+              "is_const": true,
+              "kind": "record",
+              "name": "Square"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:shapes.cpp@352@S@Square@F@area#I#1@scale",
+          "name": "scale",
+          "span": {
+            "end_column": 23,
+            "end_line": 11,
+            "file": "shapes.cpp",
+            "start_column": 14,
+            "start_line": 11
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Square",
+        "area"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 73,
+        "end_line": 11,
+        "file": "shapes.cpp",
+        "start_column": 5,
+        "start_line": 11
+      },
+      "virtual": {
+        "overridden_by": [],
+        "overrides": [
+          {
+            "declaration_id": "c:@S@Shape@F@area#I#1",
+            "name": "Shape_area",
+            "span": {
+              "end_column": 21,
+              "end_line": 5,
+              "file": "shapes.cpp",
+              "start_column": 17,
+              "start_line": 5
+            }
+          }
+        ],
+        "pure": false
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Shape@F@area#I#1",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": true,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Shape",
+        "record_name": "Shape"
+      },
+      "name": "Shape_area",
+      "parameter_type_spellings": [
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Shape@F@area#I#1@this",
+          "name": "self",
+          "span": {
+            "end_column": 21,
+            "end_line": 5,
+            "file": "shapes.cpp",
+            "start_column": 17,
+            "start_line": 5
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Shape",
+              "is_const": true,
+              "kind": "record",
+              "name": "Shape"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:shapes.cpp@147@S@Shape@F@area#I#1@scale",
+          "name": "scale",
+          "span": {
+            "end_column": 31,
+            "end_line": 5,
+            "file": "shapes.cpp",
+            "start_column": 22,
+            "start_line": 5
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Shape",
+        "area"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 51,
+        "end_line": 5,
+        "file": "shapes.cpp",
+        "start_column": 5,
+        "start_line": 5
+      },
+      "virtual": {
+        "overridden_by": [
+          {
+            "declaration_id": "c:@S@Square@F@area#I#1",
+            "name": "Square_area",
+            "span": {
+              "end_column": 13,
+              "end_line": 11,
+              "file": "shapes.cpp",
+              "start_column": 9,
+              "start_line": 11
+            }
+          }
+        ],
+        "overrides": [],
+        "pure": true
+      }
     }
   ],
   "records": [

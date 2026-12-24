@@ -108,10 +108,8 @@ impl Elaborator<'_> {
     pub(super) fn point_inputs(&self) -> PointInputs<'_> {
         PointInputs {
             entry_values: &self.declarations.entry_values,
-            entry_point: self
-                .declarations
-                .entry_state
-                .map(|entry_state| entry_state.program_point()),
+            entry_state: self.declarations.entry_state,
+            current_state: self.declarations.local_type_state,
             retained_states: self.retained_states,
             capture_referenced_names: self.capture_referenced_names.as_deref(),
         }
@@ -585,6 +583,13 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
+        // An Integer theorem parameter can shadow a pointer in the caller's
+        // program bindings. Only an explicit program:: name sees past it.
+        if let SyntaxTerm::Binding(name) = expression
+            && typing.is_integer_binding(name)
+        {
+            return None;
+        }
         if let Some(ty) = self.arithmetic_name_type(expression, typing) {
             return ty.to_kernel_type().subscript_type();
         }

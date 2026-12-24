@@ -5326,8 +5326,16 @@ fn synthesize_surface_atomic_proposition(
         })?,
     );
     if observed.get() {
-        for expression in [&mut surface_left, &mut surface_right] {
-            if !is_integer_observation(expression) {
+        // A literal in an Integer comparison denotes its value at the
+        // comparison's signedness. Keeping the machine suffix instead
+        // would change how the comparison lowers.
+        for (term, expression) in [(left, &mut surface_left), (right, &mut surface_right)] {
+            if let Some(value) = term
+                .written_literal()
+                .and_then(|literal| literal.constant_at(format))
+            {
+                *expression = integer_literal_term(&value.to_integer());
+            } else if !is_integer_observation(expression) {
                 *expression = SyntaxTerm::Call {
                     name: "to_integer".into(),
                     arguments: vec![expression.clone()].into(),
@@ -5643,6 +5651,14 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
             }
         }
         _ => {}
+    }
+}
+
+fn integer_literal_term(value: &num_bigint::BigInt) -> SyntaxTerm {
+    if value.sign() == num_bigint::Sign::Minus {
+        SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral((-value).to_string())))
+    } else {
+        SyntaxTerm::IntegerLiteral(value.to_string())
     }
 }
 
@@ -7955,10 +7971,7 @@ fn raise_kernel_term_dispatch(
                 bound_variables,
             )?
         }
-        Node::IntegerLiteral(value) if value.sign() == num_bigint::Sign::Minus => {
-            SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral((-value).to_string())))
-        }
-        Node::IntegerLiteral(value) => SyntaxTerm::IntegerLiteral(value.to_string()),
+        Node::IntegerLiteral(value) => integer_literal_term(value),
         Node::Variable(variable) if term.ty() == &KernelType::Integer => {
             match folds::binder_name(true, *variable)
                 .or_else(|| bound_variables.get(variable).cloned())
@@ -12043,26 +12056,21 @@ fn synthesize_spelled_point_read(
                 None
             };
         }
-        // A typed word load can select another version than the changed-cell
-        // lookup used by a rewrite. `exact` names this recorded point when
-        // the ordinary typed load would not.
+        // Without an indexed version a load can return the cell's own
+        // stored read, or fall back to the ordinary cell walk. Preserve an
+        // inferred version when that walk selects it: pinning it with exact
+        // would prevent a later address rewrite from reselecting the cell.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
-            && MachineIntegerType::from_program_type(ty).is_some()
+            && let Some(format) = MachineIntegerType::from_program_type(ty)
             && version.is_cell_version()
             && state.program_point().names_exact_read(version)
-            && if matches!(pointer.base, AddressBase::Load(_)) {
-                !selects_at(state, ty)
-            } else {
-                // The memory can hold this cell's own value as it was read at
-                // another point; a plain load then returns that read.
-                MachineIntegerType::from_program_type(ty)
-                    .and_then(|format| {
-                        state
-                            .program_point()
-                            .materialized_word_read(pointer, format)
-                    })
-                    .is_some_and(|held| held != *version)
-            }
+            && (state
+                .program_point()
+                .materialized_word_read(pointer, format)
+                .is_some_and(|held| held != *version)
+                || matches!(pointer.base, AddressBase::Load(_))
+                    && !selects_at(state, ty)
+                    && !unchanged_at(state))
         {
             return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
         }
@@ -13918,7 +13926,7 @@ fn synthesize_element_additions(
                 let index = synthesis_element_index(&address, &origin, width)?;
                 let index = raise_displacement_index(
                     &index,
-                    offset,
+                    Some(offset),
                     parameter_binding,
                     state,
                     bound_variables,
@@ -13932,24 +13940,40 @@ fn synthesize_element_additions(
 
 fn raise_displacement_index(
     index: &pointer_indices::SourceIndex,
-    displacement: &AddressOffset,
+    displacement: Option<&AddressOffset>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let operand = index.operand_view();
-    if matches!(
-        displacement.view(),
-        OffsetView::Int64Scaled { unsigned: true, .. }
-    ) && let Some(read) = pointer_indices::raise_unsigned_wide_read(
-        operand,
-        parameter_binding,
-        state,
-        bound_variables,
-    ) {
+    let scale = displacement.map(AddressOffset::view);
+    if matches!(scale, Some(OffsetView::Int64Scaled { unsigned: true, .. }))
+        && let Some(read) = pointer_indices::raise_unsigned_wide_read(
+            operand,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
         return Some(read);
     }
-    pointer_indices::raise(operand, parameter_binding, state, bound_variables)
+    let mut expression =
+        pointer_indices::raise(operand, parameter_binding, state, bound_variables)?;
+    match scale {
+        Some(OffsetView::Int32Scaled { .. }) => {
+            spell_signed_low_word_operand(operand, &mut expression);
+        }
+        // A rewrite can put an unsigned residue in a signed index. Raise
+        // the arithmetic at its own format, then restore the interpretation
+        // of the displacement. Both wide scales store an int64 coordinate.
+        Some(OffsetView::Int64Scaled {
+            unsigned: false, ..
+        }) if matches!(operand.binary(), Some((MachineIntegerType::UInt64, ..))) => {
+            return synthesize_observation_operand(expression, ProgramType::Int64);
+        }
+        _ => {}
+    }
+    Some(expression)
 }
 
 /// The parameter whose argument is a pointer, naming that pointer's
@@ -14127,24 +14151,14 @@ fn named_element_pointer(
     if pointer == base {
         return Some(SyntaxTerm::ProgramExpression(name));
     }
-    let raise_index = |index: &pointer_indices::SourceIndex, format| {
-        let operand = index.operand_view();
-        if format == Some(MachineIntegerType::UInt64)
-            && let Some(read) = pointer_indices::raise_unsigned_wide_read(
-                operand,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        {
-            return Some(read);
-        }
-        let mut expression =
-            pointer_indices::raise(operand, parameter_binding, state, bound_variables)?;
-        if format == Some(MachineIntegerType::Int32) {
-            spell_signed_low_word_operand(operand, &mut expression);
-        }
-        Some(expression)
+    let raise_index = |index: &pointer_indices::SourceIndex, displacement| {
+        raise_displacement_index(
+            index,
+            displacement,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     };
     let sum = |base: SyntaxTerm, index: SyntaxTerm| match (base, index) {
         (SyntaxTerm::ProgramExpression(base), index)
@@ -14222,7 +14236,7 @@ fn named_element_pointer(
                     if byte_width == i64::from(element_width) =>
                 {
                     let index = pointer_indices::SourceIndex::Shared(index);
-                    let index = raise_index(&index, Some(MachineIntegerType::Int32))?;
+                    let index = raise_index(&index, Some(outer))?;
                     return Some(sum(inner_pointer()?, index));
                 }
                 OffsetView::Int64Scaled {
@@ -14233,8 +14247,7 @@ fn named_element_pointer(
                     let index = pointer_indices::SourceIndex::Shared(
                         pointer_indices::source_index(&index, unsigned),
                     );
-                    let format = unsigned.then_some(MachineIntegerType::UInt64);
-                    let index = raise_index(&index, format)?;
+                    let index = raise_index(&index, Some(outer))?;
                     return Some(sum(inner_pointer()?, index));
                 }
                 _ => {}
@@ -14245,12 +14258,7 @@ fn named_element_pointer(
     if pointer_indices::literal_bits(index.operand_view()) == Some((MachineIntegerType::Int32, 0)) {
         return Some(SyntaxTerm::ProgramExpression(name));
     }
-    let format = match direct_element_displacement(pointer, base).map(AddressOffset::view) {
-        Some(OffsetView::Int32Scaled { .. }) => Some(MachineIntegerType::Int32),
-        Some(OffsetView::Int64Scaled { unsigned: true, .. }) => Some(MachineIntegerType::UInt64),
-        _ => None,
-    };
-    let index = raise_index(&index, format)?;
+    let index = raise_index(&index, direct_element_displacement(pointer, base))?;
     Some(sum(SyntaxTerm::ProgramExpression(name), index))
 }
 
@@ -16203,7 +16211,7 @@ fn synthesize_surface_pointer_expression_routes(
                                displacement: &AddressOffset| {
         raise_displacement_index(
             index,
-            displacement,
+            Some(displacement),
             parameter_binding,
             state,
             bound_variables,

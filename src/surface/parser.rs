@@ -2997,10 +2997,11 @@ impl Parser {
             else {
                 continue;
             };
-            if let Some(block) = function_blocks
-                .iter_mut()
-                .find(|block| !block.is_external() && block.signature().name() == implementation)
-            {
+            // An `extern` contract of a C++ override another source defines
+            // carries the interface too: the definition must keep it.
+            if let Some(block) = function_blocks.iter_mut().find(|block| {
+                (cpp || !block.is_external()) && block.signature().name() == implementation
+            }) {
                 // The importer established the override. Read the base
                 // interface on the derived receiver, just as for methods
                 // with object state. Keep all other types and qualifiers
@@ -10648,8 +10649,9 @@ impl Parser {
     /// Whether `expression` is a value of a Click type whose methods the
     /// parser cannot place, because its type is known only once types are
     /// inferred: a binder, a pure function's result, a constructed value, a
-    /// method's result, or one of those at another point. A C object or a
-    /// resource instance is not: the parser resolves its fields.
+    /// method's result, a slice declaration's selector, or one of those at
+    /// another point. A C object or a resource instance is not: the parser
+    /// resolves its fields.
     fn is_click_valued_receiver(&self, expression: &SyntaxTerm) -> bool {
         match expression {
             SyntaxTerm::Binding(name) => {
@@ -10660,6 +10662,10 @@ impl Parser {
             | SyntaxTerm::AlgebraicConstructor { .. }
             | SyntaxTerm::MethodCall { .. }
             | SyntaxTerm::Call { .. } => true,
+            // A slice declaration named by its selector.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Local(_),
+            )) => name.program_type().is_some_and(|ty| ty.is_slice_pointer()),
             SyntaxTerm::Old(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
@@ -16440,6 +16446,23 @@ impl Parser {
         // Plain bindings do not need any field or array layout queries.
         if !self.has_contract_postfix() {
             return Ok(expression);
+        }
+        // Replay names a shadowed slice by its declaration, e.g.
+        // f.local(5).as_ptr(). Keep that exact binding when projecting it.
+        if let SyntaxTerm::ProgramExpression(
+            slice @ ProgramExpression::Variable(binding @ crate::kernel::BindingName::Local(_)),
+        ) = &expression
+            && binding
+                .program_type()
+                .is_some_and(ProgramType::is_slice_pointer)
+            && let Some(length) = self.take_slice_projection()
+        {
+            let slice = Box::new(slice.clone());
+            expression = SyntaxTerm::ProgramExpression(if length {
+                ProgramExpression::SliceLength(slice)
+            } else {
+                ProgramExpression::SliceData(slice)
+            });
         }
         let mut place_type = self.contract_place_type(&expression);
         let mut box_reference = if let Some(boxed) = self.rust_boxed_record(&expression) {

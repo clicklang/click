@@ -1260,6 +1260,27 @@ impl PathLink {
         )
     }
 
+    /// The actual call write when it alone takes the caller's memory to
+    /// the returned memory. Interning can give either endpoint a different
+    /// derivation, including the seeding of unrelated entry cells.
+    pub(super) fn direct_call_havoc(
+        &self,
+        before: &SharedMemory,
+        after: &SharedMemory,
+    ) -> Option<Arc<MemoryDerivation>> {
+        let [effect] = &*self.predecessors() else {
+            return None;
+        };
+        if !effect.is_call_effect() || self.steps().is_some() {
+            return None;
+        }
+        let log = effect.steps()?;
+        (log.produced == *after
+            && log.step.base() == before
+            && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
+        .then(|| log.step.clone())
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
@@ -3055,9 +3076,11 @@ impl ProgramPoint {
         format: MachineIntegerType,
     ) -> Option<Self> {
         let held = self.seen_memory().memory().known_retained_value(cell)?;
-        let (held_format, word) = held.written_machine()?;
-        let (point, address, _) = word.written_input_view().written_read_point()?;
-        (held_format == format && address == *cell).then(|| point.clone())
+        let (_, word) = held.written_machine()?;
+        let (point, address, kind) = word.written_input_view().written_read_point()?;
+        // Signed and unsigned 64-bit words share the same Bits64 read.
+        (LoadKind::of_type(format.program_type()) == Some(kind) && address == *cell)
+            .then(|| point.clone())
     }
 
     pub fn ordinary_typed_version(

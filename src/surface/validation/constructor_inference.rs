@@ -491,6 +491,12 @@ impl ConstructorTypes {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::ReferenceCarrier(referent),
             )) => self.program.borrow().get(referent.named()?),
+            // A declaration named by its selector has its declared type.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Local(_),
+            )) => name
+                .program_type()
+                .map(|ty| ClickType::Program(InterfaceType::from(ty))),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),

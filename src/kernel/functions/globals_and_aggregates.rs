@@ -87,6 +87,7 @@ enum StaticContents<'a> {
 }
 
 struct StaticObject<'a> {
+    shared: bool,
     kernel_name: &'a BindingName,
     source_name: &'a str,
     constant: bool,
@@ -106,6 +107,7 @@ fn install_static_object(
 ) {
     use StaticContents::*;
     let StaticObject {
+        shared,
         kernel_name,
         source_name,
         constant,
@@ -142,11 +144,12 @@ fn install_static_object(
     };
     if !state.memory().has_block(&slot.base) {
         stage_static_storage(
-            state.memory().clone().with_classed_block_or_read_only(
+            state.memory().clone().with_static_block(
                 slot.base.clone(),
                 declared_class(),
                 bytes,
                 constant,
+                shared,
             ),
             state,
             staged,
@@ -279,11 +282,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, global.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_classed_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
                     global.declared_class(),
                     global.program_type().byte_width(),
                     global.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -340,6 +344,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.name(),
                 constant: object.is_constant(),
@@ -356,6 +361,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -372,6 +378,7 @@ fn initialize_program_function_globals_with(
             None,
             || object.declared_class.clone(),
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -388,10 +395,12 @@ fn initialize_program_function_globals_with(
         register_block_alignment(&slot.base, static_local.program_type().abi_alignment());
         if !state.memory().has_block(&slot.base) {
             stage_static_storage(
-                state.memory().clone().with_block_or_read_only(
+                state.memory().clone().with_static_block(
                     slot.base.clone(),
+                    None,
                     static_local.program_type().byte_width(),
                     static_local.is_constant(),
+                    function.shared_static_storage,
                 ),
                 &mut state,
                 &mut staged,
@@ -454,6 +463,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -470,6 +480,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),
@@ -486,6 +497,7 @@ fn initialize_program_function_globals_with(
             Some(function.name()),
             || None,
             StaticObject {
+                shared: function.shared_static_storage,
                 kernel_name: object.kernel_name(),
                 source_name: object.source_name(),
                 constant: object.is_constant(),

@@ -2588,16 +2588,6 @@ fn execute_step_from_frontier_position_selecting_path(
     let mut loop_return_transitions = Vec::new();
     if matches!(loop_step_policy, LoopStepPolicy::ApplyVerifiedRule)
         && transitions.len() > 1
-        && transitions
-            .iter()
-            .filter(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. }
-                )
-            })
-            .count()
-            == 1
         && transitions.iter().all(|transition| {
             matches!(
                 transition.outcome,
@@ -2608,15 +2598,39 @@ fn execute_step_from_frontier_position_selecting_path(
             )
         })
     {
-        let (returned, continuing): (Vec<_>, Vec<_>) =
-            transitions.into_iter().partition(|transition| {
-                matches!(
-                    transition.outcome,
-                    StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
-                )
-            });
-        transitions = continuing;
-        loop_return_transitions = returned;
+        // A jump is a live continuation too. Facts on the normal exit
+        // (including its iteration count) are not prerequisites at entry.
+        let mut fallthrough = 0;
+        let mut jumps = 0;
+        for transition in &transitions {
+            match transition.outcome {
+                StatementOutcome::Normal(_) => fallthrough += 1,
+                StatementOutcome::Jump { .. } => jumps += 1,
+                _ => {}
+            }
+        }
+        let continuing_count = fallthrough + jumps;
+        if loop_index.is_some() && jumps > 0 && continuing_count > 1 {
+            let guidance = if fallthrough == 1 && jumps == 1 {
+                "Execution can fall through or jump to a label. Use `otherwise { finish(); ... }` to prove the false-guard path separately."
+            } else {
+                "The loop can jump to different labels. Prove the outgoing paths separately."
+            };
+            return Err(ClickError::new(format!(
+                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` has multiple continuing exits. {guidance}"
+            )));
+        }
+        if continuing_count == 1 {
+            let (returned, continuing): (Vec<_>, Vec<_>) =
+                transitions.into_iter().partition(|transition| {
+                    matches!(
+                        transition.outcome,
+                        StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+                    )
+                });
+            transitions = continuing;
+            loop_return_transitions = returned;
+        }
     }
     let multiple_terminal_outcomes = transitions.len() > 1
         && transitions.iter().all(|transition| {
