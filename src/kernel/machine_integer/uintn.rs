@@ -16,6 +16,14 @@ pub enum Operator {
     Add,
     Subtract,
     Multiply,
+    And,
+    Or,
+    Xor,
+    Complement,
+    ShiftLeft,
+    ShiftRight,
+    Divide,
+    Remainder,
 }
 
 impl Operator {
@@ -35,6 +43,14 @@ impl Operator {
             Self::Add => "add",
             Self::Subtract => "subtract",
             Self::Multiply => "multiply",
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Xor => "xor",
+            Self::Complement => "complement",
+            Self::ShiftLeft => "shift_left",
+            Self::ShiftRight => "shift_right",
+            Self::Divide => "divide",
+            Self::Remainder => "remainder",
         }
     }
 
@@ -51,6 +67,14 @@ impl Operator {
             "add" => Self::Add,
             "subtract" => Self::Subtract,
             "multiply" => Self::Multiply,
+            "and" => Self::And,
+            "or" => Self::Or,
+            "xor" => Self::Xor,
+            "complement" => Self::Complement,
+            "shift_left" => Self::ShiftLeft,
+            "shift_right" => Self::ShiftRight,
+            "divide" => Self::Divide,
+            "remainder" => Self::Remainder,
             _ => return None,
         };
         Some((op, parameter))
@@ -62,7 +86,17 @@ impl Operator {
             Self::Bits | Self::Modulus | Self::Max => (Vec::new(), KernelType::Integer),
             Self::Exact | Self::Wrap | Self::Literal => (vec![KernelType::Integer], word),
             Self::Observe => (vec![word], KernelType::Integer),
-            Self::Add | Self::Subtract | Self::Multiply => (vec![word.clone(), word.clone()], word),
+            Self::Complement => (vec![word.clone()], word),
+            Self::Add
+            | Self::Subtract
+            | Self::Multiply
+            | Self::And
+            | Self::Or
+            | Self::Xor
+            | Self::ShiftLeft
+            | Self::ShiftRight
+            | Self::Divide
+            | Self::Remainder => (vec![word.clone(), word.clone()], word),
         };
         PureFunctionSignature::new(
             format!("{}{}/{parameter}", Self::PREFIX, self.tag()),

@@ -1,6 +1,67 @@
 use super::*;
 use crate::kernel::{AlgebraicType, Variable, VerificationSession};
 
+#[test]
+fn each_of_the_sixty_four_bit_assignments_can_refute_an_identity() {
+    let _session = VerificationSession::enter();
+    let ty = KernelType::Algebraic(AlgebraicType::parameter("T".to_owned()));
+    let call = |op: Op, args| KernelTerm::call(&op.signature("T").unwrap(), args).unwrap();
+    let inputs: Vec<_> = (0..7)
+        .map(|i| KernelTerm::variable(ty.clone(), Variable(110 + i)))
+        .collect();
+    let zero = call(Op::Literal, vec![KernelTerm::integer_literal(0.into())]);
+    let and = |x, y| call(Op::And, vec![x, y]);
+    // For this particular assignment the conjunction has a one. Omitting
+    // any combination of columns would falsely prove a word equality.
+    for assignment in 0..64 {
+        let conjunction = inputs[..6]
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                if (assignment >> i) & 1 == 1 {
+                    x.clone()
+                } else {
+                    call(Op::Complement, vec![x.clone()])
+                }
+            })
+            .reduce(and)
+            .unwrap();
+        assert_eq!(
+            bits::equal_at_every_position(&conjunction, &zero, &[], "T"),
+            Some(false),
+            "assignment {assignment}"
+        );
+    }
+    let seventh = inputs.into_iter().reduce(and).unwrap();
+    assert_eq!(
+        bits::equal_at_every_position(&seventh, &zero, &[], "T"),
+        None
+    );
+}
+
+#[test]
+fn powers_keep_their_count_and_never_become_negative_coefficients() {
+    let _session = VerificationSession::enter();
+    let literal = |n: u8| {
+        KernelTerm::call(
+            &Op::Literal.signature("T").unwrap(),
+            vec![KernelTerm::integer_literal(n.into())],
+        )
+        .unwrap()
+    };
+    for count in 0..=126 {
+        assert_eq!(scale(&literal(count), "T"), Poly::constant(1_i128 << count));
+    }
+    let last = literal(127);
+    assert_eq!(scale(&last, "T"), Poly::atom(Atom::Power(last.id())));
+    for n in 0..=u8::MAX {
+        let actual = power_of_two(&literal(n), "T");
+        let expected = (0..8).find(|&k| n == 1 << k).map(ShiftCount::Literal);
+        assert_eq!(actual, expected);
+        assert_eq!(power_of_two(&literal(n), "U"), None);
+    }
+}
+
 /// Independently check both directions of the carry rule, including
 /// negated comparisons. In particular equality at M is a carry and a
 /// sum equal to the left word has no carry.
@@ -92,4 +153,51 @@ fn selected_comparisons_agree_with_byte_addition() {
         }
     }
     assert!(proved.iter().all(|&n| n > 0), "{proved:?}");
+}
+
+#[test]
+fn observed_division_needs_the_same_operation_operands_and_nonzero_divisor() {
+    let _session = VerificationSession::enter();
+    let ty = KernelType::Algebraic(AlgebraicType::parameter("T".to_owned()));
+    let x = KernelTerm::variable(ty.clone(), Variable(1004));
+    let y = KernelTerm::variable(ty.clone(), Variable(1005));
+    let z = KernelTerm::variable(ty, Variable(1006));
+    let call = |op: Op, args| KernelTerm::call(&op.signature("T").unwrap(), args).unwrap();
+    let observe = |a: &KernelTerm| call(Op::Observe, vec![a.clone()]);
+    let nonzero = |a: &KernelTerm, truth| Comparison {
+        left: observe(a),
+        right: KernelTerm::integer_literal(0.into()),
+        op: Relation::NotEqual,
+        truth,
+    };
+    use Arithmetic::{TruncatingQuotient as Q, TruncatingRemainder as R};
+    for (op, good, bad) in [(Op::Divide, Q, R), (Op::Remainder, R, Q)] {
+        let actual = observe(&call(op, vec![x.clone(), y.clone()]));
+        for (operator, a, b, valid) in [
+            (good, &x, &y, true),
+            (bad, &x, &y, false),
+            (good, &x, &z, false),
+            (good, &z, &y, false),
+            (good, &y, &x, false),
+        ] {
+            let exact_result =
+                KernelTerm::integer_operation(operator, vec![observe(a), observe(b)]).unwrap();
+            let mut goal = Comparison {
+                left: actual.clone(),
+                right: exact_result,
+                op: Relation::Equal,
+                truth: true,
+            };
+            for _ in 0..2 {
+                assert_eq!(exact(&goal, &[nonzero(&y, true)], "T") == Some(true), valid);
+                assert_ne!(exact(&goal, &[], "T"), Some(true));
+                assert_ne!(exact(&goal, &[nonzero(&z, true)], "T"), Some(true));
+                assert_ne!(exact(&goal, &[nonzero(&y, false)], "T"), Some(true));
+                goal.truth = false;
+                assert_ne!(exact(&goal, &[nonzero(&y, true)], "T"), Some(true));
+                goal.truth = true;
+                std::mem::swap(&mut goal.left, &mut goal.right);
+            }
+        }
+    }
 }

@@ -194,6 +194,9 @@ impl Hash for RetainedMachineVariable {
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+/// The byte distance between two pointers of different origins fits in
+/// `ptrdiff_t`: what `defined(q - p)` states beyond `same_allocation(q, p)`.
+pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
@@ -207,6 +210,7 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
+        POINTER_DISTANCE_PREDICATE_NAME => Some("defined"),
         _ => FunctionContract::surface_name_from_predicate(name)
             .or_else(|| (!name.starts_with("__click_")).then_some(name)),
     }
