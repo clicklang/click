@@ -764,3 +764,27 @@ fn an_import_verified_for_another_c_target_is_refused() {
     assert!(error.contains("cannot import it"), "{error}");
     fs::remove_dir_all(root).unwrap();
 }
+
+/// An imported sidecar has the target its own imports select, not one that
+/// another import of the entry selects.
+#[test]
+fn an_import_has_only_the_c_target_its_own_imports_select() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::write(root.join("click.project.json"), "{}").unwrap();
+    let kernel = "target \"x86_64-unknown-linux-gnu\";\nmode \"kernel\";\n";
+    fs::write(root.join("kernel.click"), kernel).unwrap();
+    let entry = "import \"a.click\";\nimport \"kernel.click\";\n";
+    fs::write(root.join("b.click"), entry).unwrap();
+    for (import, refused) in [("", true), ("import \"kernel.click\";\n", false)] {
+        let library = format!("{import}theorem t() {{ ensures 0 == 0; }}\n");
+        fs::write(root.join("a.click"), library).unwrap();
+        match read_click_project(&root.join("b.click"), entry) {
+            Ok(_) => assert!(!refused, "{import}"),
+            Err(error) => assert!(
+                refused && error.contains("`a.click` is verified for the C target"),
+                "{import}: {error}"
+            ),
+        }
+    }
+}
