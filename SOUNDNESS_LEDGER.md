@@ -1716,3 +1716,4 @@ generated in resource bodies. Speed not measured.
 - 08:08 (real): 6db655fe WITHDRAWN by lane 5: refused two correct programs (unfold a linked list; struct copy from viewed `q[0..n]`) beside an unwritten range; fixed locally, v93, pushes after #7855. Clippy error on master (scaling test, #7830): lane 16 adds the one-line fix to its waiting branch.
 - 08:11 (real): rows 46/95: lane 5 rework removes none of the `defined` proof lines; false programs fixed at 2f1bb483; lane 13 now prototypes a clause boundary (`data[0..len]` plain, rest `uninitialized`). Row 301 plain form still accepted on 6db655fe: lane 5 checks.
 - 08:12 (real): MERGED #7861 (row 299, version 87). Next #7857 (90).
+- 08:13 (real): lane 28 (local 9c3b2eed, v94; gate rerunning): k6 and k4 refused only with rows 160 AND 72 together; the second to land adds k6 as a must-fail mdtest.
