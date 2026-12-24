@@ -1767,3 +1767,4 @@ generated in resource bodies. Speed not measured.
 - 09:52 (real): row 244 trial 73024857: cJSON 27/27 and 30/30 with newer proof files. Left: json-c+rbtree (lane 19), owned-string timing, audit (lane 9).
 - 09:54 (real): row 244 timing settled: owned-string +0.2% (noise before), arena up to ~3% (noise-level), rbtree same. Left: lane 19 (rbtree, json-c); lane 9 merges master, keeps v101, finishes PR text.
 - 09:56 (real): row 302 (lane 20): works on all attacks but ~300 source lines (40 unit test) -> NEEDS THE USER, not standing approval. Plain 97-line version broke 6 mdtests + 3 rbtree. Rule: proof-bound pointer kept apart from never-addressed local unless Click text writes `&name`; unproved assumption, lane 24 attacks. v106. No proof edits. Gate + nightly running.
+- 09:57 (real): #7827 rework 9b6fee7f: Rust 559/560, nothing regressed. Lane 11 idle; next lane 7 combined head, lane 20.
