@@ -28,7 +28,8 @@ causes older than #7529. They are not addressed here:
   `insert_flip_double`, `insert_flip_mirrored_double`: `rewrite` no longer finds
   `address(parent) & 1u64` in the goal.
 
-Not run: `scripts/check.sh`, unit tests and clippy. No file they build changes.
+Not run: `scripts/check.sh`, unit tests and clippy. The unit tests that read this
+folder load `rbtree.click`, and none names one of the seven changed files.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
