@@ -8309,23 +8309,26 @@ impl ResourceContext {
         size: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        // What an owner lets one observe is that owner's own bytes.
-        let independent = |entry: ResourceEntryId| {
-            !self.storage.supported_by.contains_key(&entry)
-                && !self
-                    .storage
-                    .support_occurrence_by_projection
-                    .contains_key(&entry)
-        };
         let Some((owner, owned)) =
             self.owned_memory_member_covering_access(object, size, assumptions)
         else {
             return false;
         };
-        if owner == supplier || !independent(owner) || !independent(supplier) {
+        // What an owner lets one observe is that owner's own bytes.
+        let source = |entry: ResourceEntryId| {
+            let storage = &self.storage;
+            match storage.support_occurrence_by_projection.get(&entry) {
+                Some(occurrence) => storage.entry_by_occurrence.get(occurrence).copied(),
+                None => (!storage.supported_by.contains_key(&entry)).then_some(entry),
+            }
+        };
+        let Some(source_entry) = source(supplier) else {
+            return false;
+        };
+        if source(owner) != Some(owner) || source_entry == owner {
             return false;
         }
-        let read = self.fact(supplier);
+        let read = self.fact(source_entry);
         read.is_own()
             || read.memory_range().is_some_and(|range| {
                 [[owned, range], [range, owned]]

@@ -3623,7 +3623,7 @@ mod compact_index_read_tests {
             ExecutionFacts::new(),
             Vec::new(),
             &PureFactContext::new(),
-            false,
+            false.into(),
             false,
             None,
             None,
