@@ -25,7 +25,7 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let bases = base_spellings(range.base(), assumptions);
-    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, None, assumptions))
+    objects.any(|(object, size)| object_may_meet(&bases, range, object, size, assumptions))
 }
 
 fn object_may_meet(
@@ -33,18 +33,16 @@ fn object_may_meet(
     range: &MemoryRange,
     object: &Address,
     size: u32,
-    // The bytes of a single read; a clause's range may span elements.
-    read: Option<u32>,
     assumptions: &PureFactContext,
 ) -> bool {
-    bases.iter().any(|base| {
-        object.base == base.base
-            && object.object_base() == base.object_base()
-            && !read.is_some_and(|bytes| {
-                apart_in_every_element(&object.offset, size, &base.offset, bytes)
-            })
-            && !proven_apart(base, range, object, size, assumptions)
-    })
+    same_root(bases, object).any(|base| !proven_apart(base, range, object, size, assumptions))
+}
+
+/// The spellings that name `object`'s own pointer.
+fn same_root<'a>(bases: &'a [Address], object: &Address) -> impl Iterator<Item = &'a Address> {
+    bases
+        .iter()
+        .filter(|base| object.base == base.base && object.object_base() == base.object_base())
 }
 
 /// Whether a read of `width` bytes at `pointer` may meet an unwritten object,
@@ -57,14 +55,49 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     assumptions: &PureFactContext,
 ) -> bool {
     let mut read = None;
-    memory.any_unwritten_object_meets(pointer, width, |object, size| {
+    memory.any_unwritten_object_meets(pointer, width, |object, size, by_spelling| {
         let (bases, range) = read.get_or_insert_with(|| {
             let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
             let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
             (base_spellings(pointer, assumptions), range)
         });
-        object_may_meet(bases, range, object, size, Some(width), assumptions)
+        // Spellings are equal, so one of them past the object settles it.
+        let mut placed = same_root(bases, object).peekable();
+        if placed.peek().is_some() {
+            return !placed.any(|base| {
+                apart_in_every_element(&object.offset, size, &base.offset, width)
+                    || proven_apart(base, range, object, size, assumptions)
+            });
+        }
+        // Missing an equality is no proof that two pointers differ, so only
+        // separate storage keeps the read out. An object of unknown length
+        // has no range to show separate.
+        if i32::try_from(size).is_err() {
+            return by_spelling;
+        }
+        !separate_from_object(object, size, pointer, width, assumptions)
     })
+}
+
+fn separate_from_object(
+    object: &Address,
+    size: u32,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (first, end) = (
+        KernelTerm::int32_literal(0),
+        KernelTerm::int32_literal(size),
+    );
+    let object = MemoryRange::new_with_element_width(object.clone(), &first, &end, 1);
+    crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence(
+        &object,
+        pointer,
+        width,
+        assumptions,
+    )
+    .is_some()
 }
 
 /// Whether the facts place a read at `pointer` in a local or heap block that
