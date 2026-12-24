@@ -1884,3 +1884,4 @@ generated in resource bodies. Speed not measured.
 - 15:04 (real): #7866 f576fecd cJSON 30/30 (lane 1). ALL CHECKS DONE; waits only for user yes on proof edit (and cJSON repair on master first).
 - 15:07 (real): #7827 037be70f Rust 560/560. Left cJSON (building), lane 26/21 attacks. Lane 11 next: 305 e2c0e29f, then f32f6aa4.
 - 15:28 (real): row 302 350cc333 last expansion check passed; ALL CHECKS DONE.
+- 15:30 (real): cJSON 30/30: #7827 037be70f (no slowdown), #7833 repair 717371db. Lane 1 running one combined build of all waiting heads.
