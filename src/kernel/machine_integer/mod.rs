@@ -37,6 +37,7 @@ pub mod identity;
 pub(crate) mod modular;
 pub mod range;
 pub mod representation;
+pub mod uintn;
 pub(in crate::kernel) mod wide_spec;
 
 #[cfg(test)]

@@ -329,6 +329,7 @@ impl Parser {
     ) -> Result<SyntaxTerm, ClickError> {
         match ty {
             ClickType::Integer => Ok(SyntaxTerm::IntegerContext(Box::new(expression))),
+            ClickType::Parameter(name) => machine_context::annotate_parameter(&name, expression),
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
                 machine_context::annotate_in_scope(ty, expression, &|term| {
                     self.machine_operand_type(term)

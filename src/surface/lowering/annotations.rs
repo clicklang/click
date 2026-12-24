@@ -784,7 +784,8 @@ fn contract_expression_is_algebraic(
         SyntaxTerm::ResourceField(access) => {
             matches!(access.click_type, Some(ClickType::Algebraic(_)))
         }
-        SyntaxTerm::Package { .. }
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(_), _)
+        | SyntaxTerm::Package { .. }
         | SyntaxTerm::TypeValue(_)
         | SyntaxTerm::TypeOf(_)
         | SyntaxTerm::AlgebraicConstructor { .. }

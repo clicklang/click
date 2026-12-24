@@ -138,6 +138,13 @@ fn can_check_integer_at_instantiation(ty: InterfaceType) -> bool {
         || matches!(ty, InterfaceType::Parameter(name) if name.algebraic_type().is_parameter())
 }
 
+// A rigid parameter is checked against its lexical bound by the
+// algebraic validator. This scalar pass has no access to those bounds,
+// just as for a program carrier in can_check_integer_at_instantiation.
+fn can_observe_algebraic_integer(application: &AlgebraicTypeApplication) -> bool {
+    application.rigid || (application.name() == "Nat" && application.arguments().is_empty())
+}
+
 pub(super) fn validate_proposition_expression_types(
     proposition: &SyntaxProposition,
     variables: &BinderMap<InterfaceType>,
@@ -1219,6 +1226,10 @@ fn spec_value_matches_click_type(actual: &SpecValueType, expected: &ClickType) -
         (SpecValueType::Function(actual), expected @ ClickType::Function { .. }) => {
             actual == expected
         }
+        (
+            SpecValueType::Scalar(Some(InterfaceType::Parameter(actual))),
+            ClickType::Parameter(name),
+        ) => actual.name() == name,
         (SpecValueType::Scalar(None), ClickType::Program(_)) => true,
         (SpecValueType::Scalar(Some(actual)), ClickType::Program(expected)) => {
             click_types_compatible(*actual, *expected)
@@ -1447,6 +1458,11 @@ impl ScopedSpecTypes<'_> {
             return Ok(SpecValueType::Function(ty));
         }
         match expression {
+            // The declaration validator checks the operands. Preserve
+            // the parameter for a typed binding and its uses in the body.
+            SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(_), _) => {
+                Ok(SpecValueType::Scalar(Some(*ty)))
+            }
             SyntaxTerm::MachineContext(ty, value) => {
                 machine_context::check(*ty, value, |operand| {
                     let actual = self
@@ -1740,7 +1756,7 @@ impl ScopedSpecTypes<'_> {
                 let argument_type = self.infer(argument, false)?;
                 match argument_type {
                     SpecValueType::Algebraic(application)
-                        if application.name() == "Nat" && application.arguments().is_empty() =>
+                        if can_observe_algebraic_integer(&application) =>
                     {
                         Ok(SpecValueType::Integer)
                     }
@@ -3091,7 +3107,7 @@ fn infer_spec_value_type(
             if let SpecValueType::Algebraic(application) =
                 infer_spec_value_type(argument, variables, click_functions, context)?
             {
-                if application.name() == "Nat" && application.arguments().is_empty() {
+                if can_observe_algebraic_integer(&application) {
                     return Ok(SpecValueType::Integer);
                 }
                 return Err(ClickError::new(
@@ -3790,6 +3806,7 @@ pub(super) fn infer_contract_expression_type(
         return Ok(Some(value_type));
     }
     match expression {
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(_), _) => Ok(None),
         SyntaxTerm::MachineContext(ty, _) => {
             infer_scoped_spec_value_type(
                 expression,
@@ -4099,7 +4116,7 @@ pub(super) fn infer_contract_expression_type(
                 if let SpecValueType::Algebraic(application) =
                     infer_spec_value_type(argument, variables, click_functions, context)?
                 {
-                    return if application.name() == "Nat" && application.arguments().is_empty() {
+                    return if can_observe_algebraic_integer(&application) {
                         Ok(None)
                     } else {
                         Err(ClickError::new(

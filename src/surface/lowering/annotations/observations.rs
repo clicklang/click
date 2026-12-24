@@ -50,6 +50,9 @@ impl Elaborator<'_> {
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
+        if let SyntaxTerm::MachineContext(ty, _) = operand {
+            return Ok(Some(machine_context::rigid_type(*ty)));
+        }
         integer_inference::infer(operand, integer_inference::Context::Value, &|leaf| {
             self.observed_leaf_type(leaf, typing)
         })
