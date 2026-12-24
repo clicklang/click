@@ -2109,3 +2109,4 @@ generated in resource bodies. Speed not measured.
 - 21:25 (real): row 139 refit 326 lines, gate+clippy ok; SIX more true shapes refused (2 need `owns uninitialized(*v)`, 4 need have+instantiate after memcpy) -> asked user again; merge waits. Item 4 also waits (#7710 1,516 + ~50).
 - 21:28 (real): 309 Rust suite CLEAN (17 failures all on plain 110ffca7 too): only lane 1 timing left, then auto-merge. MASTER REGRESSION: 9 nightly Rust tests since 898577e2; lane 8 bisects. Combination a9274537: lane 3 holds (70 more false refused); extra cost: raw copy from a partly written source refused in places (ask lane 21).
 - 21:28 (real): #7902 text: added partly-written-source loss, open chain shape, byte-walk cost. Head c275680ed1.
+- 21:29 (real): lane 20: both "opaque" internal errors -> ordinary messages, +32/-6 one file, local; ASK USER. charon-trial: 3 of 4 failures are expected proof-gaps; quotient_byte sent to lane 8.
