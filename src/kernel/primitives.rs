@@ -10498,6 +10498,24 @@ impl MemoryStateIdentity {
             shallow: MemoryShallowIdentity::of(memory),
         }
     }
+
+    /// Whether both identities name one interned state. Building a state
+    /// again from the same inputs gives the same interned state, but on its
+    /// own storage when a cell keeps its written producer, as a 64-bit
+    /// parameter's does; `==` separates those two. Two arena lookups: an
+    /// interned state's storage stays pinned, so its address names nothing
+    /// else.
+    pub fn names_same_interned_state(self, other: Self) -> bool {
+        self == other
+            || C_MEMORY_ARENA.with(|arena| {
+                let arena = arena.borrow();
+                let interned = &arena.1.shallow_identities;
+                interned
+                    .get(&self.shallow)
+                    .zip(interned.get(&other.shallow))
+                    .is_some_and(|((left, _), (right, _))| left == right)
+            })
+    }
 }
 
 /// The exact source-side identity needed to retry one unresolved call
