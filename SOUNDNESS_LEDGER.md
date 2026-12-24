@@ -2112,3 +2112,4 @@ generated in resource bodies. Speed not measured.
 - 21:29 (real): lane 20: both "opaque" internal errors -> ordinary messages, +32/-6 one file, local; ASK USER. charon-trial: 3 of 4 failures are expected proof-gaps; quotient_byte sent to lane 8.
 - 21:30 (real): 314+315 a618675d47: kernel +112/-77, gate ok; NEW LOSS: literal returned through two functions unreadable by outer caller; 1 unit test + 2 messages change; ASK USER. Still: clippy, fact-stability, lane 3 attack, projects. PENDING USER: 7710 size, 139 losses, opaque messages, 314/315 loss.
 - 21:32 (real): USER YES to all four: #7710 at 1,516 + ~50 rule; 139 with extra refusals; 314+315 with two-level loss (draft PR #7903), follow-up if small; opaque messages PR (lane 20 pushes, I open).
+- 21:32 (real): #7710 new shape 87e77d06c4 (lane 14 branch): total +1,590/-235, rule +77/-5; also loses viewable(...) by arguments, named instances still work; gate running. #7903 = 314/315 draft.
