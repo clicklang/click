@@ -2179,7 +2179,9 @@ fn verified_output_frame_rule_expands_without_geometry_discovery() {
     replay_expanded_claim(&source, &expanded, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    // An external description cannot issue a verified frame rule.
+    // A function given only `cell(p)` cannot hand back a cell the caller
+    // still owns, so an external description's output is beside `*q` too.
+    // The description itself stays an assumption.
     let external = r#"
 resource cell(p: int32*) { owns *p; }
 verifying "external_output_frame.c";
@@ -2190,7 +2192,7 @@ extern int32* wrap(int32* p) {
 int32 caller(int32* p, int32* q) {
     consumes cell(p);
     owns *q;
-    ensures result == 0;
+    ensures result == 5;
 } by { step_until(function.exit); close(); }
 "#;
     let external_sources = [(
@@ -2198,17 +2200,44 @@ int32 caller(int32* p, int32* q) {
         r#"
 int *wrap(int *p);
 int caller(int *p, int *q) {
+    *q = 5;
     int *h = wrap(p);
-    return 0;
+    return *q;
 }
 "#,
     )];
-    let error = without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(external, &external_sources, "ensures result == 0;"),
-        || verify_c_sources(external, &external_sources).map_err(|error| error.report()),
-    )
-    .expect_err("a description cannot issue the verified frame rule");
-    assert!(error.contains("symbolic ownership boundary"), "{error}");
+    let verify =
+        |source: &str| verify_c_sources(source, &external_sources).map_err(|error| error.report());
+    verify(external).unwrap_or_else(|error| panic!("{error}"));
+    let error = verify(&external.replace("result == 5", "result == 6"))
+        .expect_err("the call does not change `*q`");
+    assert!(error.contains("`ensures result == 6` failed"), "{error}");
+
+    // An output that is the caller's own cell contradicts what it holds.
+    let own = external
+        .replace("wrap(int32* p)", "wrap(int32* p, int32* q)")
+        .replace(
+            "produces cell(result);",
+            "produces cell(result);\n    ensures result == q;",
+        );
+    let own_sources = [(
+        "external_output_frame.c",
+        r#"
+int *wrap(int *p, int *q);
+int caller(int *p, int *q) {
+    *q = 5;
+    int *h = wrap(p, q);
+    return *q;
+}
+"#,
+    )];
+    let error = verify_c_sources(&own, &own_sources)
+        .map_err(|error| error.report())
+        .expect_err("the caller still owns `*q`");
+    assert!(
+        error.contains("overlaps a resource the caller already holds"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -25426,6 +25455,45 @@ fn returned_struct_pointer_lemmas_survive_expansion_and_retained_verification() 
 }
 
 #[test]
+fn a_rewritten_proof_may_not_change_which_locals_are_protected() {
+    // `f` relies on `i`, whose address nothing writes. No rewrite may write
+    // it, in `f` or in a theorem, or drop it again. `a` is an array, which is
+    // never protected, so its address changes nothing.
+    let file = |theorem: &str, f: &str| {
+        format!(
+            "verifying \"f.c\";\n\ntheorem t() {{\n    ensures 1 == 1 by {{ {theorem} close(); }}\n}}\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {f} step_until(function.exit); close(); }}\n"
+        )
+    };
+    let kept = "have forall (p: int32*) { at(before, p[0]) == p[0] } by { intro() { close(); } }";
+    let sources = [(
+        "f.c",
+        "int f(void) { int i; i = 1; i = 2; int a[2]; a[0] = 0; return i; }\n",
+    )];
+    let own = "have &i == &i by { close(); }";
+    let stored =
+        "have f.local(0).storage(implicit) == f.local(0).storage(implicit) by { close(); }";
+    let check = |baseline: &str, rewritten: &str, claim: &str| {
+        let (session, _) = ProgramVerificationSession::new(baseline, &sources).unwrap();
+        let at = expansion::position_at_offset(rewritten, rewritten.find(claim).unwrap());
+        session.verify_at(rewritten, at.line, at.column)
+    };
+    let (theorem, function) = ("ensures 1 == 1", "ensures result == 2");
+    let baseline = file("", kept);
+    check(&baseline, &baseline, function).unwrap();
+    for (before, after, claim) in [
+        (&baseline, file("", &format!("{own} {kept}")), function),
+        (&baseline, file(stored, kept), theorem),
+        (&file("", own), file("", ""), function),
+        (&file(stored, ""), file("", ""), theorem),
+    ] {
+        let error = check(before, &after, claim).unwrap_err().to_string();
+        assert!(error.contains("outside the selected proof unit"), "{error}");
+    }
+    let array = "step(); have &a == &a by { close(); }";
+    check(&baseline, &file("", &format!("{kept} {array}")), function).unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn claim_expansion_that_cites_a_library_theorem_by_path_rechecks_in_its_session() {
@@ -27157,6 +27225,69 @@ int member(struct holder *h, struct node *p) {
         crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
             .unwrap();
     }
+}
+
+#[test]
+fn a_requirement_on_an_argument_computed_from_variables_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 at(int32 m) { requires 0 < m; ensures result == m; }
+int32 wide(int64 m) { requires m > 0; ensures result == 1; }
+int32 word(int32 n, int32 i) {
+    requires 0 <= i and i < n;
+    ensures result == n - i;
+}
+int32 long_word(int64 n, int64 i) {
+    requires 0 <= i and i < n;
+    ensures 0 < result;
+}
+"#;
+    let sources = [(
+        "a.c",
+        r#"int at(int m) { return m; }
+int wide(long m) { return 1; }
+int word(int n, int i) { return at(n - i); }
+int long_word(long n, long i) { return wide(n - i); }
+"#,
+    )];
+    for (claim, requirement) in [
+        (
+            "ensures result == n - i",
+            "requires 0 < ((n - i) as int32) by",
+        ),
+        ("ensures 0 < result", "requires ((n - i) as int64) > 0 by"),
+    ] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        assert!(expanded.contains(requirement), "{expanded}");
+        crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 scaled(int32 a, int64* p) {
+    views p[0..1];
+    requires a == 3;
+    requires p[0] == ((a * 3) as int64);
+    ensures result == 9001;
+}
+"#;
+    let sources = [(
+        "a.c",
+        "int scaled(int a, long *p) { return 1 + (int)*p * 1000; }\n",
+    )];
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result == 9001");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    assert!(
+        expanded.contains("requires (to_integer((load<uint64>(p) as int32)) * 1000) <= 2147483647"),
+        "{expanded}"
+    );
+    crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap();
 }
 
 #[test]
@@ -32171,4 +32302,24 @@ fn mixed_match_inside_a_bounded_arm_restores_lexical_resources() {
     check_bounded_dispatch(
         "match c.model { Choice::A => { finish(); step(); step(); }, Choice::B => {}, Choice::C => {}, }",
     );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: validate the string library during whole-file replay"]
+fn checked_only_string_import_checks_the_resource_bounds_without_search() {
+    let source = r#"import click::c::string;
+termination by {
+    check_termination_callbacks();
+    close();
+}"#;
+    let replay = |text: &str| {
+        crate::surface::without_proof_search(|| {
+            verify_c_sources(text, &[]).map_err(|error| error.report())
+        })
+    };
+    replay(source).unwrap();
+    let omitted = source.replace("check_termination_callbacks();", "");
+    let error = replay(&omitted).unwrap_err();
+    assert!(error.contains("termination_callbacks()"), "{error}");
 }

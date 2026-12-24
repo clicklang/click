@@ -5308,3 +5308,42 @@ fn a_refused_loop_ensuring_points_to_otherwise_when_the_last_pass_is_lost() {
         assert_eq!(report.contains(help), expected, "{report}");
     }
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify both the conditional view and its decided control"]
+fn opening_a_view_with_an_undecided_guard_is_a_tactic_refusal() {
+    let sources = [("tiny.c", "void f(int x) {}")];
+    let source = r#"verifying "tiny.c";
+        resource maybe(x: int32) { if x == 0 {} }
+        void f(int x) { views maybe(x); } by { with(maybe(x)) {} }
+    "#;
+    let error = verify_c_sources(source, &sources).unwrap_err();
+    assert_eq!(error.proof_refusal(), Some(ProofRefusal::Tactic));
+    let report = error.report();
+    assert!(report.contains("condition is undecided"), "{report}");
+    assert!(report.contains("prove it or its negation"), "{report}");
+    assert!(!report.contains("internal error"), "{report}");
+    let decided = source.replace("views maybe(x);", "views maybe(x); requires x == 0;");
+    verify_c_sources(&decided, &sources).unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify both the pointer distance and its defined control"]
+fn a_pointer_distance_with_an_unsigned_offset_names_the_missing_requirement() {
+    let source = r#"theorem f(p: uint8*, q: uint8*, i: uint64) {
+        requires same_allocation(p, q);
+        ensures to_integer(q - (p + i)) == 0;
+    }"#;
+    let error = verify_click_theorems(source).unwrap_err();
+    let report = error.report();
+    assert_eq!(error.kind(), ClickErrorKind::Proof, "{report}");
+    assert!(report.contains("defined((q - (p + i)))"), "{report}");
+    assert!(!report.contains("as int64"), "{report}");
+    let proved = source.replace(
+        "ensures",
+        "requires p != 0 and q != 0 and p + i != 0; requires q == p + i; ensures",
+    );
+    verify_click_theorems(&proved).unwrap();
+}

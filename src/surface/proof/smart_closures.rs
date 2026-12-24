@@ -4361,7 +4361,10 @@ fn source_backed_call_requirement_surface(
     let site = source.site.as_ref();
 
     let entered = context.entered_state(execution);
-    if crate::kernel::MemoryStateIdentity::of(entered.memory()) != site.source_memory_state {
+    // `entered` can be the call's entry state built a second time.
+    if !crate::kernel::MemoryStateIdentity::of(entered.memory())
+        .names_same_interned_state(site.source_memory_state)
+    {
         return None;
     }
 
@@ -4611,17 +4614,7 @@ fn source_backed_call_requirement_surface(
             // surface names it as the caller's own requirement does, with the
             // C-string bridge elaborated as its explicit byte view.
             let argument = if let ProofStep::UserTactic(application) = step {
-                let argument = application.arguments()[index].clone();
-                // The call supplies a machine type to its argument arithmetic.
-                // In a printed comparison that arithmetic defaults to Integer.
-                if let Some(ty) = *parameter_type
-                    && MachineIntegerType::from_program_type(ty).is_some()
-                    && crate::surface::parser::has_arithmetic_spine(&argument)
-                {
-                    native_machine_operand(argument, ty)
-                } else {
-                    argument
-                }
+                application.arguments()[index].clone()
             } else if source.initialization_clause.is_some()
                 && let ProgramExpression::StepResult { step, .. } = argument
                 && let Some(region) = context.constants.source_layout.step_region(*step)
@@ -4644,6 +4637,27 @@ fn source_backed_call_requirement_surface(
                             })
                     }
                 }
+            };
+            // The call supplies a machine type to argument arithmetic.
+            // In a printed comparison that arithmetic defaults to Integer,
+            // unless the printer already shows its type.
+            let argument = if let Some(ty) = *parameter_type
+                && MachineIntegerType::from_program_type(ty).is_some()
+                && (crate::surface::parser::has_arithmetic_spine(&argument)
+                    || matches!(
+                        argument,
+                        SyntaxTerm::ProgramExpression(
+                            ProgramExpression::Add(..)
+                                | ProgramExpression::Subtract(..)
+                                | ProgramExpression::Multiply(..)
+                                | ProgramExpression::Negate(_)
+                        )
+                    ))
+                && !crate::surface::printing::comparison_types_arithmetic(&argument)
+            {
+                native_machine_operand(argument, ty)
+            } else {
+                argument
             };
             (parameter.clone(), argument)
         })

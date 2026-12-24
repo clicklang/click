@@ -45,6 +45,27 @@ impl AddressTakenSummary {
             .collect()
     }
 
+    /// Counts the declarations whose address a proof's text writes as
+    /// addressed here. An identified declaration is that one only. A plain
+    /// name does not say whose it is, so it is every declaration spelled so,
+    /// and one without a spelling is every declaration.
+    pub fn take_written(&mut self, written: &BTreeSet<crate::kernel::BindingName>) {
+        let (exact, named): (Vec<_>, Vec<_>) = written.iter().partition(|name| {
+            name.named().is_none()
+                && (self.scalar_declarations.contains(*name) || self.taken.contains(*name))
+        });
+        let named: BTreeSet<_> = named.iter().map(|name| name.source_name()).collect();
+        let every = named.contains("");
+        let spelled = self
+            .scalar_declarations
+            .iter()
+            .filter(|declaration| every || named.contains(declaration.source_name()))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.taken.extend(spelled);
+        self.taken.extend(exact.into_iter().cloned());
+    }
+
     /// The names this bundle shows to be addressable. A name absent from both
     /// sets was never declared here and is addressable by default.
     pub fn taken(&self) -> &BTreeSet<crate::kernel::BindingName> {
@@ -200,10 +221,7 @@ fn walk_expression(expression: &CExpression, summary: &mut AddressTakenSummary) 
 
 /// Every name an expression mentions, at any depth and through any form,
 /// including the names its embedded statements declare and read.
-pub(super) fn mentioned_names(
-    expression: &CExpression,
-    names: &mut BTreeSet<crate::kernel::BindingName>,
-) {
+pub fn mentioned_names(expression: &CExpression, names: &mut BTreeSet<crate::kernel::BindingName>) {
     match expression {
         CExpression::Variable(name)
         | CExpression::Assignment {

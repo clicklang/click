@@ -6,7 +6,7 @@ pub(super) type TypeSubstitution = BTreeMap<String, ClickType>;
 /// Generic arguments describe logical values. A source signature retains
 /// C rank and plain char, but neither survives projection to a Click value.
 /// Normalize at the binder, including when a whole application supplies T.
-fn normalize_argument(ty: &mut ClickType) {
+pub(super) fn normalize_argument(ty: &mut ClickType) {
     match ty {
         ClickType::Program(program) => {
             *program = program.map_leaf(|leaf| match leaf {
@@ -73,7 +73,10 @@ pub(super) fn check_packable(
             | ClickType::Algebraic(AlgebraicTypeApplication {
                 rigid: true, name, ..
             }) => {
-                if !allowed.contains_key(name) {
+                if !allowed
+                    .get(name)
+                    .is_some_and(|set| set.contains("Packable") || set.contains("uintn"))
+                {
                     return Err(format!(
                         "packing an arbitrary `{name}` requires the bound `{name}: Packable`"
                     ));
@@ -128,7 +131,7 @@ fn check_uintn(ty: &ClickType, allowed: Option<&TypeBounds>) -> Result<(), Strin
             ));
         }
     };
-    if allowed.is_some_and(|bounds| bounds.get(name) != Some(&TypeBound::Uintn)) {
+    if allowed.is_some_and(|bounds| !bounds.get(name).is_some_and(|set| set.contains("uintn"))) {
         return Err(format!(
             "using `{name}` as an unsigned integer requires the bound `{name}: uintn`"
         ));
@@ -140,6 +143,7 @@ pub(super) fn check_bounds(
     bounds: &TypeBounds,
     substitution: &TypeSubstitution,
     datatypes: &crate::kernel::DatatypeDeclarations,
+    catalog: &bounds::Catalog,
     allowed: &TypeBounds,
 ) -> Result<(), String> {
     for (name, bound) in bounds {
@@ -147,9 +151,47 @@ pub(super) fn check_bounds(
         let ty = substitution
             .get(name)
             .ok_or_else(|| format!("unresolved type parameter `{name}`"))?;
-        match bound {
-            TypeBound::Packable => check_packable(ty, datatypes, allowed)?,
-            TypeBound::Uintn => check_uintn(ty, Some(allowed))?,
+        check_requirements(bound, ty, datatypes, catalog, allowed)?;
+    }
+    Ok(())
+}
+
+pub(super) fn forwarded_parameter(ty: &ClickType) -> Option<&str> {
+    match ty {
+        ClickType::Parameter(p)
+        | ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: true,
+            name: p,
+            ..
+        }) => Some(p.as_str()),
+        ClickType::Program(InterfaceType::Parameter(p)) if p.has_abstract_size() => Some(p.name()),
+        _ => None,
+    }
+}
+
+pub(super) fn check_requirements(
+    required: &TypeBound,
+    ty: &ClickType,
+    datatypes: &crate::kernel::DatatypeDeclarations,
+    catalog: &bounds::Catalog,
+    allowed: &TypeBounds,
+) -> Result<(), String> {
+    for name in required {
+        crate::instrumentation::record_deterministic_work(1);
+        match name.as_str() {
+            "Packable" => check_packable(ty, datatypes, allowed)?,
+            "uintn" => check_uintn(ty, Some(allowed))?,
+            _ => {
+                if let Some(p) = forwarded_parameter(ty) {
+                    if !allowed.get(p).is_some_and(|set| set.contains(name)) {
+                        return Err(format!(
+                            "type parameter `{p}` requires the bound `{p}: {name}`"
+                        ));
+                    }
+                } else {
+                    catalog.instance(name, ty)?;
+                }
+            }
         }
     }
     Ok(())
@@ -166,9 +208,11 @@ fn check_bound_instances(
         let ty = substitution
             .get(name)
             .ok_or_else(|| format!("unresolved type parameter `{name}`"))?;
-        match bound {
-            TypeBound::Packable => check_packable_leaf(ty)?,
-            TypeBound::Uintn => check_uintn(ty, None)?,
+        if bound.contains("Packable") {
+            check_packable_leaf(ty)?;
+        }
+        if bound.contains("uintn") {
+            check_uintn(ty, None)?;
         }
     }
     Ok(())
@@ -746,7 +790,7 @@ pub(super) fn instantiate_function_for_surface_call(
         argument_type,
     )?;
     definitions.check_type_arguments(&definition.type_bounds, &substitution)?;
-    instantiate_function(definition, &substitution)
+    bounds::select_function(definitions.functions, definition, &substitution)
 }
 
 /// An explicit cast fixes the argument's logical C type. Its destination
