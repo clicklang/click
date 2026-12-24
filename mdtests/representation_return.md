@@ -17,7 +17,7 @@ int example(void) {
 ```click
 verifying "return.c";
 uint8* copy_bytes(uint8* d, const uint8* s, uint64 n) {
-    views s[0..n];
+    views uninitialized(s[0..n]);
     owns uninitialized(d[0..n]);
     ensures result == d;
     ensures representation(d[0..n]) == old(representation(s[0..n]));

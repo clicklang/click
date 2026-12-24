@@ -1029,6 +1029,26 @@ predicate docs_use_str_equal(a: Str, b: Str) {
     str::equal(a, b)
 }
 
+function docs_use_snapshot(a: uint8[], n: uint64) -> Representation {
+    representation(a[0..n])
+}
+
+theorem representation_tail(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[0..mid]) == representation(b[0..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..lo]) == representation(b[hi..hi]) by {
+        apply(bytes::representation_empty(a, lo, b, hi));
+        close();
+    }
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]) by {
+        apply(bytes::representation_slice(a, b, 0u64, mid, lo, mid));
+        apply(bytes::representation_join(a, b, lo, mid, hi));
+        close();
+    }
+}
+
 predicate docs_use_bytes_equal_range(left: uint8[], right: uint8[], lo: uint64, hi: uint64) {
     bytes::equal_range(left, right, lo, hi)
 }

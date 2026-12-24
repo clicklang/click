@@ -5,6 +5,7 @@ use crate::kernel::borrows::{
 use crate::kernel::{MachineOperandView, StatementStoreSource};
 #[cfg(test)]
 mod aggregate_results;
+mod byte_stores;
 mod scalar_arrays;
 #[cfg(test)]
 mod unsigned_switch_tests;
@@ -233,18 +234,24 @@ fn execute_program_lvalue_assignment_paths_with_source(
             };
 
             match value_path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    paths.extend(write_program_lvalue_paths_for_initialization(
+                ExpressionOutcome::Value(stored) => {
+                    let mut successors = write_program_lvalue_paths_for_initialization(
                         state,
                         target_lvalue.clone(),
-                        value,
+                        stored,
                         facts,
                         obligations,
                         execution_assumptions,
                         budget,
                         false,
                         store_source.clone(),
-                    )?)
+                    )?;
+                    if target_lvalue.value_type == ProgramType::UInt8
+                        && !target_lvalue.is_volatile()
+                    {
+                        byte_stores::record(state, target, value, &mut successors);
+                    }
+                    paths.extend(successors);
                 }
                 ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
                     paths.push(StatementExecutionPath::new(

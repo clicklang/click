@@ -327,13 +327,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             ))
         })?;
 
-    if loop_template.representation_invariant.is_some()
-        && !function_block.representation_initialized
-    {
-        return Err(ClickError::new(
-            "a byte loop requires initialized(source[0..count])".to_string(),
-        ));
-    }
     let loop_certificates = std::cell::RefCell::new(LoopProofCertificates::default());
     let loop_source = FrontierLoopProofSource::new(
         loop_template,

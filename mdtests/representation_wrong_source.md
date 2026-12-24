@@ -12,13 +12,13 @@ void wrong(unsigned char *dst, const unsigned char *a, const unsigned char *b, s
 ```click
 verifying "wrong.c";
 void wrong(uint8* dst, const uint8* a, const uint8* b, uint64 n) {
-    views a[0..n];
-    views b[0..n];
+    views uninitialized(a[0..n]);
+    views uninitialized(b[0..n]);
     owns uninitialized(dst[0..n]);
     ensures representation(dst[0..n]) == old(representation(a[0..n]));
 }
 ```
 
 ```expect
-fail: representation equality requires a forwarding call on the declared ranges
+fail: `ensures representation(dst, 0, n) == old(representation(a, 0, n))` failed
 ```

@@ -481,7 +481,7 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any", "Representation"];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -1824,9 +1824,6 @@ impl ClickFunctionParameterType {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FunctionBlock {
-    /// Final and entry byte spans, in signature parameter order.
-    representation_copy: Option<[usize; 3]>,
-    representation_initialized: bool,
     /// Where the parser read this block's clauses.
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.
@@ -2228,7 +2225,6 @@ impl std::fmt::Debug for StructuralClause {
             .field("scope", &data.scope)
             .field("resources", &data.resources)
             .field("initialize_proof", &data.initialize_proof)
-            .field("representation_invariant", &data.representation_invariant)
             .field("preserve_proof", &data.preserve_proof)
             .field("otherwise_proof", &data.otherwise_proof)
             .field("ensuring", &data.ensuring)
@@ -2247,7 +2243,6 @@ pub struct StructuralClauseData {
     /// It excludes a `decreases` clause and requires the enclosing function
     /// to be declared `diverges` too.
     diverges: bool,
-    representation_invariant: Option<[String; 4]>,
     items: Vec<StructuralItem>,
     /// The proof locals in scope where a frontier loop clause was written: a
     /// proof `match` arm's bindings, `let { ... } = unfold(...)` names, call-result
@@ -10758,9 +10753,16 @@ fn memory_independent_click_functions(
         .map(|definition| definition.name())
         .collect::<BTreeSet<_>>();
     for definition in definitions {
-        // A library primitive operation has no body and reads no memory.
+        // An opaque operation may observe any array passed to it.
+        // With no body, there is no way to prove those inputs unused.
         let Some(body) = definition.body() else {
-            if mode == MemoryScan::Reads {
+            if definition
+                .parameters()
+                .iter()
+                .any(parameter_carries_click_memory_state)
+            {
+                dependent.push(definition.name());
+            } else if mode == MemoryScan::Reads {
                 candidates.insert(definition.name().to_string());
             }
             continue;

@@ -8834,7 +8834,12 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
     let Some(pointer) = pointer else {
         return source.clone();
     };
-    let block = pointer.node().address.atom();
+    array_ref_read_point(source, pointer.node().address.atom())
+}
+
+/// The version a memory-dependent pure function observes for an array
+/// argument. Stores and raising use the same selection as lowering.
+pub fn array_ref_read_point(source: &ProgramPoint, block: &AddressBase) -> ProgramPoint {
     if let Some(version) = indexed_array_version(source, block) {
         return version;
     }

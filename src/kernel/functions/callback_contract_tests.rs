@@ -1439,7 +1439,6 @@ fn resource_derived_loop_setup_does_not_fallback_to_surface_metadata() {
             ),
             update: None,
             invariant: vec![],
-            representation_invariant: None,
             invariant_checks: vec![],
             effect_checks: vec![inherited],
             resource_specs: vec![],

@@ -5216,6 +5216,50 @@ function count(bytes: uint8[], lo: int32, hi: int32, value: uint8) -> int32 {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+### `bytes::representation_empty`
+
+```click
+axiom representation_empty(a: uint8[], x: uint64, b: uint8[], y: uint64) {
+    ensures representation(a[x..x]) == representation(b[y..y]);
+}
+```
+
+All empty snapshots are equal, even at different positions in different arrays. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_slice`
+
+```click
+axiom representation_slice(a: uint8[], b: uint8[], lo: uint64, hi: uint64, start: uint64, end: uint64) {
+    requires lo <= start;
+    requires start <= end;
+    requires end <= hi;
+    requires representation(a[lo..hi]) == representation(b[lo..hi]);
+    ensures representation(a[start..end]) == representation(b[start..end]);
+}
+```
+
+Equal snapshots on an interval give equal snapshots on every subinterval of it. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `bytes::representation_join`
+
+```click
+axiom representation_join(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires lo <= mid;
+    requires mid <= hi;
+    requires representation(a[lo..mid]) == representation(b[lo..mid]);
+    requires representation(a[mid..hi]) == representation(b[mid..hi]);
+    ensures representation(a[lo..hi]) == representation(b[lo..hi]);
+}
+```
+
+Two adjacent intervals with equal representations give equality on their union. This is a trusted law of snapshots.
+
+**Verified use:** [A byte loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md) and [a pure proof](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `bytes::equal`
 
 ```click
@@ -7735,7 +7779,7 @@ Click does not verify an implementation of the external function.
 
 ```click
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
-    views source[0..bytes];
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
@@ -7758,7 +7802,12 @@ representation lies in the copied range is established at the mapped
 destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
 same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
-can be [verified on a forwarding wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md).
+can be verified on a
+[wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
+and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+loops. The loops need an initialized source for their C loads. The library
+accepts a raw view so it can also transfer unwritten padding.
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 

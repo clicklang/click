@@ -14,5 +14,5 @@ void noop(uint8* d, const uint8* s, uint64 n) {
 ```
 
 ```expect
-fail: representation copy needs an exact source view
+fail: `ensures representation(d, 0, n) == old(representation(s, 0, n))` failed
 ```

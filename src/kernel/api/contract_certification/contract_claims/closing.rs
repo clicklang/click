@@ -7,97 +7,6 @@ use crate::kernel::proof::{
 };
 use std::sync::{Arc, OnceLock};
 
-/// Prove a final-to-entry snapshot equality by substitution in the
-/// contract of one direct call. The ordinary path proof checks that call's
-/// preconditions. Plain operands and a pure return leave no intervening
-/// read of padding or write to either range.
-fn forwards_representation(
-    function: &ProgramFunction,
-    environment: &ExecutionEnvironment,
-    expected: RepresentationCopyEffect,
-) -> bool {
-    fn plain(expression: &ProgramExpression) -> bool {
-        match expression {
-            ProgramExpression::Variable(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::StepResult { .. } => true,
-            ProgramExpression::Cast { expression, .. } => plain(expression),
-            _ => false,
-        }
-    }
-    fn visit<'a>(
-        statement: &'a ProgramStatement,
-        call: &mut Option<(&'a str, &'a [ProgramExpression])>,
-    ) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
-        match statement {
-            ProgramStatement::Seq(seq) => seq.iter().all(|child| visit(child, call)),
-            ProgramStatement::Skip => true,
-            ProgramStatement::Return(value) => call.is_some() && plain(value),
-            ProgramStatement::Call {
-                function_name,
-                arguments,
-                dispatch: crate::kernel::CallDispatch::Direct,
-                callee: None,
-                reference_binding: None,
-            }
-            | ProgramStatement::CallResult {
-                function_name,
-                arguments,
-                dispatch: crate::kernel::CallDispatch::Direct,
-                callee: None,
-                ..
-            } if call.is_none() => {
-                *call = Some((function_name, arguments));
-                crate::instrumentation::record_deterministic_work(arguments.len());
-                arguments.iter().all(plain)
-            }
-            _ => false,
-        }
-    }
-    let mut call = None;
-    if environment.selected_call_contract.is_some() || !visit(function.body(), &mut call) {
-        return false;
-    }
-    let Some((name, arguments)) = call else {
-        return false;
-    };
-    let callee = environment
-        .get_external_function_rule(name)
-        .map(|rule| &rule.function)
-        .or_else(|| {
-            environment
-                .get_verified_function_rule(name)
-                .map(|rule| &rule.function)
-        });
-    let Some(copy) = callee.and_then(|callee| callee.contract_interface().representation_copy)
-    else {
-        return false;
-    };
-    let forwards = |actual: usize, formal: usize| {
-        let parameter = &function.parameters()[formal];
-        let Some(mut argument) = arguments.get(actual) else {
-            return false;
-        };
-        while let ProgramExpression::Cast {
-            expression,
-            target_type,
-            ..
-        } = argument
-        {
-            if *target_type != parameter.program_type() {
-                return false;
-            }
-            argument = expression;
-        }
-        matches!(argument,ProgramExpression::Variable(name) if name==parameter.binding_name())
-    };
-    (!copy.requires_initialized || expected.requires_initialized)
-        && forwards(copy.destination_argument, expected.destination_argument)
-        && forwards(copy.source_argument, expected.source_argument)
-        && forwards(copy.bytes_argument, expected.bytes_argument)
-}
-
 /// Shared declaration input of the closing goals, prepared once per proof.
 pub struct ContractClosingContext {
     function: ProgramFunction,
@@ -550,16 +459,6 @@ impl ContractExitObligations {
                         ))
                 {
                     return Err(ContractClosingRefusal::Runtime(error.clone()));
-                }
-                // An ownership receipt discharges only the resource. Even
-                // an unchanged destination can satisfy that obligation.
-                let function = &self.context.function;
-                if let Some(effect) = function.contract_interface().representation_copy
-                    && !outcome.is_exceptional
-                    && !forwards_representation(function, &execution.environment, effect)
-                {
-                    crate::kernel::representation_ranges::check_range_transfer(function, effect)
-                        .map_err(|message| ContractClosingRefusal::Incomplete(message.into()))?;
                 }
                 let receipts_closed = !self.context.complete_boundary
                     || !execution

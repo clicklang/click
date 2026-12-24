@@ -3382,6 +3382,7 @@ impl LocalEnvironment {
             held_terms,
             pointer_objects_by_block,
             pointer_objects_by_address,
+            byte_origins: Default::default(),
             visible_names: Default::default(),
         };
         for (name, _) in result.bindings.clone().iter() {
@@ -3391,6 +3392,9 @@ impl LocalEnvironment {
     }
 
     pub(in crate::kernel) fn insert_binding(&mut self, name: BindingName, binding: LocalBinding) {
+        if !self.byte_origins.is_empty() {
+            self.byte_origins.remove(&name);
+        }
         if !self.bindings.contains_key(&name) {
             self.index_source_binding(&name);
         }
@@ -3810,6 +3814,7 @@ impl LocalEnvironment {
             self.remove_pointer_object(address, &name);
         }
         self.bindings.remove(&name);
+        self.byte_origins.remove(&name);
         self.unindex_source_binding(&name);
         self.slots.remove(binding.slot());
         if let Some(key) = automatic_slot_key(binding.slot()) {
@@ -5243,6 +5248,33 @@ impl SymbolicMemory {
             ],
         );
         self
+    }
+
+    /// Is the selected range covered by an unwritten input footprint
+    /// with no initialized bytes to invalidate? Check the two indices
+    /// directly, declining if even one recorded write could intervene.
+    pub(in crate::kernel) fn is_unwritten_input(&self, range: &MemoryRange) -> bool {
+        let start = range.start_pointer();
+        if start.base != AddressBase::ExternalArgument {
+            return false;
+        }
+        let Some(&span) = self.heap.uninitialized_objects.get(&start) else {
+            return false;
+        };
+        if span != Self::UNBOUNDED_UNWRITTEN_SPAN
+            && range.constant_byte_count().is_none_or(|bytes| bytes > span)
+        {
+            return false;
+        }
+        let block = AliasCandidates::only_block(&start.base);
+        block
+            .entries(self.heap.initialized.as_map())
+            .next()
+            .is_none()
+            && block
+                .entries(self.heap.initialized.partial_map())
+                .next()
+                .is_none()
     }
 
     /// A conservative overlap query over only potentially aliasing tracked
@@ -7031,21 +7063,34 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
     ) -> Self {
-        self.with_call_memory_havoc_with_copy(variable, mutable_ranges, assumptions, kept, None)
+        self.with_call_memory_havoc_with_initialization(
+            variable,
+            mutable_ranges,
+            assumptions,
+            kept,
+            None,
+        )
     }
 
-    pub(in crate::kernel) fn with_call_memory_havoc_with_copy(
+    pub(in crate::kernel) fn with_call_memory_havoc_with_initialization(
         self,
         variable: Variable,
         mutable_ranges: &[MemoryRange],
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
-        copy: Option<&RepresentationCopyRange>,
+        initialization: Option<&CallInitialization>,
     ) -> Self {
-        self.with_bounded_call_memory_havoc(variable, mutable_ranges, assumptions, kept, copy, None)
+        self.with_bounded_call_memory_havoc(
+            variable,
+            mutable_ranges,
+            assumptions,
+            kept,
+            initialization,
+            None,
+        )
     }
 
-    /// [`Self::with_call_memory_havoc_with_copy`] for a call whose writes all
+    /// [`Self::with_call_memory_havoc_with_initialization`] for a call whose writes all
     /// lie inside `resource_bound`, which its step records.
     pub(in crate::kernel) fn with_bounded_call_memory_havoc(
         self,
@@ -7053,7 +7098,7 @@ impl SymbolicMemory {
         mutable_ranges: &[MemoryRange],
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
-        copy: Option<&RepresentationCopyRange>,
+        initialization: Option<&CallInitialization>,
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         self.with_memory_havoc(
@@ -7062,7 +7107,7 @@ impl SymbolicMemory {
             assumptions,
             kept,
             true,
-            copy,
+            initialization,
             resource_bound,
         )
     }
@@ -7075,7 +7120,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
-        copy: Option<&RepresentationCopyRange>,
+        initialization: Option<&CallInitialization>,
         resource_bound: Option<std::sync::Arc<Resource>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
@@ -7084,8 +7129,8 @@ impl SymbolicMemory {
         // authoritative answer to an exact typed load, so one the callee may
         // have overwritten goes exactly as a cell does
         // (`mdtests/call_havoc_drops_a_union_member_view.md`). A callee can
-        // only initialize more, so the automatic values that go stay
-        // initialized.
+        // overwrite raw bytes with unwritten ones. Apply the call's
+        // initialization change below, on the same memory edge.
         let exact_write = call_havoc_exact_byte_write(mutable_ranges);
         let cells_kept = exact_write
             .as_ref()
@@ -7136,8 +7181,20 @@ impl SymbolicMemory {
                 None => ask_every_slot(run),
             },
         );
-        if let (Some(copy), Some(before)) = (copy, &base) {
-            self.replace_initialization_for_representation_copy(before, copy);
+        match initialization {
+            Some(CallInitialization::Copy(copy)) => {
+                self.replace_initialization_for_representation_copy(
+                    base.as_ref().expect("call entry"),
+                    copy,
+                );
+            }
+            Some(CallInitialization::Forget(spans)) => {
+                for (start, bytes) in spans {
+                    self.forget_initialized_bytes(start, *bytes);
+                    self.record_raw_write(start, *bytes);
+                }
+            }
+            None => {}
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
         self.forget_zeroed_allocations_written_by(
@@ -7199,7 +7256,6 @@ impl SymbolicMemory {
                 copy.bytes,
             )
             .expect("checked representation copy range");
-        initialized.forget_symbolic_offsets(&copy.destination.base);
         let mut record = |start: i64, bytes| {
             let address = copy.destination.with_offset(AddressOffset::constant(
                 destination_start + (start - source_start),
@@ -7225,20 +7281,24 @@ impl SymbolicMemory {
                 record(start, u32::try_from(end - start).expect("clipped cell"));
             }
         }
+        Arc::make_mut(&mut self.heap).initialized = initialized;
+        self.record_raw_write(&copy.destination, copy.bytes);
+    }
+
+    /// A raw write can leave holes in previously initialized storage.
+    /// Automatic objects always track initialization. Other storage
+    /// (for example a zeroed allocation) may need a marker for the span.
+    fn record_raw_write(&mut self, start: &Address, bytes: u32) {
         let heap = Arc::make_mut(&mut self.heap);
-        heap.initialized = initialized;
-        if !copy.destination.base.is_local_block() {
-            // A zeroed allocation, for example, may not already have an
-            // unwritten marker. The copy creates an initialization history
-            // for the destination span even in that case.
+        heap.initialized.forget_symbolic_offsets(&start.base);
+        if !start.base.is_local_block() {
             let width = heap
                 .uninitialized_objects
-                .get(&copy.destination)
+                .get(start)
                 .copied()
                 .unwrap_or(0)
-                .max(copy.bytes);
-            heap.uninitialized_objects
-                .insert(copy.destination.clone(), width);
+                .max(bytes);
+            heap.uninitialized_objects.insert(start.clone(), width);
         }
     }
 

@@ -19,13 +19,13 @@ int example(void) {
 ```click
 verifying "copy.c";
 void copy(uint64 n, const uint8* s, uint8* d) {
-    views s[0..n];
+    views uninitialized(s[0..n]);
     owns uninitialized(d[0..n]);
     ensures representation(d[0..n]) == old(representation(s[0..n]));
 }
 void relay(uint8* out, const uint8* in, uint64 n) {
     owns uninitialized(out[0..n]);
-    views in[0..n];
+    views uninitialized(in[0..n]);
     ensures old(representation(in[0..n])) == representation(out[0..n]);
 }
 int32 example() {

@@ -86,12 +86,12 @@ fn replacing_copy_initialization_visits_only_the_copied_runs() {
                 bytes: 2 * count,
             };
             let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-                entry.with_call_memory_havoc_with_copy(
+                entry.with_call_memory_havoc_with_initialization(
                     Variable(100),
                     &[range],
                     &assumptions,
                     None,
-                    Some(&copy),
+                    Some(&crate::kernel::primitives::CallInitialization::Copy(copy)),
                 )
             });
             for index in 0..count {

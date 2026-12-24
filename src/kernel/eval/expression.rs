@@ -3597,6 +3597,24 @@ enum IndexedStorage<'a> {
     },
 }
 
+/// The subscript and directly held byte range of a checked access.
+pub(super) fn byte_access<'a>(
+    state: &'a ExecutionState,
+    target: &ProgramExpression,
+    access: IndexedAccess,
+) -> Option<(&'a Pointer, &'a MemoryRange, KernelTerm)> {
+    let plan = indexed_access_plan(state, target, access)?;
+    let IndexedStorage::HeldRange {
+        base,
+        range,
+        wide: true,
+    } = plan.storage
+    else {
+        return None;
+    };
+    (plan.element_type == ProgramType::UInt8).then_some((base, range, plan.index))
+}
+
 pub(super) fn has_written_indexed_read_plan(
     state: &ExecutionState,
     target: &ProgramExpression,
@@ -3726,6 +3744,7 @@ fn indexed_access_plan<'a>(
         value,
         program_type,
         volatile: false,
+        pointee_volatile: false,
         ..
     }) = state.locals.binding(name)
     else {

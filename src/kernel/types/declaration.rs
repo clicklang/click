@@ -249,7 +249,9 @@ impl<'a> Compiler<'a> {
                 if self.kind == DeclarationKind::Record && kind != DeclarationKind::Record {
                     return Err(format!("record `{owner}` cannot embed model type `{name}`"));
                 }
-                if kind == DeclarationKind::Primitive && !matches!(name, "type" | "any") {
+                if kind == DeclarationKind::Primitive
+                    && AlgebraicType::spec_primitive_named(name).is_none()
+                {
                     return Err(format!(
                         "variant `{owner}::{variant}` holds the Click library primitive type `{name}`, which a `spec enum` field cannot hold yet"
                     ));
@@ -390,7 +392,9 @@ impl DatatypeDeclarations {
                     parameters: source.parameters.to_vec(),
                     packable: match source.kind {
                         DeclarationKind::Model => Some(Vec::new()),
-                        DeclarationKind::Primitive if matches!(owner, "type" | "any") => {
+                        DeclarationKind::Primitive
+                            if AlgebraicType::spec_primitive_named(owner).is_some() =>
+                        {
                             Some(Vec::new())
                         }
                         _ => None,

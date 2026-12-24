@@ -24,7 +24,7 @@ postcondition for byte clients.
 
 ```text
 extern uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
-    views source[0..bytes];
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
@@ -32,9 +32,9 @@ extern uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
 }
 ```
 
-The source is read under `views`, as every external load needs a covering
-viewed or owned resource; the caller lends it for the call from bytes it
-views or owns. The destination is owned, and the `owns` and `views` clauses
+The caller lends the source from a view or ownership. Its raw view
+allows transferring bytes, including unwritten padding. A C read still
+requires initialization. The destination is owned, and the `owns` and `views` clauses
 of one contract are disjoint, so an overlapping copy is refused when the call
 lends its ranges (`mdtests/byte_representation_overlapping_copy_rejected.md`).
 
@@ -66,71 +66,69 @@ things stay separate:
 
 ## The representation-copy effect
 
-A direct contract can state one unconditional equality of
-`representation(d[0..n])` and `old(representation(s[0..n]))` in either
-order. The operands are distinct byte pointer parameters and a common
-`uint64` count parameter. The snapshots identify the final destination
-and the entry source. This form is a contract postcondition only.
-`bytes::equal` remains a separate numeric predicate.
-
-`ProgramFunction::with_representation_copy` resolves the parameter indices
-and matches the lowered ranges to a source view and a single borrowed
-`owns uninitialized` destination. All inputs must be unconditional borrowed
-memory. Only the selected source may contain unwritten bytes. The
-`RepresentationCopyEffect` belongs to the function interface. Verified
-and assumed calls use the same transfer. Neither the spelling of the
-function nor matching the library declaration supplies the effect.
-
-One way to certify the body is a single direct forwarding call
-with plain arguments and an optional simple return. The call supplies the
-actual copied ranges. Closing the contract checks these against the
-parameters at entry. Restricting the body prevents an intervening write or
-a read of unwritten source bytes. See
-[`representation_wrapper.md`](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+`Representation` is an opaque logical type. The primitive
+`representation(p, lo, hi)`, also written `representation(p[lo..hi])`,
+observes the selected version of the array. It constructs no numeric byte
+reads. Ordinary equality supports symmetry, substitution, and transitivity
+in `have`, postconditions, and invariants. A call publishes its
+postconditions as usual. The body of a wrapper can use a call's equality
+exactly as it uses any other fact. See
+[the wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md),
+[intermediate facts](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md),
+[a pair of calls](https://github.com/clicklang/click/blob/master/mdtests/representation_chain.md)
 and [the no-op control](https://github.com/clicklang/click/blob/master/mdtests/representation_noop.md).
-A wrapper forwarding to a contract that requires initialization must retain
-that requirement.
+
+The memory model can use certain postconditions to transfer typed cells.
+`FunctionContractInterface::representation_transfer` indexes a direct
+equality between a final and an entry snapshot in either order. It matches
+distinct byte pointer parameters and a common `uint64` count parameter to
+an exact source view and a single borrowed `owns uninitialized` destination.
+All inputs for this transfer must be unconditional borrowed memory.
+An equality outside this subset is still a usable proposition.
+The index supplies no evidence for the postcondition. The verifier must
+prove it, or report the contract as an assumption for an external function.
+
+### Unwritten bytes
+
+An output borrow declared `owns uninitialized` can initialize memory.
+A contract that also borrows a `views uninitialized` source can move
+unwritten bytes over written ones. The contract's resource summary
+indexes each such output. At proof entry the verifier binds these
+permissions to the exact ranges. An unwritten-object marker may extend
+beyond its input range, so the marker alone cannot permit a copy into
+[an adjacent initialized region](https://github.com/clicklang/click/blob/master/mdtests/representation_output_extent.md).
+
+A whole-range equality carries initialization from the selected source.
+If the source is an ordinary view the caller must meet the ordinary
+initialization obligation. For a raw view the call can replace the
+destination's initialization with the source's initialized runs and cells,
+including holes. When a [weaker summary](https://github.com/clicklang/click/blob/master/mdtests/representation_weakened_output.md)
+gives no correspondence, the caller loses prior initialization evidence
+on the raw output. The callee can still specify `defined` bytes.
+
+For a symbolic range the model can keep an exact output unwritten if
+there are no prior writes to invalidate. When the source may have holes
+and neither a concrete update nor that rule applies, the call is refused.
 
 ### Handwritten byte loops
 
-[The checked loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
-adds `requires initialized(s[0..n]);` to the contract. This requires the
-entire source span to be initialized, including any padding it covers.
-The caller can supply a live pointer cell without exposing a numeric
-value for any individual byte. The precondition is currently available
-only for the source range of a representation copy.
+A plain `views s[0..n]` guarantees initialization of the entire source,
+including any padding. A caller can supply a live pointer cell without
+exposing numeric values for its individual bytes. A raw view alone cannot
+justify the loads in a byte loop, even through another call.
 
 The [forward loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
-states `invariant representation(d[0..i]) == representation(s[0..i]);`.
-The [backwards loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
-states `invariant representation(d[i..n]) == representation(s[i..n]);`.
-Both prove a caller can dereference the copied pointer.
-
-At contract closing, `src/kernel/representation_ranges.rs` tracks one
-interval of equal fragments for the disjoint pair. The source view stays
-at its entry version. Each store produces the next destination version.
-The rules operate on the lowered statements and the written invariant.
-
-- A source load carries its position. Byte locals can retain that position
-  through assignments. Numeric operations such as XOR have no transfer rule.
-- An overwrite frames the disjoint part of the known interval. A fragment
-  from the same position establishes a singleton. Adjacent equalities join
-  in either order. A [saved byte](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_restore.md)
-  can restore a discarded singleton.
-- Slice checks the requested endpoint order and inclusion. An empty range
-  needs only valid bounds. The rule checks the invariant at entry, then
-  forgets the initial values and proves preservation under the guard for
-  an arbitrary position. The exit proof uses the invariant and the
-  negated guard to cover the contract range. The ordinary loop proof
-  checks access, arithmetic and termination.
-
-The range check uses a fixed table of differences between zero, the
-extent and one symbolic position. Its work depends on the statements
-and local bindings, independently of the number of bytes. It currently
-handles one interval per state, non-nested pre-test loops, simple
-comparisons and bounded index shifts. It can forget a disjoint piece
-when a write splits a range. Slice and join are internal rules. Arbitrary
-snapshot expressions and combining fragments across calls remain open.
+maintains a copied prefix. The
+[backward loop](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
+maintains a copied suffix. Both use the ordinary loop proof obligations.
+`bytes::representation_empty`, `bytes::representation_slice` and
+`bytes::representation_join` are trusted laws of finite sequences.
+They operate on snapshots at the supplied array versions and compare
+ordered ranges. A single checked unsigned-byte assignment transports
+one fragment. A private local can retain a loaded fragment until reassigned.
+A numeric calculation, even XOR with zero, has no such rule. The
+[C model differences](../concepts/c-model-differences.md) describe the
+limits of this choice.
 
 ### Typed observations after a call
 
@@ -396,8 +394,8 @@ The regressions measure deterministic work at four or more sizes, under the
   `containing_cell_lookup_work_is_independent_of_unrelated_cells` and
   `declared_word_read_representation_ignores_unrelated_memory`;
 - `representation_prefix_step` in the surface scaling tests varies the
-  prefix length from 8 to 512 for a successful copy, a missing store and
-  an overwrite. Each proof checks one symbolic iteration.
+  prefix length from 8 to 512 for a successful copy through a temporary,
+  a constant store and an XOR with zero. Each proof checks one symbolic iteration.
 - `src/scaling_tests/surface/tests/scaling_tests.rs` (all nightly): the frozen round trip
   with the marginal work of one extra copy beside 2, 4, 8, and 16 unrelated
   live allocations

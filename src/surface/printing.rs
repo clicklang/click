@@ -1414,15 +1414,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 };
                 line(output, &body_prefix, &format!("decreases {rendered};"));
             }
-            if let Some([d, s, lo, hi]) = &loop_clause.representation_invariant {
-                line(
-                    output,
-                    &body_prefix,
-                    &format!(
-                        "invariant representation({d}[{lo}..{hi}]) == representation({s}[{lo}..{hi}]);"
-                    ),
-                );
-            }
             for resource in loop_clause.resources() {
                 if matches!(resource, ResourceClause::Conditional { .. }) {
                     line(output, &body_prefix, &format_resource_target(resource));

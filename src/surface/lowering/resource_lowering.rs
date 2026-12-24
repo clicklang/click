@@ -870,7 +870,7 @@ fn materialize_symbolic_access_resource_cells(
     Ok(memory)
 }
 
-/// `owns uninitialized(p[a..b])` holds bytes the caller makes no claim to have
+/// An uninitialized ownership clause or view holds bytes the caller makes no claim to have
 /// initialized, so the proof starts with them unwritten: a read needs a store
 /// or `defined` evidence first, as for a fresh local.
 fn mark_uninitialized_resource_memory(
@@ -886,7 +886,9 @@ fn mark_uninitialized_resource_memory(
             continue;
         };
         let segments = match resource {
-            ResourceClause::OwnMemory(segment) => std::slice::from_ref(segment),
+            ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+                std::slice::from_ref(segment)
+            }
             ResourceClause::MemoryAggregate { segments, .. } => segments,
             _ => continue,
         };

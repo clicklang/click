@@ -2260,7 +2260,6 @@ fn loop_source_identity_preserves_the_test_body_and_phase() {
             ),
             update: None,
             invariant,
-            representation_invariant: None,
             invariant_checks: Vec::new(),
             effect_checks: Vec::new(),
             resource_specs: Vec::new(),

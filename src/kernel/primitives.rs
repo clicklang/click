@@ -191,6 +191,9 @@ impl Hash for RetainedMachineVariable {
     }
 }
 
+/// The primitive snapshot function declared in `library/primitives.click`.
+pub const REPRESENTATION_FUNCTION_NAME: &str = "representation";
+
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
@@ -5732,7 +5735,6 @@ pub enum ProgramStatement {
         /// Shared update region, entered after leaving the body scope.
         update: Option<std::sync::Arc<ProgramStatement>>,
         invariant: Vec<Proposition>,
-        representation_invariant: Option<std::sync::Arc<[String; 4]>>,
         invariant_checks: Vec<LoopInvariantCheck>,
         effect_checks: Vec<LoopEffectCheck>,
         /// Resources the loop declares for itself. An empty list means the
@@ -7307,6 +7309,16 @@ impl VerifiedLoopRules {
     }
 }
 
+/// Promises that also constrain helpers run inside this proof.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ProvedFunction {
+    pub(super) name: Arc<str>,
+    pub(super) diverges: bool,
+    /// Exact writable input ranges that may receive unwritten fragments.
+    /// Conservative unwritten-object markers alone cannot confer this right.
+    pub(super) raw_outputs: HashedOrdSet<MemoryRange>,
+}
+
 #[derive(Clone, Default)]
 pub struct ExecutionEnvironment {
     // A proof-local rule choice. This is not installed in the project environment.
@@ -7361,10 +7373,8 @@ pub struct ExecutionEnvironment {
     /// [`FunctionInstanceBinders`]. It is part of this environment's
     /// identity, since it decides the identity a produced instance takes.
     pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
-    /// The function whose proof steps the body, and whether it is marked
-    /// `diverges`. Without the marker nothing it executes may call through a
-    /// pointer under a contract that has it.
-    pub(super) proved_function: Option<(std::sync::Arc<str>, bool)>,
+    /// The function whose proof steps the body.
+    pub(super) proved_function: Option<ProvedFunction>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7615,14 +7625,22 @@ impl Ord for FunctionContract {
 /// Constructed only after matching both parameter ranges to borrowed inputs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
-    pub(super) source_input: usize,
-    pub(super) requires_initialized: bool,
+    pub(super) destination_input: usize,
+    /// Plain views are checked by the ordinary initialization obligation.
+    pub(super) raw_source_input: Option<usize>,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
     pub source_argument: usize,
     /// Argument position of the runtime byte count (`uint64` in the library contract).
     pub bytes_argument: usize,
+}
+
+/// Initialization changes to borrowed storage in a call. Ordinary typed
+/// borrows retain initialization. Raw output has no such guarantee.
+pub(super) enum CallInitialization {
+    Copy(RepresentationCopyRange),
+    Forget(Vec<(Address, u32)>),
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -9034,6 +9052,9 @@ pub struct LocalEnvironment {
         Address,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// The snapshot carried by a direct unsigned-byte load into a private
+    /// automatic. Rebinding the local drops it, even for the same number.
+    pub(super) byte_origins: PersistentMap<BindingName, StoredAlgebraicTerm>,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 

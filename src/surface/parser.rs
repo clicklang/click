@@ -5443,8 +5443,6 @@ impl Parser {
         // The kind each written postcondition clause was written as, which
         // its claim label counts it among.
         let mut allocates_result = false;
-        let mut representation_copy = None;
-        let mut initialized_range = None;
         let mut ensure_kinds = Vec::new();
         let mut clause_positions = Vec::new();
         let mut exceptional_ensures = Vec::new();
@@ -5596,17 +5594,6 @@ impl Parser {
                         continue;
                     }
                     self.push_contract_let(&mut contract_lets, binding);
-                }
-                Some("requires") if self.starts_byte_range("initialized") => {
-                    if initialized_range.is_some() || self.in_contract_definition {
-                        return Err(self.error(
-                            "expected one initialized source on a direct representation contract",
-                        ));
-                    }
-                    self.position += 1;
-                    let (_, base, count) = self.byte_range("initialized")?;
-                    self.expect(Token::Semicolon)?;
-                    initialized_range = Some((base, count));
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
@@ -5836,7 +5823,10 @@ impl Parser {
                     if self.value_binder_follows(true) {
                         return Err(self.value_binder_refusal(true));
                     }
-                    let resource = self.parse_resource_target(ResourceAccessMode::View)?;
+                    self.uninitialized_memory_allowed = true;
+                    let resource = self.parse_resource_target(ResourceAccessMode::View);
+                    self.uninitialized_memory_allowed = false;
+                    let resource = resource?;
                     if self.peek_ident() == Some("as") {
                         self.position += 1;
                         if !matches!(
@@ -6017,26 +6007,6 @@ impl Parser {
                             .map_err(|message| self.error(message))?,
                     );
                 }
-                Some("ensures") if self.starts_byte_range("representation") => {
-                    if representation_copy.is_some() || self.in_contract_definition {
-                        return Err(self.error("expected a single representation equality on a direct function contract"));
-                    }
-                    self.position += 1;
-                    let (left_old, left, len) =
-                        self.representation_span(&parameter_names_in_order)?;
-                    self.expect(Token::EqualEqual)?;
-                    let (right_old, right, other_len) =
-                        self.representation_span(&parameter_names_in_order)?;
-                    self.expect(Token::Semicolon)?;
-                    if left_old == right_old || len != other_len || left == right {
-                        return Err(self.error("representation equality needs distinct final and old ranges with the same count"));
-                    }
-                    representation_copy = Some(if left_old {
-                        [right, left, len]
-                    } else {
-                        [left, right, len]
-                    });
-                }
                 Some("ensures") => {
                     let ensure = self.parse_ensure_clause()?;
                     if let Ensure::Proposition(proposition) = ensure.ensure() {
@@ -6178,15 +6148,6 @@ impl Parser {
                 "`{}` is declared `diverges` and cannot also carry a function-level `decreases` clause",
                 signature.name()
             )));
-        }
-        if let Some((source, count)) = &initialized_range
-            && !representation_copy.is_some_and(|[_, s, n]| {
-                &parameter_names_in_order[s] == source && &parameter_names_in_order[n] == count
-            })
-        {
-            return Err(
-                self.error("initialized range must match the source of a representation equality")
-            );
         }
         if !signature.diverges() {
             let mut loop_clauses = Vec::new();
@@ -6363,8 +6324,6 @@ impl Parser {
             signature.parameters = parameters;
         }
         Ok(FunctionBlock {
-            representation_copy,
-            representation_initialized: initialized_range.is_some(),
             body: DeclarationBody {
                 name: name_position,
                 grouped_proof: grouped_proof.as_ref().and(grouped_proof_position),
@@ -8293,19 +8252,14 @@ impl Parser {
     }
 
     /// `uninitialized(p[a..b])`: memory held with no claim that its bytes
-    /// are initialized. A viewed range is read, so it is always initialized.
+    /// are initialized. A raw view authorizes a snapshot, never a load.
     fn parse_uninitialized_memory_target(
         &mut self,
         access: ResourceAccessMode,
     ) -> Result<ResourceClause, ClickError> {
-        if access == ResourceAccessMode::View {
-            return Err(self.error(
-                "a viewed range is read, so its bytes are initialized: write `views p[a..b]`; `uninitialized(p[a..b])` is for owned memory",
-            ));
-        }
         if !self.uninitialized_memory_allowed {
             return Err(self.error(
-                "`uninitialized(p[a..b])` is accepted only in a function contract's `owns`, `consumes`, or `produces` clause",
+                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause",
             ));
         }
         self.position += 2;
@@ -8320,12 +8274,14 @@ impl Parser {
         if segments.len() > 1 {
             return Ok(ResourceClause::MemoryAggregate { access, segments });
         }
-        Ok(ResourceClause::OwnMemory(
-            segments
-                .into_iter()
-                .next()
-                .expect("resource target parser returns at least one segment"),
-        ))
+        let segment = segments
+            .into_iter()
+            .next()
+            .expect("resource target parser returns at least one segment");
+        Ok(match access {
+            ResourceAccessMode::View => ResourceClause::ViewMemory(segment),
+            ResourceAccessMode::Own => ResourceClause::OwnMemory(segment),
+        })
     }
 
     fn parse_named_call_step(
@@ -9579,69 +9535,6 @@ impl Parser {
         }
     }
 
-    fn starts_byte_range(&self, operation: &str) -> bool {
-        let mut tokens = &self.tokens[self.position + 1..];
-        if matches!(tokens, [Token::Ident(name), Token::LParen, ..] if name=="old" && operation=="representation")
-        {
-            tokens = &tokens[2..];
-        }
-        matches!(tokens, [Token::Ident(name), Token::LParen, Token::Ident(_), Token::LBracket,
-            Token::Number(_) | Token::UInt64Number(_) | Token::Ident(_), Token::DotDot, ..] if name == operation)
-    }
-
-    fn byte_range(&mut self, operation: &str) -> Result<(bool, String, String), ClickError> {
-        let (old, base, lo, hi) = self.byte_interval(operation)?;
-        if lo != "0" {
-            return Err(self.error("contract byte range must start at zero"));
-        }
-        Ok((old, base, hi))
-    }
-
-    fn byte_interval(
-        &mut self,
-        operation: &str,
-    ) -> Result<(bool, String, String, String), ClickError> {
-        let old = self.peek_ident() == Some("old");
-        if old {
-            self.position += 1;
-            self.expect(Token::LParen)?;
-        }
-        self.expect_ident_spelling(operation)?;
-        self.expect(Token::LParen)?;
-        let base = self.expect_ident("byte pointer parameter")?;
-        self.expect(Token::LBracket)?;
-        let lower = match self.peek() {
-            Some(Token::UInt64Number(0) | Token::Number(0)) => {
-                self.position += 1;
-                "0".to_string()
-            }
-            _ => self.expect_ident("lower byte endpoint")?,
-        };
-        self.expect(Token::DotDot)?;
-        let count = self.expect_ident("upper byte endpoint")?;
-        self.expect(Token::RBracket)?;
-        self.expect(Token::RParen)?;
-        if old {
-            self.expect(Token::RParen)?;
-        }
-        Ok((old, base, lower, count))
-    }
-
-    fn representation_span(
-        &mut self,
-        parameters: &[String],
-    ) -> Result<(bool, usize, usize), ClickError> {
-        let (old, base, count) = self.byte_range("representation")?;
-        let index = |name: &str| {
-            parameters.iter().position(|p| p == name).ok_or_else(|| {
-                self.error(format!(
-                    "representation range needs a parameter, found `{name}`"
-                ))
-            })
-        };
-        Ok((old, index(&base)?, index(&count)?))
-    }
-
     fn parse_ensure_clause(&mut self) -> Result<EnsureClause, ClickError> {
         self.expect_ident_spelling("ensures")?;
         self.parse_ensure_clause_after_keyword()
@@ -10681,7 +10574,25 @@ impl Parser {
         } else {
             Box::default()
         };
-        let arguments = self.parse_call_argument_list()?;
+        // A byte span is shorthand for the three arguments of the ordinary
+        // snapshot function. In particular, old(...) scopes the entire call.
+        let arguments = if name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+            && matches!(
+                &self.tokens[self.position..],
+                [Token::LParen, Token::Ident(_), Token::LBracket, ..]
+            ) {
+            self.expect(Token::LParen)?;
+            let base = self.parse_contract_non_match_primary()?;
+            self.expect(Token::LBracket)?;
+            let lo = self.parse_contract_expression()?;
+            self.expect(Token::DotDot)?;
+            let hi = self.parse_contract_expression()?;
+            self.expect(Token::RBracket)?;
+            self.expect(Token::RParen)?;
+            vec![base, lo, hi]
+        } else {
+            self.parse_call_argument_list()?
+        };
         let values = self.observe_integer_arguments(&name, &types, arguments)?;
         Ok((name, CallArguments { types, values }))
     }
@@ -12335,7 +12246,6 @@ impl Parser {
             let mut decreases = None;
             let mut initialize_proof = None;
             let mut preserve_proof = None;
-            let mut representation_invariant = None;
             let mut otherwise_proof = None;
             let enclosing_name_context = self.loop_name_context.take();
             // The loop's pass count, an Integer, is in scope in its clauses
@@ -12463,26 +12373,6 @@ impl Parser {
                     self.skip_redundant_semicolon();
                     continue;
                 }
-                if self.peek_ident() == Some("invariant")
-                    && self.starts_byte_range("representation")
-                {
-                    self.position += 1;
-                    let (old, left, lo, hi) = self.byte_interval("representation")?;
-                    self.expect(Token::EqualEqual)?;
-                    let (other_old, right, a, b) = self.byte_interval("representation")?;
-                    self.expect(Token::Semicolon)?;
-                    if representation_invariant.is_some()
-                        || old
-                        || other_old
-                        || lo != a
-                        || hi != b
-                        || left == right
-                    {
-                        return Err(self.error("expected one representation invariant on distinct current ranges with the same endpoint"));
-                    }
-                    representation_invariant = Some([left, right, lo, hi]);
-                    continue;
-                }
                 items.extend(self.parse_region_proof_items()?);
             }
             self.expect(Token::RBrace)?;
@@ -12508,7 +12398,6 @@ impl Parser {
                     label,
                     decreases,
                     diverges,
-                    representation_invariant,
                     items,
                     resources,
                     initialize_proof,

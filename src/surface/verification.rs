@@ -6083,7 +6083,6 @@ pub(in crate::surface) fn build_function_environment(
                         .with_exceptional_outcome(exceptional_type.to_kernel_type())
                         .with_exceptional_ensures(exceptional_ensures);
                 }
-                let function = function_block.lower_representation_copy(function)?;
                 if resource_derived_mutable_frame {
                     function.with_resource_derived_mutable_frame()
                 } else {
@@ -7774,35 +7773,27 @@ fn resource_clause_to_resource_spec_with_metadata(
             )
             .map_err(|error| ClickError::new(error.to_string()))
         }
-        ResourceClause::ViewMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::View,
-            role,
-            retained_state,
-        )),
-        ResourceClause::OwnMemory(segment) => Ok(ResourceSpec::memory(
-            MemorySegment::new(
-                segment.base.clone(),
-                segment.start.clone(),
-                segment.end.clone(),
-            )
-            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
-            .with_uninitialized(segment.is_uninitialized())
-            .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
-                parameters, segment,
-            )),
-            KernelResourceAccessMode::Own,
-            role,
-            retained_state,
-        )),
+        ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
+            Ok(ResourceSpec::memory(
+                MemorySegment::new(
+                    segment.base.clone(),
+                    segment.start.clone(),
+                    segment.end.clone(),
+                )
+                .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
+                .with_uninitialized(segment.is_uninitialized())
+                .with_value_runs(
+                    crate::surface::lowering::contract_segment_value_runs(parameters, segment),
+                ),
+                if matches!(resource, ResourceClause::ViewMemory(_)) {
+                    KernelResourceAccessMode::View
+                } else {
+                    KernelResourceAccessMode::Own
+                },
+                role,
+                retained_state,
+            ))
+        }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
             "aggregate resource clauses must be expanded before one resource spec is required",
         )),

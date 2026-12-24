@@ -1729,7 +1729,6 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             test,
             update,
             invariant,
-            representation_invariant,
             invariant_checks,
             effect_checks,
             resource_specs,
@@ -1759,7 +1758,6 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
                 .iter()
                 .map(|proposition| walk_proposition(proposition, s))
                 .collect(),
-            representation_invariant: representation_invariant.clone(),
             invariant_checks: invariant_checks
                 .iter()
                 .map(|check| LoopInvariantCheck {
@@ -3049,7 +3047,6 @@ mod resource_frame_substitution_tests {
             ),
             update: None,
             invariant: Vec::new(),
-            representation_invariant: None,
             invariant_checks: Vec::new(),
             effect_checks: vec![inherited_check(range)],
             resource_specs: Vec::new(),
@@ -3100,7 +3097,6 @@ mod resource_frame_substitution_tests {
             ),
             update: None,
             invariant: Vec::new(),
-            representation_invariant: None,
             invariant_checks: Vec::new(),
             effect_checks: vec![inherited_check(range)],
             resource_specs: Vec::new(),

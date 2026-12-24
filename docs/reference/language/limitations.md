@@ -124,7 +124,9 @@ standard library includes narrow byte-oriented contracts for `memcpy`,
 assumptions used by each verified function. A direct contract can promise
 [representation equality](../../internals/byte-representation.md#the-representation-copy-effect)
 between the final destination and entry source. The C `memcpy` interface
-uses this guarantee. A single forwarding call can establish it in a wrapper.
+uses this guarantee. A wrapper can use an ordinary call postcondition to
+establish it. A byte loop can prove it for an initialized source by joining
+the copied prefix or suffix to one more byte.
 A partial, unaligned or untyped copy establishes no typed
 value. These contracts describe only
 supported C types; `void *` dereference or ownership and unbounded string

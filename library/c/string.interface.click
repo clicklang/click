@@ -130,7 +130,7 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 // The C library's byte functions, with C's `size_t` counts. memset converts
 // its int fill value to unsigned char, reducing it modulo 256.
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
-    views source[0..bytes];
+    views uninitialized(source[0..bytes]);
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));

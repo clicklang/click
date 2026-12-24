@@ -13626,12 +13626,12 @@ fn representation_prefix_step() {
     )
     .unwrap();
     let (name, c) = &fixture.c_sources[0];
-    for store in ["d[i] = byte;", "", "d[i] = byte; d[i] = 0;"] {
+    for store in ["d[i] = byte;", "d[i] = 0;", "d[i] = byte ^ 0;"] {
         let body = c.replace("d[i] = byte;", store);
         let samples = [8, 32, 128, 512].map(|size| {
             let source = fixture.click_source.as_deref().unwrap().replace(
-                "requires initialized",
-                &format!("requires n == {size}u64;\n    requires initialized"),
+                "views s[0..n];",
+                &format!("requires n == {size}u64;\n    views s[0..n];"),
             );
             let (result, sample) = scaling_sample(size, || {
                 verify_c_sources(&source, &[(name.as_str(), body.as_str())])
@@ -13643,7 +13643,7 @@ fn representation_prefix_step() {
                 assert!(
                     error
                         .message()
-                        .contains("does not preserve the source fragment"),
+                        .contains("could not establish `representation(d, i, (i + 1))"),
                     "{error:?}"
                 );
             }
