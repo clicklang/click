@@ -1897,3 +1897,4 @@ generated in resource bodies. Speed not measured.
 - 15:55 (real): #7827 037be70f and #7865 e5bfc475 CONFLICT in read_may_meet_unwritten_object (unwritten_overlap.rs ~148-183) + one scaling test. Lane 21 owns a combined head claude/soundness-21-with-7827. Merge order: #7827, #7865 (combined head), 305, 301, 155 A. #7865 checks count only on the combined head.
 - 16:00 (real): #7827 third known loss (partly filled buffer, byte other than first; master accepted only with an unrelated pp[0..1]); fix after 301. Sixth variable-length shape: own PR v117.
 - 16:03 (real): lane 21 resolved 7827+7865 locally (its question first, lane 5 rule after), unbuilt; placeholder v118.
+- 16:07 (real): part A test commit 69894b6f local (write + touch(struct s*q){} so values are unknown); 115 pushed 578ad02e claude/soundness-05-call-variable-length, sweep+rbtree running; 117 gate queued.
