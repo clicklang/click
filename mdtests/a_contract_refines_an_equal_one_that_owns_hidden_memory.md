@@ -39,3 +39,7 @@ theorem peek_refines() {
     }
 }
 ```
+
+```expect
+pass
+```
