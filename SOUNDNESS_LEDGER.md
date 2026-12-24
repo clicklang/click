@@ -2212,3 +2212,4 @@ generated in resource bodies. Speed not measured.
 - 23:54 (real): #7902 HEAD dd5dc0e08d (entry rule, +22/-16). All lanes told; verdicts ~00:45. Left loss: destructor whose UNWRITTEN memory is inside a named resource at entry, beside an owned global; lane 24 makes the everyday table. 01911842 rbtree time level (lane 19).
 - 23:54 (real): 305+323+chain branch claude/soundness-05-call-other-name 4da53130d6 (+140/-22, 13 mdtests), 1,369 programs ok; losses with r == q+i, i==1: pass q+1 (one have), two ints returned as q[0..3]. Re-merge on dd5dc0e08d.
 - 23:56 (real): row 325 fix written; 326 NEW.
+- 23:56 (real): row 321 head 0a0f26243e gate 11,044 ok, expansion 32,937 0 failures, clippy ok; text soundness-pr-texts/pr321.md. Left: pinned C++ tests (22), lane 19 projects, USER yes on test edit.
