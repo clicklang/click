@@ -1625,3 +1625,4 @@ generated in resource bodies. Speed not measured.
 - 05:33: row 299 (severe). Found 294, closed 248, severe open 17. Lane 1's cJSON queue now: 7827, 7828, 7833, 7830, 287, struct copy, 35, 7815 repair, 7816 (base cce75a3b).
 - 05:36: USER APPROVED ALL NINE ("ok"). Opened: cJSON repair #7835 (auto-merge on), Adler #7836 (on), two tests #7837 (on), 287 #7838 (off until cJSON). Waiting: 290 after #7835 merges plus cJSON (21); struct copy after #7827 merges, json-c and cJSON (5); #7654 repair (19, push and text); 35 (27, gate, cJSON, text); #7815 repair (16, attacks, gate, 6th Rust test, cJSON, text).
 - 05:38: struct copy json-c 8/8; cJSON left.
+- 05:40: row 293 OPENED as #7839 (lane 26, 9f6b9d52), cleared, auto-merge ON (standing approval).
