@@ -1505,6 +1505,10 @@ An external function may call the virtual methods of any object its parameters
 reach, so an override that hands such an object to one that could
 call it back is refused too
 (`mdtests/cpp_external_calls_back_through_a_virtual_method_rejected.md`).
+So may a virtual method declared `extern` that is not pure, since its body is
+not seen (`mdtests/cpp_virtual_method_with_an_unseen_body_calls_back_rejected.md`).
+A call to a pure one reaches only its overrides: the qualified call
+`Base::put(...)`, which would run a definition of its own, is not supported.
 
 A virtual method's contract is its interface. A call through it, on a
 reference or through `this`, is checked against the contract of the method
