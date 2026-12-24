@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/destroy.cpp.click-cpp.json",
               "sha256": "bc8ba7d1001400c5c26060275019d2759705694adc3f5501d5d38e9be8d341f9"
             },
-            "identity": "eba14c80b2234e90ce7ae2dc0b1726367530d53aa4a20a37cbf5b9760a162cab",
+            "identity": "73ba48c997ca33f971dd85f1caa2b2594a2f0c84f7401d465f3671ae83a170ef",
             "inputs": {
               "$unit/destroy.cpp": "2b557c60217d0152793fd4759107226dfa31ea340dd1b61a276df3982138b16f"
             }

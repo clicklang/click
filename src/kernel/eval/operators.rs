@@ -6335,10 +6335,15 @@ pub(super) fn apply_program_equality(
         let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
             return Vec::new();
         };
-        let condition = StoredConditionTerm::word64_equal_views([
-            MachineOperandView::Shared(&left),
-            MachineOperandView::Shared(&right),
-        ]);
+        let views = [&left, &right].map(MachineOperandView::Shared);
+        let mut facts = facts;
+        if let [Some(left), Some(right)] = views.map(|view| view.integer_address())
+            && let (Ok(left), Ok(right)) = (left.written(), right.written())
+            && live_objects_differ(state, left, right, true, assumptions)
+        {
+            facts.push(live_addresses_differ_fact(left, right));
+        }
+        let condition = StoredConditionTerm::word64_equal_views(views);
         return condition_as_program_int32_paths_valued(
             condition,
             facts,
@@ -6354,6 +6359,12 @@ pub(super) fn apply_program_equality(
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
                 let mut facts = facts;
+                // The adjacency guard below does not examine a block that may
+                // be empty, so such a pair needs a byte at each pointer.
+                let may_be_empty = [&left, &right]
+                    .iter()
+                    .any(|pointer| pointer.base.is_possibly_empty_heap());
+                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions);
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -6375,12 +6386,10 @@ pub(super) fn apply_program_equality(
                     obligations,
                     assumptions,
                     move |mut facts, obligations| {
-                        // The guard has excluded one past an object's end.
-                        if unmerged {
-                            facts.push(ExecutionPureFact::new(Proposition::condition_is(
-                                StoredConditionTerm::numeric_pointer_address_equal(&left, &right),
-                                false,
-                            )));
+                        // The guard has excluded the one placement in which
+                        // two live objects' addresses coincide.
+                        if distinct || unmerged {
+                            facts.push(live_addresses_differ_fact(&left, &right));
                         }
                         condition_as_program_int32_paths_valued(
                             program_pointer_comparison_condition(left, right),
@@ -6858,6 +6867,10 @@ pub(in crate::kernel) fn pointer_equality_condition(
 /// pointer equality, and grants no permission from one pointer to the other
 /// (`design/pointer-subobject-bounds.md`, Phase B). Equal pointers still
 /// decide it true. A null operand is a null test, which C makes exact.
+/// The condition is the same whatever the facts and resources say. Distinct
+/// blocks alone do not decide it: an ended object's storage may be reused.
+/// [`apply_program_equality`] adds [`live_addresses_differ_fact`] beside it
+/// when both objects are live.
 pub(in crate::kernel) fn program_pointer_comparison_condition(
     left: Address,
     right: Address,
@@ -6866,6 +6879,112 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
         return pointer_equality_condition(left, right);
     }
     StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
+}
+
+/// Bytes of two objects live at once have different addresses. The addresses
+/// are values, so the fact stays true after either object ends.
+fn live_addresses_differ_fact(left: &Address, right: &Address) -> ExecutionPureFact {
+    ExecutionPureFact::new(Proposition::condition_is(
+        StoredConditionTerm::numeric_pointer_address_equal(left, right),
+        false,
+    ))
+}
+
+/// Whether the object `pointer` was formed in is shown to be live: a function,
+/// static storage, a local or allocation that has not ended, or an object with
+/// a byte at `pointer` the held resources let the function read. A block known
+/// only by a pointer value is never live by its name, nor is a temporary, which
+/// ends with its full expression. Each question is one keyed lookup, the last
+/// the one a load asks.
+fn object_is_live(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let visible = match &pointer.base {
+        AddressBase::Function(_) | AddressBase::StringLiteral { .. } => true,
+        AddressBase::StaticObject { .. }
+        | AddressBase::Concrete(_)
+        | AddressBase::AutomaticLocal { .. }
+        | AddressBase::Heap(_) => {
+            let memory = state.memory();
+            // A block a call returns under `allocates` may have no cells, but
+            // its allocation is recorded until it is freed.
+            let start = || Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            (memory.block_allocation_size(&pointer.base).is_some()
+                || memory.live_heap_block_size(&start()).is_some())
+                && !memory.is_ended_local_address(pointer)
+                && !memory.is_deallocated_heap_address(pointer, assumptions)
+        }
+        _ => false,
+    };
+    visible
+        || state
+            .resources()
+            .permits_memory_read(pointer, 1, assumptions)
+}
+
+/// Whether `left` and `right` lie in different objects that are both shown to
+/// be live, and, when `at_bytes`, each addresses a byte of its object. Facts
+/// only establish that a byte exists; they do not choose the compared term.
+fn live_objects_differ(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    at_bytes: bool,
+    assumptions: &PureFactContext,
+) -> bool {
+    left.blocks_proven_distinct(right)
+        && [left, right].into_iter().all(|pointer| {
+            object_is_live(state, pointer, assumptions)
+                && (!at_bytes || holds_byte_at(state, pointer, assumptions))
+        })
+}
+
+/// Whether the live object of `pointer` has a byte there: a readable one, one
+/// its terms place inside a nonempty object, or the first byte of a block whose
+/// recorded size is shown positive.
+fn holds_byte_at(state: &ExecutionState, pointer: &Address, assumptions: &PureFactContext) -> bool {
+    let named = if pointer.base.is_possibly_empty_heap() {
+        state
+            .memory()
+            .live_heap_block_size(pointer)
+            .is_some_and(|size| {
+                let (format, zero) = match size.kind() {
+                    AllocationSizeKind::Int32 => (MachineIntegerType::Int32, int32_literal(0)),
+                    AllocationSizeKind::UInt64 => (MachineIntegerType::UInt64, uint64_literal(0)),
+                };
+                crate::kernel::quantity_comparison_holds_views(
+                    assumptions,
+                    format,
+                    CompareRelation::GreaterThan,
+                    [size.byte_operand(), MachineOperandView::Shared(&zero)],
+                )
+            })
+    } else {
+        is_object_byte(state, pointer)
+    };
+    named
+        || state
+            .resources()
+            .permits_memory_read(pointer, 1, assumptions)
+}
+
+/// Whether `pointer` is known, from its terms alone, to address a byte of its
+/// block rather than its end or an address outside it, which integer
+/// arithmetic can form. The kernel's objects are nonempty.
+fn is_object_byte(state: &ExecutionState, pointer: &Address) -> bool {
+    let Some(offset) = pointer_object_displacement(pointer).and_then(|offset| offset.as_const())
+    else {
+        return false;
+    };
+    offset == 0
+        || state
+            .memory()
+            .block_allocation_size(&pointer.base)
+            .and_then(AllocationSize::int32_byte_operand)
+            .and_then(|size| size.word32_constant())
+            .is_some_and(|size| (0..i64::from(size)).contains(&offset))
 }
 
 pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredConditionTerm {
@@ -7663,6 +7782,12 @@ mod held_range_scaling_tests {
              (size, work, compositions surveyed): {samples:?}"
         );
     }
+}
+
+#[cfg(test)]
+mod live_address_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/live_addresses.rs");
 }
 
 #[cfg(test)]

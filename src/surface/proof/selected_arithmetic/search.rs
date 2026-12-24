@@ -1,4 +1,5 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
+use super::super::wide_arithmetic::is_literal_observation;
 use super::*;
 
 // The existing rewrite history tracks goals, not producer allocations. Use
@@ -132,7 +133,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     // on, is stated first.
                     let mut ranged = proof.clone();
                     for operand in [left, right] {
-                        if matches!(to_integer(operand), SyntaxTerm::IntegerLiteral(_)) {
+                        if is_literal_observation(&to_integer(operand)) {
                             continue;
                         }
                         for bound in [
@@ -2337,9 +2338,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             });
             if let Some((minimum, maximum)) = order.range() {
                 for value in [lower, upper] {
-                    if matches!(to_integer(&value), SyntaxTerm::IntegerLiteral(_))
-                        || ranged.contains(&value)
-                    {
+                    if is_literal_observation(&to_integer(&value)) || ranged.contains(&value) {
                         continue;
                     }
                     ranged.push(value.clone());

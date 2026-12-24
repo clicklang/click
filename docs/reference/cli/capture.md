@@ -201,6 +201,13 @@ The lock records the pinned front end, not the build that ran: its front-end
 was packaged. Every exporter that passes the handshake therefore writes the
 same lock and artifacts for the same inputs, on any machine.
 
+Loading a C++ unit compares the recorded front end with the pinned one and
+refuses any other with ``run `click capture` to prepare it again``, even when
+no input changed: an exporter decides what C++ Click accepts, so a capture by
+an earlier one may hold a program the current one refuses. Ordinary
+`click verify` refreshes such a capture; `click verify --locked` fails
+(`a_capture_by_another_front_end_is_refused` in `src/languages/cpp/import.rs`).
+
 ### C++ unit arguments
 
 For both C and C++, a separate option value or translation unit name must
@@ -305,10 +312,12 @@ installed on the verification host. A C unit's sources and project-local
 headers are rechecked in the unit root, so a changed one is refused by name.
 
 This verifies the **prepared state**. A change to the C source or an opened
-project-local header is rejected during loading. A change to external headers,
-or the appearance of a previously absent header selected by `__has_include`,
-does not silently change that state; run `click capture` in the selected
-toolchain environment to prepare a new one. The lock is a consistency record,
+project-local header is rejected during loading. A change to external headers
+is not noticed, and neither is a new header that would now be found: one
+earlier on the search path than the header an `#include` opened, or one that
+makes `__has_include` true. Plain `click verify` does not notice either and
+keeps verifying the old text, so after adding a header run `click capture` in
+the selected toolchain environment. The lock is a consistency record,
 so publication and origin of a native platform artifact still need a
 trusted preparation process.
 

@@ -50,7 +50,7 @@
         },
         "envelope": 1,
         "frontend": {
-          "identity": "669271dfe3fabc88891b619e53e1a04b5139d0e99ca9144bd06f085047055fec",
+          "identity": "a21ac9b54dbde67a7983f1a0a1a1b1a6a88ad89cecc8722fbeb0e5bc30d219e9",
           "name": "clang"
         },
         "sources": {
@@ -60,7 +60,7 @@
               "path": ".click/captures/fixture/override.cpp.click-cpp.json",
               "sha256": "04594ae99fb1354183f6efb863290eb4f7e8d7b4a39d33800c4a0545da4df1e7"
             },
-            "identity": "d17480c38020ccbfb45f093b9e055448c495a34b7ebf9fd94734938aa8376550",
+            "identity": "85c4a4d3db28f5ecd67910b371ca7f0db8b419b8bb97ffb98938f486db5d76ee",
             "inputs": {
               "$unit/override.cpp": "56d16ebd98645f322a5c32499b2bda26862b4d132bb21cecf4734efba0426ace"
             }
