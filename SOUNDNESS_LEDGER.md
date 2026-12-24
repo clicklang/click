@@ -2052,3 +2052,4 @@ generated in resource bodies. Speed not measured.
 - 20:08 (real): #7890 (user PR) CI red on mdtests 3/5: call_precondition_refuses_a_decremented_upper_bound_too_tight.md (extra casts in expected text); #7891 avoids it with one condition (comparison_types_arithmetic). Only one of the two should land; user to choose. .result.values = convenience only.
 - 20:09 (real): row 312 = PR #7894 (f1a30044, v110), auto-merge OFF until lane 28 answers: names not in the import table (trait blocks, library externs, impls) skip the check silently?
 - 20:11 (real): row 309 55a0a6b4: lane 11 final attack HOLDS incl. match. ASKED USER for 366 lines + take contract. Risk note: rests on `==` in a match arm comparing only addresses at a Box. Lane 11 crash fix gate restarted (OOM).
+- 20:12 (real): row 295 b2354720 merged locally with master: lane 3 attack HOLDS (C). Waiting lane 23 final head.
