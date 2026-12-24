@@ -25,7 +25,7 @@ fn nominal_return_class(definition: &ClickFunctionDefinition) -> Option<&CAccess
 
 impl ClickType {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
-        struct_pointer_class(self.interface_type()?)
+        self.interface_type()?.pointer_object_class()
     }
 
     pub(super) fn pointed_struct(&self) -> Option<&'static str> {
@@ -49,20 +49,12 @@ impl FunctionParameter {
     }
 }
 
-/// The nominal class in a logical declaration constrains what can be
-/// passed to it. The actual value must still have the required provenance.
-fn struct_pointer_class(ty: InterfaceType) -> Option<CAccessClass> {
-    let pointee = ty.pointee()?;
-    pointee.base_type().struct_name()?;
-    pointee.access_class()
-}
-
 impl AlgebraicFieldType {
     pub(super) fn pointer_object_class(&self) -> Option<CAccessClass> {
         let Self::C { interface_type, .. } = self else {
             return None;
         };
-        struct_pointer_class(*interface_type)
+        interface_type.pointer_object_class()
     }
 }
 
