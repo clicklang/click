@@ -14485,14 +14485,21 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or
-/// bounds need other reasoning, not that the ranges are disjoint.
+/// bounds need other reasoning, not that the ranges are disjoint. Offsets
+/// 2^64 bytes apart name one address, so ranges with disjoint offsets are
+/// disjoint only when one 2^64-byte span holds both.
 pub(in crate::kernel) fn constant_memory_overlap(
     left: &MemoryRange,
     right: &MemoryRange,
 ) -> Option<bool> {
     let (left_origin, a, b) = constant_memory_coordinates(left)?;
     let (right_origin, c, d) = constant_memory_coordinates(right)?;
-    (left_origin == right_origin).then_some(a < b && c < d && a < d && c < b)
+    if left_origin != right_origin {
+        return None;
+    }
+    let overlaps = a < b && c < d && a < d && c < b;
+    let one_span = a >= b || c >= d || b.max(d) - a.min(c) <= 1 << 64;
+    (overlaps || one_span).then_some(overlaps)
 }
 
 fn memory_ranges_proven_overlapping_with_separation(
