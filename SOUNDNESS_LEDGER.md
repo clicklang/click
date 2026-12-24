@@ -1670,3 +1670,4 @@ generated in resource bodies. Speed not measured.
 - 06:44: MERGED #7838 (row 287).
 - 06:41 (real UTC): MERGED #7846 (row 290). Lane 21 free: attacking 8163400f (loops, unions, quantified, C++, Rust).
 - 06:48: timing: no real slowdown (tactic work -0.1%, wall medians +4.8% within noise). Auto-merge ON: #7833, #7830. #7842 next, after lane 27 merges master (version line 84/85).
+- 06:50: row 244 trial head c22ecbef: +780/-78 verifier source; exit cost now linear with a scaling test; gate 10,850 pass; Rust 550/557 on 634994f7 (base running); merging master. Row 298: real conflict with #7841, lane 24 resolving.
