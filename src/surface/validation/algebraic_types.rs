@@ -2762,12 +2762,12 @@ impl AlgebraicValidator<'_> {
                             )));
                         }
                         if !is_bare_numeral(argument)
-                            && let Some(ClickType::Program(actual)) =
+                            && let Some(actual @ (ClickType::Program(_) | ClickType::Parameter(_))) =
                                 variables.argument_type(argument, self.click_functions, context)?
                         {
                             return Err(ClickError::new(format!(
                                 "function `{name}` argument {index} expects Integer, got {} in {context}; convert it with `to_integer(...)`",
-                                describe_interface_type(actual)
+                                describe_click_type(&actual)
                             )));
                         }
                         return Ok(Some(ClickType::Integer));

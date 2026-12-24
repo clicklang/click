@@ -165,6 +165,19 @@ checks each one, in one of two ways; the gate runs it
   `&p[i] != &p[j]` from `i != j` over the exact scaled offsets that memory
   resolution already reads as equal exactly when the indices are.
 
+For `T: uintn`, the kernel interprets the five bodyless unsigned queries
+and conversions from `library/integer.click`, mathematical observation
+and the word operators at a single rigid parameter. The interpretation
+is the interval of integers from zero through M − 1, with M = 2^W for
+the type's width W. The rules in
+`src/kernel/proof/fact_reasoning/uintn.rs` compare integer polynomials
+modulo M and use the canonical interval for exact comparisons. They can
+split one sum or difference into its two carry or borrow cases. They
+never cancel a coefficient modulo M. An exact conversion carries both
+range obligations. The kernel checks these steps in the generic proof,
+independently of the concrete uses of the declaration. Specialization
+uses ordinary machine expressions and the concrete modulus.
+
 Ordinary verification then applies every library theorem as a dependency
 without re-checking it, except that a C proof that cites an `int32` library
 theorem certification consumes checks that theorem once. A proved library

@@ -1195,9 +1195,13 @@ impl NodeKey {
         let literal_integer_arithmetic = match &node {
             KernelTermNode::IntegerLiteral(_) => true,
             KernelTermNode::MachineObservation { format, operand } => {
+                // A shape flag only. Checking still has to evaluate
+                // the argument and establish representability.
                 MachineOperandView::Shared(operand)
-                    .checked_literal_integer_conversion()
-                    .is_some_and(|(destination, _)| destination == *format)
+                    .integer_conversion()
+                    .is_some_and(|(destination, input)| {
+                        destination == *format && input.is_literal_integer_arithmetic()
+                    })
             }
             KernelTermNode::IntegerOperation { arguments, .. } => arguments
                 .iter()

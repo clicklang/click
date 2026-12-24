@@ -914,6 +914,14 @@ theorem docs_use_int32_lt_of_le_of_ne(left: int32, right: int32) {
     }
 }
 
+theorem docs_unsigned_formats() {
+    ensures integer::bits<uint16>() == 16;
+    ensures integer::modulus<uint8>() == 256;
+    ensures integer::max<uint8>() == 255;
+    ensures integer::from_integer<uint16>(256) == 256;
+    ensures integer::wrapping_from<uint8>(-1) == 255;
+}
+
 predicate docs_use_uint32_wrapping_add(left: uint32, right: uint32) {
     integer::uint32_wrapping_add(left, right) == integer::uint32_wrapping_add(left, right)
 }

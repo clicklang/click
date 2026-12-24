@@ -452,7 +452,7 @@ authorize access through a pointer, fix a pointer stride or imply a
 relationship with a source language's promotion rules.
 
 For a fixed but arbitrary member let `W` be its bit count and `M = 2^W`.
-The proposed queries `integer::bits<T>()`, `integer::modulus<T>()` and
+The queries `integer::bits<T>()`, `integer::modulus<T>()` and
 `integer::max<T>()` return the mathematical integers `W`, `M` and
 `M - 1`. The modulus itself never fits in `T`. Each word has a unique
 observation `X = to_integer(x)` in `0 <= X < M`. Equality and ordering
