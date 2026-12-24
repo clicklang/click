@@ -1094,6 +1094,9 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
 /// Record as written each member of `source` that a fact, such as a callee's
 /// `ensures defined(p->x)`, says is `defined` in `memory` at `site`. The copy
 /// then carries the member's value, as it does for one this function wrote.
+///
+/// This relies on written bytes staying written: a fact is held only for the
+/// memory it names, and a call that may give storage back unwritten ends it.
 pub(super) fn record_defined_members(
     mut memory: SymbolicMemory,
     site: &ProgramPoint,
