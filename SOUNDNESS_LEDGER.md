@@ -2067,3 +2067,4 @@ generated in resource bodies. Speed not measured.
 - 20:24 (real): 65335b23: cJSON 30/30, json-c 16/16, no slowdown. 314/315: snprintf repaired, one-of-two literals works (`or` + caller split), 159 example sidecars verify; 5 contract edits; gate running -> user list, recommend A.
 - 20:25 (real): lane 17 prototype of the instance step: +55/-10, one indexed lookup, refuses the refold program; goes INTO #7710 after 72. Open: (A) two equal instances, (B)=318 on 72 alone.
 - 20:26 (real): #7886 MERGED (244), master v108, 275 closed. #7893 bumped to 109.
+- 20:26 (real): TRAP hit: remerge of #7893 kept 108 = master; it was enqueued at once; dequeued, now 67930238b3 at 109, auto-merge ON, CI rerun. #7894 out of the queue (conflict), redo at 110 after #7893. RULE: after remerge check the version is master+1 BEFORE turning auto-merge on.
