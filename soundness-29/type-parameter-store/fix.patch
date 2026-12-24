@@ -1,0 +1,52 @@
+diff --git a/src/kernel/primitives/program_point/touches.rs b/src/kernel/primitives/program_point/touches.rs
+index 25613ab3..a1570fa0 100644
+--- a/src/kernel/primitives/program_point/touches.rs
++++ b/src/kernel/primitives/program_point/touches.rs
+@@ -419,10 +419,9 @@ impl TouchIndex {
+                     MemoryDerivation::ObjectInitializationRecorded { bytes, .. } => Some(*bytes),
+                     _ => step.single_write().map(|(_, width)| width),
+                 };
+-                let symbolic_size = indexed_local(&pointer.base)
+-                    && step
+-                        .single_write_extent()
+-                        .is_some_and(|(_, extent)| extent.bytes().is_none());
++                let symbolic_size = step
++                    .single_write_extent()
++                    .is_some_and(|(_, extent)| extent.bytes().is_none());
+                 let placed = width.filter(|_| !symbolic_size).and_then(|width| {
+                     let (anchor, start) = read_displacement(&pointer.offset)?;
+                     let end = start.checked_add(i64::from(width)).filter(|_| {
+diff --git a/tests/rust_import/generic_traits.rs b/tests/rust_import/generic_traits.rs
+index 54f5f641..c66c58be 100644
+--- a/tests/rust_import/generic_traits.rs
++++ b/tests/rust_import/generic_traits.rs
+@@ -364,6 +364,29 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
+     }
+ }
+ 
++// A store of a `T` writes all of its bytes. Taking it for eight bytes proved
++// that a wider value keeps its ninth.
++#[test]
++fn charon_a_store_through_a_type_parameter_reference_writes_the_whole_value() {
++    let p = Project::from_fixture("design/charon-trial/generic-refs");
++    let kept = "    ensures (slot as (uint8 *))[8] == old((slot as (uint8 *))[8]);\n";
++    let sidecar = format!(
++        "verifying \"refs.rs\";\nfn generic_refs::put<T: Copy>(slot: &mut T, value: T) {{\n    \
++         owns *slot;\n    requires 8u64 < sizeof(T);\n    ensures *slot == value;\n{kept}}}\n"
++    );
++    let valid = sidecar.replace(kept, "");
++    fs::write(p.root.join("borrow.click"), &valid).unwrap();
++    let prepared = p.prepared().unwrap();
++    ProgramVerificationSession::new_program_prepared(&valid, &prepared)
++        .unwrap_or_else(|error| panic!("{error:?}"));
++    let error = ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
++        .err()
++        .expect("the store may change the ninth byte");
++    let rendered = format!("{error:?} {error}");
++    let expected = claims::named_in_failure(&sidecar, &prepared, kept.trim());
++    assert!(rendered.contains(&expected), "{rendered}");
++}
++
+ // Both native use_refs bodies retain the original two field-reference calls.
+ // This is a search refusal, so bound deterministic work rather than wall time.
+ #[test]
