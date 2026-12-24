@@ -1809,3 +1809,4 @@ generated in resource bodies. Speed not measured.
 - 11:30 (real): row 281 Rust 562/562 at 0662f024 (lane 11); lane 7 later ab025ea3 not rerun there.
 - 11:33 (real): row 302 new design 9c721937 (v106): a local whose address the proof writes stops being hidden; +100 source lines, no proof edits; closes field-over-loop; lane 24 attacks, lane 11 Rust, gate+nightly running. PR #7865 (303) CI green.
 - 11:35 (real): NINTH for the user: lane 26 8ce475016f "Read back a byte written through an equal pointer" (+107, 32 code; crash + clearer clause error; text soundness-pr-texts/pr26.md); fact-stability audit running.
+- 11:38 (real): row 304 0322bc5b (v99) gate passes; HELD: asked lane 5 whether uint32 bounds >= 2^31 now get skipped (written_word32 also matches UInt32). #7827 rework done at aa3cd84e (v107); full text requested; test change 566ba09d local. PR #7866 CI green.
