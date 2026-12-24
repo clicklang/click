@@ -1950,3 +1950,4 @@ generated in resource bodies. Speed not measured.
 - 18:01 (real): row 281's approval lacked a cost: in a generic function a true claim over `&mut Option<T>` / `&Option<T>` / `Result<T,_>` is refused (unknown size); plus the 8-byte Option<Box<T>> rule. BACK TO USER. Rows 310, 311 new (also on older master; to be rechecked on current).
 - 18:02 (real): lane 26 on 761778b4: hole closed, 19/1,374 false accepted (all refused by #7827), 103/2,582 correct refused (was 168), 33 gained; lane 21 looks at the two shapes on the combination.
 - 18:04 (real): #7827 Rust CLEARED (lane 11: the same 8 fail on plain 898577e244 with identical messages; 558 pass). Only the user's yes on the fourth loss is missing, then its turn after 7868 and 7882 + the expected-message line. Rows 306+244 Rust run started (f7ddc45aa8).
+- 18:04 (real): FINAL STATE (master 38abdfaa + ten open PRs incl. 7827 73e66d42) cJSON 30/30, json-c 16/16; gate running at lane 1; then 306+244 on top.
