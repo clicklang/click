@@ -14511,7 +14511,11 @@ impl Parser {
                 site,
             } => {
                 let updated = self.stored_object_updates(&pointer, &value);
-                let stored_type = value_type.or_else(|| self.source_expression_type(&value));
+                let stored_type = value_type.or_else(|| {
+                    self.source_expression_type(&pointer)
+                        .and_then(InterfaceType::pointee)
+                });
+                let address = address_before_updates(&pointer);
                 let (mut prefix, pointer, value) = self.lower_store_operands(pointer, value)?;
                 if !updated.is_empty() {
                     let Some(stored_type) = stored_type else {
@@ -14519,7 +14523,13 @@ impl Parser {
                             "a store with an unsequenced update requires a known stored type",
                         ));
                     };
-                    prefix.extend(self.stored_object_checks(updated, &pointer, stored_type));
+                    self.add_stored_object_checks(
+                        &mut prefix,
+                        updated,
+                        address,
+                        &pointer,
+                        stored_type,
+                    );
                 }
                 Ok(prepend_statements(
                     prefix,
@@ -15552,6 +15562,26 @@ impl Parser {
         updated
     }
 
+    /// Puts the checks before the updates when `address` gives the stored
+    /// address there, so that a proof names it by the variables' values before
+    /// the statement. Otherwise they follow `prefix`, which computes `pointer`.
+    fn add_stored_object_checks(
+        &self,
+        prefix: &mut Vec<CStatement>,
+        updated: Vec<BindingName>,
+        address: Option<CExpression>,
+        pointer: &CExpression,
+        stored_type: InterfaceType,
+    ) {
+        if let Some(address) = address {
+            let mut checks = self.stored_object_checks(updated, &address, stored_type);
+            checks.append(prefix);
+            *prefix = checks;
+        } else {
+            prefix.extend(self.stored_object_checks(updated, pointer, stored_type));
+        }
+    }
+
     fn stored_object_checks(
         &self,
         updated: Vec<BindingName>,
@@ -15684,8 +15714,15 @@ impl Parser {
                 ..
             } => {
                 let updated = self.stored_object_updates(&pointer, &value);
+                let address = address_before_updates(&pointer);
                 let (mut prefix, pointer, value) = self.lower_store_operands(*pointer, *value)?;
-                prefix.extend(self.stored_object_checks(updated, &pointer, interface_type));
+                self.add_stored_object_checks(
+                    &mut prefix,
+                    updated,
+                    address,
+                    &pointer,
+                    interface_type,
+                );
                 // Retain the converted value for both the store and the
                 // enclosing expression. Reading the member again would
                 // introduce an extra access.
@@ -20337,6 +20374,43 @@ fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool
         }
     }
     only_names
+}
+
+/// The address `pointer` computes, in terms of the values its variables hold
+/// before its updates. `None` if it calls a function or has an effect other
+/// than postfix updates.
+fn address_before_updates(pointer: &CExpression) -> Option<CExpression> {
+    if first_assignment_position(pointer).is_none() {
+        return first_embedded_call_position(pointer)
+            .is_none()
+            .then(|| pointer.clone());
+    }
+    let boxed = |child: &CExpression| address_before_updates(child).map(Box::new);
+    match pointer {
+        CExpression::ScalarUpdate {
+            name,
+            prefix: false,
+            volatile_access: false,
+            ..
+        } => Some(CExpression::Variable(name.clone())),
+        CExpression::Add(base, index) => Some(CExpression::Add(boxed(base)?, boxed(index)?)),
+        CExpression::Cast {
+            expression,
+            interface_type,
+            struct_size,
+            pointee_volatile,
+            pointee_constant,
+            explicit_qualification,
+        } => Some(CExpression::Cast {
+            expression: boxed(expression)?,
+            interface_type: *interface_type,
+            struct_size: *struct_size,
+            pointee_volatile: *pointee_volatile,
+            pointee_constant: *pointee_constant,
+            explicit_qualification: *explicit_qualification,
+        }),
+        _ => None,
+    }
 }
 
 /// Collects the names, and the address and type of each member, that
