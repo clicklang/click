@@ -18,6 +18,7 @@ struct Carrier {
     layout_name: Option<String>,
     // Only diagnostics and retained program spellings need this expansion.
     primitive_name: OnceLock<String>,
+    instance_name: OnceLock<String>,
 }
 
 impl Carrier {
@@ -26,6 +27,18 @@ impl Carrier {
             Some(app) => self.primitive_name.get_or_init(|| app.instance_spelling()),
             None => self.ty.name(),
         }
+    }
+
+    /// The name with its type arguments, which select the size.
+    fn instance_name(&self) -> &str {
+        match self.ty.application() {
+            Some(app) => self.primitive_name_of(app),
+            None => self.ty.name(),
+        }
+    }
+
+    fn primitive_name_of(&self, app: &crate::kernel::TypeApplication) -> &str {
+        self.instance_name.get_or_init(|| app.instance_spelling())
     }
 
     // The same logical type can introduce fields with different declared
@@ -73,6 +86,7 @@ struct Names {
     // this lock may resolve a nested program name through the registry.
     structural: HashMap<(AlgebraicType, AlgebraicSchemas), TypeParameterName>,
     keyed: BTreeMap<String, TypeParameterName>,
+    instances: BTreeMap<String, TypeParameterName>,
 }
 
 impl Names {
@@ -82,6 +96,7 @@ impl Names {
             ty,
             layout_name,
             primitive_name: OnceLock::new(),
+            instance_name: OnceLock::new(),
         })));
         TypeParameterName(slot)
     }
@@ -131,10 +146,15 @@ impl TypeParameterName {
         carrier
             .layout_name
             .as_deref()
-            .unwrap_or_else(|| carrier.name())
+            .unwrap_or_else(|| carrier.instance_name())
     }
 
     pub fn of(ty: &AlgebraicType) -> Self {
+        if let Some(known) = NAMES.lock().expect("type parameter names").lookup(ty) {
+            return known;
+        }
+        // Spelled before the lock: an argument's name resolves through it.
+        let spelling = ty.application().map(|app| app.instance_spelling());
         let mut names = NAMES.lock().expect("type parameter names");
         if let Some(known) = names.lookup(ty) {
             return known;
@@ -146,6 +166,9 @@ impl TypeParameterName {
             names
                 .structural
                 .insert((ty.clone(), ty.schemas.clone()), id);
+            if let Some(spelling) = spelling {
+                names.instances.entry(spelling).or_insert(id);
+            }
         }
         id
     }
@@ -177,6 +200,11 @@ impl TypeParameterName {
     /// A symbolic layout or rigid parameter has an abstract size.
     /// Complete datatypes and opaque library instances use fixed-width cells.
     pub fn has_abstract_size(self) -> bool {
+        true
+    }
+
+    /// Whether this names a type parameter, not a library type or datatype.
+    pub fn is_type_parameter(self) -> bool {
         self.carrier().ty.is_parameter()
     }
 
@@ -189,19 +217,14 @@ impl TypeParameterName {
     /// The type whose layout terms carry `term_name`: a symbolic layout's
     /// value type by its keyed name, otherwise the type of that name.
     fn of_term_name(term_name: &str) -> Option<Self> {
+        let names = NAMES.lock().expect("type parameter names");
         if term_name.contains('@') {
-            return NAMES
-                .lock()
-                .expect("type parameter names")
-                .keyed
-                .get(term_name)
-                .copied();
+            return names.keyed.get(term_name).copied();
         }
-        NAMES
-            .lock()
-            .expect("type parameter names")
+        names
             .rigid
             .get(term_name)
+            .or_else(|| names.instances.get(term_name))
             .copied()
     }
 

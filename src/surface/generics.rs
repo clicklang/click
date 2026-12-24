@@ -41,7 +41,7 @@ fn bind_type_argument(
             | (
                 ClickType::Program(InterfaceType::Parameter(element)),
                 ClickType::Parameter(binder),
-            ) => element.has_abstract_size() && element.name() == binder,
+            ) => element.is_type_parameter() && element.name() == binder,
             _ => previous == &actual,
         };
         if !same {
@@ -548,12 +548,12 @@ fn type_identity(ty: &ClickType) -> String {
     match ty {
         // A theorem's abstract pointer element has a program carrier.
         // Keep it distinct from a datatype of the same name on replay.
-        ClickType::Program(InterfaceType::Parameter(element)) if element.has_abstract_size() => {
+        ClickType::Program(InterfaceType::Parameter(element)) if element.is_type_parameter() => {
             format!("[element {}]", element.name())
         }
         ClickType::Program(InterfaceType::Pointer(
             interned!(InterfaceType::Parameter(element)),
-        )) if element.has_abstract_size() => {
+        )) if element.is_type_parameter() => {
             format!("[element {}]*", element.name())
         }
         ClickType::Algebraic(application) if application.rigid => {
