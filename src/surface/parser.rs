@@ -5874,6 +5874,10 @@ impl Parser {
                                 binding.name
                             ))),
                         };
+                        // A contract value parameter remains in scope in the
+                        // grouped proof, including loop initialization.
+                        self.names
+                            .set_scoped(NameKind::ContractBinding, &binding.name, true);
                         self.contract_value_parameters.push(FunctionParameter {
                             click_type,
                             name: binding.name.clone(),
@@ -12890,6 +12894,7 @@ impl Parser {
                     otherwise_proof,
                     ensuring,
                     scope: BinderMap::new(),
+                    algebraic_scope: Default::default(),
                 },
             )));
         }
