@@ -409,7 +409,11 @@ fn settling_loaded_ranges_is_one_lookup_per_range() {
         let mut after = before.clone();
         after.set_memory(before.memory().clone().with_call_memory_havoc(
             Variable(792_900),
-            &[crate::kernel::test_terms::int32_literal_range(record(ranges), 0, 1)],
+            &[crate::kernel::test_terms::int32_literal_range(
+                record(ranges),
+                0,
+                1,
+            )],
             &assumptions,
             None,
         ));
