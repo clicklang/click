@@ -4516,11 +4516,15 @@ fn synthesize_surface_atomic_proposition(
                     };
                     // The current state's array read can select the retained
                     // version even if the point that introduced it has no name.
-                    let argument = if crate::kernel::predicate_array_read_point(
-                        state.program_point(),
-                        Some(pointer),
-                    ) == *point
-                    {
+                    let current = if point.is_whole_state_read() {
+                        state.program_point().for_whole_state_read()
+                    } else {
+                        crate::kernel::predicate_array_read_point(
+                            state.program_point(),
+                            Some(pointer),
+                        )
+                    };
+                    let argument = if current == *point {
                         raise_argument(state)
                     } else {
                         synthesize_at_read_origin(point, state, raise_argument)
@@ -6171,17 +6175,17 @@ fn raised_call(name: &str, values: Vec<SyntaxTerm>) -> Option<SyntaxTerm> {
                     .expect("each format query and conversion has a library name");
                 return Some(SyntaxTerm::Call {
                     name: name.to_string(),
-                    arguments: CallArguments {
+                    arguments: CallArguments::typed(
                         // This call is already inside the symbolic proof.
                         // A free declaration parameter would select a native
                         // comparison when both operands are conversions.
-                        types: Box::new([crate::surface::machine_context::rigid_type(
+                        Box::new([crate::surface::machine_context::rigid_type(
                             InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(
                                 parameter,
                             )),
                         )]),
-                        values: values.collect(),
-                    },
+                        values.collect(),
+                    ),
                 });
             }
             U::Add => SyntaxTerm::Add(Box::new(values.next()?), Box::new(values.next()?)),
@@ -9145,7 +9149,7 @@ fn declared_cell_type(
         if let Some((_, field)) = layout
             .fields()
             .iter()
-            .find(|(_, field)| field.offset_bytes() == offset_bytes)
+            .find(|(_, field)| field.offset().bytes() == Some(offset_bytes))
         {
             if field.struct_name().is_some()
                 && let Some((_, _, nested_type, _)) =
@@ -9662,12 +9666,13 @@ fn synthesize_observation_operand(
                 format,
             )?))
         }
-        // A load through a historical address can still read in this
-        // point. Bind the raw pointer before casting it, preserving both
-        // the address's point and the load's decoding.
+        // A load through a historical address, or an element at an index
+        // read there (`to + at(loop(0).head, i)`), can still belong to this
+        // point. The parser refuses a pointer cast of such an operand, so
+        // bind the pointer before casting it, preserving each read's point
+        // and decoding.
         expression
             if format.pointee().is_some()
-                && is_raw_pointer_load_spelling(&expression)
                 && crate::surface::parser::cast_operand_reads_another_point(&expression) =>
         {
             synthesize_raw_pointer_view(expression, format)?
@@ -13726,7 +13731,7 @@ fn synthesize_parameter_field_load_matching(
         let Some((field_name, field)) = layout
             .fields()
             .iter()
-            .find(|(_, field)| field.offset_bytes() == offset_bytes)
+            .find(|(_, field)| field.offset().bytes() == Some(offset_bytes))
         else {
             continue;
         };
@@ -14585,11 +14590,12 @@ fn named_element_pointer(
             };
             match outer.view() {
                 // A member of an element: the element's pointer, then the
-                // member's constant displacement inside it.
+                // member's constant displacement inside it. An element of
+                // unknown size has width zero and no step to count by.
                 OffsetView::Constant(bytes)
                     if let Ok(bytes) = u32::try_from(bytes)
                         && 0 < bytes
-                        && bytes < element_width =>
+                        && (bytes < element_width || element_width == 0) =>
                 {
                     return match inner_pointer()? {
                         SyntaxTerm::ProgramExpression(inner) => Some(
@@ -14604,6 +14610,7 @@ fn named_element_pointer(
                 // A constant displacement applied to an indexed pointer.
                 OffsetView::Constant(bytes)
                     if bytes != 0
+                        && element_width != 0
                         && bytes % i64::from(element_width) == 0
                         && let Ok(count) = i32::try_from(bytes / i64::from(element_width)) =>
                 {
@@ -15829,35 +15836,37 @@ fn synthesize_integer_pointer_cast(
     }
     let struct_target = matches!(target_type.pointee(), Some(ProgramType::Struct(_)));
     let cast = |mut read: SyntaxTerm| {
-        // The parser refuses a struct pointer cast of a word read through
-        // another point's address, so that address is bound first.
-        let allow_saved_address = allow_saved_address
-            || struct_target && crate::surface::parser::cast_operand_reads_another_point(&read);
+        // The parser refuses a pointer cast of a word read through another
+        // point's address, so that address is bound first.
+        let bind_address = allow_saved_address && mask.is_some()
+            || crate::surface::parser::cast_operand_reads_another_point(&read);
         let name = "saved_pointer";
         let mut place = &mut read;
         let mut saved_pointer = None;
         // Comparisons of two pointers at the same address can distinguish
         // their complete C representations. They require the cast's
         // original read and keep the existing spelling path.
-        while allow_saved_address && mask.is_some() {
-            let pointer = match place {
-                SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
-                SyntaxTerm::CUnary {
-                    operand,
-                    op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
-                } => operand,
-                _ => break,
-            };
-            if crate::surface::lowering::contract_expression_as_program_expression(pointer)
-                .is_none()
-            {
-                saved_pointer = Some(std::mem::replace(
-                    pointer.as_mut(),
-                    SyntaxTerm::Binding(name.into()),
-                ));
-                break;
+        if bind_address {
+            loop {
+                let pointer = match place {
+                    SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
+                    SyntaxTerm::CUnary {
+                        operand,
+                        op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
+                    } => operand,
+                    _ => break,
+                };
+                if crate::surface::lowering::contract_expression_as_program_expression(pointer)
+                    .is_none()
+                {
+                    saved_pointer = Some(std::mem::replace(
+                        pointer.as_mut(),
+                        SyntaxTerm::Binding(name.into()),
+                    ));
+                    break;
+                }
+                place = pointer.as_mut();
             }
-            place = pointer.as_mut();
         }
         let word = match mask {
             Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask, Box::new(read)),

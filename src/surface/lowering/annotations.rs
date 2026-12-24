@@ -3456,7 +3456,7 @@ fn function_contract_summary_with_source(
             local_types: parsed_function.shared_local_types(),
             spec_definitions,
             entry_state: &entry_state,
-            result_type: parsed_function.return_type().to_kernel_type(),
+            result_type: parsed_function.return_type().kernel_result_type(),
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: parsed_function
@@ -5854,6 +5854,9 @@ impl AnnotationLowerer<'_> {
                 .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
             return self.lower_inlined_predicate(definition, arguments, &body, environment);
         }
+        let whole_state = self
+            .spec_definitions
+            .predicate_reads_whole_state(definition.name());
         let mut lowered_arguments = Vec::with_capacity(arguments.len());
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             lowered_arguments.push(match argument {
@@ -5868,6 +5871,7 @@ impl AnnotationLowerer<'_> {
                     SpecPredicateArgument::ArrayRef {
                         point: array_ref.point,
                         pointer,
+                        whole_state,
                     }
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
