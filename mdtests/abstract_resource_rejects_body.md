@@ -11,5 +11,5 @@ abstract resource permit(key: int32) {
 ```
 
 ```expect
-fail: an `abstract resource` body declares only fields
+fail: an `abstract resource` body declares only fields and the memory its instances own
 ```
