@@ -1865,3 +1865,4 @@ generated in resource bodies. Speed not measured.
 - 14:00 (real): #7827 7c7cb26a SUPERSEDED: wrongly refuses reads in a loop holding part of a lent view beside an unwritten buffer; one-rule fix (accept more) in gate, new head ~14:25.
 - 14:03 (real): #7866 repaired locally (339 src lines): cJSON 29/30 unchanged; escape-run needs one extra `step();` in 5 places. USER must approve that proof edit (option A; B = field in kernel statement, 75 places). Push to draft after gate.
 - 14:12 (real): cJSON: row 62 + lane 12 PASS 30/30. cJSON repair b7eb421f clippy clean: ALL CHECKS DONE, only user yes + CI. Question to user is now TWELVE (adds #7866 with 5-step proof edit).
+- 14:15 (real): lane 2 #7833 repair: 64-bit param fixed too; scaling flake 0/300 (39/200 on master); final gate/nightly ~16:15; asked to push branch now + text.
