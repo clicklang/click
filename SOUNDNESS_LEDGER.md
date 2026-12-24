@@ -1604,3 +1604,4 @@ generated in resource bodies. Speed not measured.
 - 04:54: rows 130, 271, 278 OPENED as #7830 (lane 11, 416a6e2d, version 84), user-approved; auto-merge OFF until 52 Adler reruns (11) and cJSON (1).
 - 04:55: #7828: json-c 8/8, no slowdown; only cJSON left. #7654 repair (3c293100): gate passes; nightly unit tests queued. Struct copy 613a2ad2 json-c next at lane 19.
 - 04:58: #7746 Bitcoin repair OPENED as #7831 (lane 8, 12314048), user-approved, conditions met; auto-merge ON. Lane 23's 295 fix touches the same function and must merge it.
+- 05:00: cJSON repair (item 1) final head cce75a3b on claude/soundness-21-asm-redirect (Clippy clean, gate, rbtree 15/15); waits for cJSON (lane 1) and the user. 290 local 9b2dbb36.
