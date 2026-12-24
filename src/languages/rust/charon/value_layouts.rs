@@ -191,15 +191,36 @@ impl Adapter<'_> {
                 .instance_spelling(t)
                 .and_then(|name| self.instance_layouts.0.get(&name).copied()),
         }
-        // Rust fixes the size of an optional box, that of the box, for every
-        // type the box can hold, so no instance has to state it.
+        // Rust fixes two sizes for every type argument, so no instance has to
+        // state them: an optional box's, that of the box, and a vector's, "a
+        // (pointer, capacity, length) triplet".
         .or_else(|| {
+            if matches!(ty, Type::Vec { .. }) {
+                return self.is_globally_allocated(t).then_some((24, 8));
+            }
             let payload = self.option_payload(t)?;
-            matches!(self.ty(payload), Ok(Type::Box { .. })).then_some((8, 8))
+            (matches!(self.ty(payload), Ok(Type::Box { .. }))
+                && self.is_globally_allocated(payload))
+            .then_some((8, 8))
         });
         if let Some(layout) = layout {
             self.value_layouts.borrow_mut().insert(ty.clone(), layout);
         }
+    }
+
+    /// Whether the box or vector `t` has the standard allocator, which takes
+    /// no space in it. Another may take some.
+    fn is_globally_allocated(&self, t: &a::Ty) -> bool {
+        let a::TyKind::Adt(r) = t.kind() else {
+            return false;
+        };
+        let allocator = match r.generics.types.as_raw_slice() {
+            [_, allocator] => allocator.kind(),
+            _ => return false,
+        };
+        matches!(allocator, a::TyKind::Adt(r) if self.krate.type_decls.get(r.id)
+            .is_some_and(|decl| !decl.item_meta.is_local
+                && protocol::path(&decl.item_meta.name, &["alloc", "alloc", "Global"])))
     }
 
     /// [`spelling`] of `t`, with each type parameter in scope at the type

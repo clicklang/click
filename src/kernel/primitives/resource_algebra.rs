@@ -8604,9 +8604,10 @@ impl ResourceContext {
             self.read_access(pointer, 1, assumptions)
         };
         // An object of abstract size has no byte span for the interval
-        // index; its one owned member at the object's own base holds it.
+        // index; the one member at the object's own base, an owner or, for a
+        // read, a view, holds it.
         let Some(entry) = entries.map(|entries| entries.entry()).or_else(|| {
-            self.unique_owned_memory_member_with_base(pointer)
+            self.memory_entry_with_base(pointer, None)
                 .map(|(entry, _)| entry)
         }) else {
             return false;

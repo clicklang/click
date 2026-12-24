@@ -81,6 +81,62 @@ fn rust_generic_structs_have_the_layout_rustc_gives_them() {
     }
 }
 
+/// A view of a value whose size is known only as `sizeof(T)` lets a later
+/// clause of the contract read it, as it does at any other type.
+#[test]
+fn a_rust_contract_reads_a_viewed_generic_value() {
+    let p = project(
+        "pub fn look<T>(x: &T) {}\npub fn peek<T>(x: &Option<T>) {}",
+        &["look", "peek"].map(|root| format!("borrow::{root}")),
+    );
+    let sidecar = "verifying \"borrow.rs\";
+resource seen<T>(v: T) { }
+resource held<T>(v: Option<T>) { }
+fn borrow::look<T>(x: &T) { views *x; views seen<T>(*x); }
+fn borrow::peek<T>(x: &Option<T>) { views *x; views held<T>(*x); }
+";
+    let verify = |sidecar: &str| {
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    verify(sidecar).unwrap();
+    // Without the view there is no authority to read it.
+    let error = verify(&sidecar.replace("(x: &T) { views *x;", "(x: &T) {")).unwrap_err();
+    assert!(
+        error.contains("required access authority is unavailable"),
+        "{error}"
+    );
+}
+
+/// A vector is three words with the standard allocator alone: this one also
+/// holds its allocator's address, and takes 32 bytes.
+#[test]
+fn a_rust_vector_with_another_allocator_has_no_assumed_size() {
+    let source = |allocator: &str| {
+        format!(
+            "#![feature(allocator_api)]
+pub fn put<T>(v: &mut Vec<T, {allocator}>, w: Vec<T, {allocator}>) {{ *v = w; }}"
+        )
+    };
+    let sidecar = "verifying \"borrow.rs\";
+fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
+    ensures (v as (uint8 *))[24] == old((v as (uint8 *))[24]);
+}
+";
+    let verify = |allocator: &str| {
+        let p = project(&source(allocator), &["borrow::put".to_string()]);
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        ProgramVerificationSession::new_program_prepared(sidecar, &p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| format!("{error:?} {error}"))
+    };
+    verify("std::alloc::Global").unwrap();
+    let error = verify("&'static std::alloc::System").unwrap_err();
+    assert!(error.contains("may have written it"), "{error}");
+}
+
 /// A capture made before Click recorded field offsets says so, and is not
 /// read as one whose structs have unknown layouts.
 #[test]

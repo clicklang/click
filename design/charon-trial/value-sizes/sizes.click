@@ -12,6 +12,8 @@ fn value_sizes::set(held: &mut value_sizes::Held, value: Option<u64>) {
 
 fn value_sizes::push(buffer: &mut value_sizes::Buffer, byte: u8) {
     owns *buffer;
+    consumes Vec<u8>(buffer.bytes);
+    produces Vec<u8>(buffer.bytes);
     requires click::rust::vec::len(buffer.bytes) < 100u64;
     ensures click::rust::vec::len(buffer.bytes)
         == old(click::rust::vec::len(buffer.bytes)) + 1u64;
@@ -49,6 +51,8 @@ fn value_sizes::pair(x: (u64, u32), count: &mut u32) -> u64 {
 
 fn value_sizes::grow(tail: &mut value_sizes::Tail, byte: u8) {
     owns tail.bytes;
+    consumes Vec<u8>(tail.bytes);
+    produces Vec<u8>(tail.bytes);
     views tail.count;
     requires click::rust::vec::len(tail.bytes) < 100u64;
     ensures tail.count == old(tail.count);

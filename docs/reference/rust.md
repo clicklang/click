@@ -2768,8 +2768,8 @@ bytes or of no bytes gets none: its bytes are `sizeof(Option<u64>)`, a term
 with no known value. A claim that depends on the number is then not proved,
 and neither is a store of such a value into a struct field, or that another
 such value keeps its own across a store. Capture an old unit again to record
-its sizes. An `Option<Box<T>>` needs no recorded size: Rust gives it the
-box's eight bytes for every `T`. A generic struct with a field of unknown size
+its sizes. An `Option<Box<T>>` and a `Vec<T>` need no recorded size: Rust
+gives them eight and 24 bytes for every `T`. A generic struct with a field of unknown size
 has an unknown size itself. A struct field of such a type is a value in a contract,
 `ensures p.v == v;` or
 `requires click::rust::vec::len(p.v) < 5u64;`
