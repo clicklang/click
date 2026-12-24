@@ -2027,3 +2027,4 @@ generated in resource bodies. Speed not measured.
 - 19:39 (real): repair 4 = PR #7892 auto-merge on. Lane 11 crash fix 79babf0e being tested.
 - 19:40 (real): 309 (b-prime) built 5d6a2462, 369 lines; take reworded to a match (same meaning), round_trip 2->5 proof lines; library unchanged. Pushed to draft #7888; lane 11 attacks match form; THEN ask user (369 lines + take rewording).
 - 19:42 (real): #7880: 22 false programs newly accepted (6+16; 2 were refused, 20 crashed). Full 301 fix alone costs 94/1,297; revert restores crash on 10/1,297. Lane 26 tries small repair (~15 min) + prepares revert; then ASK USER. 301 fix also misses cases with another held resource (sent to lane 21).
+- 19:45 (real): row 72 head 60834abe (2,242 added incl 2 must-fail tests; one condition fix); lane 3 attacks; HOLD. 313 prototype ~150 lines refuses all forms, cost being counted. #7710 and 72 conflict in 5 files.
