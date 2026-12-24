@@ -1724,3 +1724,4 @@ generated in resource bodies. Speed not measured.
 - 08:25 (real): MERGED #7855 (#7797 repair).
 - 08:27 (real): row 244 trial cfe309a3 (on master 46ab8ca2): Rust 558/559, same as master. Lane 11 next: attack row 228 from Rust; Rust tests for row 72.
 - 08:30 (real): MERGED #7857 (row 298, version 90).
+- 08:32 (real): versions now: master 90; 91 row 62, 92 row 302, 93 #7827, 94 rows 151/160, 95 row 295, 96 row 228, 97 row 72. At merge time each takes max+1 if passed.
