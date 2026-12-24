@@ -10558,14 +10558,13 @@ impl<'a> OwnedFootprintDerivation<'a> {
         }
         let mut evaluation = self.state.clone();
         evaluation.resources = ResourceContext::new_with_equalities(self.assumptions);
-        if self.mutex_storage_bytes.is_some() {
-            evaluation.locals = LocalEnvironment::default();
-        }
-        if definition.matched.is_some() {
-            // An arm's C names are lexical parameters and constructor
-            // bindings, never incidental locals of the function holding it.
-            evaluation.locals = LocalEnvironment::default();
-        }
+        // A body names its own parameters, fields and bindings, never what the
+        // function holding it calls by the same name. A field with no known
+        // value stays unbound, and a clause that reads it is unnamed memory.
+        evaluation.locals = LocalEnvironment::default();
+        evaluation.instance_field_scope = ResourceContext::new();
+        evaluation.body_field_view = None;
+        evaluation.resource_bindings = None;
         // Interpret logical parent fields without granting body ownership.
         if let Some(values) = fields.iter().cloned().collect::<Option<Vec<_>>>()
             && let Some(view) = ResourceInstance::field_view(
@@ -10575,9 +10574,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 values.into_iter().collect(),
             )
         {
-            evaluation.instance_field_scope = ResourceContext::new();
             evaluation.body_field_view = Some(std::sync::Arc::new(view));
-            evaluation.resource_bindings = None;
         }
         for ((name, _), value) in schema.fields().iter().zip(fields) {
             if let Some(AlgebraicValue::Program(value)) = value {
