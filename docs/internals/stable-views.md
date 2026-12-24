@@ -408,7 +408,9 @@ automatically; expose the selected ownership with explicit observation or
 unfolding when the existing facts do not establish the frame. The separate
 store path may open selected live instances through its cached-cell argument
 index. The viewed pieces of an observed population family, or of more than
-one unit, are observations rather than escaping borrows.
+one unit, are observations rather than escaping borrows. A produced
+resource whose body has a `views` must be one unit of a family no population
+count observes, because `from` names one borrow for one returned resource.
 
 ## Loops and branches
 

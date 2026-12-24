@@ -222,12 +222,15 @@ null.
    Each either states the address claim with `address(...)`, or relies on a
    value-level source. Add the two address-equality rows of the hole table as
    regressions.
-3. Load congruence over integer address equality. Reads of one memory at equal
-   addresses read one cell, so they are equal values; that grants no
-   permission. Done: the equality graph keys every read by its state and
-   numeric address (see `docs/internals/equality-closure.md`), and
-   `mdtests/pointer_loads_equal_after_late_address_equality.md` passes again,
-   with a displaced-field variant beside it.
+3. Load congruence over integer address equality. Withdrawn: it was unsound.
+   Reads of one memory at equal addresses are not reads of one cell when one
+   pointer's block has ended and its address was reused, or when it is one past
+   another object. Frames keep a cell by object, so a call can carry a read of
+   the one across a write to the other
+   (`mdtests/a_reused_blocks_contents_are_not_a_freed_pointers.md`). The
+   equality graph keys every read by its state and pointer, and
+   `mdtests/pointer_loads_equal_after_late_address_equality.md` states in its
+   contract when equal addresses mean one pointer.
 
 Measured with steps 1 and 2 on master `979df5bbd`: three mdtests and one
 example needed changes. `model_identity_pointer_payload`,

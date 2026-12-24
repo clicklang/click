@@ -1,7 +1,10 @@
 // The dynamic pointer/count constructor initializes its own descriptor.
 // This contract supplies no permission or initialization for the backing.
 // The authenticated dynamic layouts have no padding: pointer and size.
+// `[first, first + count)` must be a valid range, which the standard makes a
+// precondition, so its byte size fits a `uint64`. `size_bytes` relies on it.
 template<class T> std::span<T>::span<T *>(T* first, unsigned long count) {
+    requires count * sizeof(T) <= 18446744073709551615;
     consumes uninitialized(this[0..1]);
     produces this[0..1];
     ensures std_span_data(this) == first;
