@@ -1513,3 +1513,4 @@ generated in resource bodies. Speed not measured.
 - 23:55: two nightly C++ tests fail on master f29d99e9 (passed earlier today): construction_assignment_saved_reference_offset_read_offline, record_copy_keeps_self_pointer_value_without_rebasing_it; lane 22 bisects.
 - 2026-12-24 00:00: heading "contract error" (lane 19) and the `otherwise` wording (lane 12) approved. Costing reports due 20:00 UTC.
 - 00:10: the two nightly C++ failures come from #7713; repair is +15/-5 in tests/cpp_import.rs (lane 22), waiting for the user's yes.
+- 00:12: user's yes to the nightly repair for #7713; lane 22 opens it after #7802 merges.
