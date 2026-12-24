@@ -244,7 +244,15 @@ impl ResidueProjection {
                     _ => None,
                 };
                 return Some(Residue {
-                    word: root.with_machine_observation_type(self.modulus),
+                    // Wide operands retain their written signedness. An
+                    // unsigned residue of a signed observation needs the
+                    // actual conversion, including under another operator.
+                    word: if self.modulus == MachineIntegerType::UInt128 && machine.ty().is_signed()
+                    {
+                        root.checking_machine_cast(machine.ty(), self.modulus)
+                    } else {
+                        root.with_machine_observation_type(self.modulus)
+                    },
                     written,
                     observed: true,
                 });

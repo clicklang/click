@@ -680,6 +680,14 @@ fn modular_equality_reduces_at_every_width() {
             assert_eq!(wrapped, None, "{ty:?}");
             continue;
         }
+        let operand = |x: KernelTerm| {
+            if ty == Ty::Int128 {
+                // Only an explicit cast is a well-typed unsigned wide leaf.
+                terms::machine_cast(ty, modulus, x)
+            } else {
+                x.with_machine_observation_type(modulus)
+            }
+        };
         let difference = terms::machine_binary(
             if modulus == Ty::UInt32 {
                 Ty::Int32
@@ -687,8 +695,8 @@ fn modular_equality_reduces_at_every_width() {
                 modulus
             },
             MachineBinaryOp::Subtract,
-            a.with_machine_observation_type(modulus),
-            b.with_machine_observation_type(modulus),
+            operand(a),
+            operand(b),
         )
         .with_machine_observation_type(modulus);
         // The comparison of wide words retains its exact Integer spelling

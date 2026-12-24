@@ -35,6 +35,14 @@ theorem same_sum(x: uint128, y: uint128) {
         close();
     }
 }
+
+theorem residue(x: int128) {
+    requires to_integer(x) == -1;
+    ensures ((x as uint128) + 1 : uint128) == 0 by {
+        rewrite(to_integer(x), -1);
+        close();
+    }
+}
 ```
 
 ```expect

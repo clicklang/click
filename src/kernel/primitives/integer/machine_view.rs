@@ -1276,7 +1276,8 @@ impl<'a> MachineOperandView<'a> {
         let Self::Shared(root) = self;
         ty == MachineIntegerType::UInt128
             && root.ty() == &KernelType::Program(ty.program_type())
-            && (matches!(root.node(), KernelTermNode::Call { .. })
+            && ((matches!(root.node(), KernelTermNode::Call { .. })
+                && root.declared_result().get() == Some(root.ty()))
                 || self
                     .binary()
                     .is_some_and(|(format, op, _)| format == ty && op.is_uint128_operator()))
