@@ -2181,3 +2181,4 @@ generated in resource bodies. Speed not measured.
 - 23:02 (real): row 321 fix works; 1 mdtest contract edit (cpp_a_refused_call_on_another_generic_object_names_its_field: drop `owns o;`, refusal there was wrong) -> USER asked. Gate/clippy/expansion running.
 - 23:04 (real): #7902 known loss: two ints written through r (r == q + 1) returned as q[0..3] refused -> name in PR text, lane 21 follow-up. 305 now +55/-17, +323 fix +48/-3 same PR; loses `q + 1` with r == q + i, i == 1 (one `have`).
 - 23:04 (real): #7902 a1393d08ca cJSON 30/30. Conflict with 295 in functions.rs ~9680, lane 23 told; order 7902, 72, 295.
+- 23:09 (real): lane 26 rerun on e000a97a: correct 4,245: 18 newly refused / 138 gained; false 4,662: 62 vs 517 master, none new; 470 hand ones clean. Adds symbolic-offset shapes for next head. Chain gap wider (returned unwritten through stored-pointer chain, no call; on master too).
