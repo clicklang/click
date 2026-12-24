@@ -499,6 +499,8 @@ fn wide_call_observation_uses_the_declared_result() {
             let view = MachineOperandView::Shared(&root);
             let exact = view.observe(declared).expect("declared call result");
             let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+                assert!(view.declared_call_at(declared));
+                assert!(!view.declared_call_at(other));
                 assert_eq!(view.observe(declared).as_ref(), Some(&exact));
                 assert!(view.observe(other).is_none());
             });
