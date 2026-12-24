@@ -33,7 +33,7 @@ pub(super) fn range_may_meet_unwritten_object(
 }
 
 /// Where the equalities about addresses of one pointer put other pointers:
-/// `z == p + 2` puts `z` inside `*p`, and `p` itself has no other spelling.
+/// `z == p` puts `z + 2` inside `*p`, and so does `z + 2 == p + 2`.
 struct InnerSpellings(Vec<InnerSpelling>);
 
 struct InnerSpelling {
@@ -49,6 +49,13 @@ impl InnerSpellings {
     /// element of.
     fn of(bases: &[Address], assumptions: &PureFactContext) -> Self {
         let mut inner = Vec::new();
+        if let Some((pointer, aliases)) = bases.split_first() {
+            inner.extend(aliases.iter().map(|alias| InnerSpelling {
+                base: pointer.clone(),
+                on_line: pointer.clone(),
+                alias: alias.clone(),
+            }));
+        }
         for base in bases {
             let root = base.object_base();
             let own_line = (root != *base).then_some(base);
