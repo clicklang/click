@@ -362,7 +362,7 @@ fn initializer_lists_check_the_order_of_their_effects_in_linear_work() {
 /// A statement's update is compared with its own target only.
 #[test]
 fn updates_beside_an_assignment_add_the_same_work_per_statement() {
-    for statement in ["x = i++ + 1; ", "a[g++] = i; ", "x = i++ ? 1 : 2; "] {
+    for statement in ["x = i++ + 1; ", "a[g++] = 4; ", "x = i++ ? 1 : 2; "] {
         let work = [32usize, 64, 128].map(|count| {
             let source = format!(
                 "int g; int f(void) {{ int x = 0; int i = 0; int a[4]; {} return x; }}",
