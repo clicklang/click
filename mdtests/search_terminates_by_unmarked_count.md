@@ -148,6 +148,7 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
         owns visited[0..n];
         initialize by { close(); }
         maintain by {
+            observe(next[0..n]);
             observe(visited[0..n]);
             let iter = statement(1).statement(0).entry;
             let previous = obtain(exists (previous: Nat) { walk(next, from, previous) == cur });

@@ -144,6 +144,10 @@ pub(in crate::surface) fn verify_theorem_definition(
         let mut symbolic = generics::instantiate_theorem(theorem, substitution)
             .map_err(|message| ClickError::new(message).with_kind(ClickErrorKind::Type))?;
         symbolic.name = theorem.name().to_string();
+        generics::fix_element_sizes(theorem, &mut symbolic, |_| {
+            Ok(crate::kernel::ABSTRACT_VALUE_WIDTH)
+        })
+        .map_err(ClickError::new)?;
         verify_concrete_theorem_definition(
             &symbolic,
             SpecDefinitions {
@@ -983,6 +987,7 @@ fn theorem_statement_error(
             | ExecutionLimit::BoolOrdered
             | ExecutionLimit::PureFunctionArity { .. }
             | ExecutionLimit::PureFunctionArgumentType(_)
+            | ExecutionLimit::IntegerConversionOutOfRange(_)
             | ExecutionLimit::MixedBoolArms,
             _,
         ) => diagnostic.with_proof_refusal(ProofRefusal::Contract),
@@ -1545,6 +1550,7 @@ fn refinement_preparation_error(
                 | ExecutionLimit::BoolArithmetic
                 | ExecutionLimit::PureFunctionArity { .. }
                 | ExecutionLimit::PureFunctionArgumentType(_)
+                | ExecutionLimit::IntegerConversionOutOfRange(_)
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
@@ -2205,14 +2211,10 @@ fn verify_kernel_standard_theorem_axiom(
         name if name.split("::<").next() == Some("click::separation::contains_subrange") => (5, 3),
         name if name.split("::<").next() == Some("click::separation::contains_element") => (4, 2),
         name if name.split("::<").next() == Some("click::separation::contains_rebase") => (3, 2),
-        name if matches!(
-            name.split("::<").next(),
-            Some(
-                "click::separation::separate_adjacent_ranges"
-                    | "click::separation::contains_joined_ranges"
-            )
-        ) =>
-        {
+        name if name.split("::<").next() == Some("click::separation::separate_adjacent_ranges") => {
+            (4, 3)
+        }
+        name if name.split("::<").next() == Some("click::separation::contains_joined_ranges") => {
             (4, 2)
         }
         name if matches!(
@@ -2220,7 +2222,7 @@ fn verify_kernel_standard_theorem_axiom(
             Some("click::separation::separate_elements" | "click::separation::distinct_elements")
         ) =>
         {
-            (3, 1)
+            (3, 3)
         }
         "click::nat::to_integer_zero" | "click::nat::to_nat_zero" => (0, 0),
         "click::nat::to_integer_succ"
@@ -4404,7 +4406,7 @@ mod tests {
 
     #[test]
     fn generic_element_separation_law_is_checked_at_each_admitted_index_type() {
-        let source = "theorem click::separation::separate_elements<T, I>(p: T*, i: I, j: I) { requires i != j; ensures separate(memory(p[i]), memory(p[j])); }";
+        let source = "theorem click::separation::separate_elements<T, I>(p: T*, i: I, j: I) { requires i != j; requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; ensures separate(memory(p[i]), memory(p[j])); }";
         let verified = verify_standard_declarations(source).expect("element separation law");
         assert_eq!(verified.len(), 3);
         assert!(verified.iter().all(|result| {
@@ -4414,6 +4416,13 @@ mod tests {
         for invalid in [
             source.replace("requires i != j;", ""),
             source.replace("memory(p[j])", "memory(p[i])"),
+            source.replace(
+                "(to_integer(j) - to_integer(i) + 1)",
+                "(to_integer(i) - to_integer(j) + 1)",
+            ),
+            source.replace("sizeof(T)", "4u64"),
+            source.replace("+ 1)", "+ 0)"),
+            source.replace("18446744073709551616", "18446744073709551617"),
         ] {
             assert!(verify_standard_declarations(&invalid).is_err(), "{invalid}");
         }
@@ -4423,7 +4432,7 @@ mod tests {
     /// admitted index type, against its kernel builder's proposition.
     #[test]
     fn generic_element_address_law_is_checked_at_each_admitted_index_type() {
-        let source = "theorem click::separation::distinct_elements<T, I>(p: T*, i: I, j: I) { requires i != j; ensures &p[i] != &p[j]; }";
+        let source = "theorem click::separation::distinct_elements<T, I>(p: T*, i: I, j: I) { requires i != j; requires (to_integer(i) - to_integer(j) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; requires (to_integer(j) - to_integer(i) + 1) * to_integer(sizeof(T)) <= 18446744073709551616; ensures &p[i] != &p[j]; }";
         let verified = verify_standard_declarations(source).expect("element address law");
         assert_eq!(verified.len(), 3);
         assert!(verified.iter().all(|result| {
@@ -4433,6 +4442,13 @@ mod tests {
         for invalid in [
             source.replace("requires i != j;", ""),
             source.replace("&p[j]", "&p[i]"),
+            source.replace(
+                "(to_integer(j) - to_integer(i) + 1)",
+                "(to_integer(i) - to_integer(j) + 1)",
+            ),
+            source.replace("sizeof(T)", "4u64"),
+            source.replace("+ 1)", "+ 0)"),
+            source.replace("18446744073709551616", "18446744073709551617"),
             source.replace("&p[i] != &p[j]", "&p[i] == &p[j]"),
         ] {
             assert!(verify_standard_declarations(&invalid).is_err(), "{invalid}");

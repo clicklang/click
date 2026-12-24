@@ -2362,6 +2362,8 @@ pub(super) fn written_binder_name_is_free(
 ) -> bool {
     !name.is_empty()
         && name != "_"
+        // A contract reads this name as the function's result.
+        && name != "result"
         && !name.starts_with("__")
         && !parameter_binding
             .parameters
@@ -6073,6 +6075,24 @@ fn raised_call(name: &str, values: Vec<SyntaxTerm>) -> Option<SyntaxTerm> {
                 });
             }
             U::Literal => values.next()?,
+            U::Bits | U::Modulus | U::Max | U::Exact | U::Wrap => {
+                let name = integer_conversions::unsigned_primitive_name(op)
+                    .expect("each format query and conversion has a library name");
+                return Some(SyntaxTerm::Call {
+                    name: name.to_string(),
+                    arguments: CallArguments {
+                        // This call is already inside the symbolic proof.
+                        // A free declaration parameter would select a native
+                        // comparison when both operands are conversions.
+                        types: Box::new([crate::surface::machine_context::rigid_type(
+                            InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(
+                                parameter,
+                            )),
+                        )]),
+                        values: values.collect(),
+                    },
+                });
+            }
             U::Add => SyntaxTerm::Add(Box::new(values.next()?), Box::new(values.next()?)),
             U::Subtract => SyntaxTerm::Subtract(Box::new(values.next()?), Box::new(values.next()?)),
             U::Multiply => SyntaxTerm::Multiply(Box::new(values.next()?), Box::new(values.next()?)),
