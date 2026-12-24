@@ -30,7 +30,8 @@ These land together: the first alone makes programs reachable that the second mu
 - Unwritten bytes folded into a plain clause and handed on, including a function that returns `owns box(p)` over them. A separate fix is in progress.
 - An equality at a variable offset: with `k == 2` and `z == x + k`, the byte is not found.
 - A returned pointer displaced from its argument, such as `result == a + 2`.
-- A call lent bytes through a pointer that equals the unwritten buffer only through pointers read from memory (`pp[0] == p`, `qq == pp`, `z == qq[0]`), or a read through such a pointer when the unwritten range has a variable length.
+- A pointer linked to the unwritten bytes only through a chain of stored pointers (`qq == pp`, `pp[0] == p`, `z == qq[0]`), when it is lent to a call or the unwritten range has a variable length.
+- Memory given up in one call and handed back unwritten by a later, assumed one, when only `ensures result == o` says it is the same memory. The earlier write still counts.
 
 **Cost.** A range written in several pieces is checked byte by byte, up to 4,096 bytes: about 25 to 35 ms at that size, not measurable at 256.
 
@@ -39,7 +40,7 @@ These land together: the first alone makes programs reachable that the second mu
 - Bytes written through separate equal pointers, then read as one wider value through a pointer that was folded.
 - A byte written again through its own pointer after a call un-wrote it through an equal one, then read as part of a `short`.
 - One byte written through a variable index, such as `z[k] = 1` with `k == 3`, then the whole element read through its own pointer. #7827's branch already refuses it.
-- `memcpy`, or a copy with a `representation(...)` postcondition, of a range that a call returned unwritten and that was only partly written since, when the source or destination is a pointer parameter. Copying only the written bytes verifies. `master` already refuses this copy when the range started unwritten.
+- `memcpy`, or a copy with a `representation(...)` postcondition, of a range that a call returned unwritten and that was only partly written since, when the source or destination is a pointer parameter; for local or `malloc` memory, only when the copy names it through an equal pointer, and then the read afterwards is refused. Copying only the written bytes verifies. `master` already refuses this copy when the range started unwritten.
 
 A count over generated programs is being run on this head.
 

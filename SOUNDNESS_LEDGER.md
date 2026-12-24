@@ -2118,3 +2118,4 @@ generated in resource bodies. Speed not measured.
 - 21:33 (real): #7902 text: memcpy loss widened (plain memcpy through pointer params of a call-unwritten partly rewritten range). OPEN: lane 26 has ONE false program 65335b23 refused and a9274537 accepts (old master too): lane 21 finds cause; HOLD #7902 until answered.
 - 21:35 (real): lane 11 attack on #7902 a9274537: previous hole fixed, no regression; new row 319 (extern allocator reuse, master too). Rust suite running. 313 found / 277 closed.
 - 21:35 (real): #7752 local gate ok at 7caca18a; pushed with v113 for CI; lanes 19 (22:45), 1, 11 pending. Lane 10 on path fix.
+- 21:35 (real): the slipped program = the known stored-pointer chain (305); old refusal accidental (lost correct programs). NO code change; hold on #7902 lifted. Copy loss: 10 of lane 3 79 correct. Remaining for #7902: CI c275680e, lane 21 gate/rbtree, lanes 1 (cJSON), 19, 11 Rust, 26 count, 5, 24.
