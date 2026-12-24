@@ -196,6 +196,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerR6SquarePi",
       "name": "caller",
       "parameter_type_spellings": [
         "Square &",
@@ -433,6 +434,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5storeR5ShapePi",
       "name": "store",
       "parameter_type_spellings": [
         "Shape &",
@@ -505,6 +507,7 @@
         "record_declaration_id": "c:@S@Shape",
         "record_name": "Shape"
       },
+      "link_symbol": "_ZN5Shape3getEv",
       "name": "Shape_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -605,6 +608,7 @@
         "record_declaration_id": "c:@S@Square",
         "record_name": "Square"
       },
+      "link_symbol": "_ZN6Square3getEv",
       "name": "Square_get",
       "parameter_type_spellings": [],
       "parameters": [

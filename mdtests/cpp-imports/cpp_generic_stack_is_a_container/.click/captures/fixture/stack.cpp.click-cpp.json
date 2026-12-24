@@ -218,6 +218,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z18round_trip_virtualR9ContainerIiEi",
       "name": "round_trip_virtual",
       "parameter_type_spellings": [
         "Container<int> &",
@@ -608,6 +609,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7throughi",
       "name": "through",
       "parameter_type_spellings": [
         "int"
@@ -710,6 +712,7 @@
           "start_line": 7
         }
       },
+      "link_symbol": "_ZN9ContainerIiE3putEi",
       "name": "Container__int_put",
       "parameter_type_spellings": [
         "int"
@@ -807,6 +810,7 @@
           "start_line": 8
         }
       },
+      "link_symbol": "_ZN9ContainerIiE4takeERi",
       "name": "Container__int_take",
       "parameter_type_spellings": [
         "int &"
@@ -908,6 +912,7 @@
           "start_line": 16
         }
       },
+      "link_symbol": "_ZN5StackIiED1Ev",
       "name": "Stack__int_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -957,6 +962,7 @@
         "record_declaration_id": "c:@S@Container>#$@S@__click_T",
         "record_name": "Container__param_T"
       },
+      "link_symbol": "_ZN9ContainerI9__click_TE3putES0_",
       "name": "Container__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -1052,6 +1058,7 @@
           "start_line": 43
         }
       },
+      "link_symbol": "_ZN5StackIiE3putEi",
       "name": "Stack__int_put",
       "parameter_type_spellings": [
         "int"
@@ -1138,6 +1145,7 @@
         "record_declaration_id": "c:@S@Container>#$@S@__click_T",
         "record_name": "Container__param_T"
       },
+      "link_symbol": "_ZN9ContainerI9__click_TE4takeERS0_",
       "name": "Container__param_T_take",
       "parameter_type_spellings": [
         "T &"
@@ -1238,6 +1246,7 @@
           "start_line": 45
         }
       },
+      "link_symbol": "_ZN5StackIiE4takeERi",
       "name": "Stack__int_take",
       "parameter_type_spellings": [
         "int &"
@@ -1608,6 +1617,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TED1Ev",
       "name": "Stack__param_T_destructor",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1724,6 +1734,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE3putES0_",
       "name": "Stack__param_T_put",
       "parameter_type_spellings": [
         "T"
@@ -1866,6 +1877,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE4takeERS0_",
       "name": "Stack__param_T_take",
       "parameter_type_spellings": [
         "T &"
@@ -2235,6 +2247,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE4pushES0_",
       "name": "Stack__param_T_push",
       "parameter_type_spellings": [
         "T"
@@ -2856,6 +2869,7 @@
         "record_declaration_id": "c:@S@Stack>#$@S@__click_T",
         "record_name": "Stack__param_T"
       },
+      "link_symbol": "_ZN5StackI9__click_TE3popERS0_",
       "name": "Stack__param_T_pop",
       "parameter_type_spellings": [
         "T &"

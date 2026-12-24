@@ -1916,9 +1916,11 @@ source is exported and lowered on its own, then the functions are joined by
 name. A definition binds every other source's declaration of the function
 whose interface matches it (parameter names may differ), so a call is checked
 against the contract the sidecar proves of that body. Clang's identity of the
-declaration must match too: a source's `static` function does not define one
-another source declares, nor `f(long)` a declared `f(long long)`, and the two
-are refused together. Click checks the
+declaration and its linker symbol must match too: a source's `static` function
+does not define one another source declares, nor `f(long)` a declared
+`f(long long)`, nor an instance of `template<class T> int f(T)` a declared
+instance of `template<class T> T f(T)`, and the two are refused together. So
+are two functions of different names with one symbol. Click checks the
 one-definition rule only on what the linked captures contain: two sources whose
 definitions of a function differ, whose declarations of it differ, or whose
 layouts of a record differ are refused, naming both sources. It does not notice
