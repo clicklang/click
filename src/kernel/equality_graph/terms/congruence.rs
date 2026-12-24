@@ -1142,12 +1142,7 @@ impl TermClasses {
                             point: memory,
                             pointer,
                         } => {
-                            let address = self.cell_address(pointer);
-                            values.push(self.intern_read(
-                                memory.congruence_read_key(),
-                                ReadResult::Algebraic(ty),
-                                address,
-                            ));
+                            values.push(self.intern_algebraic_read(memory, pointer, ty));
                             continue;
                         }
                         N::Match { .. } => {
@@ -1555,13 +1550,8 @@ impl TermClasses {
                             };
                             let ty = ty.clone();
                             let (point, address) = read.parts();
-                            let address = self
-                                .cell_address(&address.export().expect("algebraic read address"));
-                            let node = self.intern_read(
-                                point.congruence_read_key(),
-                                ReadResult::Algebraic(ty),
-                                address,
-                            );
+                            let cell = address.export().expect("algebraic read address");
+                            let node = self.intern_algebraic_read(point, &cell, ty);
                             self.remember_algebraic_root(key, node);
                             values.push(node);
                         }
