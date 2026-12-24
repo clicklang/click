@@ -6078,17 +6078,17 @@ fn raised_call(name: &str, values: Vec<SyntaxTerm>) -> Option<SyntaxTerm> {
                     .expect("each format query and conversion has a library name");
                 return Some(SyntaxTerm::Call {
                     name: name.to_string(),
-                    arguments: CallArguments {
+                    arguments: CallArguments::typed(
                         // This call is already inside the symbolic proof.
                         // A free declaration parameter would select a native
                         // comparison when both operands are conversions.
-                        types: Box::new([crate::surface::machine_context::rigid_type(
+                        Box::new([crate::surface::machine_context::rigid_type(
                             InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(
                                 parameter,
                             )),
                         )]),
-                        values: values.collect(),
-                    },
+                        values.collect(),
+                    ),
                 });
             }
             U::Add => SyntaxTerm::Add(Box::new(values.next()?), Box::new(values.next()?)),
