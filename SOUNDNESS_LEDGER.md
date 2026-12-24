@@ -1740,3 +1740,4 @@ generated in resource bodies. Speed not measured.
 - 08:58 (real): #7827 rework head 9b6fee7f (master 52ff6477, v93): sweep of 1,539 mdtests + 118 example functions with an added unwritten buffer: lost 33 -> 0; +368/-89 in 11 files; loop change to attack (lanes 21, 26); gate running; fixture change needs the user. Lane 12: internal error "could not project folded resource facts" (master, correct program refused).
 - 09:00 (real): NEW row 303 (lane 21). Row 301 and lane 12's form are two defects: lane 5's rework closes lane 12's, lane 21's patch closes 301.
 - 09:02 (real): #7771 repair (lane 22): expansion audit 31,902 sites identical to base, 137/138 tests (1 = #7815, fixed since). Merging master f0774139 and gate, then only the user yes.
+- 09:04 (real): lane 12 rediscovered rows 46/95 (plain `fold(cell(&n))` of an unwritten local, then read): simple program, raises their priority.
