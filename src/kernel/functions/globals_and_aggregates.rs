@@ -1091,6 +1091,43 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
     )
 }
 
+/// Record as written each member of `source` that a fact, such as a callee's
+/// `ensures defined(p->x)`, says is `defined` in `memory` at `site`. The copy
+/// then carries the member's value, as it does for one this function wrote.
+fn record_defined_members(
+    mut memory: SymbolicMemory,
+    site: &ProgramPoint,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    // The facts are about the memory the copy reads, not one with marks.
+    let read = memory.clone();
+    for field in layout.fields() {
+        let Some((element, count)) = aggregate_copy_elements(field.program_type()) else {
+            continue;
+        };
+        let (start, width) = (
+            source.offset_by_layout(field.offset()),
+            element.byte_width(),
+        );
+        for index in 0..count {
+            let member = start.offset_by_bytes(index * width);
+            if uninitialized_aggregate_copy_source_cell(&read, &member, element)
+                && assumptions.has_memory_read_defined_evidence(
+                    &read,
+                    site.path_link(),
+                    &member,
+                    element,
+                )
+            {
+                memory = memory.with_initialized_object(&member, width);
+            }
+        }
+    }
+    memory
+}
+
 fn copy_aggregate_fields_checked_from(
     memory: SymbolicMemory,
     site: &ProgramPoint,
@@ -1109,6 +1146,7 @@ fn copy_aggregate_fields_checked_from(
             layout.fields(),
         );
     }
+    let memory = record_defined_members(memory, site, source, layout, assumptions);
     if aggregate_copy_reads_uninitialized(&memory, source, layout)
         || aggregate_copy_meets_unwritten_storage(
             &memory,
