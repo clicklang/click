@@ -1,19 +1,31 @@
 import click::integer;
 verifying "stack.rs";
 
-// The nodes from `p` on, each owning its allocation, hold `values`, top
-// first.
-resource nodes<T: Copy>(p: *mut generic_container::Node<T>) {
+// Each link stores its address and the child's two model fields.
+// Clients use only the sequence of elements, top first.
+spec enum Chain<P, T> {
+    Nil,
+    Cons(P, T, List<T>, Chain<P, T>),
+}
+
+resource nodes<T: Copy>(link: Option<Box<generic_container::Node<T>>>) {
     field values: List<T>;
-    match values {
-        List::Nil => { fact p == 0; },
-        List::Cons(v, rest) => {
+    field chain: Chain<Box<generic_container::Node<T>>, T>;
+    match chain {
+        Chain::Nil => {
+            fact link == Option<Box<generic_container::Node<T>>>::None;
+            fact values == List<T>::Nil;
+        },
+        Chain::Cons(p, v, rest, links) => {
             owns allocation(p, sizeof(generic_container::Node<T>));
             owns *p;
             owns tail: nodes<T>(p.next);
+            fact link == Option<Box<generic_container::Node<T>>>::Some(p);
             fact p != 0;
             fact p.value == v;
+            fact values == List::Cons(v, rest);
             fact tail.values == rest;
+            fact tail.chain == links;
         },
     }
 }
@@ -70,12 +82,12 @@ impl<T> Destruct for generic_container::Node<T> {
         consumes rest: nodes<T>(self.next);
         decreases rest;
     } by {
-        match rest.values {
-            List::Nil => {
+        match rest.chain {
+            Chain::Nil => {
                 let {} = unfold(rest);
                 step_until(function.exit);
             }
-            List::Cons(v, tail_values) => {
+            Chain::Cons(ptr, v, tail_values, tail_nodes) => {
                 let { tail: tail } = unfold(rest);
                 step_until(function.exit);
             }
@@ -90,12 +102,12 @@ impl<T> Destruct for generic_container::Stack<T> {
         owns self.len;
         consumes rest: nodes<T>(self.head);
     } by {
-        match rest.values {
-            List::Nil => {
+        match rest.chain {
+            Chain::Nil => {
                 let {} = unfold(rest);
                 step_until(function.exit);
             }
-            List::Cons(v, tail_values) => {
+            Chain::Cons(ptr, v, tail_values, tail_nodes) => {
                 let { tail: tail } = unfold(rest);
                 step_until(function.exit);
             }
@@ -112,7 +124,10 @@ impl<T> generic_container::Stack<T> {
         ensures to_integer(result.len) == length(after.values);
     } by {
         step_until(function.exit);
-        let after = fold(nodes<T>(result.head), { values: List<T>::Nil });
+        let after = fold(nodes<T>(result.head), {
+            values: List<T>::Nil,
+            chain: Chain<Box<generic_container::Node<T>>, T>::Nil
+        });
         reveal(length(List<T>::Nil));
     }
 
@@ -127,8 +142,12 @@ impl<T> generic_container::Stack<T> {
         ensures to_integer(self.len) == length(after.values);
     } by {
         step_until(function.exit);
-        have self.head.next == old(self.head);
-        let after = fold(nodes<T>(self.head), { values: List::Cons(value, old(before.values)), tail: before });
+        have self.head == Option<Box<generic_container::Node<T>>>::Some(statement(1).call(0).result);
+        let after = fold(nodes<T>(self.head), {
+            values: List::Cons(value, old(before.values)),
+            chain: Chain::Cons(statement(1).call(0).result, value, old(before.values), old(before.chain)),
+            tail: before
+        });
         reveal(length(List::Cons(value, old(before.values))));
         have to_integer(old(self.len) + 1u64) == to_integer(old(self.len)) + to_integer(1u64);
         close();
@@ -144,15 +163,20 @@ impl<T> generic_container::Stack<T> {
         ensures after.values == rest(old(before.values));
         ensures to_integer(self.len) == length(after.values);
     } by {
-        match before.values {
-            List::Nil => {
+        match before.chain {
+            Chain::Nil => {
                 let {} = unfold(before);
                 step_until(function.exit);
-                let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
+                let after = fold(nodes<T>(self.head), {
+                    values: List<T>::Nil,
+                    chain: Chain<Box<generic_container::Node<T>>, T>::Nil
+                });
                 reveal(first(List<T>::Nil));
                 reveal(rest(List<T>::Nil));
             }
-            List::Cons(v, tail_values) => {
+            Chain::Cons(ptr, v, tail_values, tail_nodes) => {
+                let { tail: tail } = unfold(before);
+                have separate(memory(*ptr), memory(self.head));
                 reveal(length(List::Cons(v, tail_values)));
                 apply(length_nonnegative(tail_values));
                 have to_integer(self.len) >= 1 by deduce(
@@ -162,14 +186,15 @@ impl<T> generic_container::Stack<T> {
                 );
                 reveal(first(List::Cons(v, tail_values)));
                 reveal(rest(List::Cons(v, tail_values)));
-                let { tail: tail } = unfold(before);
                 step_until(function.exit);
-                have self.head == old(self.head.next);
-                match tail_values {
-                    List::Nil => {
+                match tail_nodes {
+                    Chain::Nil => {
                         finish();
                         let {} = unfold(tail);
-                        let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
+                        let after = fold(nodes<T>(self.head), {
+                            values: List<T>::Nil,
+                            chain: Chain<Box<generic_container::Node<T>>, T>::Nil
+                        });
                         have to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - to_integer(1u64);
                         reveal(length(List<T>::Nil));
                         have to_integer(old(self.len) - 1u64) == 0 by deduce(
@@ -179,14 +204,14 @@ impl<T> generic_container::Stack<T> {
                             length(List<T>::Nil) == 0
                         );
                     }
-                    List::Cons(w, more) => {
+                    Chain::Cons(next_ptr, w, more, next_nodes) => {
                         finish();
                         let { tail: next } = unfold(tail);
-                        have self.head.next == old(self.head.next).next by {
-                            rewrite(self.head, old(self.head.next));
-                            close();
-                        }
-                        let after = fold(nodes<T>(self.head), { values: List::Cons(w, more), tail: next });
+                        let after = fold(nodes<T>(self.head), {
+                            values: List::Cons(w, more),
+                            chain: Chain::Cons(next_ptr, w, more, next_nodes),
+                            tail: next
+                        });
                         have to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - to_integer(1u64);
                         have to_integer(old(self.len) - 1u64) == length(List::Cons(w, more)) by deduce(
                             to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - 1,
