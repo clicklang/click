@@ -1,7 +1,8 @@
-# A fold takes no witness that a proof chose at a local the C never addresses
+# A fold can hide the address of a local the C never takes
 
-Unfolding `some` would name `&i` as a pointer the program computes, which is
-kept apart from such a local. `q` stands for the same address.
+Unfolding `some` names the pointer it hid as an unknown one. That pointer is
+`&i` here, so `i` is not known to be apart from it, and the store to `i` has
+no ownership left to use.
 
 ```c filename=f.c
 int f(void) {
@@ -43,5 +44,5 @@ int32 f() {
 ```
 
 ```expect
-fail: fold body requirement has no source spelling
+fail: missing resource fact `owns i[0..1]`
 ```
