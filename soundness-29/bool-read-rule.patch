@@ -1,4 +1,4 @@
-From dc8fc4b346d5dd3bb328b1c1c7e695659e629ca7 Mon Sep 17 00:00:00 2001
+From 63899babce5e39dddd109c28fe8e2d6b8db64cc5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 20:13:55 +0000
 Subject: [PATCH] Owe a byte of 0 or 1 at each `_Bool` read
@@ -13,7 +13,7 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  ...ll_read_is_its_byte_tested_against_zero.md |   5 +-
  ...global_reads_as_its_byte_in_annotations.md |   3 +
  ...bool_read_after_a_byte_write_is_refused.md |  33 ++++
- ...a_bool_read_after_a_copy_of_a_good_byte.md |  68 ++++++++
+ ...a_bool_read_after_a_copy_of_a_good_byte.md |  88 ++++++++++
  ..._after_a_representation_copy_is_refused.md |  41 +++++
  .../a_bool_read_owes_a_byte_of_zero_or_one.md | 156 ++++++++++++++++++
  ...ruct_copy_of_a_bad_bool_byte_is_refused.md |  34 ++++
@@ -31,7 +31,7 @@ Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
  src/surface/parser/name_table.rs              |   2 +
  .../validation/definition_validation.rs       |   4 +-
  src/surface/verification/c_frontend.rs        |  19 +++
- 25 files changed, 795 insertions(+), 16 deletions(-)
+ 25 files changed, 815 insertions(+), 16 deletions(-)
  create mode 100644 mdtests/a_bool_read_after_a_byte_write_is_refused.md
  create mode 100644 mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
  create mode 100644 mdtests/a_bool_read_after_a_representation_copy_is_refused.md
@@ -219,14 +219,15 @@ index 00000000..bebbe016
 +```
 diff --git a/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md b/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
 new file mode 100644
-index 00000000..ab306bce
+index 00000000..7d48f0af
 --- /dev/null
 +++ b/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,88 @@
 +# A `_Bool` read after a byte copy uses what the source held
 +
 +The copied flag byte equals the source's, which is 0 or 1: `from_bytes`
-+requires it, and `views *v;` says it of a struct.
++requires it, and `views *v;` says it of a struct. `fill` proves the same byte
++to return `*v` under `owns`; `raw` accepts any bytes and returns it raw.
 +
 +```c filename=flag_copy.c
 +#include <string.h>
@@ -241,6 +242,10 @@ index 00000000..ab306bce
 +int from_struct(struct s *w, const struct s *v) {
 +    memcpy(w, v, 8);
 +    return w->b;
++}
++
++void fill(struct s *v, const unsigned char *x) {
++    memcpy(v, x, 8);
 +}
 +
 +void raw(struct s *v, const unsigned char *x) {
@@ -278,6 +283,21 @@ index 00000000..ab306bce
 +    }
 +    instantiate((0u64..8u64).all(|k| { (w as (uint8*))[0u64 + k] == old((v as (const uint8*))[0u64 + k]) }), 4u64);
 +    step();
++    close();
++}
++
++void fill(struct s* v, const uint8* x) {
++    owns *v;
++    views x[0..8];
++    requires x[4] <= 1u8;
++    ensures 0 == 0;
++} by {
++    step();
++    have (0u64..8u64).all(|k| { (v as (uint8*))[0u64 + k] == old(x[0u64 + k]) }) by {
++        close();
++    }
++    instantiate((0u64..8u64).all(|k| { (v as (uint8*))[0u64 + k] == old(x[0u64 + k]) }), 4u64);
++    step_until(function.exit);
 +    close();
 +}
 +

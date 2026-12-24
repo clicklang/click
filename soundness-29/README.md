@@ -20,9 +20,10 @@ tests, and not meant to be merged.
 - `small-crash-fixes.patch`: three commits for `git am` on master 49447312,
   each fixing a `click verify` crash and adding its test: a byte of a value of
   unknown size, a scalar global's address, and `let` of a returned struct.
-- `bool-read-rule.patch`: the `_Bool` read rule (row 139) refitted to master
-  d144cd4a, for `git am`. It replaces the older version in this branch's own
-  sources. Waiting for a decision; its gate run is not finished.
+- `bool-read-rule.patch`: the `_Bool` read rule (row 139). Base commit
+  d144cd4a; apply with `git am`. It replaces the older version in this
+  branch's own sources. Its results are in the PR text.
+- `bool-read-rule-pr.md`: title and body for its pull request.
 - `p8/b.py`: programs that put a bad byte in a `_Bool` by a copy, a wrapper or
   a byte write. Run `python3 b.py <old>,<new> [regex]`.
 - `p7/*.py`: probes for value sizes and library-typed fields. Run
