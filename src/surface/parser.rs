@@ -2,6 +2,7 @@ use crate::languages::c::address_taken::mentioned_names;
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
 use crate::languages::interface::row_major_index_path;
+mod bound_items;
 mod cpp_class_objects;
 mod cpp_generic_templates;
 mod cpp_model;
@@ -2766,6 +2767,7 @@ impl Parser {
         let mut resource_definitions = Vec::new();
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
+        let mut bounds = bounds::Catalog::default();
         let mut contract_definitions = Vec::new();
         let mut function_blocks = Vec::new();
         let mut cpp_virtual_interfaces = BTreeMap::new();
@@ -2868,6 +2870,10 @@ impl Parser {
                 }
                 self.record_runtime_resource_binders(runtime);
                 thread_runtime = Some(runtime);
+            } else if self.peek_ident() == Some("bound") {
+                self.parse_bound(&mut bounds)?;
+            } else if self.peek_ident() == Some("instance") {
+                self.parse_instance(&mut bounds)?;
             } else if self.peek_ident() == Some("spec") {
                 algebraic_type_definitions.push(self.parse_algebraic_type_definition()?);
             } else if self.peek_ident() == Some("type")
@@ -3264,6 +3270,7 @@ impl Parser {
                 c_library_values,
                 c_target,
                 thread_runtime: thread_runtime.unwrap_or_default(),
+                bounds: bounds.into(),
                 algebraic_type_definitions,
                 predicate_definitions,
                 click_function_definitions,
@@ -7697,14 +7704,20 @@ impl Parser {
             let parameter = self.expect_ident("type parameter")?;
             if self.peek() == Some(&Token::Colon) {
                 self.position += 1;
-                let bound = match self.expect_ident("type parameter bound")?.as_str() {
-                    "Packable" => TypeBound::Packable,
-                    "uintn" => TypeBound::Uintn,
-                    other => return Err(self.error(format!(
-                        "unknown bound `{other}` on `{parameter}`; expected `Packable` or `uintn`"
-                    ))),
-                };
-                bounds.insert(parameter.clone(), bound);
+                let mut required = TypeBound::new();
+                loop {
+                    let name = self.expect_ident("type parameter bound")?;
+                    if !required.insert(name.clone()) {
+                        return Err(
+                            self.error(format!("duplicate bound `{name}` on `{parameter}`"))
+                        );
+                    }
+                    if self.peek() != Some(&Token::Plus) {
+                        break;
+                    }
+                    self.position += 1;
+                }
+                bounds.insert(parameter.clone(), required);
             }
             parameters.push(parameter);
             match self.peek() {
