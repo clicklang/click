@@ -393,7 +393,9 @@ proves the first two, checks the third
 attributes ([Optimizer promises](#optimizer-promises)); C++ follows the same
 policy ([C++ unit arguments](#c-unit-arguments)), so a verified claim
 holds for the `-O2` build without `-fno-strict-overflow` or
-`-fno-delete-null-pointer-checks`. An optimizing level still adds
+`-fno-delete-null-pointer-checks`, apart from a function that returns the
+address of its own local ([Optimizer promises](#optimizer-promises)). An
+optimizing level still adds
 `-fno-strict-aliasing`, because the check does not see the effective types a
 callee or `memcpy` gives heap cells (`design/effective-types.md`). `"optimization": "-O0"` prepares the units
 unoptimized and accepts the promise attributes on declarations the file does
@@ -740,6 +742,18 @@ null-check deletion.
 Clang does assume, from `-O1` and in C11 and later, that a C loop ends when its
 controlling expression is not a constant. What Click proves about a `diverges`
 function holds for a Clang build only with `-fno-finite-loops`.
+
+GCC replaces a returned pointer by null when it finds that the pointer
+addresses one of the function's own locals, from `-O2` and at `-Os`, for C and
+C++. With a contract `ensures result == p` for `same`, Click proves
+`result != 0` for `int x; return same(&x);`, and GCC returns 0. What Click
+proves about such a pointer, or about code that receives one, holds for a GCC
+build only with `-fno-isolate-erroneous-paths-dereference` and without
+`-fisolate-erroneous-paths-attribute`, which turns the replacement on again.
+Pass the option to the build itself: a unit's `args` do not accept it.
+`-fno-delete-null-pointer-checks` does not prevent it. A program that never
+returns the address of its own local is unaffected. Clang makes no such
+replacement and rejects the option.
 
 Click rounds each floating-point operation separately, and a compiler may
 instead compute `a * b + c` in one step, rounding once. Build C that uses
