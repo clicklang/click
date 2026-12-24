@@ -32369,3 +32369,105 @@ fn an_expanded_pointer_sum_compares_to_null_without_integer_truncation() {
     assert!(!expanded.contains("(q + 1) as int32"), "{expanded}");
     replay_expanded_theorem(source, &expanded, &claim).unwrap();
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay an obtained enum invariant"]
+fn a_loop_invariant_keeps_the_obtained_algebraic_witness() {
+    let program = [("f.c", "void f(void) { while (0) {} }")];
+    let source = r#"verifying "f.c";
+spec enum Flag { A, B, }
+void f() {
+    requires exists (p: Flag) { p == Flag::A };
+    ensures true;
+} by {
+    let x = obtain(exists (p: Flag) { p == Flag::A });
+    loop {
+        invariant x == Flag::A;
+        decreases 1;
+    }
+}"#;
+    checked_branch_expansion(source, &program, "ensures true;");
+    let false_invariant = source.replace("invariant x == Flag::A", "invariant x == Flag::B");
+    let error = verify_c_sources(&false_invariant, &program)
+        .err()
+        .unwrap()
+        .report();
+    assert!(
+        error.contains("invariant") && !error.contains("not an algebraic binding"),
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay a completed match and refuse live arms"]
+fn a_live_constructor_arm_is_an_incomplete_proof() {
+    let program = [("w.c", "int f(void) { return 0; }")];
+    let source = r#"verifying "w.c";
+spec enum Layout { Plan, }
+int f() { ensures result == 0; } by {
+    match Layout::Plan {
+        Layout::Plan => { step(); },
+    }
+}"#;
+    for body in ["", "have true by { close(); }"] {
+        let error = verify_c_sources(&source.replace("step();", body), &program)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.proof_refusal(),
+            Some(crate::surface::ProofRefusal::IncompleteProof),
+            "{}",
+            error.report()
+        );
+    }
+    checked_branch_expansion(source, &program, "ensures result == 0;");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: replay an Integer witness after a C return"]
+fn a_returned_integer_existential_accepts_a_checked_witness() {
+    let program = [("small.c", "int f(void) { return 0; }")];
+    let source = r#"verifying "small.c";
+int f() {
+    ensures exists (j: Integer) { j == 0 };
+} by {
+    step();
+    witness(0);
+    close();
+}"#;
+    checked_branch_expansion(source, &program, "ensures exists");
+    assert!(verify_c_sources(&source.replace("witness(0)", "witness(1)"), &program).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: check a branch interface in loop maintenance"]
+fn a_maintenance_branch_interface_keeps_the_current_iteration_count() {
+    let program = [(
+        "f.c",
+        "int f(int x) { while (x > 0) { if (x == 1) x--; else x--; } return x; }",
+    )];
+    let source = r#"verifying "f.c";
+int f(int x) {
+    requires x >= 0;
+    ensures result == 0;
+} by {
+    loop {
+        invariant x >= 0;
+        decreases x;
+        maintain by {
+            branch ensuring { fact 0 <= iterations; } {
+                true => { step(); have 0 <= iterations by { close(); } }
+                false => { step(); have 0 <= iterations by { close(); } }
+            }
+        }
+    }
+    step();
+}"#;
+    checked_branch_expansion(source, &program, "ensures result == 0;");
+    let impossible = source.replace("fact 0 <= iterations", "fact 0 > iterations");
+    assert!(verify_c_sources(&impossible, &program).is_err());
+}

@@ -2281,6 +2281,9 @@ pub struct StructuralClauseData {
     /// binders. The clause keeps its written spelling, which expansion
     /// prints; every lowering reads it through [`StructuralClause::resolved`].
     scope: BinderMap<SyntaxTerm>,
+    /// Obtained algebraic witnesses have no program-expression spelling.
+    /// Preserve their checked identities alongside the lexical names.
+    algebraic_scope: PersistentBinderMap<SpecAlgebraicExpression>,
     /// Resource clauses declared beside the invariants. They give the region
     /// the write and read authority of a callee contract: the body executes
     /// owning exactly these resources, and the loop's write footprint is the

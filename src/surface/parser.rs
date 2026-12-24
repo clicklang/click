@@ -12749,6 +12749,7 @@ impl Parser {
                     otherwise_proof,
                     ensuring,
                     scope: BinderMap::new(),
+                    algebraic_scope: Default::default(),
                 },
             )));
         }
