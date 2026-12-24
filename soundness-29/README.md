@@ -17,8 +17,9 @@ tests, and not meant to be merged.
   set's last results in `out`.
 - `type-parameter-store/`: the reproduction of the store through `&mut T`.
   Pull request 7861 fixed it on master.
-- `generic-value-byte-report.patch`: against master 47a69375. Fixes two crashes
-  when a failure report names a byte of a value of unknown size, with two tests.
+- `small-crash-fixes.patch`: three commits for `git am` on master 49447312,
+  each fixing a `click verify` crash and adding its test: a byte of a value of
+  unknown size, a scalar global's address, and `let` of a returned struct.
 - `p7/*.py`: probes for value sizes and library-typed fields. Run
   `BIN=<name> python3 X.py [regex]`; `cpp.py` and `cpp2.py` take binary names.
   `m.py` is refused at import on every build so far. `F_onesep` and `F_theorem`
