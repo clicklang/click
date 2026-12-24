@@ -3784,8 +3784,24 @@ fn symbolic_segment_covers(
             }
         }
     }
-    crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
-        && crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound)
+    // Segment comparisons can include nonnegativity checks for converted
+    // operands. Decide each conjunct before asking search for evidence,
+    // including when validating imported definitions during checked replay.
+    fn checked_bound(assumptions: &PureFactContext, bound: &Proposition) -> bool {
+        match bound {
+            Proposition::And(left, right) => {
+                checked_bound(assumptions, left) && checked_bound(assumptions, right)
+            }
+            _ => crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                assumptions,
+                bound,
+            ),
+        }
+    }
+    (checked_bound(assumptions, &lower_bound)
+        || crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound))
+        && (checked_bound(assumptions, &upper_bound)
+            || crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound))
 }
 
 fn constant_segment_covers_index(

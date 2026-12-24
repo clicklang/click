@@ -678,9 +678,8 @@ impl Adapter<'_> {
         ))
     }
 
-    /// The types a call gives its callee's abstract type parameters: each
-    /// such parameter at the scalar type the call names, the others as the
-    /// callee's bounds give them. `None` when the callee has none.
+    /// The types a call gives its callee's abstract parameters. An instance
+    /// needs the same source type spelling that selects its type resource.
     fn call_instantiation(
         &self,
         callee_parameters: &[Option<Type>],
@@ -699,18 +698,15 @@ impl Adapter<'_> {
             .iter()
             .zip(pointer.generics.types.iter())
             .map(|(parameter, argument)| match parameter {
-                Some(Type::Parameter { .. }) => match self.type_argument(argument)? {
-                    // A call from generic code at its own type parameter,
-                    // `read::<T>(cell)`, calls the instance at that abstract
-                    // type.
-                    scalar if scalar.is_scalar() => Ok(Some(scalar)),
-                    parameter @ Type::Parameter { .. } => Ok(Some(parameter)),
-                    record @ Type::Record { .. } => Ok(Some(record)),
-                    boxed @ Type::Box { .. } => Ok(Some(boxed)),
-                    _ => Err(unsupported(
-                        "type parameter instantiated at a type other than a scalar",
-                    )),
-                },
+                Some(Type::Parameter { .. }) => {
+                    let ty = self.type_argument(argument)?;
+                    if ty.resource_type_name().is_none() {
+                        return Err(unsupported(
+                            "generic call at a type without a resource spelling",
+                        ));
+                    }
+                    Ok(Some(ty))
+                }
                 other => Ok(other.clone()),
             })
             .collect::<Result<Vec<_>, _>>()
@@ -792,7 +788,7 @@ impl Adapter<'_> {
                     .ok_or_else(|| self.unmodeled_call(callee))?
                     .clone();
                 for ty in types.iter().flatten() {
-                    if let Some(spelling) = record_argument_spelling(ty) {
+                    if let Some(spelling) = ty.resource_type_name() {
                         super::names::push_type_argument(&mut name, &spelling);
                     }
                 }
@@ -889,7 +885,7 @@ impl Adapter<'_> {
                                 .cloned()
                                 .flatten()
                                 .as_ref()
-                                .and_then(record_argument_spelling),
+                                .and_then(Type::resource_type_name),
                         }
                         .ok_or_else(|| unsupported("generic struct `impl` at other types"))?;
                         super::names::push_type_argument(&mut record, &spelling);
@@ -958,20 +954,6 @@ fn restricted_scalar(ty: &Type) -> bool {
 /// An instance of a generic struct: the struct, its type arguments and how
 /// the recorded instances spell those.
 type RecordInstance = (a::TypeDeclId, Vec<Type>, Vec<Option<String>>);
-
-/// How a generic struct's instance name spells type argument `ty`: a type
-/// parameter by its name, a scalar by its Rust name.
-fn record_argument_spelling(ty: &Type) -> Option<String> {
-    Some(match ty {
-        Type::Parameter { name } => name.clone(),
-        scalar if scalar.is_scalar() => scalar.scalar_name()?.into(),
-        // A crate struct, by the importer's name for it.
-        Type::Record { name } => name.clone(),
-        // A box, as its library functions are named: `Box<u32>`.
-        boxed @ Type::Box { .. } => boxed_type_name(boxed),
-        _ => return None,
-    })
-}
 
 fn concrete_size(size: &a::Size) -> Result<u32, String> {
     let Some(expr) = &size.chosen else {
@@ -1065,9 +1047,8 @@ struct Adapter<'a> {
     /// Each instance of a generic struct a type names, `Cell<T>` or
     /// `Cell<i32>`, by its name.
     record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
-    /// Each instance of a generic library enum the functions named, by the
-    /// name of its type: `Option<u32>`, with the arguments it is at.
-    enum_instances: std::cell::RefCell<BTreeMap<String, (String, Vec<Type>)>>,
+    /// Each library enum instance, after its dependencies.
+    enum_instances: std::cell::RefCell<LibraryEnums>,
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
@@ -1080,6 +1061,23 @@ struct Adapter<'a> {
     /// The layout of each datatype value adapted, by its type.
     value_layouts: std::cell::RefCell<BTreeMap<Type, (u32, u32)>>,
 }
+
+/// Type arguments are imported before the application using them. Keep
+/// that order when lowering nested declarations such as Option<Option<T>>.
+#[derive(Default)]
+struct LibraryEnums {
+    names: BTreeSet<String>,
+    ordered: Vec<(String, String, Vec<Type>)>,
+}
+
+impl LibraryEnums {
+    fn record(&mut self, name: &str, generic: &str, arguments: Vec<Type>) {
+        if self.names.insert(name.into()) {
+            self.ordered.push((name.into(), generic.into(), arguments));
+        }
+    }
+}
+
 impl Adapter<'_> {
     // Preserve the string type at call boundaries and in tuple and Option fields.
     // A local string inside the body is read as a byte slice.
@@ -1353,13 +1351,16 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
                 self.result_enum(self.ty(ok)?, self.ty(err)?)?
             }
-            // A `Vec<T>` of a scalar is the value of the library's primitive
-            // type `Vec<T>` at that scalar.
+            // A library sequence has a single program value. Its element
+            // is an ordinary type argument, including its drop restrictions.
             a::TyKind::Adt(_) if let Some(element) = self.vec_element(t) => {
-                let element = self.ty(element)?;
-                if !element.is_scalar() {
+                let element = self.type_argument(element)?;
+                if !element.is_scalar()
+                    && !element.is_algebraic_value()
+                    && !matches!(element, Type::Parameter { .. } | Type::Box { .. })
+                {
                     return Err(unsupported(&format!(
-                        "type `{}`: a `Vec` holds integers or `bool` only",
+                        "type `{}`: the element must have a direct value type",
                         self.describe_type(t)
                     )));
                 }
@@ -1385,11 +1386,8 @@ impl Adapter<'_> {
                 for argument in &arguments {
                     super::names::push_type_argument(
                         &mut name,
-                        &record_argument_spelling(argument).ok_or_else(|| {
-                            unsupported(
-                                "generic struct at a type other than a type parameter, \
-                                 i32, u8, u16, u32, usize or bool",
-                            )
+                        &argument.resource_type_name().ok_or_else(|| {
+                            unsupported("generic struct at a type without a resource spelling")
                         })?,
                     );
                 }
@@ -1688,50 +1686,39 @@ impl Adapter<'_> {
                 .collect(),
         ))
     }
-    /// How a library enum instance's name spells payload `ty`: as a generic
-    /// struct's argument is, or a crate enum by its name, so
-    /// `Result<u32, ParseError>` holds a crate error enum.
-    fn library_argument_spelling(&self, ty: &Type) -> Option<String> {
-        record_argument_spelling(ty).or_else(|| match ty {
-            Type::Enum { name } if self.enums.values().any(|declared| declared == name) => {
-                Some(name.clone())
-            }
-            _ => None,
-        })
-    }
     /// The library's `spec enum Option<T>` at `payload`, recorded so the
     /// import declares the instance.
     fn option_enum(&self, payload: Type) -> Result<Type, String> {
         let argument = match &payload {
             ty if ty.is_str_ref() => "&str".to_owned(),
-            _ => self.library_argument_spelling(&payload).ok_or_else(|| {
+            _ => payload.resource_type_name().ok_or_else(|| {
                 unsupported(
-                    "Option of a type other than a type parameter, a crate enum, \
-                     a box, &str or a supported scalar",
+                    "Option of a type other than a type parameter, a supported enum, \
+                     a vector, a box, &str or a supported scalar",
                 )
             })?,
         };
         let name = super::names::option_type_name(&argument);
         self.enum_instances
             .borrow_mut()
-            .insert(name.clone(), ("Option".into(), vec![payload]));
+            .record(&name, "Option", vec![payload]);
         Ok(Type::Enum { name })
     }
     /// The library's `spec enum Result<T, E>` at `ok` and `err`, recorded so
     /// the import declares the instance.
     fn result_enum(&self, ok: Type, err: Type) -> Result<Type, String> {
         let spell = |payload: &Type| {
-            self.library_argument_spelling(payload).ok_or_else(|| {
+            payload.resource_type_name().ok_or_else(|| {
                 unsupported(
-                    "Result of a type other than a type parameter, a crate enum, \
-                     a box or a supported scalar",
+                    "Result of a type other than a type parameter, a supported enum, \
+                     a vector, a box or a supported scalar",
                 )
             })
         };
         let name = super::names::result_type_name(&spell(&ok)?, &spell(&err)?);
         self.enum_instances
             .borrow_mut()
-            .insert(name.clone(), ("Result".into(), vec![ok, err]));
+            .record(&name, "Result", vec![ok, err]);
         Ok(Type::Enum { name })
     }
     /// Whether a box may hold `ty`: a crate struct, or an instance of a
@@ -1793,7 +1780,7 @@ impl Adapter<'_> {
             Type::Parameter { name } if self.copy_parameters.borrow().contains(name) => {
                 out::ValueDrop::Nothing
             }
-            Type::Parameter { .. } => {
+            Type::Parameter { .. } | Type::Vec { .. } => {
                 self.box_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
@@ -3096,17 +3083,6 @@ impl BodyAdapter<'_, '_> {
                     result: None,
                 }
             }
-            // A `Vec` of scalars: its elements have no drop, and the heap
-            // buffer it frees is outside the model, so dropping one has no
-            // effect a proof reads.
-            u::TerminatorKind::Drop {
-                kind: a::DropKind::Precise,
-                place,
-                target,
-                ..
-            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Vec { .. })) => T::Goto {
-                target: target.index(),
-            },
             // The same destruction applies to a local, an active variant
             // field and the value a box owns.
             u::TerminatorKind::Drop {
@@ -3116,7 +3092,7 @@ impl BodyAdapter<'_, '_> {
                 ..
             } if matches!(
                 self.adapter.ty(&place.ty),
-                Ok(Type::Box { .. } | Type::Enum { .. })
+                Ok(Type::Box { .. } | Type::Enum { .. } | Type::Vec { .. })
             ) =>
             {
                 let a::PlaceKind::Local(local) = place.kind else {
@@ -3453,7 +3429,10 @@ impl BodyAdapter<'_, '_> {
                     }
                     if matches!(
                         dropped_type,
-                        Type::Box { .. } | Type::Enum { .. } | Type::Parameter { .. }
+                        Type::Box { .. }
+                            | Type::Enum { .. }
+                            | Type::Parameter { .. }
+                            | Type::Vec { .. }
                     ) {
                         return Ok(T::DropValue {
                             local: self.local(local)?,
@@ -3913,6 +3892,10 @@ pub(super) fn decode_with_interfaces(
                 && matches!(record.src, a::TypeSource::Normal)
                 && crate_config.is_some()
             {
+                let sized = adapter.parameters_bound_by(&record.generics, LangItem::Sized);
+                if sized.len() != record.generics.types.len() {
+                    return Err(context(closures::unsized_parameter()));
+                }
                 adapter.generic_records.insert(
                     id,
                     qualified_item_name(&record.item_meta.name, &krate.crate_name)
@@ -4945,7 +4928,7 @@ pub(super) fn decode_with_interfaces(
     }
     // Each instance of a library enum, with its variants' fields at the
     // instance's arguments.
-    for (name, (generic, arguments)) in adapter.enum_instances.into_inner() {
+    for (name, generic, arguments) in adapter.enum_instances.into_inner().ordered {
         let variant = |name: &str, fields: Vec<Type>| out::Variant {
             name: name.into(),
             field_names: Vec::new(),

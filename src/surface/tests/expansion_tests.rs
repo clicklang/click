@@ -32303,3 +32303,23 @@ fn mixed_match_inside_a_bounded_arm_restores_lexical_resources() {
         "match c.model { Choice::A => { finish(); step(); step(); }, Choice::B => {}, Choice::C => {}, }",
     );
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: validate the string library during whole-file replay"]
+fn checked_only_string_import_checks_the_resource_bounds_without_search() {
+    let source = r#"import click::c::string;
+termination by {
+    check_termination_callbacks();
+    close();
+}"#;
+    let replay = |text: &str| {
+        crate::surface::without_proof_search(|| {
+            verify_c_sources(text, &[]).map_err(|error| error.report())
+        })
+    };
+    replay(source).unwrap();
+    let omitted = source.replace("check_termination_callbacks();", "");
+    let error = replay(&omitted).unwrap_err();
+    assert!(error.contains("termination_callbacks()"), "{error}");
+}

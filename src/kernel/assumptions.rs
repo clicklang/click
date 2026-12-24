@@ -4041,9 +4041,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 (left, right)
             }
@@ -7469,9 +7468,8 @@ impl PureFactContext {
             Proposition::Equal(
                 term_source_0 @ Term::ProgramValue(_),
                 term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(ProgramValue::Pointer(left)) = term_source_0.program_value_native()
-                && let Some(ProgramValue::Pointer(right)) =
-                    term_source_1.program_value_native() =>
+            ) if let Some(left) = term_source_0.pointer_value()
+                && let Some(right) = term_source_1.pointer_value() =>
             {
                 self.equality_graph
                     .admitted
@@ -16333,9 +16331,7 @@ fn pointer_pair_of<'a>(
     let [_, left, right] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) =
-        (left.program_value_native(), right.program_value_native())
-    else {
+    let (Some(left), Some(right)) = (left.pointer_value(), right.pointer_value()) else {
         return None;
     };
     Some((left, right))
