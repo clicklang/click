@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
-use crate::kernel::primitives::{ReadAuthority, exact_shifted_range};
+use crate::kernel::primitives::{ReadAuthority, apart_in_every_element, exact_shifted_range};
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
@@ -69,7 +69,10 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
         // Spellings are equal, so one of them past the object settles it.
         let mut placed = same_root(bases, object).peekable();
         if placed.peek().is_some() {
-            return !placed.any(|base| proven_apart(base, range, object, size, assumptions));
+            return !placed.any(|base| {
+                apart_in_every_element(&object.offset, size, &base.offset, width)
+                    || proven_apart(base, range, object, size, assumptions)
+            });
         }
         // Missing an equality is no proof that two pointers differ, so only
         // separate storage keeps the read out. An object of unknown length

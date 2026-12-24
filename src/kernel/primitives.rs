@@ -395,6 +395,7 @@ pub(crate) use memory_state::BlockMembership;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
+pub(in crate::kernel) use memory_state::apart_in_every_element;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
