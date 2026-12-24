@@ -3859,6 +3859,10 @@ pub(super) fn decode_with_interfaces(
                 && matches!(record.src, a::TypeSource::Normal)
                 && crate_config.is_some()
             {
+                let sized = adapter.parameters_bound_by(&record.generics, LangItem::Sized);
+                if sized.len() != record.generics.types.len() {
+                    return Err(context(closures::unsized_parameter()));
+                }
                 adapter.generic_records.insert(
                     id,
                     qualified_item_name(&record.item_meta.name, &krate.crate_name)

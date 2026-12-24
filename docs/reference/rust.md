@@ -993,6 +993,9 @@ scalar type, or a box or an option of a box of a struct, a generic one's
 instance included, laid out at eight bytes; its inherent `impl` blocks name
 its parameters in order, and it has no `Drop`
 ([`design/charon-trial/generic-structs`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)).
+A struct's type parameter declared `T: ?Sized` is refused, and so is a
+function's unless a crate trait bounds it: a box of an unsized type is wider
+than an address.
 
 A generic struct holding a box, `struct Node<T> { value: T, next:
 Option<Box<Node<T>>> }`, has drop glue generic over its parameters, verified
