@@ -524,7 +524,7 @@ fn order_chains_decide_alike_at_every_width() {
 }
 
 #[test]
-fn unsigned_wide_ring_operations_require_two_wide_operands() {
+fn unsigned_wide_operators_require_wide_operands() {
     use crate::kernel::test_terms::machine_literal;
     use MachineIntegerType::{UInt64, UInt128};
     let x = machine_variable(UInt128, Variable(1));
@@ -533,14 +533,31 @@ fn unsigned_wide_ring_operations_require_two_wide_operands() {
         MachineBinaryOp::Add,
         MachineBinaryOp::Subtract,
         MachineBinaryOp::Multiply,
+        MachineBinaryOp::BitwiseAnd,
+        MachineBinaryOp::BitwiseOr,
+        MachineBinaryOp::BitwiseXor,
+        MachineBinaryOp::ShiftLeft,
+        MachineBinaryOp::ShiftRight,
     ] {
         assert_eq!(
             width(&binary(UInt128, op, x.clone(), y.clone())),
             Ok(Some(CarrierWidth::Bits128))
         );
         let wrong = machine_literal(UInt64, 1);
-        assert!(width(&binary(UInt128, op, x.clone(), wrong)).is_err());
+        assert!(width(&binary(UInt128, op, x.clone(), wrong.clone())).is_err());
+        assert!(width(&binary(UInt128, op, wrong, y.clone())).is_err());
     }
+    let complement =
+        |arg| KernelTerm::machine_unary_shared(UInt128, MachineUnaryOp::BitwiseNot, arg);
+    assert_eq!(width(&complement(x)), Ok(Some(CarrierWidth::Bits128)));
+    assert_eq!(
+        width(&complement(machine_literal(UInt64, 1))),
+        Err(WidthMismatch {
+            site: "128-bit operator",
+            expected: CarrierWidth::Bits128,
+            found: CarrierWidth::Bits64,
+        })
+    );
 }
 
 /// 128-bit division and checked signed products use mathematical terms.
@@ -567,7 +584,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
             "{format:?}"
         );
         let unary = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, x(format));
-        if format.bits() > 64 {
+        if format == MachineIntegerType::Int128 {
             assert_eq!(
                 width(&unary),
                 Err(WidthMismatch {
@@ -578,7 +595,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
                 "{format:?}"
             );
         } else {
-            // A narrow complement is a native node of its width.
+            // Both narrow and unsigned wide complements keep their own width.
             assert_eq!(width(&unary), Ok(Some(found)), "{format:?}");
         }
         // The refusal reaches a condition that reads the node, so the

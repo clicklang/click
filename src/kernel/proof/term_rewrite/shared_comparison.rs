@@ -585,7 +585,18 @@ impl TermRewrite<'_> {
                     } else {
                         operand
                     };
-                    KernelTerm::machine_unary_shared(*format, *operator, operand)
+                    if *format == MachineIntegerType::UInt128 {
+                        // As with a binary operator, a substitution that
+                        // exposes a wide literal builds the same constant
+                        // as lowering that literal under the operator.
+                        KernelTerm::machine_unary_folded(
+                            *format,
+                            *operator,
+                            MachineOperandView::Shared(&operand),
+                        )
+                    } else {
+                        KernelTerm::machine_unary_shared(*format, *operator, operand)
+                    }
                 }
                 KernelTermNode::MachineCast {
                     encoding,
@@ -2038,6 +2049,27 @@ mod tests {
                     carrier.with_machine_observation_type(T::Int32),
                 );
             }
+        }
+    }
+
+    #[test]
+    fn unsigned_wide_complement_folds_after_substitution() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt128;
+        let x = terms::machine_variable(format, Variable(992414));
+        let complement = KernelTerm::machine_unary_shared(
+            format,
+            crate::kernel::MachineUnaryOp::BitwiseNot,
+            x.clone(),
+        );
+        for bits in [0, 1 << 127, u128::MAX] {
+            let to = KernelTerm::machine_word(format, bits);
+            let mut rewrite = TermRewrite::for_bits_checked(&x, &to);
+            assert_eq!(
+                rewrite.shared_machine_operand(&complement),
+                Some(KernelTerm::machine_word(format, !bits))
+            );
+            assert!(rewrite.replaced_anything());
         }
     }
 

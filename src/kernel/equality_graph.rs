@@ -104,6 +104,7 @@ mod narrow_cast_tests;
 mod narrow_tests;
 #[cfg(test)]
 mod object_type_tests;
+mod pointer_distances;
 mod pointer_facts;
 mod separation;
 #[cfg(test)]

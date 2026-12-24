@@ -1917,7 +1917,7 @@ impl AlgebraicValidator<'_> {
             expression,
             SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
         ) {
-            for part in integer_inference::calculation(expression, false) {
+            for part in integer_inference::calculation(expression, None) {
                 if let integer_inference::Part::Operand(leaf) = part {
                     self.expression_in(leaf, variables, expected_integer)?;
                 }

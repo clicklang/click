@@ -19,6 +19,14 @@ theorem a_wide_existential_is_proved_by_a_witness() {
     }
 }
 
+theorem unsigned_conjunction(a: uint128) {
+    ensures defined(a & a) by { close(); }
+    ensures exists (x: uint128) { (x & x) == x } by {
+        witness(3 as uint128);
+        close();
+    }
+}
+
 theorem a_wide_narrowing_at_seven_is_defined(a: int128) {
     requires a == 7;
     ensures defined(a as int32) by { close(); }

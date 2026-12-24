@@ -42,3 +42,42 @@ fn word_identities_stop_at_opaque_calls_and_the_local_node_limit() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn bitwise_proofs_do_constant_work_beyond_the_selected_mask() {
+    let _session = VerificationSession::enter();
+    let ty = AlgebraicType::parameter("U".to_owned());
+    let x = KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(1081075));
+    let y = KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(1081076));
+    let binary = |op: Op, a: &KernelTerm, b: &KernelTerm| {
+        KernelTerm::algebraic_call(
+            ty.clone(),
+            op.signature("U").unwrap().name().to_owned(),
+            vec![(a.clone(), None), (b.clone(), None)],
+        )
+    };
+    let mut costs = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut mask = y.clone();
+        let mut deep = x.clone();
+        for _ in 0..size {
+            mask = KernelTerm::algebraic_call(ty.clone(), "opaque".to_owned(), vec![(mask, None)]);
+            deep = binary(Op::And, &deep, &deep);
+        }
+        let masked = binary(Op::And, &mask, &x);
+        let left = binary(Op::Or, &x, &masked);
+        let (proved, cost) =
+            measure_deterministic_work(|| bits::equal_at_every_position(&left, &x, &[], "U"));
+        assert_eq!(proved, Some(true));
+        assert_eq!(
+            bits::equal_at_every_position(&left, &mask, &[], "U"),
+            Some(false)
+        );
+        let (self_equal, visits) =
+            measure_deterministic_work(|| bits::equal_at_every_position(&deep, &deep, &[], "U"));
+        assert_eq!(self_equal, (size == 4).then_some(true));
+        assert!(visits <= 64 && cost > 0);
+        costs.push(cost);
+    }
+    assert!(costs.windows(2).all(|pair| pair[0] == pair[1]), "{costs:?}");
+}
