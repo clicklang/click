@@ -1526,25 +1526,71 @@ pub fn c_incremental_selection(
     // function block that names one is byte-identical when only the
     // declaration changes, so nothing else would pull it back in: a weakened
     // `contract` would leave every caller reused and the run green while a
-    // full verification of the same tree fails.
-    let shared_environment_changed = current_file.predicate_definitions()
-        != baseline_file.predicate_definitions()
-        || current_file.click_function_definitions() != baseline_file.click_function_definitions()
-        || current_file.resource_definitions() != baseline_file.resource_definitions()
-        || current_file.theorem_definitions() != baseline_file.theorem_definitions()
-        || current_file.contract_definitions() != baseline_file.contract_definitions()
-        || current_file.override_contracts != baseline_file.override_contracts
-        || current_file.tactic_definitions() != baseline_file.tactic_definitions()
-        || current_file.termination_proof != baseline_file.termination_proof
-        || current_file.selected_thread_runtime() != baseline_file.selected_thread_runtime()
-        || current_file.library_imports != baseline_file.library_imports
-        || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions();
+    // full verification of the same tree fails. The pattern names every
+    // field, so a new one does not compile until it is compared or ignored
+    // here.
+    let ClickFile {
+        // `s + 1` in a theorem steps by the size the C sources give the
+        // struct. Its parsed text does not change with that size.
+        record_sizes,
+        program_function_names,
+        library_imports,
+        verify_interfaces,
+        c_library_values,
+        c_target,
+        thread_runtime,
+        algebraic_type_definitions,
+        predicate_definitions,
+        click_function_definitions,
+        resource_definitions,
+        theorem_definitions,
+        contract_definitions,
+        cpp_virtual_interfaces,
+        override_contracts,
+        binding_contracts,
+        termination_proof,
+        tactic_definitions,
+        // Compared by function below, with the parsed C bodies.
+        function_blocks: _,
+        verifying_sources: _,
+        // Resolved into the declarations above.
+        imports: _,
+        declaration_owners: _,
+        entry_module: _,
+        // Positions only.
+        termination_span: _,
+        source_spans: _,
+    } = &current_file;
+    let renamed_function = program_function_names.iter().any(|(name, executing)| {
+        baseline_file
+            .program_function_names
+            .get(name)
+            .is_some_and(|baseline| baseline != executing)
+    });
+    let shared_environment_changed = renamed_function
+        || *record_sizes != baseline_file.record_sizes
+        || *library_imports != baseline_file.library_imports
+        || *verify_interfaces != baseline_file.verify_interfaces
+        || *c_library_values != baseline_file.c_library_values
+        || *c_target != baseline_file.c_target
+        || *thread_runtime != baseline_file.thread_runtime
+        || *algebraic_type_definitions != baseline_file.algebraic_type_definitions
+        || *predicate_definitions != baseline_file.predicate_definitions
+        || *click_function_definitions != baseline_file.click_function_definitions
+        || *resource_definitions != baseline_file.resource_definitions
+        || *theorem_definitions != baseline_file.theorem_definitions
+        || *contract_definitions != baseline_file.contract_definitions
+        || *cpp_virtual_interfaces != baseline_file.cpp_virtual_interfaces
+        || *override_contracts != baseline_file.override_contracts
+        || *binding_contracts != baseline_file.binding_contracts
+        || *termination_proof != baseline_file.termination_proof
+        || *tactic_definitions != baseline_file.tactic_definitions;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the thread runtime, or library imports changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, or struct sizes changed"
                     .to_string(),
             ],
             full_rebuild: true,
@@ -3353,6 +3399,9 @@ struct AssumptionWalk<'a> {
     /// Every `extern` function, by name.
     externals: &'a BTreeMap<String, ModelFamily>,
     virtual_methods: &'a mut BTreeSet<String>,
+    /// The C++ overrides no verified source defines, by the method each
+    /// overrides: a call of that method may run them.
+    assumed_overrides: &'a BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 /// A contract whose function no verified source defines. A body-less
@@ -3452,6 +3501,11 @@ fn required_functions(
             continue;
         };
         pending.extend(c_statement_calls_recording(parsed, report.operations));
+        let assumed_overrides = |method: &str| {
+            let overrides = report.assumed_overrides.get(method).into_iter().flatten();
+            overrides.map(|name| name.to_string()).collect::<Vec<_>>()
+        };
+        pending.extend(assumed_overrides(&name));
         if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
@@ -3466,6 +3520,7 @@ fn required_functions(
                         }
                     }
                     crate::kernel::CallDependency::CppVirtual(method) => {
+                        pending.extend(assumed_overrides(&method));
                         report
                             .virtual_methods
                             .insert(parsed.cpp_call_path(&method).unwrap_or(method));
@@ -3871,6 +3926,20 @@ fn program_assumptions_parsed(
             (name.to_string(), family)
         })
         .collect::<BTreeMap<_, _>>();
+    let mut assumed_overrides = BTreeMap::<_, Vec<_>>::new();
+    if file.source_language() == crate::languages::SourceLanguage::Cpp {
+        for (name, (_, function)) in parsed_sources {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(interface) = function.trait_interface()
+                && external_families.contains_key(function.source_name())
+            {
+                assumed_overrides
+                    .entry(interface)
+                    .or_default()
+                    .push(name.as_str());
+            }
+        }
+    }
     let mut assumptions = BTreeMap::new();
     for function in file
         .function_blocks()
@@ -3888,6 +3957,7 @@ fn program_assumptions_parsed(
                 operations: &mut operations,
                 externals: &external_families,
                 virtual_methods: &mut virtual_methods,
+                assumed_overrides: &assumed_overrides,
             }),
         )?;
         let mut assumed = required
@@ -6470,14 +6540,26 @@ fn dispatch_through_cpp_objects(
             .or_default()
             .extend(reached.map(objects));
     }
-    for name in externals.filter(|name| !interfaces.contains_key(name.as_str())) {
-        if let Some(function) = functions.get(name.as_str()) {
+    let externals = externals.collect::<BTreeSet<_>>();
+    for name in &externals {
+        let Some(function) = functions.get(name.as_str()) else {
+            continue;
+        };
+        let generic = function
+            .generic_instance()
+            .and_then(|generic| functions.get(generic).copied())
+            .unwrap_or(function);
+        // A call to a pure virtual method runs an override, which `dispatch`
+        // names: the exporter refuses the qualified call that would run a
+        // definition of the method's own. A class template's method at one
+        // type runs the template's, which may be proved here.
+        if !generic.is_pure_virtual() && externals.contains(generic.name()) {
             let reached = function
                 .parameters()
                 .iter()
                 .filter_map(|parameter| parameter.struct_name());
             let reached = reached.map(objects).collect::<Vec<_>>();
-            dispatch.entry(name).or_default().extend(reached);
+            dispatch.entry(name.clone()).or_default().extend(reached);
         }
     }
 }
@@ -6663,10 +6745,13 @@ fn check_trait_method_implementations(
         };
         // An implementation without its own contract is never verified, so
         // no interface may stand for it.
-        if !function_blocks
-            .iter()
-            .any(|block| !block.is_external() && block.signature().name() == function.source_name())
-        {
+        // A C++ override another source defines, which no source here
+        // verifies, is assumed by its `extern` contract as any function is.
+        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        if !function_blocks.iter().any(|block| {
+            (declared_only || !block.is_external())
+                && block.signature().name() == function.source_name()
+        }) {
             return Err(ClickError::new(if rust {
                 format!(
                     "`{}` implements the trait method interface `{interface}` but has no \

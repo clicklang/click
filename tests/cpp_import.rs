@@ -912,6 +912,11 @@ int32* probe(struct Node& target, const struct Node& source) {
  requires source.self == &source.value;
  ensures target.self == source.self;
  ensures result == &source.value;
+} by {
+ step();
+ have source.self == old(source.self);
+ step_until(function.exit);
+ close();
 }
 "#;
     check_first_claim_certificate(&project, &import, proof);
@@ -8128,6 +8133,19 @@ fn unrecorded_source_meanings() -> Vec<(&'static str, &'static str, &'static str
             "an `asm` label or `#pragma redefine_extname` is not modeled",
             "extern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
             "extern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            // GCC gives `N::g` the symbol `g`, so the call runs it.
+            "namespace N { extern \"C\" { [[maybe_unused]] static int g() noexcept { return 2; } } }\nextern \"C\" int g() noexcept;\nint f() noexcept { return g(); }",
+            "a `static` function in an `extern \"C\"` block is not modeled when another declaration has the symbol `g`",
+            "namespace N { static int g() noexcept { return 2; } }\nextern \"C\" int g() noexcept;\nint f() noexcept { int a = N::g(); return g(); }",
+            "int32 N::g() { ensures result == 2; }\nextern int32 g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
+        ),
+        (
+            "extern \"C\" { [[maybe_unused]] static int g() noexcept { return 2; } }\nnamespace N { extern \"C\" int g() noexcept; }\nint f() noexcept { return N::g(); }",
+            "a `static` function in an `extern \"C\"` block is not modeled when another declaration has the symbol `g`",
+            "namespace N { extern \"C\" { static int h() noexcept { return 2; } } extern \"C\" int g() noexcept; }\nint f() noexcept { int a = N::h(); return N::g(); }",
+            "int32 N::h() { ensures result == 2; }\nextern int32 N::g() { ensures result == 1; }\nint32 f() { ensures result == 1; }".to_string(),
         ),
         (
             // and this one.
@@ -20244,12 +20262,17 @@ int32& probe(struct View& view, int32 n) {
   ));
   close();
  }
- have separate(region(7).footprint, memory((&back)[0..1])) by {
-  deduce(
-   separate(memory(view.data), memory((&back)[0..1])),
-   separate(memory((&view.size)[0..1]), memory((&back)[0..1]))
-  );
+ // The copy writes the padding after `size` too.
+ have separate(memory((&view as (uint8 *))[0..16]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((&view as (uint8 *))[0..16]),
+   memory((&back)[0..1])
+  ));
+  close();
  }
+ have separate(region(7).footprint, memory((&back)[0..1])) by { close(); }
  have back == at(region(7).entry, back) by {
   close();
  }
@@ -22685,9 +22708,9 @@ fn linked_cpp_sources_refuse_an_unproved_callee_and_differing_definitions() {
 /// The definition stands for the declaration only when both name one function.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: exports ten C++ sources"]
+#[ignore = "nightly: exports twenty-four C++ sources"]
 fn linked_cpp_sources_join_only_one_function_of_a_name() {
-    const DIFFERENT: &str = "declare different functions named `g`";
+    const DIFFERENT: &str = "declare different functions named `g";
     let exporter = PathBuf::from(
         std::env::var_os("CLICK_CPP_EXPORTER")
             .expect("scripts/check.sh supplies the pinned C++ exporter"),
@@ -22728,12 +22751,71 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
             "const S&",
             Some(DIFFERENT),
         ),
+        // Clang gives the instances of overloaded templates one identity.
+        (
+            "same-template",
+            "template<class T> T g(T x) noexcept;",
+            "template<class T> T g(T x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "result-template",
+            "template<class T> T g(T x) noexcept;",
+            "template<class T> int g(T x) noexcept { return 1; }",
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "constrained-template",
+            "template<class T> requires (sizeof(T) == 4) int g(T x) noexcept;",
+            "template<class T> int g(T x) noexcept { return 1; }",
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "same-tag",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept;",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept { return 1; }",
+            "int32",
+            None,
+        ),
+        (
+            "tag",
+            "[[gnu::abi_tag(\"z\")]] int g(int x) noexcept;",
+            defined,
+            "int32",
+            Some(DIFFERENT),
+        ),
+        (
+            "tagged-record",
+            "struct [[gnu::abi_tag(\"z\")]] S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept;",
+            "struct S { int v; };\n\
+             using Mine = S;\n\
+             int g(const Mine& x) noexcept { return 1; }",
+            "const S&",
+            Some(DIFFERENT),
+        ),
+        // Both are the function whose symbol is `g`.
+        (
+            "namespace-c",
+            "extern \"C\" int g(int x) noexcept;",
+            "namespace N { extern \"C\" int g(int x) noexcept { return 1; } }\nusing N::g;",
+            "int32",
+            Some("the linker symbol `g` names both `g`"),
+        ),
     ] {
-        let call = if name == "record" {
+        let template = name.ends_with("template");
+        let call = if name.ends_with("record") {
             "Mine x{1}; return g(x);"
+        } else if template {
+            "return g<int>(1);"
         } else {
             "return g(1);"
         };
+        let function = if template { "g<int>" } else { "g" };
         let project = scratch_copy(&format!("linked-name-{name}"));
         for (file, source) in [
             (
@@ -22748,7 +22830,7 @@ fn linked_cpp_sources_join_only_one_function_of_a_name() {
                 "names.click",
                 format!(
                     "verifying \"a.cpp\";\nverifying \"b.cpp\";\n\
-                     int32 g({parameter} x) {{ ensures result == 1; }}\n\
+                     int32 {function}({parameter} x) {{ ensures result == 1; }}\n\
                      int32 h() {{ ensures result == 1; }}\n\
                      int32 f() {{ ensures result == 1; }}\n"
                 ),
@@ -25341,6 +25423,396 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
                 verifies || stderr.contains("Square::area"),
                 "{source}\n{stderr}"
             );
+        }
+    }
+}
+
+const PURE_SHAPE: &str = "struct Shape {
+    virtual int area(int k) const noexcept = 0;
+    int twice(int k) const noexcept;
+};
+int entry(const Shape& s) noexcept;
+";
+
+const SHAPE_USERS: (&str, &[&str]) = (
+    "int Shape::twice(int k) const noexcept { return area(k); }
+     int entry(const Shape& s) noexcept { return s.twice(1); }",
+    &["Shape::twice", "entry"],
+);
+
+#[cfg(not(feature = "fast-gate"))]
+fn built_exporter() -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("CLICK_CPP_EXPORTER")
+            .expect("scripts/check.sh supplies the pinned C++ exporter"),
+    )
+}
+
+/// Runs `click verify` on a project of `a.cpp` and `b.cpp` that both include
+/// `shape.h`, and returns whether it verified and its error output.
+#[cfg(not(feature = "fast-gate"))]
+fn verify_shape_sources(
+    exporter: &Path,
+    header: &str,
+    a: (&str, &[&str]),
+    b: &str,
+    sidecar: &str,
+) -> (bool, String) {
+    let project = scratch_copy("linked-overrides");
+    let source = |functions: &[&str]| serde_json::json!({"functions": functions, "dependencies": ["shape.h"]});
+    for (file, text) in [
+        ("shape.h", header.to_string()),
+        ("a.cpp", format!("#include \"shape.h\"\n{}\n", a.0)),
+        ("b.cpp", format!("#include \"shape.h\"\n{b}\n")),
+        (
+            "shapes.click",
+            format!("verifying \"a.cpp\";\nverifying \"b.cpp\";\n{sidecar}\n"),
+        ),
+        (
+            click::project::FILE_NAME,
+            serde_json::json!({"units": {"shapes": {
+                "language": "c++",
+                "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
+                "sources": {"a.cpp": source(a.1), "b.cpp": source(&["caller"])},
+            }}})
+            .to_string(),
+        ),
+    ] {
+        fs::write(project.join(file), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["verify", "shapes.click"])
+        .current_dir(&project)
+        .env("CLICK_CPP_EXPORTER", exporter)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(project);
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// One source holds an object as its base class and makes no virtual call;
+/// the other makes the call and does not see the class. The override the
+/// object carries needs a contract that meets the interface.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on five linked C++ projects"]
+fn a_converted_object_brings_its_overrides_to_the_linked_sources() {
+    let exporter = built_exporter();
+    let square = |result: &str| {
+        format!(
+            "struct Square : Shape {{ int area(int k) const noexcept override {{ return {result}; }} }};
+             int caller(const Square& q) noexcept {{ return entry(q); }}"
+        )
+    };
+    let sidecar = |square: &str| {
+        format!(
+            "extern int Shape::area(int k) const {{ ensures 0 < result; }}
+             int Shape::twice(int k) const {{ ensures 0 < result; }}
+             int entry(const Shape& s) {{ ensures 0 < result; }}
+             int caller(const Square& q) {{ ensures 0 < result; }}
+             {square}"
+        )
+    };
+    let contract = "int Square::area(int k) const { ensures 0 < result; }";
+    for (name, result, contract, refusal) in [
+        ("kept", "2", contract, None),
+        ("unstated", "2", "", Some("has no contract")),
+        (
+            "unstated recursion",
+            "twice(k)",
+            "",
+            Some("has no contract"),
+        ),
+        ("broken", "-5", contract, Some("0 < result")),
+        (
+            "wider",
+            "-5",
+            "int Square::area(int k) const { ensures result == -5; }",
+            Some("0 < result"),
+        ),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            PURE_SHAPE,
+            SHAPE_USERS,
+            &square(result),
+            &sidecar(contract),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}
+
+/// The base classes and their inline methods are one definition in a shared
+/// header, though only one source declares the class that derives from them.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on three linked C++ projects"]
+fn linked_cpp_sources_share_an_inline_virtual_method() {
+    let exporter = built_exporter();
+    for (contract, refusal) in [
+        ("ensures 0 < result;", None),
+        ("ensures result == 7;", None),
+        ("", Some("0 < result")),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            "struct Shape { virtual int area(int k) const noexcept { return 1; } };
+             struct Mid : Shape { int area(int k) const noexcept override { return 5; } };
+             int ask(const Mid& m) noexcept;",
+            (
+                "int ask(const Mid& m) noexcept { return m.area(1); }",
+                &["ask"],
+            ),
+            &format!(
+                "struct Leaf : Mid {{ int area(int k) const noexcept override {{ return {}; }} }};
+                 int caller(const Leaf& l) noexcept {{ return ask(l); }}",
+                if refusal.is_none() { 7 } else { -7 }
+            ),
+            &format!(
+                "int Shape::area(int k) const {{ ensures 0 < result; }}
+                 int Mid::area(int k) const {{ ensures 0 < result; }}
+                 int Leaf::area(int k) const {{ {contract} }}
+                 int ask(const Mid& m) {{ ensures 0 < result; }}
+                 int caller(const Leaf& l) {{ ensures 0 < result; }}"
+            ),
+        );
+        assert_eq!(verified, refusal.is_none(), "{contract}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{contract}: {stderr}");
+        }
+    }
+}
+
+/// An override may not call back through the interface it implements, though
+/// another source makes the virtual call.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on two linked C++ projects"]
+fn linked_cpp_sources_refuse_recursion_through_an_override() {
+    let exporter = built_exporter();
+    let square =
+        "struct Square : Shape { int area(int k) const noexcept override { return twice(k); } };
+                  int caller(const Square& q) noexcept { return entry(q); }";
+    let sidecar = |interface: &str, claim: &str| {
+        format!(
+            "{interface} int Shape::area(int k) const {{ ensures {claim}; }}
+             int Shape::twice(int k) const {{ ensures {claim}; }}
+             int Square::area(int k) const {{ ensures {claim}; }}
+             int entry(const Shape& s) {{ ensures {claim}; }}
+             int caller(const Square& q) {{ ensures {claim}; }}"
+        )
+    };
+    for (header, interface, claim) in [
+        (PURE_SHAPE.to_string(), "extern", "0 == 1"),
+        (
+            PURE_SHAPE.replace("= 0;", "{ return 1; }"),
+            "",
+            "0 < result",
+        ),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            &header,
+            SHAPE_USERS,
+            square,
+            &sidecar(interface, claim),
+        );
+        assert!(!verified && stderr.contains("recurs"), "{claim}: {stderr}");
+    }
+}
+
+/// A non-virtual method another source defines may make the virtual call, on
+/// an object whose class that source does not see. The override's contract is
+/// enough to prove a true claim, and a call back to the caller is recursion.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on four linked C++ projects"]
+fn an_inherited_method_calls_an_override_of_another_source() {
+    let exporter = built_exporter();
+    let header = "struct Shape {
+             virtual int area(int k) const noexcept { return 1; }
+             int run() const noexcept;
+         };
+         int use(const Shape& s) noexcept;";
+    for (name, square, call, contract, claim, refusal) in [
+        (
+            "true",
+            "return 2;",
+            "q.run()",
+            "result == 2",
+            "0 < result",
+            None,
+        ),
+        (
+            "unstated",
+            "return 2;",
+            "q.run()",
+            "",
+            "0 < result",
+            Some("has no contract"),
+        ),
+        (
+            "false",
+            "return 2;",
+            "q.run()",
+            "result == 2",
+            "result == 1",
+            Some("2 == 1"),
+        ),
+        (
+            "recursion through the method",
+            "return run();",
+            "q.run()",
+            "result == 1",
+            "result == 1",
+            Some("recurs"),
+        ),
+    ] {
+        let override_contract = if contract.is_empty() {
+            String::new()
+        } else {
+            format!("int Square::area(int k) const {{ ensures {contract}; }}")
+        };
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            header,
+            (
+                "int Shape::run() const noexcept { return area(1); }
+                 int use(const Shape& s) noexcept { return s.area(1); }",
+                &["Shape::run", "use"],
+            ),
+            &format!(
+                "struct Square : Shape {{ int area(int k) const noexcept override {{ {square} }} }};
+                 int caller(const Square& q) noexcept {{ return {call}; }}"
+            ),
+            &format!(
+                "int Shape::area(int k) const {{ ensures {claim}; }}
+                 {override_contract}
+                 int Shape::run() const {{ ensures {claim}; }}
+                 int use(const Shape& s) {{ ensures {claim}; }}
+                 int caller(const Square& q) {{ ensures {claim}; }}"
+            ),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}
+
+/// The same recursion through a free function: `b.cpp`'s override hands the
+/// object to `a.cpp`'s function, which calls the override again.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on three linked C++ projects"]
+fn linked_cpp_sources_refuse_recursion_through_a_function_of_another_source() {
+    let exporter = built_exporter();
+    let stated = "int Square::area(const Shape& s) const { ensures result == 1; }";
+    for (name, body, contract, refusal) in [
+        ("true", "return 1;", stated, None),
+        ("recursion", "return use(s);", stated, Some("terminat")),
+        ("unstated", "return use(s);", "", Some("has no contract")),
+    ] {
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            "struct Shape { virtual int area(const Shape& s) const noexcept { return 1; } };
+             int use(const Shape& s) noexcept;",
+            (
+                "int use(const Shape& s) noexcept { return s.area(s); }",
+                &["use"],
+            ),
+            &format!(
+                "struct Square : Shape {{ int area(const Shape& s) const noexcept override {{ {body} }} }};
+                 int caller(const Square& q) noexcept {{ return use(q); }}"
+            ),
+            &format!(
+                "int Shape::area(const Shape& s) const {{ ensures result == 1; }}
+                 {contract}
+                 int use(const Shape& s) {{ ensures result == 1; }}
+                 int caller(const Square& q) {{ ensures result == 1; }}"
+            ),
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
+        }
+    }
+}
+
+/// An override may be declared in its class, in a header, and defined in a
+/// source of its own, whose proof or `extern` contract keeps the interface.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: runs click on six linked C++ projects"]
+fn linked_cpp_sources_take_an_override_from_the_source_that_defines_it() {
+    let exporter = built_exporter();
+    let header = "struct Shape { virtual int area(int k) const noexcept = 0; };
+         struct Square : Shape { int area(int k) const noexcept override; };
+         int entry(const Shape& s) noexcept;";
+    let sidecar = |square: &str| {
+        format!(
+            "extern int Shape::area(int k) const {{ ensures 0 < result; }}
+             int entry(const Shape& s) {{ ensures 0 < result; }}
+             int caller(const Square& q) {{ ensures 0 < result; }}
+             {square}"
+        )
+    };
+    let assumed = "extern int Square::area(int k) const { ensures 0 < result; }";
+    let stated = "int Square::area(int k) const { ensures 0 < result; }";
+    let both = &["entry", "Square::area"][..];
+    for (name, body, selected, square, refusal) in [
+        ("proved", "return 2;", both, stated, None),
+        ("unstated", "return 2;", both, "", Some("has no contract")),
+        ("broken", "return -5;", both, stated, Some("0 < result")),
+        (
+            "assumed",
+            "",
+            &["entry"][..],
+            assumed,
+            Some("could not certify termination for `entry`"),
+        ),
+        (
+            "assumed without termination",
+            "",
+            &["entry"][..],
+            assumed,
+            None,
+        ),
+        (
+            "assumed of fewer calls",
+            "",
+            &["entry"][..],
+            "extern int Square::area(int k) const { requires k == 7; ensures 0 < result; }",
+            Some("does not refine"),
+        ),
+    ] {
+        let mut source = "int entry(const Shape& s) noexcept { return s.area(1); }".to_string();
+        if !body.is_empty() {
+            source += &format!("\nint Square::area(int k) const noexcept {{ {body} }}");
+        }
+        let (verified, stderr) = verify_shape_sources(
+            &exporter,
+            header,
+            (&source, selected),
+            "int caller(const Square& q) noexcept { return entry(q); }",
+            // An assumed body may call its own object's methods back.
+            &if name == "assumed without termination" {
+                sidecar(square)
+                    .replace("& s) {", "& s) diverges {")
+                    .replace("& q) {", "& q) diverges {")
+            } else {
+                sidecar(square)
+            },
+        );
+        assert_eq!(verified, refusal.is_none(), "{name}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{name}: {stderr}");
         }
     }
 }

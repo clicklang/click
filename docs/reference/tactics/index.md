@@ -2570,6 +2570,11 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   equality implies equality modulo that width. This direction requires no
   range premise and does not turn a machine equality into an Integer one.
   The conversion is bounded to 64 nodes in the cited equality.
+  For `i: uint32*`, `rewrite((i[0] - 1u32), 0u32)` rewrites
+  `i + (i[0] - 1u32)` to `i`. The same rule applies to `int64*` offsets
+  with `1i64` and `0i64`. The goal still requires proof that the signed
+  subtraction is defined
+  ([`rewrite_projected_integer_offsets.md`](https://github.com/clicklang/click/blob/master/mdtests/rewrite_projected_integer_offsets.md)).
 - A pointer equality rewrites the base of an explicit `viewable(...)` claim
   while preserving the point it is stated at and its byte span. A cited shifted view
   whose span is `(i + 4) - i` also covers the same address with a literal

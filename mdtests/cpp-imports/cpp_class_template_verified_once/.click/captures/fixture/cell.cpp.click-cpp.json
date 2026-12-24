@@ -423,6 +423,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z10round_tripR4CellIiERS_IjEij",
       "name": "round_trip",
       "parameter_type_spellings": [
         "Cell<int> &",
@@ -586,6 +587,7 @@
           "start_line": 6
         }
       },
+      "link_symbol": "_ZN4CellIiE3setEi",
       "name": "Cell__int_set",
       "parameter_type_spellings": [
         "int"
@@ -666,6 +668,7 @@
           "start_line": 6
         }
       },
+      "link_symbol": "_ZN4CellIjE3setEj",
       "name": "Cell__unsigned_int_set",
       "parameter_type_spellings": [
         "unsigned int"
@@ -746,6 +749,7 @@
           "start_line": 13
         }
       },
+      "link_symbol": "_ZNK4CellIjE4readERj",
       "name": "Cell__unsigned_int_read",
       "parameter_type_spellings": [
         "unsigned int &"
@@ -829,6 +833,7 @@
           "start_line": 11
         }
       },
+      "link_symbol": "_ZNK4CellIiE3getEv",
       "name": "Cell__int_get",
       "parameter_type_spellings": [],
       "parameters": [
@@ -1068,6 +1073,7 @@
         "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
         "record_name": "Cell__param_T"
       },
+      "link_symbol": "_ZN4CellI9__click_TE3setES0_",
       "name": "Cell__param_T_set",
       "parameter_type_spellings": [
         "T"
@@ -1195,6 +1201,7 @@
         "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
         "record_name": "Cell__param_T"
       },
+      "link_symbol": "_ZNK4CellI9__click_TE4readERS0_",
       "name": "Cell__param_T_read",
       "parameter_type_spellings": [
         "T &"
@@ -1315,6 +1322,7 @@
         "record_declaration_id": "c:@S@Cell>#$@S@__click_T",
         "record_name": "Cell__param_T"
       },
+      "link_symbol": "_ZNK4CellI9__click_TE3getEv",
       "name": "Cell__param_T_get",
       "parameter_type_spellings": [],
       "parameters": [
