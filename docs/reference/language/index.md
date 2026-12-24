@@ -3211,7 +3211,8 @@ Two of them never have equal witnesses by their arguments alone
 `unfold(r(0))` opens the last one folded or received
 (`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`), and a contract
 that names them, `consumes s: r(0); consumes t: r(0);`, lets the proof choose
-(`mdtests/a_name_chooses_which_of_two_equal_instances_opens.md`). The same holds
+(`mdtests/a_name_chooses_which_of_two_equal_instances_opens.md`). A call that
+views one of them can change which is last, so name them where it matters. The same holds
 for a resource whose body owns one that binds a witness, at any depth
 (`mdtests/two_equal_resources_keep_the_pointers_nested_in_them.md`). Units held
 as a count, `3 of r(0)`, have no order: `unfold(r(0))` takes one out, whose
