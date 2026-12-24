@@ -1729,3 +1729,4 @@ generated in resource bodies. Speed not measured.
 - 08:35 (real): lane 16 READY c9a30ed5 (clippy + gate pass), text pr7815b.md in scratchpad, title "Rejoin a local split at a named length"; waits only for the user yes, then open + auto-merge.
 - 08:36 (real): lane 26 on 6db655fe: structs/lists 0 of 2,230 false accepted; BLOCKER: internal error with `requires h != 0` + folded recursive list + unwritten buffer (272 of 1,330 true lost); lane 5 has it. Small gap on master: writing all of `z->x[4]` does not let `z[0..1]` be returned as initialized (unfiled).
 - 08:41 (real): #7854 (struct copy) auto-merge ON. #7816 (51) 9c2c5b2a: gate with frontends 10,965, cJSON pass; left: lane 26 attack, two audits, version raise, master merge.
+- 08:42 (real): #7816 must raise the version (98) and merge master; lane 1 doing it.
