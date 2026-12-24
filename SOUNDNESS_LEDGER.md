@@ -2148,3 +2148,4 @@ generated in resource bodies. Speed not measured.
 - 22:23 (real): row 321 NEW, SEVERE, master: opaque struct pointers alias. Row 100 waits for it.
 - 22:24 (real): lane 19: 295 edc5ed91 + #7752 7caca18a together pass json-c/rbtree/Bitcoin, no slowdown. #7752 left: lane 11 Rust suite. Lane 19 next #7903.
 - 22:24 (real): row 321 cause (lane 22): parameter address = unknown x pointee size, size 0 for bodyless struct; even `return a == b` ensures result == 1 verifies. Fix ONE line in contract_environment.rs scale_int32_variable, branch claude/soundness-22-opaque-pointer-parameters, untested; gate + lanes 19, 1 then auto-merge (standing approval). Then nested structs, then 100.
+- 22:25 (real): lane 20 internal-error patch f2d7d9f7 (27+/6-), waits for #7888 to merge to reuse its branch; includes one-token clippy fix.
