@@ -1987,3 +1987,4 @@ generated in resource bodies. Speed not measured.
 - 19:02 (real): lane 20: old(p.v) as origin would be ~10 lines, safe for one level; recommended to leave out until a contract needs it. Agreed. Wrong sidecar T: Copy: no harm found elsewhere (small probe).
 - 19:03 (real): USER OK on 309's stricter rule (8f76f196): merge once lane 11 finds no bypass and CI, cJSON, json-c, rbtree, Rust pass.
 - 19:05 (real): lane 21 row 301 redraft: 261 lines on the 303 combination, unbuilt; closes lane 24's two + lane 5's; list nodes (p->next) out of scope -> separate row later; folded-return forms are 46/95.
+- 19:05 (real): lane 5: 76febbda full gate clean. Remaining for #7827: Rust (11) + cause of the 20 (24/26).
