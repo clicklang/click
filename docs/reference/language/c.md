@@ -1342,7 +1342,17 @@ Supported C surface includes:
   Equality and inequality comparisons (`==` and `!=`) are supported
   between integer or character literals, literal-valued macros, and
   `defined(NAME)`, and can be combined with those boolean operators. Undefined
-  identifiers evaluate to zero, including after `#undef`. Arithmetic,
+  identifiers evaluate to zero, including after `#undef`. A conditional that
+  finds a standard macro undefined, even after `#undef`, is refused when a
+  compiler would define it there: `__STDC__`, `__STDC_VERSION__`, `__LINE__`
+  and the other macros C11 has the compiler define, and the C and POSIX macros
+  that an included system header defines and Click's version leaves out, such
+  as `INT32_MAX` after `<stdint.h>` or `bool` after `<stdbool.h>`
+  (`mdtests/c_ifdef_of_an_omitted_standard_macro_rejected.md`,
+  `mdtests/c_ifdef_of_a_compiler_defined_standard_macro_rejected.md`,
+  `mdtests/c_ifdef_of_project_and_modeled_macros.md`). Compiler-specific
+  macros such as `__GNUC__`, and those a command-line option defines, are
+  undefined unless the target defines them. Arithmetic,
   relational operators, and other general preprocessor expressions remain
   unsupported
 - the modeled system headers `#include <stdint.h>`, `#include <inttypes.h>`, and `#include <stdbool.h>`, which contribute the
