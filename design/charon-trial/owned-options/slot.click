@@ -40,7 +40,7 @@ fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
     produces Option<Box<T>>(result);
     ensures result == old(*slot);
     ensures *slot == Option<Box<T>>::None;
-    ensures forall (p: Box<T>) { result == Option<Box<T>>::Some(p) implies *p == old(*p) };
+    ensures match result { Option::None => true, Option::Some(p) => (*p == old(*p)) };
 } by {
     match *slot {
         Option::None => {
@@ -80,8 +80,11 @@ fn owned_options::round_trip<T>(x: T) -> T {
     have *ptr == x;
     step_until(statement(2).call(0).entry);
     have first == Option<Box<T>>::Some(ptr);
-    instantiate(forall (p: Box<T>) { first == Option<Box<T>>::Some(p) implies *p == at(statement(1).call(0).entry, *p) }, ptr);
-    have *ptr == at(statement(1).call(0).entry, *ptr);
+    have forall (o: Option<Box<T>>) { first == o implies match o { Option::None => true, Option::Some(p) => (*p == at(statement(1).call(0).entry, *p)) } } by { intro() { intro() { rewrite(o, first); close(); } } }
+    instantiate(forall (o: Option<Box<T>>) { first == o implies match o { Option::None => true, Option::Some(p) => (*p == at(statement(1).call(0).entry, *p)) } }, Option<Box<T>>::Some(ptr));
+    have *ptr == at(statement(1).call(0).entry, *ptr) by {
+        if *ptr == at(statement(1).call(0).entry, *ptr) { close(); } else { close(); }
+    }
     have slot == Option<Box<T>>::None;
     unfold(Option<Box<T>>(first));
     unfold(Box<T>(ptr));

@@ -29,8 +29,8 @@ resource repair_pair(root: struct rb_root*) {
     field model: RepairPair;
     // Side 0 records a missing left child. Side 1 records a missing right child.
     field side: int32;
-    field root_node: int32*;
-    field above: int32*;
+    field root_node: struct rb_node*;
+    field above: struct rb_node*;
     field bit: int32;
     field total: int32;
     field single: int32;

@@ -14,6 +14,7 @@ mod packages;
 mod result_binders;
 mod rust_generic_functions;
 mod rust_generic_resources;
+mod rust_generic_states;
 mod rust_generic_traits;
 mod rust_literals;
 mod rust_reference_authority;
@@ -4094,6 +4095,12 @@ impl Parser {
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
+        if let Some(owner) = rust_generic_states::owner_read_at_a_point(&parameters, &body) {
+            return Err(self.error(format!(
+                "predicate `{name}` reads `{owner}` at another program point, where its type \
+                 parameter can own memory; take the two values as two parameters"
+            )));
+        }
         Ok(PredicateDefinition {
             name,
             type_parameters,
@@ -6550,6 +6557,19 @@ impl Parser {
                 expanded
             })
             .collect();
+
+        if self.verifies_rust()
+            && !self.rust_abstract_type_parameters.is_empty()
+            && rust_generic_states::reads_value_not_held(&ensures, signature.parameters())
+        {
+            return Err(self.error(format!(
+                "`{}`: a clause reads a quantified value at another program point, where a \
+                 type parameter can own memory; say which parameter it came from, and compare \
+                 `old(v)` with `result` or a place, not with `v`: \
+                 `o == Option<T>::Some(v) implies result == old(v)`",
+                signature.name(),
+            )));
+        }
 
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
