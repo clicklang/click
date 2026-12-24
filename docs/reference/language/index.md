@@ -1064,7 +1064,8 @@ test as a match on `unpack<T>(a)`, whose result is `Option<T>`. Only
 `Option::Some(value)` binds a payload.
 
 Use the built-in bound `T: Packable` when forming or matching a package at
-an arbitrary type parameter. Machine numbers, mathematical integers,
+an arbitrary type parameter. The [unsigned bound](grammar.md#generic-calls)
+`T: uintn` also suffices. Machine numbers, mathematical integers,
 booleans, modeled data pointers, `type`, `any` and first-order
 specification data are eligible. A list stores its element type, so even packing
 `List<T>::Nil` requires the bound on `T`. A parameter unused by any

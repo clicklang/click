@@ -150,7 +150,7 @@ impl Elaborator<'_> {
             generics::check_packable(
                 ty,
                 self.definitions.functions.datatypes()?,
-                self.definitions.packable_parameters,
+                self.definitions.type_bounds,
             )?;
             let key = super::click_type_to_algebraic_value_type(ty)?;
             let declarations = self.definitions.functions.datatypes()?;
