@@ -5380,6 +5380,7 @@ fn execute_verified_function_applications_with_suspension(
             &entry_resource_state,
             &output_resource_state,
             interface,
+            &transfer.consumed_inputs,
             &mut post_state,
             &effective_assumptions,
             budget,
@@ -14773,6 +14774,32 @@ fn prepare_contract_resource_transfer_unexplained(
     }))
 }
 
+/// Where the bytes a call consumed start, and how many: a range, or the whole
+/// object under each pointer a named resource is about.
+fn consumed_storage(inputs: &[CheckedResourceFact]) -> Vec<(Address, u32)> {
+    let whole = SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+    let named = |values: &ResourceArguments| {
+        (0..values.len())
+            .filter_map(|index| values.pointer(index))
+            .map(|pointer| (pointer.address().object_base(), whole))
+            .collect::<Vec<_>>()
+    };
+    inputs
+        .iter()
+        .flat_map(|input| match input.fact.resource() {
+            Resource::Memory(range) => {
+                let span = range.constant_byte_count().unwrap_or(whole);
+                vec![(range.start_pointer(), span)]
+            }
+            Resource::Composite { arguments, .. } => named(arguments),
+            Resource::Instance(instance) => {
+                [named(instance.arguments()), named(instance.fields())].concat()
+            }
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 /// A produced memory clause sets the initialization of the bytes it returns.
 /// `produces p[a..b]` returns them initialized, which the callee's exit
 /// checked, so the caller holds them written. `produces uninitialized(p[a..b])`
@@ -14783,6 +14810,7 @@ fn initialize_produced_memory(
     entry_state: &ExecutionState,
     output_resource_state: &ExecutionState,
     interface: &FunctionContractInterface,
+    consumed_inputs: &[CheckedResourceFact],
     post_state: &mut ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -14793,7 +14821,16 @@ fn initialize_produced_memory(
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
     let mut produced_ranges = Vec::new();
-    for resource in interface.resource_ensures() {
+    // Unwritten ranges first: one of unknown length also drops what a written
+    // clause of the same call establishes past its end.
+    for resource in [true, false].into_iter().flat_map(|unwritten| {
+        interface.resource_ensures().iter().filter(move |resource| {
+            resource
+                .term()
+                .memory_segment()
+                .is_some_and(|segment| segment.is_uninitialized() == unwritten)
+        })
+    }) {
         let Some(segment) = resource.term().memory_segment() else {
             continue;
         };
@@ -14844,10 +14881,29 @@ fn initialize_produced_memory(
             .equality_graph
             .storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
-            memory = memory.with_uninitialized_object(
-                start,
-                byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
-            );
+            // The evidence may sit under any address stated equal to it.
+            let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
+            let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
+            let consumed_here = |spelling: &Address| {
+                let object = spelling.object_base();
+                consumed_inputs
+                    .iter()
+                    .filter_map(|input| input.fact.memory_range())
+                    .any(|range| range.base().object_base() == object)
+            };
+            // A pointer of the call's own, such as its result: only its
+            // `ensures` can relate it to the memory the call consumed.
+            if !spellings.iter().any(consumed_here) {
+                for (taken, span) in consumed_storage(consumed_inputs) {
+                    for spelling in unwritten_overlap::spellings_on_its_line(&taken, assumptions) {
+                        memory = memory.without_written_record(&spelling, span);
+                    }
+                }
+            }
+            for spelling in &spellings {
+                memory = memory.without_written_record(spelling, span);
+            }
+            memory = memory.with_uninitialized_object(start, span);
             continue;
         }
         let Some(byte_span) = byte_span else {

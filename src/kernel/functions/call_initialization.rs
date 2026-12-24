@@ -200,7 +200,12 @@ fn check_range_initialization(
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)
-            .any(|alias| memory.written_storage_may_be_uninitialized(alias, heap_width));
+            .any(|alias| {
+                // The question above placed the objects of the range's block.
+                memory.written_block_may_be_uninitialized(alias, heap_width)
+                    || (alias.base != start.base
+                        && memory.written_storage_may_be_uninitialized(alias, heap_width))
+            });
     if !tracked || (bytes.is_none() && super::unwritten_overlap::is_empty(range, assumptions)) {
         return true;
     }
