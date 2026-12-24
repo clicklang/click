@@ -2103,3 +2103,4 @@ generated in resource bodies. Speed not measured.
 - 21:21 (real): lane 14: blunt rule holds vs 326+ attacks; two gaps to close (iterated clause, no compiled definitions), 3 own true twins become refusals; approved -> writes it properly on row 72. #7902 gets a 1-line clippy fix, then gate on the final head.
 - 21:21 (real): MY ERROR: told the user #7710 is ~340 lines (stale row 228 text); real +1,516/-232 in src. Approval of item 4 NOT valid until reconfirmed; asked. Lane 14 local only.
 - 21:22 (real): #7900 MERGED; #7890/#7891 closed. #7888 CI green at afaff490.
+- 21:22 (real): #7890 had 2 newer commits by the user (ba62dd2755 mdtest expectation, merge) and was in the QUEUE when I closed it; only difference to master = that expectation, not needed with #7900. Told user.
