@@ -96,7 +96,17 @@ pub(in crate::kernel) fn cell_is_unwritten_through_an_alias(
     value_type: ProgramType,
     assumptions: &PureFactContext,
 ) -> bool {
-    let width = value_type.byte_width();
+    bytes_are_unwritten_through_an_alias(memory, pointer, value_type.byte_width(), assumptions)
+        && !assumptions.has_memory_read_defined_evidence(memory, point, pointer, value_type)
+}
+
+/// The same for the `width` bytes at `pointer`, whatever `defined` facts say.
+pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
+    memory: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
     let spellings = base_spellings(pointer, assumptions);
     spellings.iter().skip(1).any(|alias| {
         memory.written_storage_may_be_uninitialized(alias, width)
@@ -104,7 +114,6 @@ pub(in crate::kernel) fn cell_is_unwritten_through_an_alias(
     }) && !spellings
         .iter()
         .any(|spelling| memory.has_initialized_bytes_under(spelling, width, assumptions))
-        && !assumptions.has_memory_read_defined_evidence(memory, point, pointer, value_type)
 }
 
 /// Whether the bytes a read takes were written through a pointer the facts

@@ -173,14 +173,37 @@ impl ResourceCellLayout {
             && naming_point
                 .entry_integer_version(range.base(), crate::kernel::LoadKind::Int32)
                 .is_some();
-        // Named one by one where some element may be unwritten under another
-        // pointer: a run says nothing of its single slots.
-        let aliased = memory.may_hold_unwritten_storage_for(&range.base().base)
-            && assumptions.states_a_pointer_equal_in_block(&range.base().base);
-        if point_named && end == 1 && !aliased {
+        let element = |index| {
+            range.base().offset_by_elements(
+                crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(index)),
+                element_width,
+            )
+        };
+        // An entry cell or a run would name every element, so where one is
+        // unwritten under another pointer the elements are named one by one.
+        // An equality can place one there in two ways: one about the base,
+        // asked once for the whole span before any element, or one about an
+        // address inside the range, found by key.
+        let unwritten = |pointer: &Address, width: u32| {
+            crate::kernel::functions::bytes_are_unwritten_through_an_alias(
+                &memory,
+                pointer,
+                width,
+                assumptions,
+            )
+        };
+        let byte = |index: u32| i64::from(index).saturating_mul(element_width.into());
+        let one_by_one = start < end
+            && memory.may_hold_unwritten_storage_for(&range.base().base)
+            && ((unwritten(range.base(), end.saturating_mul(element_width))
+                && (start..end).any(|index| unwritten(&element(index), run_type.byte_width())))
+                || assumptions
+                    .aliased_pointers_within(range.base(), byte(start)..=byte(end - 1))
+                    .any(|pointer| unwritten(pointer, run_type.byte_width())));
+        if point_named && end == 1 && !one_by_one {
             return memory.materialize_entry_integer_cell_at(range.base().clone(), naming_point);
         }
-        if !aliased && run_type.byte_width() <= element_width {
+        if !one_by_one && run_type.byte_width() <= element_width {
             match memory.with_named_cell_run(
                 range.base().clone(),
                 element_width,
@@ -194,10 +217,7 @@ impl ResourceCellLayout {
             }
         }
         for index in start..end {
-            let pointer = range.base().offset_by_elements(
-                crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(index)),
-                element_width,
-            );
+            let pointer = element(index);
             if memory.cells.contains_key(&pointer) {
                 continue;
             }
@@ -283,5 +303,88 @@ mod tests {
         assert_eq!(range.parameter_object(), Some(parameter));
         let named = layout.name_range(memory, &point, &range, &PureFactContext::new());
         assert!(named.known_value(&base).is_some());
+    }
+
+    /// Names the bytes `pointer[0..count]`.
+    fn name_bytes(
+        point: &ProgramPoint,
+        memory: &SymbolicMemory,
+        pointer: &Address,
+        count: u32,
+        assumptions: &PureFactContext,
+    ) -> SymbolicMemory {
+        let range = crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, count, 1);
+        let layout = ResourceCellLayout {
+            element_type: ProgramType::UInt8,
+            field_count: None,
+            fields: None,
+            plain_integer: false,
+        };
+        layout.name_range(memory.clone(), point, &range, assumptions)
+    }
+
+    /// A pointer whose block says nothing of where it points, as a loaded one's.
+    fn unplaced_pointer(id: u64) -> Address {
+        Address::new(
+            AddressBase::Symbolic(crate::kernel::Variable(id)),
+            AddressOffset::constant(0),
+        )
+    }
+
+    fn stating_equal(facts: PureFactContext, left: &Address, right: &Address) -> PureFactContext {
+        facts.assume_condition(
+            crate::kernel::StoredConditionTerm::address_equal(left, right),
+            true,
+        )
+    }
+
+    /// A later `fold` compares the names, so an equality that places no cell
+    /// in unwritten storage must not change how any is named.
+    #[test]
+    fn an_equality_to_written_storage_names_the_same_cells() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [pointer, other] = [933_000, 933_001].map(unplaced_pointer);
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory);
+        let plain = name_bytes(&point, &memory, &pointer, 4, &PureFactContext::new());
+        assert_eq!(plain.cells.runs().count(), 1);
+        for named in [pointer.clone(), pointer.offset_by_bytes(1)] {
+            let facts = stating_equal(PureFactContext::new(), &named, &other);
+            let named = name_bytes(&point, &memory, &pointer, 4, &facts);
+            assert_eq!(named.cells, plain.cells);
+        }
+    }
+
+    /// The range starts below, at and above the pointer it is spelled from.
+    #[test]
+    fn an_equality_to_unwritten_storage_leaves_that_cell_unnamed() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [pointer, unwritten] = [933_010, 933_011].map(|id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(crate::kernel::Variable(id)),
+            )
+        });
+        let memory = SymbolicMemory::new().with_uninitialized_object(unwritten.clone(), 1);
+        let point = ProgramPoint::starting_at(&memory);
+        for start in [-3, -1, 0, 2] {
+            let start = pointer.with_offset(AddressOffset::add(
+                pointer.offset.clone(),
+                AddressOffset::constant(start),
+            ));
+            let plain = name_bytes(&point, &memory, &start, 4, &PureFactContext::new());
+            for byte in 0..4 {
+                let byte = start.offset_by_bytes(byte);
+                assert!(plain.known_value(&byte).is_some());
+                let facts = stating_equal(PureFactContext::new(), &byte, &unwritten);
+                let named = name_bytes(&point, &memory, &start, 4, &facts);
+                assert!(named.known_value(&byte).is_none(), "{byte:?}");
+            }
+        }
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../scaling_tests/kernel/primitives/resource_cells.rs");
     }
 }
