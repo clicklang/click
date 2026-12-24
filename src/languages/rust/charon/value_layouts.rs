@@ -143,9 +143,33 @@ impl Adapter<'_> {
             }
             _ => spelling(self.krate, t, &parameter)
                 .and_then(|name| self.instance_layouts.0.get(&name).copied()),
-        };
+        }
+        // Rust fixes the size of an optional box, that of the box, for every
+        // type the box can hold, so no instance has to state it.
+        .or_else(|| {
+            let payload = self.option_payload(t)?;
+            matches!(self.ty(payload), Ok(Type::Box { .. })).then_some((8, 8))
+        });
         if let Some(layout) = layout {
             self.value_layouts.borrow_mut().insert(ty.clone(), layout);
+        }
+    }
+
+    /// The size and alignment of a generic struct field of type `ty`. Rust
+    /// fixes no layout for a generic struct, and no safe code reads one, so
+    /// Click lays each instance out itself: a scalar or a datatype value at
+    /// its own size. `None` for a value whose size is `sizeof` its type.
+    pub(super) fn model_field_layout(&self, ty: &Type) -> Result<Option<(u32, u32)>, String> {
+        let scalar = |bytes| Ok(Some((bytes, bytes)));
+        match ty {
+            Type::Bool => scalar(1),
+            Type::Box { .. } => scalar(8),
+            Type::Parameter { .. } => Ok(None),
+            Type::Enum { .. } => Ok(self.value_layouts.borrow().get(ty).copied()),
+            integer if let Some(bits) = integer.integer_bits() => scalar(bits / 8),
+            _ => Err(unsupported(
+                "generic struct field other than a parameter, scalar, enum or box",
+            )),
         }
     }
 }

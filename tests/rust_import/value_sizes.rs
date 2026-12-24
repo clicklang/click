@@ -66,6 +66,10 @@ fn charon_library_values_take_their_compiler_size() {
                 "ensures (buffer as (uint64 *))[3] == old((buffer as (uint64 *))[3]);",
                 "ensures (buffer as (uint64 *))[2] == old((buffer as (uint64 *))[2]);",
             ),
+            (
+                "ensures slot.count == old(slot.count);",
+                "ensures (slot as (uint64 *))[1] == old((slot as (uint64 *))[1]);",
+            ),
             // Owning the vector at byte 8 is not owning the word before it.
             ("    owns tail.count;", "    owns tail.bytes;"),
             // `other` may be the byte after a two-byte `Option<u8>`.

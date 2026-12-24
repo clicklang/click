@@ -154,9 +154,9 @@ impl EnumTypes {
                                 // The library's `Option` of a shared
                                 // reference, which a slice iterator's
                                 // `next()` returns, holds that reference.
-                                let reference_payload = declared.generic.as_deref()
-                                    == Some("Option")
-                                    && matches!(field, Type::Reference { mutable: false, .. });
+                                let reference_payload = matches!(field, Type::Box { .. })
+                                    || (declared.generic.as_deref() == Some("Option")
+                                        && matches!(field, Type::Reference { mutable: false, .. }));
                                 if interface_type == InterfaceType::Void
                                     || (interface_type.is_thin_pointer() && !reference_payload)
                                 {
@@ -164,7 +164,7 @@ impl EnumTypes {
                                         "Rust enum fields must be integers or booleans".to_string()
                                     );
                                 }
-                                Ok(AlgebraicValueType::Program(interface_type.to_kernel_type()))
+                                Ok(interface_type.algebraic_value_type())
                             })
                             .collect::<Result<_, String>>()?,
                     })
@@ -184,9 +184,7 @@ impl EnumTypes {
                     if let Some(slice) = shared_slice_type(argument)? {
                         return Ok(AlgebraicValueType::Program(slice));
                     }
-                    Ok(AlgebraicValueType::Program(
-                        scalar_type(argument)?.to_kernel_type(),
-                    ))
+                    Ok(scalar_type(argument)?.algebraic_value_type())
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let algebraic_type =
@@ -256,7 +254,8 @@ fn enum_construct(
         .map(|(field, declared)| {
             let value = field?;
             Ok(match declared {
-                AlgebraicValueType::Program(interface_type) => {
+                AlgebraicValueType::Program(interface_type)
+                | AlgebraicValueType::ObjectPointer(interface_type, _) => {
                     crate::kernel::program_expression::cast(value, *interface_type)
                 }
                 _ => value,
@@ -599,7 +598,7 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             crate::kernel::TypeParameterName::intern(name),
         )),
         Type::Vec { element } => Ok(InterfaceType::Parameter(vec_type(element)?)),
-        Type::Box { pointee } | Type::OptionBox { pointee } | Type::Reference { pointee, .. } => {
+        Type::Box { pointee } | Type::Reference { pointee, .. } => {
             let target = match pointee.as_ref() {
                 Type::Record { name } => InterfaceType::struct_type(name),
                 Type::TraitObject => InterfaceType::Opaque,
@@ -770,8 +769,14 @@ pub(crate) fn lower_with_identity(
     export: &RustExport,
     identity: Option<&str>,
 ) -> Result<LoweredRust, String> {
+    lower_with_enums(export, identity).map(|(lowered, _)| lowered)
+}
+
+pub(super) fn lower_with_enums(
+    export: &RustExport,
+    identity: Option<&str>,
+) -> Result<(LoweredRust, super::EnumInstances), String> {
     let _value_layouts = value_layouts(export)?.enter();
-    // Enum fields are scalars, so their types need no other enum's.
     let _enums = EnumTypes::enter(export)?;
     let mut layouts = BTreeMap::new();
     let mut fields = BTreeMap::new();
@@ -814,22 +819,17 @@ pub(crate) fn lower_with_identity(
                 &BTreeMap::new(),
             )?
         };
-        // A box field, or an option of one, holds its type resource.
+        // Retain the source type independently of the field's storage type.
         let mut layout = layout.named(&record.name);
-        for f in &record.fields {
-            let (optional, pointee) = match &f.value_type {
-                Type::Box { pointee } => (false, pointee),
-                Type::OptionBox { pointee } => (true, pointee),
-                _ => continue,
-            };
-            if let Type::Record { name } = pointee.as_ref() {
-                layout = layout.with_boxed_field(
-                    &f.name,
-                    crate::languages::interface::BoxedField {
-                        optional,
-                        record: name.clone(),
-                    },
-                );
+        layout.rust_drop_glue =
+            matches!(record.destructor, Some(super::schema::Destructor::Implicit));
+        for field in &record.fields {
+            if matches!(
+                field.value_type,
+                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. }
+            ) && let Some(name) = field.value_type.resource_type_name()
+            {
+                layout = layout.with_rust_field_type(&field.name, name);
             }
         }
         for f in &record.fields {
@@ -892,7 +892,17 @@ pub(crate) fn lower_with_identity(
         function.rust_destructor = destructors.get(&f.name).cloned();
         functions.push(function);
     }
-    Ok((functions, layouts))
+    let mut enums = BTreeMap::new();
+    for declaration in &export.enums {
+        enums.insert(
+            declaration.name.clone(),
+            super::EnumInstance {
+                value_type: EnumTypes::get(&declaration.name)?,
+                declaration: declaration.clone(),
+            },
+        );
+    }
+    Ok(((functions, layouts), enums))
 }
 /// `error`, refusing to lower `f`, with the function's source location
 /// unless it already names one.
@@ -923,7 +933,6 @@ fn lower_function(
                 | Type::Parameter { .. }
                 | Type::Vec { .. }
                 | Type::Box { .. }
-                | Type::OptionBox { .. }
                 | Type::Tuple { .. }
         ))
     {
@@ -2373,10 +2382,6 @@ impl<'ctx> Context<'ctx> {
             }
             E::Boolean { value } => Ok(crate::kernel::program_expression::int32_literal(
                 u32::from(*value),
-            )),
-            E::NoneBox => Ok(crate::kernel::program_expression::cast(
-                crate::kernel::program_expression::int32_literal(0),
-                ProgramType::Opaque.ptr(),
             )),
             E::IntegerFrom {
                 value,

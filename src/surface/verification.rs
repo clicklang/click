@@ -5274,6 +5274,12 @@ impl parser::ProgramLayouts {
     fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
+            rust_enum_types: execution
+                .rust_enums
+                .iter()
+                .map(|(name, instance)| (name.clone(), instance.value_type))
+                .collect(),
+            rust_enums: execution.rust_enums.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),
@@ -5367,7 +5373,7 @@ impl parser::ProgramLayouts {
                 // An enum or a `Vec` a parameter or result holds or refers to.
                 if let InterfaceType::Parameter(enum_type) =
                     interface_type.pointee().unwrap_or(interface_type)
-                    && (enum_type.is_enum() || enum_type.primitive_instance().is_some())
+                    && enum_type.primitive_instance().is_some()
                 {
                     tables
                         .rust_enum_types
@@ -6176,6 +6182,9 @@ pub(in crate::surface) fn build_function_environment(
                         contract_mutable,
                         contract_claims,
                         opaque_supported,
+                    )
+                    .with_allocated_object_class(
+                        function_block.signature().allocated_object_class(),
                     )
                     .with_contract_requirement_sources(contract_requirement_sources);
                 // The peers travel with the measure: they are what the anchor

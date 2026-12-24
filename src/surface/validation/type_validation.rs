@@ -4404,7 +4404,8 @@ pub(in crate::surface) fn infer_program_expression_type(
                 .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 .and_then(|field| match field {
-                    crate::kernel::AlgebraicValueType::Program(interface_type) => {
+                    crate::kernel::AlgebraicValueType::Program(interface_type)
+                    | crate::kernel::AlgebraicValueType::ObjectPointer(interface_type, _) => {
                         Some(InterfaceType::from(*interface_type))
                     }
                     _ => None,

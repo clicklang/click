@@ -37,3 +37,10 @@ pub fn grow(tail: &mut Tail, byte: u8) {
 pub fn mark(tail: &mut Tail) {
     tail.count = 7;
 }
+pub struct Slot<T> {
+    pub value: Option<T>,
+    pub count: u64,
+}
+pub fn fill(slot: &mut Slot<u64>, x: u64) {
+    slot.value = Some(x);
+}

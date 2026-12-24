@@ -13,7 +13,8 @@
           "value_sizes::store",
           "value_sizes::pair",
           "value_sizes::grow",
-          "value_sizes::mark"
+          "value_sizes::mark",
+          "value_sizes::fill"
         ],
         "files": ["sizes.rs"]
       }

@@ -221,7 +221,7 @@ impl Flow {
                 T::Goto { target }
                 | T::Drop { target, .. }
                 | T::Call { target, .. }
-                | T::BoxFree { target, .. } => *target < exit && exit_tails[*target],
+                | T::DropValue { target, .. } => *target < exit && exit_tails[*target],
                 _ => false,
             };
         }

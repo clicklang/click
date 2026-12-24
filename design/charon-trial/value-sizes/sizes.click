@@ -58,3 +58,10 @@ fn value_sizes::mark(tail: &mut value_sizes::Tail) {
     owns tail.count;
     ensures tail.count == 7u64;
 }
+
+// A field of a generic struct's instance does too.
+fn value_sizes::fill(slot: &mut value_sizes::Slot<u64>, x: u64) {
+    owns *slot;
+    ensures slot.value == Option<u64>::Some(x);
+    ensures slot.count == old(slot.count);
+}

@@ -353,16 +353,17 @@ pub(super) fn unify_click_type(
     allowed: &BTreeSet<&str>,
     substitution: &mut TypeSubstitution,
 ) -> Result<(), String> {
-    // A C value of a primitive type's instance, a Rust `Vec<u32>`, is that
-    // instance's Surface value.
-    let primitive;
-    let actual = match primitive_instance_value_type(actual) {
-        Some(value_type) => {
-            primitive = value_type;
-            &primitive
+    // In a logical datatype position the program value supplies its
+    // whole application. For example, reveal on a Rust enum slot needs
+    // Option<ptr<T>>, including the argument of the imported Option.
+    // A program position still checks the actual program type.
+    let value_type = match (pattern, actual) {
+        (ClickType::Algebraic(_), ClickType::Program(ty)) => {
+            AlgebraicTypeApplication::of_enum_interface_type(*ty).map(ClickType::Algebraic)
         }
-        None => actual,
+        _ => primitive_instance_value_type(actual),
     };
+    let actual = value_type.as_ref().unwrap_or(actual);
     match pattern {
         ClickType::Proposition => {
             if actual == &ClickType::Proposition {
@@ -1829,6 +1830,38 @@ fn instantiate_proposition(
 #[cfg(test)]
 mod explicit_call_tests {
     use super::*;
+
+    #[test]
+    fn a_logical_application_infers_the_imported_enum_argument() {
+        use crate::kernel::{AlgebraicType, AlgebraicVariantType, TypeParameterName};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = InterfaceType::Parameter(TypeParameterName::intern("X")).ptr();
+        let field = AlgebraicValueType::Program(pointer.to_kernel_type());
+        let slot = AlgebraicType::with_imports(
+            "Slot".into(),
+            vec![field.clone()],
+            vec![AlgebraicVariantType {
+                name: "Full".into(),
+                fields: vec![field],
+            }]
+            .into(),
+            [],
+        )
+        .unwrap();
+        let argument = ClickType::Program(InterfaceType::Parameter(TypeParameterName::of(&slot)));
+        let parameter = ClickType::Algebraic(AlgebraicTypeApplication {
+            name: "Slot".into(),
+            arguments: vec![ClickType::Parameter("P".into())],
+            rigid: false,
+        });
+        let allowed = BTreeSet::from(["P"]);
+        let mut inferred = TypeSubstitution::new();
+        unify_click_type(&parameter, &argument, &allowed, &mut inferred).unwrap();
+        assert_eq!(inferred["P"], ClickType::Program(pointer));
+        let mut wrong =
+            TypeSubstitution::from([("P".into(), ClickType::Program(InterfaceType::UInt32.ptr()))]);
+        assert!(unify_click_type(&parameter, &argument, &allowed, &mut wrong).is_err());
+    }
 
     #[test]
     fn explicit_generic_instances_raise_every_argument_in_declaration_order() {
