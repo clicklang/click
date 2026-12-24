@@ -259,39 +259,86 @@ fn generic_pointer_struct_parameters_apply_and_expand() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.6s in the parallel gate"]
 fn elements_separation_applies_and_expands_without_implicit_search() {
-    for (fixture, labels) in [
+    for (fixture, labels, spans) in [
         (
             "mdtests/separation_elements.md",
             vec!["have separate(memory(*(bytes + i)), memory(*(bytes + k))) by {"],
+            &[][..],
         ),
         (
             "mdtests/separation_elements_signed_store.md",
             vec!["have separate(memory(*(bytes + i)), memory(*(bytes + k))) by {"],
+            &[][..],
         ),
         (
             "mdtests/separation_elements_signed.md",
             vec![
                 "signed_bytes(p: uint8*, i: int32, j: int32) {\n    requires i != j;\n    ‸ensures",
-                "signed_words(p: int32*, i: int64, j: int64) {\n    requires i != j;\n    ‸ensures",
+                "signed_words(p: int32*, i: int64, j: int64) {\n    requires i != j;\n    requires -1000 <= i and i <= 1000;\n    requires -1000 <= j and j <= 1000;\n    ‸ensures",
                 "ensures separate(memory(p[-1]), memory(p[0])) by {",
                 "ensures separate(memory(p[i]), memory(p[0])) by {",
             ],
+            &[(
+                "signed_words(p: int32*, i: int64, j: int64) {\n    requires i != j;\n",
+                "    requires -1000 <= i and i <= 1000;\n    requires -1000 <= j and j <= 1000;\n",
+                "int32",
+            )][..],
         ),
         (
             "mdtests/separation_elements_types.md",
             vec![
-                "words(p: int64*, i: uint64, j: uint64) {\n    requires i != j;\n    ‸ensures",
-                "pointers(p: int32**, i: uint64, j: uint64) {\n    requires i != j;\n    ‸ensures",
+                "words(p: int64*, i: uint64, j: uint64) {\n    requires i != j;\n    requires i <= 1000 and j <= 1000;\n    ‸ensures",
+                "pointers(p: int32**, i: uint64, j: uint64) {\n    requires i != j;\n    requires i <= 1000 and j <= 1000;\n    ‸ensures",
                 "have separate(memory(p[i]), memory(p[j])) by {",
             ],
+            &[
+                (
+                    "words(p: int64*, i: uint64, j: uint64) {\n    requires i != j;\n",
+                    "    requires i <= 1000 and j <= 1000;\n",
+                    "int64",
+                ),
+                (
+                    "pointers(p: int32**, i: uint64, j: uint64) {\n    requires i != j;\n",
+                    "    requires i <= 1000 and j <= 1000;\n",
+                    "int32*",
+                ),
+                (
+                    "inspect(struct item* p, uint64 i, uint64 j) {\n    requires i != j;\n",
+                    "    requires i <= 1000 and j <= 1000;\n",
+                    "struct item",
+                ),
+            ][..],
         ),
     ] {
         let (source, sources) = mdtest_sources(fixture);
         let sources = crate::source::source_refs(&sources);
-        without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
+        // The index bounds imply the law's byte span by arithmetic, which is a
+        // search. Stating the span itself leaves `apply` nothing to search for.
+        let mut stated = source.clone();
+        for (declaration, bounds, element) in spans {
+            let (before, after) = stated.split_once(declaration).unwrap();
+            assert!(after.starts_with(bounds), "{fixture}: {declaration}");
+            let span = |first: &str, second: &str| {
+                format!(
+                    "    requires (to_integer({first}) - to_integer({second}) + 1) * to_integer(sizeof({element})) <= 18446744073709551616;\n"
+                )
+            };
+            stated = format!(
+                "{before}{declaration}{}{}{}",
+                span("i", "j"),
+                span("j", "i"),
+                &after[bounds.len()..]
+            );
+        }
+        without_implicit_solve(|| verify_c_sources(&stated, &sources)).unwrap();
         for label in labels {
-            let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, label);
-            without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+            let claim = crate::surface::claim_labels::claim(&source, &sources, label);
+            let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+            // The claims left unexpanded still search for the law's byte span.
+            crate::surface::claim_labels::replay_expanded_claim(
+                &source, &expanded, &sources, &claim,
+            )
+            .unwrap();
         }
     }
 }
