@@ -1778,3 +1778,4 @@ generated in resource bodies. Speed not measured.
 - 10:11 (real): lane 26 clears #7827 rework 9b6fee7f: 10,309 false programs 0 accepted, +80 by hand; one un-writing-callee claim accepted again (lane 5 checks vs row 301). NEW CRASH master: padding write + field writes + unwritten clause under the other name: stack overflow (lane 26 fixes; lane 21 guard may cover). `(q + 1)->c` message as 2nd commit.
 - 10:12 (real): row 281 combined head 0662f0240b (lane 7): lane 29 attack clean; lane 7 gate running, then Rust suite (lane 11).
 - 10:16 (real): row 62 READY: 1d24327c55 on lane 15 branch, master 9f9771bf, v99, gate 10,976; text pr62.md, title "Require a resource to hold every pointer its clauses load".
+- 10:18 (real): #7827 rework 9b6fee7f: json-c 8/8, 39 s vs 43 s. Left: lane 5 lookup cost, lane 21 attack, row-301-like claim; final head needs reruns if kernel code changes.
