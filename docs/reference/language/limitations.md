@@ -121,12 +121,11 @@ applies those contracts as explicit assumptions, so the callee implementation
 is not checked by Click and its preconditions remain caller obligations. The
 standard library includes narrow byte-oriented contracts for `memcpy`,
 `memcmp`, `memset`, `strcmp`, and `strlen`. `click verify` reports the transitive external
-assumptions used by each verified function. The standard-library `memcpy`
-declaration additionally carries a checked representation-copy effect: a copy
-that covers the complete representation of an initialized source cell
-establishes that cell's value at the mapped destination offset. The effect is
-bound to that exact declaration, so a user function named `memcpy` does not
-acquire it, and a partial, unaligned, or untyped copy establishes no typed
+assumptions used by each verified function. A direct contract can promise
+[representation equality](../../internals/byte-representation.md#the-representation-copy-effect)
+between the final destination and entry source. The C `memcpy` interface
+uses this guarantee. A single forwarding call can establish it in a wrapper.
+A partial, unaligned or untyped copy establishes no typed
 value. These contracts describe only
 supported C types; `void *` dereference or ownership and unbounded string
 viewability remain outside the model. `memcpy` and `memcmp` read under

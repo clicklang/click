@@ -1866,6 +1866,25 @@ fn nested_loop_count(statement: &ProgramStatement) -> usize {
     count
 }
 
+impl FunctionBlock {
+    /// The body proof and the call environment (including unselected
+    /// contracts during replay) must lower the identical range pair.
+    pub(in crate::surface) fn lower_representation_copy(
+        &self,
+        function: ProgramFunction,
+    ) -> Result<ProgramFunction, ClickError> {
+        let Some(indices) = self.representation_copy else {
+            return Ok(function);
+        };
+        function
+            .with_representation_copy(indices)
+            .map_err(|message| {
+                resource_fact_type_error(message.to_string())
+                    .at_declaration(self.signature().name())
+            })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn annotate_function(
     function_block: &FunctionBlock,
@@ -2138,6 +2157,7 @@ fn annotate_function(
                 function_block.signature().name()
             ))
         })?;
+    let function = function_block.lower_representation_copy(function)?;
     let function = if resource_derived_mutable_frame {
         let function = function.with_resource_derived_mutable_frame();
         if !function_block.is_external()

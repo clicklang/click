@@ -18,15 +18,17 @@ profile. Layout comes from the struct declaration under that target, so
 four padding bytes, `target` at offset 8, and size 16. Nothing in a proof
 names an offset.
 
-The only copy primitive is `memcpy` as declared in the embedded Click
-library (`library/c/string.interface.click`):
+The C [string interface](https://github.com/clicklang/click/blob/master/library/c/string.interface.click)
+uses a representation equality for typed copies and a separate numeric
+postcondition for byte clients.
 
 ```text
 extern uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     views source[0..bytes];
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
-    ensures click::bytes::equal(destination, 0u64, old(source), 0u64, bytes);
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
 
@@ -64,13 +66,30 @@ things stay separate:
 
 ## The representation-copy effect
 
-The external `memcpy` call uses the ordinary contract in
-`library/c/string.interface.click`. Its byte ranges establish permissions and
-its postconditions specify the returned address and byte equality.
-`is_recognized_representation_copy_block` in `src/surface/verification.rs`
-also checks that this is the canonical standard-library declaration before
-attaching `RepresentationCopyEffect`. A different declaration with the same
-name receives only its own contract.
+A direct contract can state one unconditional equality of
+`representation(d[0..n])` and `old(representation(s[0..n]))` in either
+order. The operands are distinct byte pointer parameters and a common
+`uint64` count parameter. The snapshots identify the final destination
+and the entry source. This form is a contract postcondition only.
+`bytes::equal` remains a separate numeric predicate.
+
+`ProgramFunction::with_representation_copy` resolves the parameter indices
+and matches the lowered ranges to a source view and a single borrowed
+`owns uninitialized` destination. All inputs must be unconditional borrowed
+memory. Only the selected source may contain unwritten bytes. The
+`RepresentationCopyEffect` belongs to the function interface. Verified
+and assumed calls use the same transfer. Neither the spelling of the
+function nor matching the library declaration supplies the effect.
+
+Body certification currently supports a single direct forwarding call
+with plain arguments and an optional simple return. The call supplies the
+actual copied ranges. Closing the contract checks these against the
+parameters at entry. Restricting the body prevents an intervening write or
+a read of unwritten source bytes. See
+[`representation_wrapper.md`](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
+and [the no-op control](https://github.com/clicklang/click/blob/master/mdtests/representation_noop.md).
+Arbitrary expressions over snapshots and handwritten loops remain outside
+this subset.
 
 After the call invalidates the destination range,
 `transfer_representation_copy_cells` in `src/kernel/functions.rs` copies
@@ -351,5 +370,5 @@ The regressions measure deterministic work at four or more sizes, under the
   installed little-endian order, and there is no target matrix.
 - Byte-layout reallocation: `realloc` copies initialized cells between
   blocks, but no rule changes a block's layout through its bytes.
-- Copies with symbolic offsets or lengths planting typed cells, and copy
-  primitives other than the standard-library `memcpy` declaration.
+- Copies with symbolic offsets or lengths planting typed cells and
+  reconstructing a pointer from separate byte stores.

@@ -6083,6 +6083,7 @@ pub(in crate::surface) fn build_function_environment(
                         .with_exceptional_outcome(exceptional_type.to_kernel_type())
                         .with_exceptional_ensures(exceptional_ensures);
                 }
+                let function = function_block.lower_representation_copy(function)?;
                 if resource_derived_mutable_frame {
                     function.with_resource_derived_mutable_frame()
                 } else {
@@ -6169,7 +6170,7 @@ pub(in crate::surface) fn build_function_environment(
             spec_definitions,
             resource_environment,
         )?;
-        let mut rule =
+        let rule =
             crate::kernel::program_external_function_rule(function.clone()).ok_or_else(|| {
                 crate::surface::lowering::opaque_contract_refusal(
                     name,
@@ -6191,16 +6192,6 @@ pub(in crate::surface) fn build_function_environment(
                 )
             })?;
             environment = environment.with_function_contract(contract);
-        }
-        // Bind the representation-copy effect to the exact standard-library
-        // declaration, never to the spelling. A user function that shadows the
-        // name with a different declaration keeps the plain external contract.
-        if is_recognized_representation_copy_block(function_block)? {
-            rule = rule.with_representation_copy(crate::kernel::RepresentationCopyEffect {
-                destination_argument: 0,
-                source_argument: 1,
-                bytes_argument: 2,
-            });
         }
         environment = environment
             .with_function(function)
@@ -6757,19 +6748,6 @@ fn check_trait_method_implementations(
         }
     }
     Ok(())
-}
-
-/// Whether `function_block` is the standard-library declaration that carries
-/// the checked byte-copy effect. Its argument positions are fixed by that
-/// declaration's parameter order.
-fn is_recognized_representation_copy_block(
-    function_block: &FunctionBlock,
-) -> Result<bool, ClickError> {
-    let name = function_block.signature().name();
-    if name != "memcpy" {
-        return Ok(false);
-    }
-    Ok(standard_library_function_block(name)?.as_ref() == Some(function_block))
 }
 
 /// An exact lowered range names one input clause, or records that multiple

@@ -133,6 +133,7 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     views source[0..bytes];
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 

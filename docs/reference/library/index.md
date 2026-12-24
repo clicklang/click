@@ -7738,6 +7738,7 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     views source[0..bytes];
     owns uninitialized(destination[0..bytes]);
     ensures result == destination;
+    ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
@@ -7750,13 +7751,14 @@ destination is refused
 ([`mdtests/byte_representation_overlapping_copy_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_overlapping_copy_rejected.md)),
 and `viewable` alone, which grants no read authority, does not lend the
 source
-([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). This exact
-standard-library declaration also carries the checked representation-copy
-effect: after the call, each initialized typed cell whose complete byte
+([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). The
+`representation` postcondition also preserves typed cells. After the call,
+each initialized typed cell whose complete byte
 representation lies in the copied range is established at the mapped
 destination offset. A source cell the copy would split, a symbolic range, an
 unaligned destination, and an untyped source establish no typed value. The
-effect is bound to this declaration, not to the name `memcpy`.
+same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
+can be [verified on a forwarding wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md).
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 

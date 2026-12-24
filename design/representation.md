@@ -3,8 +3,8 @@
 ## Design check
 
 - **Part** — Fast. Surface lowering, call application, memory and explicit
-  proof steps. Proposed for C. No syntax or behavior below is implemented
-  by this document.
+  proof steps. Direct forwarding is implemented for C. The sequence
+  operations and loop proof remain proposed.
 - **Why this part** — An expanded proof must still know what a call promises
   and which value a store preserves. No search is needed to select the source.
 - **Fast** — Resolve each range against the contract's exact input ranges
@@ -23,8 +23,15 @@
 
 ## Start with a wrapper
 
-Give any function the ability to promise the same copy that Click currently
-attaches to the canonical C library declaration. The first test is a local
+The [implemented subset](../docs/internals/byte-representation.md#the-representation-copy-effect)
+lowers the whole postcondition into a pair of ranges on the contract.
+An ordinary body proves it by substituting parameters into the guarantee
+of one direct call. The check runs even when ownership is returned unchanged.
+Both the full verifier and the caller-only environment use that same pair.
+The more general snapshot terms and automatic numeric projection described
+below remain design goals.
+
+Any direct function can promise the same copy as the C library. The first test is a local
 wrapper around `memcpy`. Check its body, then check a caller that copies a
 pointer through the wrapper and reads through the result. Replace the
 wrapper's guarantee with just `bytes::equal`. The caller must lose the
@@ -45,12 +52,12 @@ void copy(size_t n, const unsigned char *s, unsigned char *d) {
 int example(void) {
     int x = 42;
     int *p = &x, *q;
-    copy(sizeof p, (const unsigned char *)&p, (unsigned char *)&q);
+    copy(sizeof(p), (const unsigned char *)(void *)&p, (unsigned char *)(void *)&q);
     return *q;
 }
 ```
 
-Proposed surface syntax for the [C interface](../library/c/string.interface.click):
+Current surface syntax for the [C interface](../library/c/string.interface.click):
 
 ```click
 uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
@@ -59,10 +66,11 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     ensures result == destination;
     ensures representation(destination[0..bytes])
          == old(representation(source[0..bytes]));
+    ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
 }
 ```
 
-The last line says what is true on return. The body of a verified function
+The last line keeps the numeric guarantee available to existing clients. The body of a verified function
 must establish it independently. An external declaration contributes a
 reported assumption, just like any other external contract. Giving a
 no-op body that postcondition must fail for arbitrary disjoint inputs.

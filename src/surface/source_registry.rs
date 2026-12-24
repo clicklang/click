@@ -646,6 +646,7 @@ mod tests {
         parameter_names: &[&str],
     ) -> FunctionBlock {
         FunctionBlock {
+            representation_copy: None,
             body: Default::default(),
             program_object_names: Default::default(),
             local_object_names: Default::default(),

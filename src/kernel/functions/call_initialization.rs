@@ -26,7 +26,7 @@ pub(super) fn call_input_initialization<'a>(
     state: &ExecutionState,
     interface: &FunctionContractInterface,
     inputs: impl Iterator<Item = &'a CheckedResourceFact>,
-    representation_copy: bool,
+    copy_source: Option<usize>,
     assumptions: &PureFactContext,
     can_name_symbolic_range: bool,
 ) -> Result<Vec<(usize, Proposition, String)>, String> {
@@ -52,7 +52,7 @@ pub(super) fn call_input_initialization<'a>(
             .and_then(|index| requires.get(index))
             .and_then(|spec| spec.term().memory_segment());
         if segment.is_some_and(MemorySegment::is_uninitialized)
-            || (representation_copy && input.fact.is_view())
+            || (copy_source.is_some() && copy_source == input.section_index && input.fact.is_view())
             || segment
                 .zip(constructed)
                 .is_some_and(|(segment, constructed)| {

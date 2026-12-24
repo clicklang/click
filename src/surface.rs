@@ -1824,6 +1824,8 @@ impl ClickFunctionParameterType {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FunctionBlock {
+    /// Final and entry byte spans, in signature parameter order.
+    representation_copy: Option<[usize; 3]>,
     /// Where the parser read this block's clauses.
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.

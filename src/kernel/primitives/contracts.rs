@@ -731,6 +731,7 @@ impl StringLiteral {
 impl FunctionContractInterface {
     pub(crate) fn new(return_type: ProgramType, parameters: Vec<ProgramParameter>) -> Self {
         Self {
+            representation_copy: None,
             return_type,
             return_pointee_constant: false,
             return_pointee_class: None,
@@ -1439,6 +1440,12 @@ impl FunctionContractInterface {
             )
         })
         .or_else(|| clauses(Requires, &self.contract_requires, &other.contract_requires))
+        .or_else(|| {
+            whole(
+                Ensures,
+                self.representation_copy == other.representation_copy,
+            )
+        })
         .or_else(|| clauses(Ensures, &self.contract_ensures, &other.contract_ensures))
         .or_else(|| {
             clauses(
@@ -1808,6 +1815,78 @@ impl ProgramFunction {
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
         self
+    }
+
+    /// Resolve the two snapshots once against the normalized input section.
+    pub fn with_representation_copy(
+        mut self,
+        [dst, src, len]: [usize; 3],
+    ) -> Result<Self, &'static str> {
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        let parameters = &interface.parameters;
+        if dst == src
+            || [dst, src].iter().any(|&i| {
+                parameters
+                    .get(i)
+                    .is_none_or(|p| p.program_type() != ProgramType::UInt8.ptr())
+            })
+            || parameters
+                .get(len)
+                .is_none_or(|p| p.program_type() != ProgramType::UInt64)
+        {
+            return Err("representation equality requires byte pointers and a uint64 count");
+        }
+        let mut source_input = None;
+        let mut destination = false;
+        for (index, input) in interface.resource_requires.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(segment) = input.memory_segment() else {
+                return Err("representation copy requires direct memory inputs");
+            };
+            if input.role() != ResourceTransferRole::Borrow
+                || input.guard().is_some()
+                || segment.guard().is_some()
+            {
+                return Err("representation copy requires unconditional borrowed ranges");
+            }
+            let (base, start, end) = segment.source_expressions();
+            // Contract ranges can still carry an unresolved parameter
+            // spelling while a C body already uses lexical binding IDs.
+            let names = |expression: &ProgramExpression, index: usize| {
+                let parameter = &parameters[index];
+                matches!(expression, ProgramExpression::Variable(name)
+                    if name == parameter.binding_name() || name.unresolved_name() == Some(parameter.name()))
+            };
+            let exact = segment.element_width() == 1
+                && (start
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|w| w.uint64_constant())
+                    == Some(0)
+                    || start
+                        .machine_word(MachineIntegerType::Int32)
+                        .and_then(|w| w.word32_constant())
+                        == Some(0))
+                && names(end, len);
+            if input.is_view() {
+                if exact && names(base, src) && source_input.replace(index).is_some() {
+                    return Err("representation copy source view is ambiguous");
+                }
+            } else if !destination && exact && segment.is_uninitialized() && names(base, dst) {
+                destination = true;
+            } else {
+                return Err("representation copy needs one exact owned uninitialized destination");
+            }
+        }
+        if !destination {
+            return Err("representation copy needs an owned uninitialized destination");
+        }
+        interface.representation_copy = Some(RepresentationCopyEffect {
+            destination_argument: dst,
+            source_argument: src,
+            bytes_argument: len,
+            source_input: source_input.ok_or("representation copy needs an exact source view")?,
+        });
+        Ok(self)
     }
 
     pub fn with_resource_constructors(mut self, constructors: Vec<ResourceSpec>) -> Self {

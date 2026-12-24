@@ -5443,6 +5443,7 @@ impl Parser {
         // The kind each written postcondition clause was written as, which
         // its claim label counts it among.
         let mut allocates_result = false;
+        let mut representation_copy = None;
         let mut ensure_kinds = Vec::new();
         let mut clause_positions = Vec::new();
         let mut exceptional_ensures = Vec::new();
@@ -6004,6 +6005,26 @@ impl Parser {
                             .map_err(|message| self.error(message))?,
                     );
                 }
+                Some("ensures") if self.starts_representation_equality() => {
+                    if representation_copy.is_some() || self.in_contract_definition {
+                        return Err(self.error("expected a single representation equality on a direct function contract"));
+                    }
+                    self.position += 1;
+                    let (left_old, left, len) =
+                        self.representation_span(&parameter_names_in_order)?;
+                    self.expect(Token::EqualEqual)?;
+                    let (right_old, right, other_len) =
+                        self.representation_span(&parameter_names_in_order)?;
+                    self.expect(Token::Semicolon)?;
+                    if left_old == right_old || len != other_len || left == right {
+                        return Err(self.error("representation equality needs distinct final and old ranges with the same count"));
+                    }
+                    representation_copy = Some(if left_old {
+                        [right, left, len]
+                    } else {
+                        [left, right, len]
+                    });
+                }
                 Some("ensures") => {
                     let ensure = self.parse_ensure_clause()?;
                     if let Ensure::Proposition(proposition) = ensure.ensure() {
@@ -6321,6 +6342,7 @@ impl Parser {
             signature.parameters = parameters;
         }
         Ok(FunctionBlock {
+            representation_copy,
             body: DeclarationBody {
                 name: name_position,
                 grouped_proof: grouped_proof.as_ref().and(grouped_proof_position),
@@ -9533,6 +9555,50 @@ impl Parser {
             Some(token) => Err(self.error(format!("expected `invariant`, got {token}"))),
             None => Err(self.error("expected `invariant`, got end of input")),
         }
+    }
+
+    fn starts_representation_equality(&self) -> bool {
+        let mut tokens = &self.tokens[self.position + 1..];
+        if matches!(tokens, [Token::Ident(name), Token::LParen, ..] if name=="old") {
+            tokens = &tokens[2..];
+        }
+        matches!(tokens, [Token::Ident(name), Token::LParen, Token::Ident(_), Token::LBracket,
+            Token::Number(_) | Token::UInt64Number(_), Token::DotDot, ..] if name == "representation")
+    }
+
+    fn representation_span(
+        &mut self,
+        parameters: &[String],
+    ) -> Result<(bool, usize, usize), ClickError> {
+        let old = self.peek_ident() == Some("old");
+        if old {
+            self.position += 1;
+            self.expect(Token::LParen)?;
+        }
+        self.expect_ident_spelling("representation")?;
+        self.expect(Token::LParen)?;
+        let base = self.expect_ident("byte pointer parameter")?;
+        self.expect(Token::LBracket)?;
+        if self.peek() == Some(&Token::UInt64Number(0)) {
+            self.position += 1;
+        } else {
+            self.expect(Token::Number(0))?;
+        }
+        self.expect(Token::DotDot)?;
+        let count = self.expect_ident("byte count parameter")?;
+        self.expect(Token::RBracket)?;
+        self.expect(Token::RParen)?;
+        if old {
+            self.expect(Token::RParen)?;
+        }
+        let index = |name: &str| {
+            parameters.iter().position(|p| p == name).ok_or_else(|| {
+                self.error(format!(
+                    "representation range needs a parameter, found `{name}`"
+                ))
+            })
+        };
+        Ok((old, index(&base)?, index(&count)?))
     }
 
     fn parse_ensure_clause(&mut self) -> Result<EnsureClause, ClickError> {

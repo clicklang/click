@@ -92,8 +92,8 @@ two bytes copied from different pointers can both be zero. Treating them as
 unequal because their origins differ would give the wrong answer for a
 numeric comparison.
 
-Click currently attaches a separate [representation-copy effect](../internals/byte-representation.md#the-representation-copy-effect)
-to the standard library declaration. It transfers complete typed cells and
+The `representation` postcondition supplies a separate
+[copy effect](../internals/byte-representation.md#the-representation-copy-effect). It transfers complete typed cells and
 tracks initialization separately. This also handles padding that has no
 readable byte value. A copied pointer still needs a live target and access
 permission under the [memory model](memory-model.md).

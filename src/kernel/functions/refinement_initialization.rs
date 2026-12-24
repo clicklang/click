@@ -167,7 +167,7 @@ pub(super) fn refinement_preserves_initialization(
                 .memory_section()
                 .is_none_or(|(_, range)| !covered(&supplied_written, range))
         }),
-        false,
+        None,
         assumptions,
         false,
     )

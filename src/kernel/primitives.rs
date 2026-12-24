@@ -6607,6 +6607,7 @@ impl AggregateLayout {
 /// execute (or even inspect) the concrete body.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionContractInterface {
+    pub(super) representation_copy: Option<RepresentationCopyEffect>,
     pub(crate) object_type_requirements: ObjectTypeRequirements,
     pub(crate) return_object_type_guarantee: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) return_type: ProgramType,
@@ -7609,15 +7610,11 @@ impl Ord for FunctionContract {
     }
 }
 
-/// A recognized byte-representation copy primitive's checked effect.
-///
-/// The effect transfers initialized typed cells from the source byte range of
-/// a call to its destination byte range whenever the copy covers each cell's
-/// complete representation. It is attached to the exact declaration the
-/// surface matched, not inferred from a function name, so a user function that
-/// happens to be called `memcpy` never acquires it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An unconditional equality between a final and an entry byte range.
+/// Constructed only after matching both parameter ranges to borrowed inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct RepresentationCopyEffect {
+    pub(super) source_input: usize,
     /// Argument position of the destination byte pointer (`uint8[]`).
     pub destination_argument: usize,
     /// Argument position of the source byte pointer (`uint8[]`).
@@ -7645,24 +7642,11 @@ pub struct ExternalFunctionRule {
     /// outside the current partial-verification selection. It never escapes
     /// that selection's environment.
     pub(super) scoped_unselected: bool,
-    /// Set only for a recognized byte-copy declaration whose checked effect
-    /// the kernel applies after the external contract.
-    pub(super) representation_copy: Option<RepresentationCopyEffect>,
 }
 
 impl ExternalFunctionRule {
     pub(in crate::kernel) fn is_scoped_unselected(&self) -> bool {
         self.scoped_unselected
-    }
-    /// Attaches the checked representation-copy effect to this rule. The
-    /// caller must have matched an exact declaration, not a bare name.
-    pub fn with_representation_copy(mut self, effect: RepresentationCopyEffect) -> Self {
-        self.representation_copy = Some(effect);
-        self
-    }
-
-    pub(in crate::kernel) fn representation_copy(&self) -> Option<RepresentationCopyEffect> {
-        self.representation_copy
     }
 }
 
