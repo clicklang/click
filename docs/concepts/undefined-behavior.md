@@ -71,6 +71,10 @@ facts leave the bound open, the formation owes it as an obligation, the way a
 local array's bound is owed. A pointer whose object has no held range owes
 nothing at formation; the access through it is what is refused.
 
+Rows of a two-dimensional array are checked for subscripts and row pointers,
+but not for an element pointer: after `int *p = &m[0][0];`, Click lets `p` run
+on into `m[1]`, which C does not allow.
+
 Equality across objects is decided from the objects alone, except for the
 one configuration C leaves to object placement: a pointer one past the end of
 one object compared with the start of another (C11 6.5.9p6). That comparison
@@ -82,6 +86,12 @@ int32 a[2];
 int32 b[2];
 return (a + 2) != b;
 ```
+
+The refusal covers only a comparison where Click sees both objects. In a
+function that compares two pointer parameters it is accepted, and the proof
+takes `p == q` to agree with comparing the two addresses as integers. GCC at
+`-O2` can answer the two differently, so do not rely on such a result for a
+one-past-the-end argument.
 
 Comparing the starts of two objects, two pointers into one object, or a
 pointer with null is unaffected
@@ -130,6 +140,17 @@ ended, by the end of its block or the return of its function
 is not a use, and a load or store through it is an invalid memory access.
 
 <!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
+
+A `return` of the address of the function's own local, or of a local whose
+block has ended, leaves the caller a pointer whose address is unknown. No
+contract, invariant or `have` can prove it null, non-null, or equal to or
+different from another pointer, including a copy of the same address stored
+elsewhere: GCC returns null for `return &x;` and Clang does not
+(`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
+returns a record by value returns its contents and is unaffected. The rule does
+not cover an address known only through a fact, such as a callee's
+`ensures result == p` or a loop's `invariant p == &x`: the returned pointer
+keeps its value there, although GCC may return null for it too.
 
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null

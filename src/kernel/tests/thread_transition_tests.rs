@@ -840,7 +840,17 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
         premature_read[0].outcome,
         StatementOutcome::Normal(_)
     ));
-    assert_eq!(failure.resources(), state.resources());
+    // The locals declared while the status was pending keep their owners.
+    let declared = ["saved", "unrelated"].map(|name| {
+        ResourceFact::own_memory(MemoryRange::object(
+            failure.locals.slot(name).unwrap().clone(),
+            crate::kernel::LayoutSize::Bytes(4),
+        ))
+    });
+    assert_eq!(
+        *failure.resources(),
+        state.resources().clone().unchecked_with_facts(declared)
+    );
     assert_eq!(
         failure.memory().load(&pointer(0)),
         state.memory().load(&pointer(0))
@@ -871,9 +881,10 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     let StatementOutcome::Normal(after_join) = &joined[0].outcome else {
         unreachable!()
     };
-    // The two caller scalar allocation owners survive alongside the recovered
-    // thread argument and byte owners; no worker token or borrow escapes join.
-    assert_eq!(after_join.resources().facts().len(), 4);
+    // The four caller scalar owners, two declared while the status was
+    // pending, survive alongside the recovered thread argument and byte
+    // owners; no worker token or borrow escapes join.
+    assert_eq!(after_join.resources().facts().len(), 6);
     for fact in [
         ResourceFact::own_memory(int32_width_range(
             SymbolicMemory::local_pointer("thread"),
@@ -1819,7 +1830,14 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
             .has_active_memory_borrows()
     );
     let names = vec!["job".into()];
-    assert!(crate::kernel::eval::end_scope_automatic_lifetimes(active.parent(), &names).is_err());
+    assert!(
+        crate::kernel::eval::end_scope_automatic_lifetimes(
+            active.parent(),
+            &names,
+            &crate::kernel::PureFactContext::default()
+        )
+        .is_err()
+    );
     let state = active.parent();
     for outcome in [
         StatementOutcome::Normal(Box::new(state.clone())),
@@ -1849,6 +1867,7 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
                 borrow_evidence: crate::kernel::empty_checked_borrow_evidence_sequence(),
             }],
             &names,
+            &crate::kernel::PureFactContext::default(),
         );
         assert!(matches!(
             paths[0].outcome,
@@ -1940,8 +1959,12 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
             ..
         }
     ));
-    let ended =
-        crate::kernel::eval::end_scope_automatic_lifetimes(joined.parent(), &names).unwrap();
+    let ended = crate::kernel::eval::end_scope_automatic_lifetimes(
+        joined.parent(),
+        &names,
+        &crate::kernel::PureFactContext::default(),
+    )
+    .unwrap();
     assert!(ended.memory().is_ended_local_address(&local));
 }
 

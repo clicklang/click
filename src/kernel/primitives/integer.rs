@@ -1402,7 +1402,20 @@ impl TypedRoot {
                         .is_some_and(|source| source.width() == ty.width())),
                 "only a same-width reading is built lazily"
             );
-            let typed = self.source.with_machine_observation_type(ty);
+            // The observation is shared by every thread, so whichever asks
+            // first builds the reading. Charging that thread would make its
+            // deterministic work depend on what the others hold. A reading of
+            // anything but a conditional is one node, which the intern of
+            // `source` has already paid for; a conditional's walk is charged.
+            let read = || self.source.with_machine_observation_type(ty);
+            let typed = if matches!(
+                self.source.node(),
+                KernelTermNode::If { .. } | KernelTermNode::Match(_)
+            ) {
+                read()
+            } else {
+                crate::instrumentation::without_charging(read)
+            };
             debug_assert_eq!(
                 typed.erased_root().map(|root| root.id()),
                 self.source.erased_root().map(|root| root.id()),
@@ -2572,7 +2585,7 @@ impl MachineIntegerKey {
 struct MachineIntegerInterner {
     next_id: u64,
     values: crate::id_hash::U64Map<Vec<(MachineIntegerKey, Weak<SharedMachineIntegerNode>)>>,
-    cleanup_queue: VecDeque<(u64, usize)>,
+    cleanup_queue: VecDeque<(u64, Weak<SharedMachineIntegerNode>)>,
 }
 
 static MACHINE_INTEGER_INTERNER: OnceLock<Mutex<MachineIntegerInterner>> = OnceLock::new();
@@ -2595,30 +2608,19 @@ impl MachineIntegerInterner {
         fingerprint: u64,
         operand: impl FnOnce() -> MachineIntegerOperand,
     ) -> SharedMachineIntegerTerm {
-        // On a hit, stop at the first live entry as the kernel term
-        // table does. Still drain a run of dead entries at full speed.
         let existing = self.find(&key, fingerprint);
-        for _ in 0..self.cleanup_queue.len().min(8) {
-            let (fingerprint, pointer) = self.cleanup_queue.pop_front().unwrap();
-            if let Some(bucket) = self.values.get_mut(&fingerprint) {
-                if bucket
-                    .iter()
-                    .any(|(_, node)| node.as_ptr() as usize == pointer && node.strong_count() != 0)
-                {
-                    self.cleanup_queue.push_back((fingerprint, pointer));
-                    if existing.is_some() {
-                        break;
+        super::kernel_term::sweep_interner(
+            &mut self.cleanup_queue,
+            existing.is_some(),
+            |fingerprint, dead| {
+                if let Some(bucket) = self.values.get_mut(&fingerprint) {
+                    bucket.retain(|(_, node)| !node.ptr_eq(dead));
+                    if bucket.is_empty() {
+                        self.values.remove(&fingerprint);
                     }
-                    continue;
                 }
-                bucket.retain(|(_, node)| {
-                    node.as_ptr() as usize != pointer || node.strong_count() != 0
-                });
-                if bucket.is_empty() {
-                    self.values.remove(&fingerprint);
-                }
-            }
-        }
+            },
+        );
         if let Some(existing) = existing {
             return existing;
         }
@@ -2635,12 +2637,12 @@ impl MachineIntegerInterner {
             operand,
             reading: OnceLock::new(),
         });
+        let weak = Arc::downgrade(&node);
         self.values
             .entry(fingerprint)
             .or_default()
-            .push((key, Arc::downgrade(&node)));
-        self.cleanup_queue
-            .push_back((fingerprint, Arc::as_ptr(&node) as usize));
+            .push((key, weak.clone()));
+        self.cleanup_queue.push_back((fingerprint, weak));
         SharedMachineIntegerTerm(node)
     }
 }
@@ -5763,6 +5765,28 @@ mod tests {
         assert_ne!(signed.id(), unsigned.id());
         assert_eq!(signed.ty(), MachineIntegerType::Int32);
         assert_eq!(signed.producer(), signed_again.producer());
+    }
+
+    /// Every thread shares an observation, and one of them builds its other
+    /// signedness's reading. Which one must not show in the work it is charged.
+    #[test]
+    fn building_a_same_width_reading_charges_what_reusing_it_does() {
+        let word =
+            crate::kernel::test_terms::machine_variable(MachineIntegerType::Int64, Variable(7833));
+        let observation =
+            SharedMachineIntegerTerm::observe_shared_same_width(MachineIntegerType::UInt64, &word)
+                .unwrap();
+        let read = || {
+            crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(
+                    observation.producer().ty(),
+                    &KernelType::Program(MachineIntegerType::UInt64.program_type())
+                );
+            })
+            .1
+        };
+        let built = read();
+        assert_eq!(built, read());
     }
 
     /// Interned identities are allocation counters, so a term's id depends on

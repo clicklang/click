@@ -1450,6 +1450,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         next_local_frame: state.next_local_frame,
         next_local_lifetime: state.next_local_lifetime,
         enclosing_frame_holds_locals: state.enclosing_frame_holds_locals,
+        returns_record: state.returns_record,
         observed_population_families: state.observed_population_families.clone(),
         population_effects: std::sync::Arc::new(crate::kernel::primitives::PopulationEffects {
             creation: state.population_effects.creation.clone(),
@@ -8775,7 +8776,9 @@ fn substitute_pointer_variable_in_spec_proposition(
                     SpecPredicateArgument::ArrayRef {
                         point: memory,
                         pointer,
+                        whole_state,
                     } => SpecPredicateArgument::ArrayRef {
+                        whole_state: *whole_state,
                         point: substitute_pointer_variable_in_spec_point(memory, from, to),
                         pointer: substitute_pointer_variable_in_spec_expression(pointer, from, to),
                     },

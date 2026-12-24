@@ -16,6 +16,8 @@ int example(void) {
 ```click
 verifying "copy.c";
 void copy(uint64 n, const uint8* s, uint8* d) {
+    requires n == 0u64 implies d != 0;
+    requires n == 0u64 implies s != 0;
     views uninitialized(s[0..n]);
     owns uninitialized(d[0..n]);
     ensures click::bytes::equal(d, 0u64, old(s), 0u64, n);

@@ -43,6 +43,9 @@ pub(super) fn take_pointer_fact_merge_visits() -> usize {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::kernel::equality_graph) enum PointerFactKey {
     AddressSeparation,
+    /// A stated distance. `None` files every statement of a pair, `Some` the
+    /// ones at that element width.
+    PointerDistance(Option<u32>),
     Predicate(u64),
     PredicateShape(String, usize, usize, crate::kernel::ProgramType),
     FunctionContracts,
@@ -612,6 +615,9 @@ pub(super) struct TermClasses {
         crate::kernel::LoadKind,
         u32,
     )>,
+    // An exact read of a program T and the read at the last change to
+    // its object. Join them once their enclosing terms are registered.
+    pending_parameter_reads: Vec<(u64, u64)>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
@@ -844,18 +850,14 @@ impl TermClasses {
         value: u64,
         block: AddressBase,
     ) {
-        let address = self.read_address(address);
         let read = self.intern_read(retained_state, ReadResult::PointerAddress(kind), address);
         self.join(MergeRule::AddressDefinition, (value, read));
         self.retain_pointer_value_witness(self.root(value), block);
     }
 
-    /// The operand of a read: the numeric address of `address`, not the
-    /// pointer. SymbolicMemory is addressed, so two reads of one state at equal
-    /// addresses read the same bytes even when the pointers are not equal
-    /// (a C pointer comparison states only an address equality). Equal
-    /// pointers have equal addresses, so pointer congruence still reaches
-    /// every read through this application.
+    /// The integer address of a pointer, as `address(p)` and C pointer
+    /// comparisons observe it. Equal pointers have equal integer addresses.
+    /// Never the operand of a read: see `cell_address`.
     pub(super) fn read_address(&mut self, address: u64) -> u64 {
         let numeric = self.intern_application(Application::UInt64Address(address));
         // The numeric address of a displaced pointer is the base's plus the
@@ -1868,6 +1870,10 @@ impl TermClasses {
                 };
                 let source = self.intern_selected_read(&source);
                 self.join(MergeRule::ReadTransport, (id, source));
+                continue;
+            }
+            if let Some(pair) = self.pending_parameter_reads.pop() {
+                self.join(MergeRule::ReadTransport, pair);
                 continue;
             }
             let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {

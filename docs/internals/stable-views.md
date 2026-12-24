@@ -139,7 +139,14 @@ lending the requested subrange and keeping the remainder usable, from the
 caller's own view by a reborrow, from an owned composite by a composite
 lend, and from a different owned composite or the caller's owned frontier
 when the viewed composite's checked expansion is covered piecewise and its
-facts hold at the call. A quantified fact the caller states matches the
+facts hold at the call. Nobody holds the viewed composite then, so every piece
+its body writes is spent on its own, also where two name the same bytes: the
+callee may take the pieces as separate
+(`mdtests/one_cell_does_not_back_a_view_of_a_pair.md`,
+`mdtests/one_folded_cell_does_not_back_a_view_of_a_pair.md`). Pieces in locals
+or in a string literal need no owner, but have to be separate in the same way
+(`mdtests/one_local_does_not_back_a_view_of_a_pair.md`,
+`mdtests/one_string_literal_does_not_back_a_view_of_a_pair.md`). A quantified fact the caller states matches the
 body's fact up to its binder and the registered loads that binder indexes.
 
 A composite view's body facts are checked in the form lowered at the call.
@@ -408,7 +415,9 @@ automatically; expose the selected ownership with explicit observation or
 unfolding when the existing facts do not establish the frame. The separate
 store path may open selected live instances through its cached-cell argument
 index. The viewed pieces of an observed population family, or of more than
-one unit, are observations rather than escaping borrows.
+one unit, are observations rather than escaping borrows. A produced
+resource whose body has a `views` must be one unit of a family no population
+count observes, because `from` names one borrow for one returned resource.
 
 ## Loops and branches
 

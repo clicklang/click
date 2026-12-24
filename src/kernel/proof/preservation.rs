@@ -3,7 +3,7 @@
 use super::fact_reasoning::mirrored_equality_leaf;
 use crate::kernel::eval::typed_reads::{self, ReadType};
 use crate::kernel::prelude::*;
-use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
+use crate::kernel::{AccessExtent, IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
 
 pub fn observation_resource(
     fp: &Resource,
@@ -21,27 +21,32 @@ pub fn observation_resource(
     if let Some(range) = snapshot_observation(fp, result) {
         return Some(Resource::Memory(range));
     }
-    let (address, width) = if let Proposition::MemoryReadDefined {
+    let (address, extent) = if let Proposition::MemoryReadDefined {
         pointer,
         value_type,
         ..
     } = result
     {
-        (pointer.clone(), value_type.byte_width())
+        (pointer.clone(), AccessExtent::of_type(*value_type))
     } else {
         let comparison = read_type(result)?;
         let kind = observation_type(comparison, u32::MAX, result)?;
         let address = goal_cell(result, kind)?;
-        (address, kind.bytes())
+        (address, observation_extent(kind, result)?)
     };
-    Some(Resource::Memory(MemoryRange::from_bound_operands(
-        address,
-        0u32.into(),
-        1u32.into(),
-        width,
-        crate::kernel::RangeIndexKind::Int32,
-    )))
+    Some(Resource::Memory(MemoryRange::of_access(&address, extent)))
 }
+
+/// A rigid T is a whole object, including when its layout is unknown.
+/// The address comes from the read, and its type fixes the required extent.
+fn observation_extent(kind: ReadType, result: &Proposition) -> Option<AccessExtent> {
+    if kind == ReadType::Abstract {
+        let [left, _] = goal_reads(result, kind)?;
+        return Some(AccessExtent::of_algebraic(&left.algebraic?.algebraic_type));
+    }
+    Some(AccessExtent::Bytes(kind.bytes()))
+}
+
 /// Index the actual access and the pointer recovered from its defining
 /// store. A wider contiguous span at the same start covers every narrower
 /// typed access. The proof rule still checks the original separation.
@@ -296,6 +301,18 @@ fn preserve_footprint(
     }
     let kind = observation_type(comparison, u32::MAX, result)
         .ok_or("preserve requires the goal to compare one typed read at both endpoints")?;
+    if let Some(AccessExtent::Object(parameter)) = observation_extent(kind, result) {
+        if range.has_holes() || range.parameter_object() != Some(parameter) {
+            return Err(format!(
+                "preserve requires the whole object of type `{}`",
+                parameter.name()
+            ));
+        }
+        return observation_equality(footprint, range.base().clone(), kind, comparison, result)
+            .ok_or_else(|| {
+                "preserve requires two reads of the object at the footprint endpoints".into()
+            });
+    }
     // A cell at the start also covers field slots that include trailing padding
     // and pointers recovered through the index of their defining store.
     if let Some((start, bytes)) = observation_footprint(range)
@@ -376,12 +393,23 @@ fn preserve_definedness(
     let value_type = *value_type;
     crate::instrumentation::record_deterministic_work(1);
     let (footprint, range) = separated_memory(separation)?;
-    let width = value_type.byte_width();
-    let starts_range = !range.has_holes()
-        && observation_footprint(range)
-            .is_some_and(|(start, bytes)| &start == pointer && bytes >= width);
-    if !starts_range && !contains_observation(range, pointer, width, available) {
-        return None;
+    match AccessExtent::of_type(value_type) {
+        AccessExtent::Object(parameter) => {
+            if range.has_holes()
+                || range.parameter_object() != Some(parameter)
+                || range.base() != pointer
+            {
+                return None;
+            }
+        }
+        AccessExtent::Bytes(width) => {
+            let starts_range = !range.has_holes()
+                && observation_footprint(range)
+                    .is_some_and(|(start, bytes)| &start == pointer && bytes >= width);
+            if !starts_range && !contains_observation(range, pointer, width, available) {
+                return None;
+            }
+        }
     }
     let defined = |point: &ProgramPoint, memory: &SymbolicMemory| Proposition::MemoryReadDefined {
         at: point.id(),
@@ -677,7 +705,13 @@ fn names_value_at(
     };
     if point.clone().for_exact_read().selected_read_key() == Some(key)
         || anchor.sees_the_memory_of(point)
-        || names(point.unchanged_since(cell, kind.bytes()))
+        || names(point.unchanged_since_extent(
+            cell,
+            algebraic.map_or_else(
+                || AccessExtent::Bytes(kind.bytes()),
+                |term| AccessExtent::of_algebraic(&term.algebraic_type),
+            ),
+        ))
         || names(held_read_point(point, cell))
     {
         return true;
@@ -1445,6 +1479,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b),
             true,
         );
+        let Proposition::ResourceSeparate { right, .. } = &mut preservation.separation else {
+            unreachable!()
+        };
+        **right = Resource::Memory(MemoryRange::access(address, ty));
         let result = &mut preservation.result;
         *result = goal.clone();
         (preservation, goal)
@@ -1486,6 +1524,30 @@ mod tests {
         );
         let mismatched = goal(&address, &other);
         assert!(observation_equality(footprint, address, kind, kind, &mismatched).is_none());
+    }
+
+    #[test]
+    fn abstract_preservation_requires_the_right_whole_object() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (mut preservation, goal) = abstract_fixture(0);
+        let Proposition::ResourceSeparate { left, right } = &preservation.separation else {
+            unreachable!()
+        };
+        assert_eq!(
+            &observation_resource(left, &goal, None).unwrap(),
+            right.as_ref()
+        );
+        let address = Address::symbolic(Variable(8_310_000));
+        for ty in [
+            ProgramType::UInt64,
+            ProgramType::Parameter(TypeParameterName::intern("Other")),
+        ] {
+            let Proposition::ResourceSeparate { right, .. } = &mut preservation.separation else {
+                unreachable!()
+            };
+            **right = Resource::Memory(MemoryRange::access(address.clone(), ty));
+            assert!(preservation.apply(|_| true).is_err());
+        }
     }
 
     #[test]

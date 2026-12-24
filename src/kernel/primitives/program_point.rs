@@ -902,6 +902,10 @@ enum EntrySetup {
     #[default]
     Closed,
     Open,
+    /// The entry view after setup, indexed in the materialized view's
+    /// arena. Loadability uses this view, including the input objects.
+    /// Reads still resolve at the node, before its own reads were seeded.
+    Seeded(u32),
 }
 
 impl std::fmt::Debug for PathLink {
@@ -1100,6 +1104,9 @@ impl PathLink {
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
         self.1 = IndexedView::Materialized(view.arena_id());
+        if !self.is_entry_setup() {
+            self.2 = EntrySetup::Seeded(view.arena_id().1);
+        }
         self
     }
 
@@ -1138,13 +1145,14 @@ impl PathLink {
         link
     }
 
-    /// This link with its function entry's setup finished: the next
-    /// transition is the function's first step.
-    /// This link with its function entry's setup finished: the next
-    /// transition is the function's first step.
+    /// Finish entry setup. Subsequent proof-only views must keep quoting
+    /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = EntrySetup::Closed;
+        self.2 = match self.1 {
+            IndexedView::Materialized((_, id)) => EntrySetup::Seeded(id),
+            _ => EntrySetup::Closed,
+        };
         self
     }
 
@@ -1274,11 +1282,21 @@ impl PathLink {
         if !effect.is_call_effect() || self.steps().is_some() {
             return None;
         }
-        let log = effect.steps()?;
-        (log.produced == *after
-            && log.step.base() == before
-            && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
-        .then(|| log.step.clone())
+        effect
+            .recorded_call_havoc(after)
+            .filter(|step| step.base() == before)
+    }
+
+    /// The call at the end of this path's log that produced `after`.
+    /// Different runs can intern the same output despite observing their
+    /// input cells at different points. Only this step names this input.
+    pub(in crate::kernel) fn recorded_call_havoc(
+        &self,
+        after: &SharedMemory,
+    ) -> Option<Arc<MemoryDerivation>> {
+        let log = self.steps()?;
+        (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
+            .then(|| log.step.clone())
     }
 
     /// Whether this is a contract call's effect point.
@@ -1560,6 +1578,23 @@ impl PathLink {
         let shared = intern_memory_ref(memory);
         if shared == node.memory {
             return memory.clone();
+        }
+        // Setup can add blocks and loadable cells after the globals were
+        // recorded. A verified unfold may name more cells, but cannot
+        // change that storage. Carry the setup view through such unfolds
+        // without consulting the chain of earlier materializations.
+        if let EntrySetup::Seeded(entry) = self.2
+            && let IndexedView::Materialized((arena, view)) = self.1
+            && (arena, view) == shared.arena_id()
+        {
+            if view == entry {
+                return memory.clone();
+            }
+            return super::C_MEMORY_ARENA.with(|current| {
+                let current = current.borrow();
+                debug_assert_eq!(arena, current.0);
+                current.1.memories[entry as usize].as_ref().clone()
+            });
         }
         match shared.occurrence() {
             Some(occurrence) if occurrence.id == node.id => node.memory.memory().clone(),
@@ -2116,6 +2151,9 @@ enum ReadSelection {
     /// here is named at the version the path selects for its cell.
     Unselected,
     Exact,
+    /// An exact read by a predicate whose body also reads other blocks: the
+    /// state itself, not the version some one block has there.
+    WholeState,
     /// Selected for one cell by its last possible write on the observation path.
     CellVersion,
     Entry,
@@ -2132,6 +2170,7 @@ impl ReadSelection {
         match self {
             Self::Unselected => "Unselected",
             Self::Exact => "Exact",
+            Self::WholeState => "WholeState",
             Self::CellVersion => "CellVersion",
             Self::Entry => "Entry",
             Self::CallOutput => "CallOutput",
@@ -2702,6 +2741,21 @@ impl ProgramPoint {
         self
     }
 
+    /// The point a predicate that reads beyond its arguments' blocks stands
+    /// at. It names the same read as [`Self::for_exact_read`] and remembers
+    /// that no other point may stand for it.
+    pub fn for_whole_state_read(self) -> Self {
+        let mut point = self.for_exact_read();
+        if matches!(point.read, ReadSelection::Exact) {
+            point.read = ReadSelection::WholeState;
+        }
+        point
+    }
+
+    pub fn is_whole_state_read(&self) -> bool {
+        matches!(self.read, ReadSelection::WholeState)
+    }
+
     /// This point selected as an indexed cell read, as an unwritten static
     /// cell's entry version is: for tests that build one cell's load from
     /// two selection kinds of one point.
@@ -2712,8 +2766,10 @@ impl ProgramPoint {
     }
 
     pub fn is_exact_read(&self) -> bool {
-        matches!(self.read, ReadSelection::Exact | ReadSelection::CellVersion)
-            && self.id().is_some()
+        matches!(
+            self.read,
+            ReadSelection::Exact | ReadSelection::WholeState | ReadSelection::CellVersion
+        ) && self.id().is_some()
     }
 
     pub fn is_cell_version(&self) -> bool {
@@ -3076,9 +3132,11 @@ impl ProgramPoint {
         format: MachineIntegerType,
     ) -> Option<Self> {
         let held = self.seen_memory().memory().known_retained_value(cell)?;
-        let (held_format, word) = held.written_machine()?;
-        let (point, address, _) = word.written_input_view().written_read_point()?;
-        (held_format == format && address == *cell).then(|| point.clone())
+        let (_, word) = held.written_machine()?;
+        let (point, address, kind) = word.written_input_view().written_read_point()?;
+        // Signed and unsigned 64-bit words share the same Bits64 read.
+        (LoadKind::of_type(format.program_type()) == Some(kind) && address == *cell)
+            .then(|| point.clone())
     }
 
     pub fn ordinary_typed_version(

@@ -138,6 +138,13 @@ fn can_check_integer_at_instantiation(ty: InterfaceType) -> bool {
         || matches!(ty, InterfaceType::Parameter(name) if name.algebraic_type().is_parameter())
 }
 
+// A rigid parameter is checked against its lexical bound by the
+// algebraic validator. This scalar pass has no access to those bounds,
+// just as for a program carrier in can_check_integer_at_instantiation.
+fn can_observe_algebraic_integer(application: &AlgebraicTypeApplication) -> bool {
+    application.rigid || (application.name() == "Nat" && application.arguments().is_empty())
+}
+
 pub(super) fn validate_proposition_expression_types(
     proposition: &SyntaxProposition,
     variables: &BinderMap<InterfaceType>,
@@ -554,16 +561,19 @@ fn validate_scoped_integer_proposition_one(
             // to reject mixed Integer and C branches.
             let has_untyped_conditional =
                 has_conditional && (left_kind.is_none() || right_kind.is_none());
-            // A theorem let can use an Integer parameter even when its
-            // body is a type query or package. Keep the parameter's type
-            // while checking the initializer and the comparison.
-            let scoped_let = !integer_bindings.is_empty()
-                && matches!(
-                    (left, right),
-                    (SyntaxTerm::Let { .. }, _) | (_, SyntaxTerm::Let { .. })
-                );
+            // A let initializer or generic call argument can use an
+            // Integer parameter even when the result is a package or a
+            // machine word. Keep that binding through result inference.
+            let needs_scope = !integer_bindings.is_empty()
+                && [left, right].into_iter().any(|term| match term {
+                    SyntaxTerm::Let { .. } => true,
+                    SyntaxTerm::Call { name, .. } => click_functions
+                        .get(name)
+                        .is_some_and(|f| matches!(f.return_type, ClickType::Parameter(_))),
+                    _ => false,
+                });
             if !has_lambda
-                && (!scoped_let || has_algebraic_match)
+                && (!needs_scope || has_algebraic_match)
                 && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
                 && (!check_operands || has_algebraic_match)
@@ -644,7 +654,7 @@ fn validate_scoped_integer_proposition_one(
                     )));
                 }
                 Ok(())
-            } else if scoped_let {
+            } else if needs_scope {
                 check_comparison_operands(left, left_type, *operator, right, right_type, context)
             } else {
                 validate_comparison_expression_types_without_lambda(
@@ -1219,6 +1229,10 @@ fn spec_value_matches_click_type(actual: &SpecValueType, expected: &ClickType) -
         (SpecValueType::Function(actual), expected @ ClickType::Function { .. }) => {
             actual == expected
         }
+        (
+            SpecValueType::Scalar(Some(InterfaceType::Parameter(actual))),
+            ClickType::Parameter(name),
+        ) => actual.name() == name,
         (SpecValueType::Scalar(None), ClickType::Program(_)) => true,
         (SpecValueType::Scalar(Some(actual)), ClickType::Program(expected)) => {
             click_types_compatible(*actual, *expected)
@@ -1320,7 +1334,7 @@ pub(super) fn with_function_parameter_types<T>(
             let ty = ClickFunctionType {
                 value_parameter: true,
                 type_parameters: Vec::new(),
-                packable_parameters: Default::default(),
+                type_bounds: Default::default(),
                 return_type: *result.clone(),
                 parameters: parameters
                     .iter()
@@ -1447,6 +1461,11 @@ impl ScopedSpecTypes<'_> {
             return Ok(SpecValueType::Function(ty));
         }
         match expression {
+            // The declaration validator checks the operands. Preserve
+            // the parameter for a typed binding and its uses in the body.
+            SyntaxTerm::MachineContext(ty @ InterfaceType::Parameter(_), _) => {
+                Ok(SpecValueType::Scalar(Some(*ty)))
+            }
             SyntaxTerm::MachineContext(ty, value) => {
                 machine_context::check(*ty, value, |operand| {
                     let actual = self
@@ -1740,7 +1759,7 @@ impl ScopedSpecTypes<'_> {
                 let argument_type = self.infer(argument, false)?;
                 match argument_type {
                     SpecValueType::Algebraic(application)
-                        if application.name() == "Nat" && application.arguments().is_empty() =>
+                        if can_observe_algebraic_integer(&application) =>
                     {
                         Ok(SpecValueType::Integer)
                     }
@@ -1994,7 +2013,7 @@ impl ScopedSpecTypes<'_> {
     ) -> Result<SpecValueType, ClickError> {
         use integer_inference::Part;
         let mut types = Vec::new();
-        for part in integer_inference::calculation(expression, false) {
+        for part in integer_inference::calculation(expression, None) {
             match part {
                 Part::Operand(leaf) => types.push(self.infer(leaf, true)?),
                 Part::Binary(term) => {
@@ -3091,7 +3110,7 @@ fn infer_spec_value_type(
             if let SpecValueType::Algebraic(application) =
                 infer_spec_value_type(argument, variables, click_functions, context)?
             {
-                if application.name() == "Nat" && application.arguments().is_empty() {
+                if can_observe_algebraic_integer(&application) {
                     return Ok(SpecValueType::Integer);
                 }
                 return Err(ClickError::new(
@@ -3284,6 +3303,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::CloseByFact
             | ProofTactic::Close
             | ProofTactic::CloseUnreachable
+            | ProofTactic::CheckUintn(_)
             | ProofTactic::ArithmeticUsing(_)
             | ProofTactic::Intro
             | ProofTactic::IntroAs(_)
@@ -3409,6 +3429,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofTactic::Close | ProofTactic::CloseUnreachable => "close",
         ProofTactic::CloseByFact => "close",
+        ProofTactic::CheckUintn(_) => "check_uintn",
         ProofTactic::ArithmeticUsing(_) => "arithmetic",
         ProofTactic::Intro
         | ProofTactic::IntroAs(_)
@@ -3790,6 +3811,7 @@ pub(super) fn infer_contract_expression_type(
         return Ok(Some(value_type));
     }
     match expression {
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(_), _) => Ok(None),
         SyntaxTerm::MachineContext(ty, _) => {
             infer_scoped_spec_value_type(
                 expression,
@@ -4099,7 +4121,7 @@ pub(super) fn infer_contract_expression_type(
                 if let SpecValueType::Algebraic(application) =
                     infer_spec_value_type(argument, variables, click_functions, context)?
                 {
-                    return if application.name() == "Nat" && application.arguments().is_empty() {
+                    return if can_observe_algebraic_integer(&application) {
                         Ok(None)
                     } else {
                         Err(ClickError::new(
@@ -4382,7 +4404,8 @@ pub(in crate::surface) fn infer_program_expression_type(
                 .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 .and_then(|field| match field {
-                    crate::kernel::AlgebraicValueType::Program(interface_type) => {
+                    crate::kernel::AlgebraicValueType::Program(interface_type)
+                    | crate::kernel::AlgebraicValueType::ObjectPointer(interface_type, _) => {
                         Some(InterfaceType::from(*interface_type))
                     }
                     _ => None,

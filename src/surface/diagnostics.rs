@@ -1941,6 +1941,7 @@ pub(super) fn describe_runtime_error(
             format!("wrong argument count: expected {expected}, got {actual}")
         }
         crate::kernel::RuntimeError::MissingReturn => "missing return".to_string(),
+        crate::kernel::RuntimeError::AutomaticStorageOwnerMissing { .. } => error.kernel_summary(),
         crate::kernel::RuntimeError::MutexStorageScopeEnd { local, mutex, may_alias } => {
             let live = format!("mutex_live({})", describe_mutex_pointer(mutex, parameter_binding));
             if *may_alias {
@@ -2244,6 +2245,9 @@ fn describe_returned_borrow(
         ReturnedBorrowReason::UndecidedView => format!(
             "{prefix}: its `views` are under an `if` whose condition is not known at this call, so the caller cannot check what they borrow. Prove the condition true or false before the call"
         ),
+        ReturnedBorrowReason::CountedView => format!(
+            "{prefix}: its body has a `views`, and `from` names the borrow of one resource, not of a counted one. Return each unit with its own `produces ... from ...`, or write `owns` for the memory in the resource body"
+        ),
         ReturnedBorrowReason::UnevaluableSource => {
             format!("{prefix}. The input view named by `from` could not be evaluated at entry.")
         }
@@ -2504,15 +2508,22 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             arguments,
             whole_iterated,
             ..
-        } => format!(
-            "{name}({}){}",
-            arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>()
-                .join(", "),
-            if *whole_iterated { "[..]" } else { "" }
-        ),
+        } => {
+            // A separated resource uses the same type application as a fold.
+            let instance = rust_spelling()
+                .then(|| crate::languages::rust::names::resource_instance_display(name))
+                .flatten();
+            format!(
+                "{}({}){}",
+                instance.as_deref().unwrap_or(name),
+                arguments
+                    .iter()
+                    .map(describe_contract_expression)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if *whole_iterated { "[..]" } else { "" }
+            )
+        }
         ResourceSubject::Authority(protected) => match protected.as_ref() {
             crate::surface::ResourceClause::Declared { name, .. } => format!(
                 "authority({name}({}))",
@@ -5020,6 +5031,11 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
         let Some(layout) = layout else {
             continue;
         };
+        // A layout that depends on a type parameter has no field at a known
+        // byte.
+        if layout.symbolic_layout().is_some() {
+            continue;
+        }
         let Some(base) = argument.pointer_literal() else {
             continue;
         };
@@ -6587,6 +6603,12 @@ fn describe_written_machine_literal(format: MachineIntegerType, bits: u128) -> S
         T::Int64 => format!("{value}i64"),
         T::UInt64 => format!("{value}u64"),
         T::Int128 => format!("{value}i128"),
+        // `u128` is a type in Rust sidecars, but is not a literal suffix
+        // in the proof language. Emit the same checked context as the parser.
+        T::UInt128 if PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) => {
+            let name = describe_let_type(&ClickType::Program(InterfaceType::UInt128));
+            format!("({value} : {name})")
+        }
         T::UInt128 => format!("{value}u128"),
     }
 }
@@ -6597,7 +6619,7 @@ fn describe_machine_word(
     format: crate::kernel::MachineIntegerType,
     names: ParameterBinding<'_>,
 ) -> String {
-    use crate::kernel::MachineOperandView;
+    use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as T, MachineOperandView};
     let written = word.written_input_view();
     if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) = written.written_leaf() {
         return describe_written_machine_literal(format, bits);
@@ -6646,12 +6668,33 @@ fn describe_machine_word(
         {
             return difference;
         }
-        return format!(
+        if binary_format == T::Int64
+            && operator == Op::Divide
+            && let Some((_, width)) = right.written_literal_bits()
+            && width > 1
+            && let Some(difference) = describe_parameter_byte_distance(left, width, names)
+        {
+            return difference;
+        }
+        if let Some(difference) = describe_parameter_byte_distance(word, 1, names) {
+            return if format == T::Int64 {
+                difference
+            } else {
+                format!("({})", click_cast(&difference, format.name()))
+            };
+        }
+        let operation = format!(
             "({} {} {})",
             describe(left),
             operator.program_symbol(),
             describe(right)
         );
+        // The signed reading of an unsigned operation names another value.
+        return if (binary_format, format) == (T::UInt64, T::Int64) {
+            format!("({})", click_cast(&operation, format.name()))
+        } else {
+            operation
+        };
     }
     if let Some((_, _, child)) = word.unary() {
         return format!("~{}", describe(child));
@@ -6690,6 +6733,36 @@ fn describe_parameter_pointer_difference(
     let (left, left_width) = parameter(left)?;
     let (right, right_width) = parameter(right)?;
     (left_width == right_width).then(|| format!("({left} - {right})"))
+}
+
+/// `(e - p)` for two pointer parameters whose elements are `width` bytes wide,
+/// given the byte distance of their addresses.
+fn describe_parameter_byte_distance(
+    distance: MachineOperandView<'_>,
+    width: u128,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    use crate::kernel::{MachineBinaryOp, MachineIntegerType, OffsetTree, OffsetView};
+    let (MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [left, right]) =
+        distance.binary()?
+    else {
+        return None;
+    };
+    let parameter = |view: MachineOperandView<'_>| {
+        let address = view.integer_address()?.export().ok()?;
+        let OffsetView::Int32Scaled { index, byte_width } = OffsetTree::view(&address.offset)
+        else {
+            return None;
+        };
+        if u128::try_from(byte_width) != Ok(width) {
+            return None;
+        }
+        let (name, named) =
+            parameter_pointer_with_coordinate(*index.operand_view().variable()?, names)?;
+        (*named == address).then_some(name)
+    };
+    let (left, right) = (parameter(left)?, parameter(right)?);
+    Some(format!("({left} - {right})"))
 }
 
 /// The pointer parameter whose argument address has `variable` as its
@@ -7389,8 +7462,33 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         ProgramExpression::Negate(expression) | ProgramExpression::FloatNegate(expression) => {
             format!("-{}", describe_program_expression(expression))
         }
-        ProgramExpression::Pack { value, .. } => {
-            format!("pack({})", describe_program_expression(value))
+        ProgramExpression::Pack { observation, value } => {
+            let text = describe_program_expression(value);
+            // `pack` gives its operand no type, so a bare number would read
+            // back as an `Integer` and bare arithmetic would be ambiguous.
+            // Every other C argument carries its own machine type.
+            let flexible = match value.as_ref() {
+                ProgramExpression::Value(_) => {
+                    let magnitude = text.strip_prefix('-').unwrap_or(&text);
+                    magnitude.bytes().all(|digit| digit.is_ascii_digit())
+                }
+                ProgramExpression::Negate(_)
+                | ProgramExpression::Add(..)
+                | ProgramExpression::Subtract(..)
+                | ProgramExpression::Multiply(..)
+                | ProgramExpression::Ternary { .. } => true,
+                _ => false,
+            };
+            match observation.arguments() {
+                [crate::kernel::AlgebraicValueType::Program(ty)]
+                    if flexible
+                        && crate::kernel::MachineIntegerType::from_program_type(*ty).is_some() =>
+                {
+                    let ty = describe_let_type(&machine_context::lexical_type((*ty).into()));
+                    format!("pack(({text} : {ty}))")
+                }
+                _ => format!("pack({text})"),
+            }
         }
         ProgramExpression::EnumConstruct {
             enum_type,
@@ -8510,7 +8608,7 @@ fn describe_expression_in_context(
     match expression {
         SyntaxTerm::MachineContext(ty, value) => {
             let operand = describe_expression_in_context(value, true, Some(*ty));
-            let name = describe_let_type(&ClickType::Program(*ty));
+            let name = describe_let_type(&machine_context::lexical_type(*ty));
             // The annotation supplies the parentheses for the outermost
             // operation. Grouping inside it still fixes evaluation order.
             let text = match value.as_ref() {
@@ -9061,10 +9159,7 @@ fn describe_expression_in_context(
         }
         SyntaxTerm::Call { name, arguments } => {
             let suffix = arguments.type_suffix();
-            let arguments = arguments
-                .iter()
-                .map(describe_contract_expression)
-                .collect::<Vec<_>>();
+            let arguments = arguments.spellings().collect::<Vec<_>>();
             let name = lambdas::callback_source_name(name).unwrap_or(name);
             if !suffix.is_empty() {
                 return format!("{name}{suffix}({})", arguments.join(", "));
@@ -9412,7 +9507,12 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 SourcePathStep::Statement(index) => format!("statement({index})"),
                 SourcePathStep::Loop(index) => format!("loop({index})"),
                 SourcePathStep::Region(index) => format!("region({index})"),
-                SourcePathStep::Call(function, index) => format!("call({function}, {index})"),
+                SourcePathStep::Call(function, index) => {
+                    let path = rust_spelling()
+                        .then(|| crate::languages::rust::names::rust_display_name(function))
+                        .flatten();
+                    format!("call({}, {index})", path.as_deref().unwrap_or(function))
+                }
                 SourcePathStep::AnyCall(index) => format!("call({index})"),
                 SourcePathStep::ClosureArgument(index) => format!("argument({index})"),
                 SourcePathStep::ClosureInitializer => "initializer".to_owned(),

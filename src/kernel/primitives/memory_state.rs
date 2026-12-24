@@ -674,6 +674,49 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
 mod call_havoc_local_retention_tests {
     use super::*;
 
+    /// A run of [`CALL_HAVOC_SLOT_BY_SLOT`] elements and one of an element
+    /// more forget and keep the same cells. The longer one only lacks the
+    /// record that the forgotten cells are still initialized, which could
+    /// refuse a later read but never supply a value.
+    #[test]
+    fn a_call_treats_runs_beside_the_slot_by_slot_bound_alike() {
+        let facts = PureFactContext::new();
+        for count in [CALL_HAVOC_SLOT_BY_SLOT, CALL_HAVOC_SLOT_BY_SLOT + 1] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+            let before = SymbolicMemory::new().with_seeded_cells(
+                base.clone(),
+                4,
+                ProgramType::Int32,
+                0,
+                count,
+                intern_memory(SymbolicMemory::new()),
+            );
+            let range = crate::kernel::test_terms::int32_width_range(base.clone(), 1, count - 1, 4);
+            let after = before.clone().with_call_memory_havoc(
+                Variable(944_040),
+                std::slice::from_ref(&range),
+                &facts,
+                None,
+            );
+            for element in 0..count {
+                let cell = base.offset_by_bytes(4 * element);
+                let written = (1..count - 1).contains(&element);
+                assert_eq!(
+                    after.known_value(&cell).is_none(),
+                    written,
+                    "{count}: {element}"
+                );
+                assert!(before.known_value(&cell).is_some());
+                assert_eq!(
+                    after.has_initialized_bytes_at(&cell, 4),
+                    written && count <= CALL_HAVOC_SLOT_BY_SLOT,
+                    "{count}: {element}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn havoc_guard_identity_preserves_call_hash_and_connective_order() {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -1795,6 +1838,14 @@ impl LocalEnvironment {
             (_, BindingName::Local(id)) => Some(id),
             _ => None,
         }
+    }
+
+    /// Whether a local declared in the body has taken the name `source` over,
+    /// so the parameter of that spelling is not what it names here. The local
+    /// need not hold a value yet. One lookup.
+    pub fn hides_parameter(&self, source: &str) -> bool {
+        self.visible_local_declaration(source)
+            .is_some_and(|local| !local.is_parameter())
     }
 
     pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
@@ -3971,6 +4022,92 @@ fn call_havoc_run_window(write: Option<&(Address, u32)>, run: &CellRun) -> Optio
     ))
 }
 
+/// The longest run a call asks slot by slot. The per-slot rule also records
+/// each dropped cell as still initialized, and knows more separations than
+/// constant bounds do, so runs this short keep its answer. A longer run lacks
+/// both, which can only lose a proof: that record is looked up by the exact
+/// address of a cell, so keeping it would cost an entry for every element.
+/// The bound is a fixed amount of work for one run, not a semantic limit.
+const CALL_HAVOC_SLOT_BY_SLOT: u32 = 64;
+
+/// What a call leaves of a whole run when its write set has constant bounds
+/// on the run's own address line. The slots a range's bytes meet are dropped
+/// together, whatever else the call writes and whatever the run's length:
+/// dropping a slot only forgets its cached value. The other slots are kept
+/// only when every range is placed exactly, so their bytes miss them all.
+/// `None` leaves the run to the per-slot rule.
+fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option<SlotSet> {
+    use crate::kernel::reasoning::memory_resolution::{
+        RunAccess, cell_access_byte_width, run_access, run_elements_meeting,
+    };
+    use crate::kernel::reasoning::store_gap::store_gap_skip_disabled;
+
+    if run.count() <= CALL_HAVOC_SLOT_BY_SLOT
+        || store_gap_skip_disabled()
+        || matches!(run.base().base, AddressBase::StringLiteral { .. })
+        || run.element_width() == 0
+        || run.value_width() == 0
+        || matches!(run.element_type(), ProgramType::Parameter(_))
+        || matches!(run.value_mode(), cell_store::RunValueMode::Constant(value)
+            if cell_access_byte_width(value) > run.value_width())
+    {
+        return None;
+    }
+    // Positions are compared as 64-bit byte offsets, not through 32-bit
+    // terms. Within these bounds no sum below wraps, and two different
+    // positions are different addresses.
+    let exact = -(1i64 << 48)..=(1i64 << 48);
+    let run_bytes = i64::from(run.count()).checked_mul(i64::from(run.element_width()))?;
+    let mut keeps_the_rest = exact.contains(&run_bytes);
+    let mut written = cell_store::IndexIntervals::default();
+    for range in mutable_ranges {
+        crate::instrumentation::record_deterministic_work(1);
+        let count = match range.wide_bound_operands() {
+            Some((start, end)) => start
+                .written_unsigned64_constant()
+                .zip(end.written_unsigned64_constant())
+                .and_then(|(start, end)| i64::try_from(end.checked_sub(start)?).ok()),
+            None => range
+                .signed_constant_start()
+                .zip(range.signed_constant_end())
+                .map(|(start, end)| end - start),
+        };
+        let bytes = count
+            .filter(|count| *count > 0)
+            .and_then(|count| count.checked_mul(i64::from(range.element_width())));
+        let shift = match run_access(run, &range.start_pointer()) {
+            RunAccess::DistinctBlock => continue,
+            _ if count == Some(0) => continue,
+            RunAccess::Shift(shift) => shift,
+            _ => {
+                keeps_the_rest = false;
+                continue;
+            }
+        };
+        let Some(bytes) = bytes else {
+            keeps_the_rest = false;
+            continue;
+        };
+        if shift.checked_add(bytes).is_none() || shift.checked_sub(8).is_none() {
+            return None;
+        }
+        keeps_the_rest &= exact.contains(&shift) && exact.contains(&(shift + bytes));
+        let (low, high) = run_elements_meeting(run, shift, bytes);
+        written.insert_range(low, high);
+    }
+    if written.covers_range(0, run.count()) {
+        return Some(SlotSet::Nothing);
+    }
+    if !keeps_the_rest {
+        return None;
+    }
+    match written.intervals().as_slice() {
+        [] => Some(SlotSet::All),
+        [(low, high)] => Some(SlotSet::Except(*low, *high)),
+        _ => None,
+    }
+}
+
 /// What a caller keeps unchanged across one call: the residual resource context
 /// left once the call's consumed and borrowed resources are transferred, the
 /// owned memory of that residual's owned instances and folded composites,
@@ -4533,7 +4670,7 @@ impl CallKeptOwnership {
     /// The readable member that holds every byte of the access, from the opened
     /// bodies or the residual's own flat members: one base-index lookup in
     /// each, never a scan.
-    fn member_holding(
+    pub(in crate::kernel) fn member_holding(
         &self,
         pointer: &Address,
         bytes: u32,
@@ -4966,6 +5103,29 @@ impl SymbolicMemory {
             .is_some_and(|block| block.declared_scalar_type.is_some())
     }
 
+    /// The bytes the owner of the automatic object at `slot` covers, spelled as
+    /// its declaration spells them: a value of a type whose size is not known,
+    /// and a record holding one, are owned as one value, and every other object
+    /// as its bytes.
+    pub(in crate::kernel) fn automatic_owner_range(&self, slot: &Address) -> Option<MemoryRange> {
+        crate::instrumentation::record_deterministic_work(1);
+        let block = self.blocks.get(&slot.base)?;
+        match block.declared_scalar_type {
+            Some(ty @ ProgramType::Parameter(parameter)) if parameter.has_abstract_size() => {
+                Some(MemoryRange::access(slot.clone(), ty))
+            }
+            _ => {
+                let size = block.allocation_size();
+                let object = size.byte_range(slot.clone());
+                Some(if object.symbolic_object().is_some() {
+                    object
+                } else {
+                    size.local_storage_range(slot.clone())
+                })
+            }
+        }
+    }
+
     /// Whether a store at `pointer` must find the owner of the bytes it
     /// writes. Every declared object, automatic or static, has one explicit
     /// owner. Folding or transferring that owner leaves no second right to
@@ -5284,6 +5444,17 @@ impl SymbolicMemory {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
+        self.any_unwritten_object_meets(pointer, bytes, |_, _| false)
+    }
+
+    /// The same query, in the same walk, where `argument_meets` may also place
+    /// a pointer parameter's read in an object its own spelling does not.
+    pub(in crate::kernel) fn any_unwritten_object_meets(
+        &self,
+        pointer: &Address,
+        bytes: u32,
+        mut argument_meets: impl FnMut(&Address, u32) -> bool,
+    ) -> bool {
         if bytes == 0 {
             return false;
         }
@@ -5312,7 +5483,8 @@ impl SymbolicMemory {
                 if base.base == AddressBase::ExternalArgument
                     && pointer.base == AddressBase::ExternalArgument
                 {
-                    return external_argument_offset_derives_from(base, pointer);
+                    return external_argument_offset_derives_from(base, pointer)
+                        || argument_meets(base, *size);
                 }
                 true
             },
@@ -7176,9 +7348,14 @@ impl SymbolicMemory {
                 CallHavocCellRule::KeptByCaller => CachedValueFate::Forgotten,
                 CallHavocCellRule::Dropped => CachedValueFate::Forgotten,
             },
-            |run| match call_havoc_run_window(exact_write.as_ref(), run) {
-                Some((low, high)) => (SlotSet::PerSlotIn(low, high), RuleAnswer::Exact),
-                None => ask_every_slot(run),
+            |run| {
+                if let Some(slots) = call_havoc_run_slots(mutable_ranges, run) {
+                    return (slots, RuleAnswer::Sound);
+                }
+                match call_havoc_run_window(exact_write.as_ref(), run) {
+                    Some((low, high)) => (SlotSet::PerSlotIn(low, high), RuleAnswer::Exact),
+                    None => ask_every_slot(run),
+                }
             },
         );
         match initialization {
@@ -8430,22 +8607,16 @@ impl SymbolicMemory {
         // external-argument block, but none of their elements can match.
         for run in self.cells.runs_meeting_slot_span(&probe, first) {
             crate::instrumentation::record_deterministic_work(1);
-            let same_slots = run.base() == &base && run.element_width() == element_width;
-            let length = count - first;
-            if (same_slots && run.holes().interval_count() > length as usize)
-                || (!same_slots && run.count() > length)
-            {
+            if let Some(shared) = run.live_intervals_shared_with(&probe, first) {
+                for (low, high) in shared {
+                    holes.insert_range(low, high);
+                }
+            } else if run.count() > count - first {
                 for index in first..count {
                     crate::instrumentation::record_deterministic_work(1);
                     if run.live_slot_index(&probe.slot_pointer(index)).is_some() {
                         holes.insert(index);
                     }
-                }
-            } else if same_slots {
-                // One spelling, one stride: the live slots of the older run
-                // are the elements it has in common with this one.
-                for (low, high) in run.holes().gaps(run.count()) {
-                    holes.insert_range(low.min(count), high.min(count));
                 }
             } else {
                 for index in run.live_indexes() {
@@ -10200,6 +10371,13 @@ impl SymbolicMemory {
                 .any(|block| !block.is_local_block() && !block.is_havoc_block())
     }
 
+    /// Records an ended object whose address is unknown.
+    pub(in crate::kernel) fn end_unknown_local(&mut self, base: AddressBase) {
+        let forgotten = std::sync::Arc::make_mut(&mut self.forgotten);
+        forgotten.ended_local_blocks.insert(base.clone());
+        forgotten.ended_addressable_local_blocks.insert(base);
+    }
+
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
@@ -10617,7 +10795,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 23] = [
+        let parts: [(&str, bool); 24] = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -10696,6 +10874,10 @@ impl ExecutionState {
             (
                 "whether an enclosing frame holds locals",
                 self.enclosing_frame_holds_locals != other.enclosing_frame_holds_locals,
+            ),
+            (
+                "whether the function returns a record",
+                self.returns_record != other.returns_record,
             ),
             ("the state", self != other),
         ];
@@ -10776,6 +10958,7 @@ impl ExecutionState {
             }
             && self.next_local_lifetime == other.next_local_lifetime
             && self.enclosing_frame_holds_locals == other.enclosing_frame_holds_locals
+            && self.returns_record == other.returns_record
     }
 
     /// Check restoration at a proof-only join. Compare the resource
@@ -15079,6 +15262,60 @@ mod cell_label_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+    }
+
+    #[test]
+    fn a_retired_record_of_unknown_size_is_the_object_its_declaration_owns() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let layout = LayoutSize::Of(crate::kernel::SymbolicLayoutName::intern(
+            "RetiredGenericRecord",
+            vec![("byte".into(), ProgramType::UInt8)],
+        ));
+        for size in [layout, LayoutSize::Bytes(12)] {
+            let slot = SymbolicMemory::local_pointer("retired_record");
+            let memory = SymbolicMemory::new().with_block(slot.base.clone(), size);
+            assert_eq!(
+                memory.automatic_owner_range(&slot),
+                Some(MemoryRange::object(slot.clone(), size))
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_owner_of_a_symbolic_aggregate_must_cover_its_exact_layout() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = SymbolicMemory::local_pointer("local_symbolic_owner");
+        let layout = LayoutSize::Of(crate::kernel::SymbolicLayoutName::intern(
+            "LocalStorageOwner",
+            vec![("byte".into(), ProgramType::UInt8)],
+        ));
+        let memory = SymbolicMemory::new().with_block(base.base.clone(), layout);
+        let range = memory.automatic_owner_range(&base).unwrap();
+        let declared = MemoryRange::object(base.clone(), layout);
+        let mut state = ExecutionState::new();
+        state.set_memory(memory);
+        let end = |state: &mut ExecutionState| {
+            crate::kernel::eval::retire_automatic_storage_owner(
+                state,
+                &"aggregate",
+                &range,
+                &PureFactContext::new(),
+            )
+        };
+        let piece = MemoryRange::access(base, ProgramType::UInt8);
+        state.resources =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(piece));
+        assert!(matches!(
+            end(&mut state),
+            Err(RuntimeError::AutomaticStorageOwnerMissing { .. })
+        ));
+        state.resources =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(declared));
+        end(&mut state).unwrap();
+        assert!(matches!(
+            end(&mut state),
+            Err(RuntimeError::AutomaticStorageOwnerMissing { .. })
+        ));
     }
 
     #[test]

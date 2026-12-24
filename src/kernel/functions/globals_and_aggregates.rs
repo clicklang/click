@@ -1,5 +1,6 @@
 //! Program storage at function entry and aggregate values: static and global initialization, symbolic materialization of arrays and aggregate fields, zero initialization, and checked aggregate copies.
 
+use super::call_initialization::aggregate_copy_meets_unwritten_storage;
 use super::*;
 
 fn bind_array_object(
@@ -769,8 +770,9 @@ pub(super) fn local_view_range_within_block(range: &MemoryRange, memory: &Symbol
 }
 
 /// Refuses reading the struct at `source` for a by-value copy, as an ordinary
-/// struct assignment does: outside the subobject the pointer designates, or
-/// without permission to read a member.
+/// struct assignment does: outside the subobject the pointer designates,
+/// without permission to read a member, or where the facts place a member in
+/// storage nothing wrote.
 fn aggregate_read_refusal(
     state: &ExecutionState,
     source: &Pointer,
@@ -787,12 +789,28 @@ fn aggregate_read_refusal(
     ) {
         return Some(FunctionOutcome::UndefinedBehavior(refusal));
     }
-    crate::kernel::eval::missing_aggregate_copy_read_resource(state, source, layout, assumptions)
-        .map(|resource| {
-            FunctionOutcome::RuntimeError(RuntimeError::MissingResource {
+    if let Some(resource) = crate::kernel::eval::missing_aggregate_copy_read_resource(
+        state,
+        source,
+        layout,
+        assumptions,
+    ) {
+        return Some(FunctionOutcome::RuntimeError(
+            RuntimeError::MissingResource {
                 resource: Box::new(resource),
-            })
-        })
+            },
+        ));
+    }
+    aggregate_copy_meets_unwritten_storage(
+        state.memory(),
+        state.path_link(),
+        source.address(),
+        layout,
+        assumptions,
+    )
+    .then_some(FunctionOutcome::UndefinedBehavior(
+        UndefinedBehavior::UninitializedRead,
+    ))
 }
 
 /// Check the read a `return` of a struct value makes before its copy into the
@@ -1073,6 +1091,56 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
     )
 }
 
+/// Record as written each member of `source` that a fact, such as a callee's
+/// `ensures defined(p->x)`, says is `defined` in `memory` at `site`. The copy
+/// then carries the member's value, as it does for one this function wrote.
+///
+/// This relies on written bytes staying written: a fact is held only for the
+/// memory it names, and a call that may give storage back unwritten ends it.
+pub(super) fn record_defined_members(
+    mut memory: SymbolicMemory,
+    site: &ProgramPoint,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> SymbolicMemory {
+    if !assumptions.has_memory_read_defined_facts() {
+        return memory;
+    }
+    // The facts are about the memory the copy reads, not one with marks.
+    let read = memory.clone();
+    for field in layout.fields() {
+        let Some((element, count)) = aggregate_copy_elements(field.program_type()) else {
+            continue;
+        };
+        let (start, width) = (
+            source.offset_by_layout(field.offset()),
+            element.byte_width(),
+        );
+        // A written member needs no fact, and a large array is decided by its
+        // initialization record alone, as for a call's inputs.
+        if count > super::call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT
+            || read.has_initialized_bytes_under(&start, width * count, &PureFactContext::new())
+        {
+            continue;
+        }
+        for index in 0..count {
+            let member = start.offset_by_bytes(index * width);
+            if uninitialized_aggregate_copy_source_cell(&read, &member, element)
+                && assumptions.has_memory_read_defined_evidence(
+                    &read,
+                    site.path_link(),
+                    &member,
+                    element,
+                )
+            {
+                memory = memory.with_initialized_object(&member, width);
+            }
+        }
+    }
+    memory
+}
+
 fn copy_aggregate_fields_checked_from(
     memory: SymbolicMemory,
     site: &ProgramPoint,
@@ -1091,7 +1159,16 @@ fn copy_aggregate_fields_checked_from(
             layout.fields(),
         );
     }
-    if aggregate_copy_reads_uninitialized(&memory, source, layout) {
+    let memory = record_defined_members(memory, site, source, layout, assumptions);
+    if aggregate_copy_reads_uninitialized(&memory, source, layout)
+        || aggregate_copy_meets_unwritten_storage(
+            &memory,
+            site.path_link(),
+            source,
+            layout,
+            assumptions,
+        )
+    {
         return Err(UndefinedBehavior::UninitializedRead);
     }
     Ok(copy_aggregate_fields_from(

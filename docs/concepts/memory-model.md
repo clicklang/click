@@ -250,7 +250,17 @@ type.
 
 C pointer comparisons state only integer address equality. Equal addresses do
 not make equal pointer values or transfer bounds: one object's one-past address
-can coincide with another object's first element. Comparison with null is exact;
+can coincide with another object's first element. Nor do equal addresses give
+equal contents: after `if (p == q)`, facts about `*p` say nothing about `*q`.
+Where a proof needs that, and the two addresses are equal only when `p` and `q`
+are one pointer, say so in the contract. The C comparison then gives `p == q`:
+
+<!-- verified-example: mdtests/equal_pointers_give_equal_contents.md -->
+```click
+requires p == q or address(p) != address(q);
+```
+
+Comparison with null is exact;
 null converts to integer zero, and a 64-bit word proven zero converts to the
 canonical null pointer, including after clearing tag bits.
 
@@ -297,7 +307,8 @@ holds when the address of `p` is a multiple of `n`; Click derives it from a
 local (its type's alignment), or from an explicit contract or resource fact,
 and it propagates through constant byte displacements. A block that a contract
 `allocates` has only the alignment that contract states. See the language
-reference for the proposition.
+reference for the proposition. An ordinary C load or store does not ask for
+this evidence, so a misaligned one is not refused.
 
 For `int32**` and `uint8**`, pointer arithmetic advances by the eight-byte
 ABI width of each pointer-valued cell.
@@ -336,7 +347,7 @@ through it is what is refused then. Element coordinates are compared with
 the range's own element width, so a byte pointer into an `int32` range is
 not bounded by that range.
 
-Pointers into distinct objects compare unequal under `==` and `!=`, with one
+Pointers into distinct live objects compare unequal under `==` and `!=`, with one
 exception. C11 6.5.9p6 lets a pointer one past the end of an object equal
 the start of a different object when the implementation happens to place
 the second directly after the first, and the kernel does not model object
@@ -348,6 +359,31 @@ refused path beside the comparison. Two objects' starts, two pointers into one
 object, and comparisons with null are decided as before. The kernel's
 objects are nonempty, so a pointer at its object's start is never taken for
 its end.
+
+Distinct objects have distinct addresses only while both are live. An address
+outlives its object, whose storage a later object may reuse. So `==` between
+pointers into distinct objects is decided unequal when each object is shown to
+be live at the comparison: a global, a local or allocation that has not ended,
+or memory the function holds through `owns` or `views`. Otherwise both branches
+are checked. A parameter compared with a local or a new allocation needs
+`views p[0..1]` or ownership in the contract. Integer addresses (`uintptr_t`)
+follow the same rule, and each must also be known to lie inside its object: one
+past the end of an object may be the start of another. Saved words with tag bits
+are never decided from the objects.
+
+A block a call returns under `allocates(result, n)` may be empty when the
+contract allows `n == 0`, and an empty block may share another's address. Such a
+block needs a byte shown at the comparison too: a readable first cell, or a size
+the facts there show positive, such as `requires n >= 1`
+(`mdtests/live_blocks_the_caller_knows_are_nonempty_differ.md`).
+
+Three true claims about integer addresses of different objects have no known
+proof:
+
+- Two saved addresses differ, when they are compared after both blocks were
+  freed. A comparison made while both are live is decided.
+- `(uintptr_t)a + k != (uintptr_t)b + k`, the same offset added to both.
+- Tagged addresses differ, such as `((uintptr_t)&x | 1) != ((uintptr_t)&y | 1)`.
 
 ## Byte view of integer cells
 
@@ -704,11 +740,26 @@ The current `p` argument carries post-state memory. The `old(p)` argument
 carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
 
+Every read in a predicate body uses the state of the pointer it starts from.
+In `kept(old(p), p)` with the body `a->x == b->x`, `a->x` reads entry memory
+and `b->x` reads post-state memory
+(`mdtests/a_two_pointer_predicate_reads_each_field_in_its_own_state.md`).
+
 In such a predicate a `let` name for a pointer reads in that pointer's state:
 after `let c = b`, `c[0]` reads where `b[0]` does. A pointer of no known
 state, such as a match binding, a quantified pointer or a conditional whose
 branches are at different states, is refused there. Read through a parameter
 instead, or give every array at one state.
+
+A fact about a predicate that reads only its parameters' own blocks holds
+until one of those blocks is written. A body can also read other memory,
+through a loaded pointer such as `p[0][0]` or a cast of a `void*` parameter.
+A fact about such a predicate names the whole state, so any later write ends
+it at the current state; `P(at(point, p))` still names the earlier one
+(`mdtests/a_predicate_through_a_loaded_pointer_holds_where_it_was_proved.md`).
+When no parameter can carry a state, as when the only one is a `void*`, the
+predicate reads the state it is written in
+(`mdtests/a_predicate_over_a_void_pointer_alone_reads_the_current_state.md`).
 
 Freeing an allocation ends its lifetime only in the current and later states. A load
 inside `old(...)` remains a historical entry-state value. A proof term's load is

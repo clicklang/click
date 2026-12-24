@@ -69,6 +69,7 @@ pub(super) fn prepare(
         record_spellings,
         cpp_record_paths,
         overload_paths,
+        rust_enums: Default::default(),
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
         cpp_virtual_methods: import
@@ -404,6 +405,7 @@ fn prepare_functions(
                 });
             let mut imported = function_interface(source, kernel, layouts)?;
             imported.cpp_declaration = Some(source.declaration_id.as_str().into());
+            imported.cpp_link_symbol = source.link_symbol.as_deref().map(Into::into);
             imported.interface_only = source.external && import.assumes(&source.path);
             if imported.prelowered_kernel_function().is_some() {
                 imported.opaque_exception_constructor = opaque_exception_constructor;
@@ -413,6 +415,7 @@ fn prepare_functions(
             }
             Ok(imported
                 .with_pure_cpp_override(pure_override)
+                .with_pure_virtual(source.is_pure_virtual())
                 .with_generic_instance(generic)
                 .with_trait_interface(interface)
                 .with_read_only_contract(observers.contains(&source.declaration_id))

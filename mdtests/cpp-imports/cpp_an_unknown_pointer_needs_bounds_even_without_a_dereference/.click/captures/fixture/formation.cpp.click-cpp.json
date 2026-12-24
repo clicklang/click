@@ -92,6 +92,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5probePi",
       "name": "probe",
       "parameter_type_spellings": [
         "int *"

@@ -206,6 +206,7 @@ pub(in crate::kernel) use shared::transport_node as rebuild_transported_machine_
 use super::fact_reasoning::exactly_available_fact;
 use super::{PropositionObligation, PureFactStore};
 use crate::kernel::CompareRelation;
+use crate::kernel::machine_integer::modular;
 #[cfg(test)]
 use crate::kernel::test_terms as roots;
 use crate::kernel::*;
@@ -546,28 +547,22 @@ fn rewrite_with_admitted_equality(
         && condition.operand_view().is_integer_comparison()
     {
         // A residue projection requires every machine observation in the
-        // equality to have the target width, so 32-bit and 64-bit projections
-        // are mutually exclusive: stop after the matching width.
-        for width in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
-            if let Some(wrapped) = crate::kernel::machine_integer::modular::wrapped_equality_at(
-                width,
-                condition.producer_view(),
-                *truth,
-            ) {
-                let replacement = (width == MachineIntegerType::UInt32)
-                    .then(|| {
-                        crate::kernel::machine_integer::modular::word32_rewrite_replacement(
-                            condition.producer_view(),
-                            *truth,
-                        )
-                    })
-                    .flatten();
+        // equality to have the target width. Projections at distinct
+        // widths are mutually exclusive, so stop at the matching width.
+        for width in [
+            MachineIntegerType::UInt32,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt128,
+        ] {
+            if let Some((wrapped, written)) =
+                modular::rewrite_equality_at(width, condition.producer_view(), *truth)
+            {
                 if let Ok(rewritten) = rewrite_with_admitted_equality_reading(
                     goal,
                     &Proposition::condition_is(wrapped, true),
                     Some(ProjectedEquality {
                         original: equality,
-                        replacement: replacement.as_ref(),
+                        written: &written,
                     }),
                 ) {
                     return Ok(rewritten);
@@ -735,7 +730,7 @@ fn native_comparison_may_observe_as(
 #[derive(Clone, Copy)]
 struct ProjectedEquality<'a> {
     original: &'a Proposition,
-    replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
+    written: &'a modular::WrittenWords,
 }
 
 // A projected residue equality substitutes words inside machine expressions,
@@ -965,7 +960,7 @@ fn rewrite_equality_occurrences(
                         });
                     let selected = reading.as_ref().unwrap_or(atomic);
                     let rewritten = if let Some(projection) = projected {
-                        rewrite_atomic_by_word_equality(selected, equality, projection.replacement)
+                        rewrite_atomic_by_word_equality(selected, equality, projection.written)
                     } else {
                         rewrite_atomic_proposition_by_exact_equality(selected, equality)
                     };
@@ -1496,7 +1491,7 @@ fn rewrite_offset_term(
 fn rewrite_atomic_by_word_equality(
     goal: &Proposition,
     equality: &Proposition,
-    replacement: Option<&(MachineIntegerType, KernelTerm)>,
+    written: &modular::WrittenWords,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     let Proposition::ConditionIs(condition, true) = equality else {
         unreachable!("projected equality");
@@ -1521,9 +1516,12 @@ fn rewrite_atomic_by_word_equality(
     };
     let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(
         &source,
-        replacement.map_or(&cited, |(_, written)| written),
+        written
+            .replacement
+            .as_ref()
+            .map_or(&cited, |(_, root)| root),
     );
-    rewrite.preserve_written_bit_replacement(replacement);
+    rewrite.preserve_written_words(written);
     rewrite.enable_registered_load_resolution();
     let result = rewrite.proposition(goal);
     if rewrite.refusal().is_some() {
@@ -2359,6 +2357,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
     let rewrite_resource_term =
         |resource: &Resource| map_resource(resource, &rewrite_resource_leaf);
     let rewritten = match goal {
+        Proposition::Predicate { .. } => {
+            // Native equalities need the same argument substitution as a
+            // projected word equality. Keep the predicate's declared slots
+            // even when the comparison reads an unsigned word as signed.
+            let mut rewrite =
+                super::term_rewrite::TermRewrite::for_bits_checked(source, replacement);
+            let result = rewrite.proposition(goal);
+            if rewrite.refusal().is_some() {
+                return Err(AtomicRewriteRefusal::Refused(
+                    "`rewrite` cannot substitute this equality in the predicate arguments".into(),
+                ));
+            }
+            if !rewrite.replaced_anything() {
+                return Err(AtomicRewriteRefusal::Absent(
+                    "`rewrite` equality does not occur in the current goal".into(),
+                ));
+            }
+            return Ok(result);
+        }
         Proposition::Equal(Term::Sequence(_), Term::Sequence(_))
         | Proposition::SequenceMembership { .. } => {
             let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);
@@ -3646,6 +3663,56 @@ mod tests {
         let result = rewrite_with_admitted_equality(&goal, &cited).unwrap();
         assert_ne!(result, goal);
         assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn modular_rewrite_matches_native_and_comparison_operators_together() {
+        use MachineBinaryOp::{Add, Subtract};
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+        let _session = VerificationSession::enter();
+        for (ty, carrier) in [(UInt32, Int32), (Int64, UInt64)] {
+            let x = roots::machine_variable(ty, Variable(1007183));
+            let y = roots::machine_variable(ty, Variable(1007184));
+            let observed =
+                |root| IntegerTerm::from_machine(ty, MachineOperandView::Shared(root)).unwrap();
+            let cited = integer_equality(
+                IntegerTerm::subtract(observed(&x), IntegerTerm::constant_i64(1)),
+                observed(&y),
+            );
+            let facts = PureFactStore::default().with_fact(cited.clone());
+            let difference = |format| {
+                KernelTerm::machine_binary_shared(
+                    format,
+                    Subtract,
+                    [
+                        x.with_machine_observation_type(format),
+                        KernelTerm::machine_word(format, 1),
+                    ],
+                )
+                .with_machine_observation_type(ty)
+            };
+            let goal = |root| {
+                Proposition::condition_is(
+                    roots::conditions::compare(ty, CompareRelation::LessThan, &root, &x),
+                    true,
+                )
+            };
+            let sum = |a, b| KernelTerm::machine_binary_shared(ty, Add, [a, b]);
+            let both = goal(sum(difference(ty), difference(carrier)));
+            let rewritten = facts.check_equality_rewrite(&both, &cited).unwrap();
+            assert_eq!(rewritten.proposition(), &goal(sum(y.clone(), y)), "{ty:?}");
+
+            let one = KernelTerm::machine_word(ty, 1);
+            for other in [
+                sum(x.clone(), one.clone()),
+                KernelTerm::machine_binary_shared(ty, Subtract, [one, x.clone()]),
+            ] {
+                assert!(
+                    facts.check_equality_rewrite(&goal(other), &cited).is_err(),
+                    "{ty:?}"
+                );
+            }
+        }
     }
 
     #[test]

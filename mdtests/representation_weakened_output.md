@@ -15,6 +15,8 @@ int example(void) {
 ```click
 verifying "lost.c";
 void weak(uint8* d, const uint8* s, uint64 n) {
+    requires n == 0u64 implies d != 0;
+    requires n == 0u64 implies s != 0;
     views uninitialized(s[0..n]);
     owns uninitialized(d[0..n]);
     ensures true;

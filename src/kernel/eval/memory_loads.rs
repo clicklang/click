@@ -1982,16 +1982,48 @@ fn evaluate_retained_memory_load_case(
     // Construction storage remains unwritten under other possible pointer
     // spellings. Authority alone cannot enable the external-memory shortcut;
     // let ordinary alias resolution find actual writes first.
-    let allow_symbolic_external_load = has_external_read_resource
-        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
-            || purpose == LoadPurpose::Logical
-            || written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
+    // Only the address as spelled may close this route: an object the facts
+    // alone place under it is asked about below, as an obligation.
+    let bytes_are_written = || {
+        written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
             || assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
                 &pointer,
                 value_type,
-            ));
+            )
+    };
+    let allow_symbolic_external_load = has_external_read_resource
+        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+            || purpose == LoadPurpose::Logical
+            || bytes_are_written());
+    // Storage only the facts place under this address owes its writes here:
+    // the route above returns before the checks below.
+    if allow_symbolic_external_load
+        && purpose != LoadPurpose::Logical
+        && crate::kernel::functions::read_may_meet_unwritten_object(
+            memory,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+        && !bytes_are_written()
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            &pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
     // An ordinary external scalar fallback names the written state even
     // when the alias-resolution case is examining a projection of it.
     let reads_written_state = allow_symbolic_external_load
@@ -2494,9 +2526,26 @@ fn evaluate_retained_memory_load_case(
     // decided without the facts; the case past them, whose memory no longer
     // holds such a cell, is the one this asks about.
     if purpose != LoadPurpose::Logical
-        && memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
-        && !written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
-        && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
+        && ((memory.is_uninitialized_heap_address(&pointer, value_type.byte_width(), assumptions)
+            && !written.has_initialized_bytes_under(
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
+            && !assumptions.has_memory_read_defined_evidence(
+                written,
+                &read_point,
+                &pointer,
+                value_type,
+            ))
+            || crate::kernel::functions::read_meets_unwritten_storage_through_an_alias(
+                memory,
+                written,
+                &read_point,
+                &pointer,
+                value_type,
+                assumptions,
+            ))
         && !(branches_on_unresolved_aliases
             && memory
                 .cells
@@ -3069,10 +3118,18 @@ fn finish_unresolved_load(
     }
 
     if purpose != LoadPurpose::Logical && !has_external_read_resource {
-        let point = read_point.clone();
+        // Alias resolution may have discarded disjoint cells (such as
+        // another field of this record). A validity query checks liveness
+        // at the requested state, the same one it checks for initialization.
+        // The reduced cache only determines the read's value.
+        let access = if purpose == LoadPurpose::Validity {
+            written
+        } else {
+            memory
+        };
         let proposition = Proposition::memory_loadable(
-            memory,
-            point,
+            access,
+            read_point.clone(),
             pointer.clone(),
             crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
             false,
@@ -3115,7 +3172,12 @@ fn finish_unresolved_load(
     // its bound first, and only a read inside it for unwritten bytes.
     if purpose != LoadPurpose::Logical
         && ((pointer.base.is_local_block() && memory.has_block(&pointer.base))
-            || memory.may_read_uninitialized_object(pointer, value_type.byte_width()))
+            || crate::kernel::functions::read_may_meet_unwritten_object(
+                memory,
+                pointer,
+                value_type.byte_width(),
+                assumptions,
+            ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
     {
@@ -5434,7 +5496,9 @@ fn call_kept_read_source_point(
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = point.seen_memory().derivation()?;
+    let derivation = point
+        .path_link()
+        .recorded_call_havoc(&point.seen_memory())?;
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),
@@ -9494,6 +9558,41 @@ mod tests {
             .for_exact_read();
         let read = StoredConditionTerm::boolean_cell_read(byte, cell);
         assert!(read_over_write_boolean(read.producer_view()).is_none());
+    }
+
+    #[test]
+    fn an_enum_slot_keeps_its_validity_when_a_neighbor_is_projected_out() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = Address::symbolic(Variable(982221));
+        let ty = ProgramType::Parameter(crate::kernel::TypeParameterName::of(
+            &crate::kernel::AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+                "indexed_read_tests::Slot".into(),
+                vec![],
+            )),
+        ));
+        let bytes = ty.byte_width();
+        let memory = SymbolicMemory::new().store(
+            slot.offset_by_bytes(bytes),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(1)),
+        );
+        let point = crate::kernel::program_point::PathLink::lookup_key();
+        let valid = |memory: &SymbolicMemory| {
+            PureFactContext::new()
+                .assume_proposition(Proposition::memory_loadable(
+                    memory,
+                    point.clone(),
+                    slot.clone(),
+                    bytes.into(),
+                    false,
+                ))
+                .proves_memory_read_defined(memory, &point, &slot, ty)
+        };
+        // A live slot alone or a prefix of its bytes is insufficient.
+        assert!(!valid(&memory));
+        assert!(!valid(
+            &memory.clone().with_initialized_object(&slot, bytes - 1)
+        ));
+        assert!(valid(&memory.with_initialized_object(&slot, bytes)));
     }
 
     #[test]

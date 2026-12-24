@@ -1897,20 +1897,23 @@ directory with its toolchain.
 
 ## Width-uniformity fixture
 
-`src/surface/tests/width_uniformity.rs` states each machine-integer lemma
-family of `library/integer.click` (comparison bridges, order laws, the
-range, in-range sum, difference and product identities, increment and
-predecessor forms, definedness forms, the round trip) at every format in
-`machine_integer::FORMATS` and proves it by the omitted proof, with no
-`import click::integer`, so no library lemma is in scope. It is the
+`src/surface/tests/width_uniformity.rs` checks the comparison bridges,
+order laws, range, in-range sum, difference and product identities,
+increment and predecessor forms, definedness forms and the round trip
+at every applicable format in `machine_integer::FORMATS`. The omitted
+proof checks each statement with no library lemma in scope. This is the
 surface counterpart of the kernel's per-format matrix
-(`src/kernel/machine_integer/matrix_tests.rs`), and it replaces a generic
-`T: intn` library mechanism (maintainer, 2026-11-09). Statements are honest
-at each format: in-range identities take Integer-range premises, never
-`defined`; arithmetic is written `let r: T = a + b;`, the native operator
-at `T` (inside `to_integer(...)` an 8- or 16-bit sum is C's promoted `int32`
-sum); `defined(...)` families apply only where
-`representation::files_definedness` holds (`int32`, `int64`).
+(`src/kernel/machine_integer/matrix_tests.rs`).
+
+The gate separately checks the unsigned laws in `library/integer.click`
+once with a rigid `T: uintn`. The matrix tests check how operations reach
+each format. They cannot justify a generic theorem.
+
+In-range identities in the matrix use Integer bounds. The binding
+`let r: T = a + b;` selects arithmetic at `T`. Inside `to_integer(...)`
+an unannotated 8- or 16-bit sum uses C's promoted `int32` addition.
+The `defined(...)` families apply where `representation::files_definedness`
+holds (`int32`, `int64`).
 
 Each family/format pair is proved or excluded with a reason (`Exclusion`).
 The gate runs `every_format_is_tested_and_family_names_are_unique`, which
@@ -2191,8 +2194,8 @@ functions whose baseline result is reused, and bounded reasons. Click compares
 parsed C bodies, imported layouts, Click contracts, and proofs, so comments and
 formatting do not invalidate results. A changed function selects its transitive
 callers; the native verifier checks that set and its callees in one transaction.
-Changes to shared predicates, pure functions, resources, or theorems select the
-whole sidecar.
+Changes to shared predicates, pure functions, resources, theorems, or struct
+sizes select the whole sidecar.
 
 A different verifier executable (which includes its parser, kernel, proof
 engine, builtins, and embedded standard library), a missing or corrupt marker,

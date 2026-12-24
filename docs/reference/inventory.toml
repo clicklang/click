@@ -647,6 +647,10 @@ id = "language.word.check_termination_callbacks"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.check_uintn"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.decreases"
 path = "reference/language/grammar.md#word-index"
 
@@ -1007,6 +1011,10 @@ path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.uninitialized"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.uintn"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
@@ -1386,6 +1394,10 @@ id = "tactic.check_termination_callbacks"
 path = "reference/tactics/index.md#termination-checks"
 
 [[item]]
+id = "tactic.check_uintn"
+path = "reference/tactics/index.md#unsigned-comparisons"
+
+[[item]]
 id = "tactic.close"
 path = "reference/tactics/index.md#proposition-reasoning"
 
@@ -1609,6 +1621,10 @@ path = "reference/tactics/index.md#termination-checks"
 [[item]]
 id = "tactic-form.check-termination-callbacks"
 path = "reference/tactics/index.md#termination-checks"
+
+[[item]]
+id = "tactic-form.check-uintn"
+path = "reference/tactics/index.md#unsigned-comparisons"
 
 [[item]]
 id = "tactic-form.close"
@@ -2114,6 +2130,38 @@ path = "reference/cli/audit.md#checks"
 [[item]]
 id = "cli.behavior.audit.check.performance"
 path = "reference/cli/audit.md#checks"
+
+[[item]]
+id = "library.function.integer::bits"
+path = "reference/library/index.md#integerbits"
+
+[[item]]
+id = "library.function.integer::modulus"
+path = "reference/library/index.md#integermodulus"
+
+[[item]]
+id = "library.function.integer::max"
+path = "reference/library/index.md#integermax"
+
+[[item]]
+id = "library.function.integer::from_integer"
+path = "reference/library/index.md#integerfrom_integer"
+
+[[item]]
+id = "library.function.integer::wrapping_from"
+path = "reference/library/index.md#integerwrapping_from"
+
+[[item]]
+id = "library.function.integer::wrapping_add"
+path = "reference/library/index.md#integerwrapping_add"
+
+[[item]]
+id = "library.function.integer::wrapping_sub"
+path = "reference/library/index.md#integerwrapping_sub"
+
+[[item]]
+id = "library.function.integer::wrapping_mul"
+path = "reference/library/index.md#integerwrapping_mul"
 
 [[item]]
 id = "library.function.integer::uint32_wrapping_add"
@@ -5602,6 +5650,130 @@ id = "library.theorem.integer::nonnegative_quotient_shift"
 path = "reference/library/index.md#integernonnegative_quotient_shift"
 
 [[item]]
+id = "library.theorem.integer::add_sub_cancel"
+path = "reference/library/index.md#integeradd_sub_cancel"
+
+[[item]]
+id = "library.theorem.integer::add_distinct"
+path = "reference/library/index.md#integeradd_distinct"
+
+[[item]]
+id = "library.theorem.integer::increment_gt"
+path = "reference/library/index.md#integerincrement_gt"
+
+[[item]]
+id = "library.theorem.integer::add_to_integer"
+path = "reference/library/index.md#integeradd_to_integer"
+
+[[item]]
+id = "library.theorem.integer::add_with_carry"
+path = "reference/library/index.md#integeradd_with_carry"
+
+[[item]]
+id = "library.theorem.integer::carry_of_add_lt"
+path = "reference/library/index.md#integercarry_of_add_lt"
+
+[[item]]
+id = "library.theorem.integer::subtract_to_integer"
+path = "reference/library/index.md#integersubtract_to_integer"
+
+[[item]]
+id = "library.theorem.integer::subtract_with_borrow"
+path = "reference/library/index.md#integersubtract_with_borrow"
+
+[[item]]
+id = "library.theorem.integer::multiply_to_integer"
+path = "reference/library/index.md#integermultiply_to_integer"
+
+[[item]]
+id = "library.theorem.integer::difference_decreases_after_increment"
+path = "reference/library/index.md#integerdifference_decreases_after_increment"
+
+[[item]]
+id = "library.theorem.integer::and_commute"
+path = "reference/library/index.md#integerand_commute"
+
+[[item]]
+id = "library.theorem.integer::and_associate"
+path = "reference/library/index.md#integerand_associate"
+
+[[item]]
+id = "library.theorem.integer::or_commute"
+path = "reference/library/index.md#integeror_commute"
+
+[[item]]
+id = "library.theorem.integer::and_or"
+path = "reference/library/index.md#integerand_or"
+
+[[item]]
+id = "library.theorem.integer::or_disjoint"
+path = "reference/library/index.md#integeror_disjoint"
+
+[[item]]
+id = "library.theorem.integer::mask_keep"
+path = "reference/library/index.md#integermask_keep"
+
+[[item]]
+id = "library.theorem.integer::xor_cancel"
+path = "reference/library/index.md#integerxor_cancel"
+
+[[item]]
+id = "library.theorem.integer::complement_to_integer"
+path = "reference/library/index.md#integercomplement_to_integer"
+
+[[item]]
+id = "library.theorem.integer::shift_zero"
+path = "reference/library/index.md#integershift_zero"
+
+[[item]]
+id = "library.theorem.integer::shift_left_mul"
+path = "reference/library/index.md#integershift_left_mul"
+
+[[item]]
+id = "library.theorem.integer::shift_right_div"
+path = "reference/library/index.md#integershift_right_div"
+
+[[item]]
+id = "library.theorem.integer::shift_right_le"
+path = "reference/library/index.md#integershift_right_le"
+
+[[item]]
+id = "library.theorem.integer::quotient_remainder"
+path = "reference/library/index.md#integerquotient_remainder"
+
+[[item]]
+id = "library.theorem.integer::and_zero"
+path = "reference/library/index.md#integerand_zero"
+
+[[item]]
+id = "library.theorem.integer::or_zero"
+path = "reference/library/index.md#integeror_zero"
+
+[[item]]
+id = "library.theorem.integer::mask_subset"
+path = "reference/library/index.md#integermask_subset"
+
+[[item]]
+id = "library.theorem.integer::mask_add_clear"
+path = "reference/library/index.md#integermask_add_clear"
+
+[[item]]
+id = "library.theorem.integer::or_masked"
+path = "reference/library/index.md#integeror_masked"
+
+[[item]]
+id = "library.theorem.integer::divide_to_integer"
+path = "reference/library/index.md#integerdivide_to_integer"
+
+[[item]]
+id = "library.theorem.integer::remainder_to_integer"
+path = "reference/library/index.md#integerremainder_to_integer"
+
+[[item]]
+id = "library.theorem.integer::shift_left_exact"
+path = "reference/library/index.md#integershift_left_exact"
+
+[[item]]
 id = "library.theorem.integer::uint64_and_commute"
 path = "reference/library/index.md#integeruint64_and_commute"
 
@@ -6068,6 +6240,26 @@ path = "reference/library/index.md#integeruint32_shift_left_exact"
 [[item]]
 id = "library.theorem.integer::uint64_shift_left_exact"
 path = "reference/library/index.md#integeruint64_shift_left_exact"
+
+[[item]]
+id = "library.theorem.integer::uint64_large_is_negative"
+path = "reference/library/index.md#integeruint64_large_is_negative"
+
+[[item]]
+id = "library.theorem.integer::uint64_nonnegative_signed_bound"
+path = "reference/library/index.md#integeruint64_nonnegative_signed_bound"
+
+[[item]]
+id = "library.theorem.integer::uint64_signed_step"
+path = "reference/library/index.md#integeruint64_signed_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_subtract_sum"
+path = "reference/library/index.md#integeruint64_subtract_sum"
+
+[[item]]
+id = "library.theorem.integer::uint8_pointer_distance_after_step"
+path = "reference/library/index.md#integeruint8_pointer_distance_after_step"
 
 [[item]]
 id = "library.type.CArgType"

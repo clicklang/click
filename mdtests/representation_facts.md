@@ -43,6 +43,8 @@ theorem same_snapshot(a: Representation, b: Representation, c: Representation) {
 }
 
 void observe(uint8* d, const uint8* s, uint64 n) {
+    requires n == 0u64 implies d != 0;
+    requires n == 0u64 implies s != 0;
     views uninitialized(s[0..n]);
     owns uninitialized(d[0..n]);
     ensures true;
@@ -54,6 +56,8 @@ void observe(uint8* d, const uint8* s, uint64 n) {
 }
 
 uint64 copy_size(uint8* d, const uint8* s, uint64 n) {
+    requires n == 0u64 implies d != 0;
+    requires n == 0u64 implies s != 0;
     views s[0..n];
     owns uninitialized(d[0..n]);
     ensures result == n;
@@ -61,6 +65,8 @@ uint64 copy_size(uint8* d, const uint8* s, uint64 n) {
 }
 
 void checked(uint8* d, const uint8* s, uint64 n) {
+    requires n == 0u64 implies d != 0;
+    requires n == 0u64 implies s != 0;
     views uninitialized(s[0..n]);
     requires forall (k: uint64) { 0u64 <= k and k < n implies defined(s[k]) };
     owns uninitialized(d[0..n]);

@@ -38,7 +38,7 @@ builder or establish that all external inputs were tracked.
 | Smart planning and proof search | No | Part of `src/surface` | `src/surface/planning`, `src/surface/proof/smart_*` |
 | C front end and target model | Yes | 29,000 lines of Rust | `src/languages/c` |
 | C++ and Rust import, with their pinned external front ends | Yes, for those languages | 11,000 and 8,000 lines of Rust, plus a 4,500-line C++ exporter | `src/languages/cpp`, `src/languages/rust`, `tools/cpp-exporter` |
-| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 238 theorems, 41 of them kernel standard, in 8,242 lines | `library/` |
+| Click library theorems | `verify_standard_library` checks proofs and matches kernel standard declarations to the statements issued by trusted kernel builders. Callers apply the checked statements directly. | 310 theorems, 39 of them kernel standard, in 8,500 lines | `library/` |
 | Library interfaces: contracts for code Click does not verify | Yes: assumptions | Eight families, each reported by `click verify` ([Library interfaces](#library-interfaces)) | `library/c/`, `src/languages/c/`, `src/languages/cpp/standard_library.rs`, `src/languages/rust/standard_library.rs`, your sidecars |
 | CLI rendering and profiling | No: they do not decide validity | 9,500 lines of Rust | `src/bin` |
 
@@ -132,11 +132,11 @@ call to one is checked against its [library interface](#library-interfaces). See
 
 ## The Click library
 
-The `library/` modules declare 238 theorems. `verify_standard_library`
+The built-in Click modules declare 310 theorems. `verify_standard_library`
 checks each one, in one of two ways; the gate runs it
 (`standard_library_theorems_are_proved_by_their_own_entry_point`):
 
-- **197 are proved.** Their written or default proofs are checked like any
+- **271 are proved.** Their written or default proofs are checked like any
   other proof. They include the `int32` increment, predecessor, order and
   definedness lemmas, the in-range `+` and `-` observation laws at `int32`,
   `int64`, `uint32` and `uint64`, the `uint32` and `uint64` product laws,
@@ -147,23 +147,37 @@ checks each one, in one of two ways; the gate runs it
   lemmas (`u32::multiply_to_integer`), each with a pinned proof of explicit
   steps (`close()` and
   `apply` of earlier library theorems).
-- **41 are kernel standard theorems.** They have no proof. The check is
+- **39 are kernel standard theorems.** They have no proof. The check is
   only that the declaration's parameters, premises and conclusion match the
   proposition a Rust kernel builder constructs (`prove_*`, mostly in
   `src/kernel/api.rs`); the theorem is then recorded as an axiom
   (`verify_kernel_standard_theorem_axiom` in
   `src/surface/proof/pure_theorems.rs`; `is_kernel_standard_theorem_name`
   lists them). Their soundness rests on those builders, which are part of the
-  trusted kernel. They are 13 machine-integer laws in `integer.click`
-  (`int32_remainder_to_integer`; the `uint32` and `uint64` divide and
-  remainder laws; 16-bit packing; and the
-  `uint32_from_le_bytes` byte layout), 7 Integer truncation laws, 6 `Nat`
-  conversion laws and 15 separation laws. `separation::separate_elements` and
+  trusted kernel. They include 9 machine-integer laws in `integer.click`
+  (`int32_remainder_to_integer`, 16-bit packing and `uint32_from_le_bytes`),
+  7 Integer truncation laws, 6 `Nat`
+  conversion laws and 17 separation laws. `separation::separate_elements` and
   `separation::distinct_elements` are generic over their index type, which
   has no rigid C form, so each is checked at each index type its builder
   admits: `int32`, `int64` and `uint64`. `distinct_elements` concludes
-  `&p[i] != &p[j]` from `i != j` over the exact scaled offsets that memory
-  resolution already reads as equal exactly when the indices are.
+  `&p[i] != &p[j]` from `i != j` over exact scaled offsets, and an address is its
+  offset modulo 2^64, so both laws also require the two elements to lie within
+  one 2^64-byte span. Their `sizeof(T)` is each use's own element size, which
+  the builder's width is too.
+
+For `T: uintn`, the kernel interprets the five bodyless unsigned queries
+and conversions from `library/integer.click`, mathematical observation
+and the word operators at a single rigid parameter. The interpretation
+is the interval of integers from zero through M − 1, with M = 2^W for
+the type's width W. The rules in
+`src/kernel/proof/fact_reasoning/uintn.rs` compare integer polynomials
+modulo M and use the canonical interval for exact comparisons. They can
+split one sum or difference into its two carry or borrow cases. They
+never cancel a coefficient modulo M. An exact conversion carries both
+range obligations. The kernel checks these steps in the generic proof,
+independently of the concrete uses of the declaration. Specialization
+uses ordinary machine expressions and the concrete modulus.
 
 Ordinary verification then applies every library theorem as a dependency
 without re-checking it, except that a C proof that cites an `int32` library
@@ -171,7 +185,7 @@ theorem certification consumes checks that theorem once. A proved library
 theorem is trusted to the extent that the check of its proof is; a kernel
 standard theorem is trusted to the extent that its builder is.
 
-The library also declares 159 `axiom`s, which are trusted, not proved.
+The library also declares 166 trusted `axiom`s.
 Seven are the laws of the primitive type `Vec<T>` in
 `library/rust/vec.click`, which relate its bodyless operations `vec::len`,
 `vec::get`, `vec::push` and `vec::set`
@@ -179,10 +193,7 @@ Seven are the laws of the primitive type `Vec<T>` in
 sequences of fewer than 2^64 values satisfy them all, so they are consistent.
 Rust's iterators need none: the importer holds a slice iterator as the
 slice it still covers and a `chunks_exact` iterator as its own fields, and
-runs `core`'s code over them. Another is `integer::uint32_difference_decreases_after_increment`: under
-`value < bound`, `(0 - value) + (bound - 1)` is below `(0 - value) + bound`
-as integers, because neither `bound - value` nor `(bound - 1) - value`
-wraps.
+runs `core`'s code over them.
 
 `separation::viewable_offset_nonnull` states C11 6.3.2.3p3 for viewed
 memory: an address from the start of a nonempty viewable range through one
@@ -192,12 +203,12 @@ past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
 
-The unsigned address-word library adds twenty-one elementary word axioms and thirty
+The unsigned address-word library adds twelve elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
 `uint64` indices). They state bitwise identities, guarded low/high mask laws and C's
 unsigned shifts over wrapping `uint32` and `uint64` arithmetic, and the element-width scaling of an address. One byte-pointer distance axiom,
 `integer::uint8_pointer_distance_of_offset_uint64`, states that `q - p` is
-`k` when `q == p + k` for non-null pointers within one allocation and `k` fits
+defined and is `k` when `q == p + k` for non-null pointers within one allocation and `k` fits
 in `ptrdiff_t` (C11 6.5.6p9).
 Native additions on their right sides are explicitly cast to `uint64`;
 these laws do not assert an unbounded Integer sum. The parsed word declarations
@@ -205,6 +216,25 @@ are checked by an independent modular arithmetic oracle at small values,
 high bits, mask boundaries and wrapping endpoints. The neutral-bit and
 alignment-weakening helpers are proved. Applications keep the exact alignment
 and mask guards; no axiom grants memory access or changes a read's identity.
+
+`integer::add_distinct` and `integer::add_sub_cancel` have generic
+proofs at `T: uintn`. The two original `uint64` declarations now apply
+these proofs. The `uint32` distance law likewise applies the generic
+`integer::difference_decreases_after_increment` after its strict-order
+requirement is met. The six width-specific wrapping functions still have
+their own one-step definitions.
+
+The generic bitwise checker evaluates a Boolean identity at an arbitrary
+bit position. Cited word equalities restrict the possible bit assignments
+at every position. Disequality cannot restrict one position. A sum can
+be treated as an OR when no assignment sets a bit in both operands,
+since induction from the low bit excludes carries. The `uint64`
+commutativity, associativity, distribution, disjoint OR and two masking
+laws now follow from generic proofs. For shifts the count must be below
+the width. Quotient and remainder rules cite a strictly positive divisor.
+The zero-divisor result in a specification remains opaque. Both
+`uint32` and `uint64` now use the generic proofs of quotient and
+remainder observations, removing four kernel theorem cases.
 
 One of those word axioms, `integer::uint64_and_bits`, defines `&` bit by bit:
 `to_integer(a & b)` is twice the `&` of the halved operands plus the product
@@ -350,15 +380,15 @@ proved. Each family is an assumption in the same sense:
 | C library | `C library` | `__errno_location` returns a nonnull pointer. `fabs`, `fabsf`, and `__builtin_isinf_sign` meet their floating-point contracts. | `library/c/errno.interface.click`, `library/c/math.interface.click` |
 | C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |
 | C library objects | `C library` | A linked library-provided scalar or pointer object has a stable value of its declared type | The C object's declaration in an imported `*.interface.click` |
-| Allocator | `allocator` | `malloc`, `calloc`, `realloc` and `free` behave as the kernel's allocation model: a fresh block or null, released once | Built in, as a language primitive: the C front end and the kernel (`allocation` resource), documented in [heap allocation](../reference/language/c.md#heap-allocation) |
+| Allocator | `allocator` | `malloc`, `calloc`, `realloc` and `free` behave as the kernel's allocation model: a fresh block or null, released once. The model does not record which allocator made a block, so releasing a C++ `new` block with `free`, or a `malloc` block with `delete`, is not refused | Built in, as a language primitive: the C front end and the kernel (`allocation` resource), documented in [heap allocation](../reference/language/c.md#heap-allocation) |
 | Formatted output | `C library` | One variadic `snprintf` contract ([formatted output](../reference/language/c.md#formatted-output)) | `library/c/snprintf.interface.click` and `library/c/stdio.click` |
 | Hosted standard output | `stdout`, `stdout_non_null` | The const stream handle and its non-null guarantee | `library/c/stdio.interface.click` |
 | Formatted stream output | `printf` | The `fprintf` transition on the hosted `stdout` stream | `library/c/printf.interface.click` |
 | Formatted stream output | `fprintf` | The same transition on the stream identified by the `FILE *` argument, for a format of ordinary characters, `%%`, and `%d`, `%i` and `%u` conversions with `0`, a width and `l`/`ll`, stated with `click::c::stdio`'s format functions | `library/c/fprintf.interface.click` |
 | C++ standard library | `C++ std` | The catalog contract of each `std::span`, `std::array`, `std::as_writable_bytes` and selected `std::vector` function an import calls, plus the C++ `memcpy` and `memcmp` interfaces, and the explicitly pinned opaque exception constructor in the `ios_failure` profile | `library/cpp/span.interface.click` (`std::span<T>` and static-extent `std::span<T, N>`), `library/cpp/span_state.click` (logical descriptor state), `library/cpp/span_state_contracts.interface.click` (logical copy construction and `empty()` for dynamic `std::span<int>`), `library/cpp/array.interface.click` (`std::array<T, N>`, its `const` and mutable overloads), and `library/cpp/as_writable_bytes.interface.click` (`std::as_writable_bytes<T, N>`), `library/cpp/vector.interface.click` and `library/cpp/vector_state.click` (logical descriptor, read-only queries, and const subscript of an existing byte vector), `library/cpp/memcmp.interface.click` (bounded byte comparison), `library/cpp/memcpy.interface.click` (byte copy through native `void*` parameters), and Click templates written out at each called element type and extent; `src/languages/cpp/standard_library.rs` keeps the standard-library name table |
-| Rust core library | `Rust core` | The contract of each core method an import calls: integer methods (including `u32::min`, `u8::is_ascii_digit` and `u8::is_ascii_whitespace`), `Vec`, slice, `str` (including UTF-8 validity of string inputs, ASCII tests and trimming, decimal parsing for `u32` with the error type modeled in `library/rust/num.interface.click`, suffix matching, prefix matching and removal, character boundaries, splitting, range indexing and standard content equality), and `Option`/`Result` unwrapping ([core library methods](../reference/rust.md#core-library-methods)), with the 7 `axiom`s above | `library/rust/core.interface.click` (`Vec`, `slice::swap<T>`, `slice::split_at<T>`, `slice::split_at_mut<T>`, `Option`/`Result` unwrapping contracts, `Box::new<T>`, `Box::drop<T>` and the abstract drop `mem::drop<T>`, generic contracts written out at each called type) and `library/rust/integers.interface.click` (one contract per integer method and type, using `bytes::ascii_whitespace` and `bytes::ascii_digit` for byte classification and `library/rust/<type>.click` for arithmetic; only the called methods' lines are appended), and `library/rust/str.interface.click` (one contract per `str` method over the string slice's bytes; only the called methods' lines are appended) |
+| Rust core library | `Rust core` | The contract of each core method an import calls: integer methods (including `u32::min`, `u8::is_ascii_digit` and `u8::is_ascii_whitespace`), `Vec`, slice, `str` (including UTF-8 validity of string inputs, ASCII tests and trimming, decimal parsing for `u32` with the error type modeled in `library/rust/num.interface.click`, suffix matching, prefix matching and removal, character boundaries, splitting, range indexing and standard content equality), and `Option`/`Result` unwrapping ([core library methods](../reference/rust.md#core-library-methods)), with the 7 `axiom`s above. `Box` and `Vec` also assume a correct global allocator; a `#[global_allocator]` is not checked | `library/rust/core.interface.click` (`Vec`, `slice::swap<T>`, `slice::split_at<T>`, `slice::split_at_mut<T>`, `Option`/`Result` unwrapping contracts, `Box::new<T>`, `Box::drop<T>` and the abstract drop `mem::drop<T>`, generic contracts written out at each called type) and `library/rust/integers.interface.click` (one contract per integer method and type, using `bytes::ascii_whitespace` and `bytes::ascii_digit` for byte classification and `library/rust/<type>.click` for arithmetic; only the called methods' lines are appended), and `library/rust/str.interface.click` (one contract per `str` method over the string slice's bytes; only the called methods' lines are appended) |
 | Verifier primitive | `primitive` | The compiler decides the value of [`__builtin_constant_p`](../reference/language/index.md#__builtin_constant_p), which is 0 or 1 | The C frontend and the kernel |
-| Thread runtime | `runtime` | The selected `modeled-pthread` specification: create/join, shared mutex calls and one-shot atomic publication obey it | `src/kernel/thread_runtime.rs` (operations and their contracts), `src/languages/c/thread_runtime.rs` (the names bound to them) |
+| Thread runtime | `runtime` | The selected `modeled-pthread` specification: create/join, shared mutex calls and one-shot atomic publication obey it. Also assumed, not checked: no deadlock, and a valid pointer at each `atomic_load_explicit` | `src/kernel/thread_runtime.rs` (operations and their contracts), `src/languages/c/thread_runtime.rs` (the names bound to them) |
 
 The hosted C target supplies a stable, nonnull standard output handle when
 the program uses Click's projected `<stdio.h>`. Startup can hand one
@@ -407,7 +437,14 @@ Some trust comes from the sidecar itself:
   contract with the other [interfaces](#library-interfaces) the proof uses.
   An inline `extern` contract has the same trust semantics during migration.
 - A `diverges` contract drops the claim that the function returns, so the
-  result is partial correctness.
+  result is partial correctness. A verified C++ function cannot carry one,
+  because a C++ compiler may assume that every loop ends. For C, a Clang build
+  needs `-fno-finite-loops`
+  ([optimizer promises](../reference/cli/capture.md#optimizer-promises)).
+- A GCC build from `-O2` or at `-Os` may return null for the address of the
+  function's own local. Claims about that pointer need
+  `-fno-isolate-erroneous-paths-dereference`
+  ([optimizer promises](../reference/cli/capture.md#optimizer-promises)).
 - Requirements are knowns about callers. A claim about a function says
   nothing about a caller that does not establish them.
 - `--allow-sorry` admits proof units whose body is `sorry();` without checking

@@ -2316,7 +2316,11 @@ fn splits_an_element(left: &Address, right: &Address, byte_width: u32) -> bool {
 /// The condition that two pointers into one array are a whole number of
 /// `byte_width`-byte elements apart (C11 6.5.6p9). Compilers round an inexact
 /// distance down, or multiply by an inverse, so no quotient is right then.
-fn whole_element_distance(left: &Address, right: &Address, byte_width: u32) -> StoredConditionTerm {
+pub(in crate::kernel) fn whole_element_distance(
+    left: &Address,
+    right: &Address,
+    byte_width: u32,
+) -> StoredConditionTerm {
     let remainder = KernelTerm::folded_word(
         MachineIntegerType::Int64,
         MachineBinaryOp::Remainder,
@@ -2327,6 +2331,32 @@ fn whole_element_distance(left: &Address, right: &Address, byte_width: u32) -> S
         MachineOperandView::Shared(&remainder),
         MachineOperandView::Shared(&int64_literal(0)),
     ])
+}
+
+/// The addresses and width of a [`whole_element_distance`] condition.
+pub(in crate::kernel) fn whole_distance_parts(
+    condition: BooleanOperandView<'_>,
+) -> Option<(Address, Address, u32)> {
+    let (_, CompareRelation::Equal, operands) = condition.comparison()? else {
+        return None;
+    };
+    let remainder = match operands {
+        [remainder, zero] | [zero, remainder] if zero.int64_constant() == Some(0) => remainder,
+        _ => return None,
+    };
+    let (MachineIntegerType::Int64, MachineBinaryOp::Remainder, [distance, width]) =
+        remainder.binary()?
+    else {
+        return None;
+    };
+    let width = u32::try_from(width.int64_constant()?).ok()?;
+    let (MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [left, right]) =
+        distance.binary()?
+    else {
+        return None;
+    };
+    let address = |word: MachineOperandView<'_>| word.integer_address()?.export().ok();
+    Some((address(left)?, address(right)?, width))
 }
 
 const INDEX_NOT_ADMITTED: &str = "an element index is not built from recorded program reads";
@@ -2348,14 +2378,134 @@ fn pointer_difference_refusal(
     }
 }
 
-fn apply_pointer_difference(
+/// The bounds that keep the byte distance of two displaced pointers in
+/// `ptrdiff_t`, given that their origins' distance fits. Empty when neither
+/// is displaced; `None` when a displacement has no exact signed index.
+fn displaced_distance_guards(
+    origins: [&Address; 2],
+    displacements: [&AddressOffset; 2],
+    width: u32,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::machine_integer::Operation;
+    let mut guards = Vec::new();
+    let mut distance: Option<SharedMachineIntegerTerm> = None;
+    for (displacement, sign) in displacements.into_iter().zip([1, -1]) {
+        if displacement.as_const() == Some(0) {
+            continue;
+        }
+        let index = exact_pointer_index_i64_with_guards(displacement, Some(width), &mut guards)?;
+        let index = if sign == 1 {
+            index
+        } else {
+            exact_offset_operation(
+                Operation::Multiply,
+                index.operand_view(),
+                MachineOperandView::Shared(&int64_literal(-1)),
+                &mut guards,
+            )
+        };
+        let from = match distance {
+            Some(distance) => distance,
+            None => MachineOperandView::Shared(&symbolic_pointer_difference(
+                origins[0], origins[1], width,
+            ))
+            .retain(MachineIntegerType::Int64),
+        };
+        distance = Some(exact_offset_operation(
+            Operation::Add,
+            from.operand_view(),
+            index.operand_view(),
+            &mut guards,
+        ));
+    }
+    // The fact bounds the byte distance.
+    if let (Some(distance), true) = (&distance, width > 1) {
+        exact_offset_operation(
+            Operation::Multiply,
+            distance.operand_view(),
+            MachineOperandView::Shared(&int64_literal(i64::from(width))),
+            &mut guards,
+        );
+    }
+    Some(guards)
+}
+
+/// `left - right` as two exact element indices from one origin.
+struct ElementDifference {
+    left: SharedMachineIntegerTerm,
+    right: SharedMachineIntegerTerm,
+    /// What makes the indices exact.
+    guards: Vec<PointerFormationGuard>,
+    /// What keeps their byte distance in `ptrdiff_t`, where the offsets as
+    /// written do not.
+    range: Vec<PointerFormationGuard>,
+}
+
+/// Whether both indices are known to lie within half the element distance
+/// that fits `ptrdiff_t`, so that their byte distance fits. Four lookups; an
+/// open one leaves the exact byte range owed.
+fn indices_known_near(
+    indices: [&SharedMachineIntegerTerm; 2],
+    byte_width: u32,
+    facts: &ExecutionFacts,
+    assumptions: &PureFactContext,
+) -> bool {
+    let limit = i64::MAX / i64::from(byte_width.max(1)) / 2;
+    indices.into_iter().all(|index| {
+        [
+            (CompareRelation::LessEqual, limit),
+            (CompareRelation::GreaterEqual, -limit),
+        ]
+        .into_iter()
+        .all(|(relation, limit)| {
+            let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                MachineIntegerType::Int64,
+                relation,
+                [
+                    index.operand_view(),
+                    MachineOperandView::Shared(&int64_literal(limit)),
+                ],
+            );
+            decide_stored_with_facts(assumptions, facts, &condition) == Some(true)
+        })
+    })
+}
+
+/// The element indices of two pointers whose offsets from one origin are whole
+/// elements as written. Reads the two addresses alone.
+fn element_difference(
     left: &Address,
     right: &Address,
     byte_width: u32,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-) -> Vec<ExpressionPath> {
+) -> Option<ElementDifference> {
+    // Coordinates measure offsets from one origin. Two parameters' leading
+    // coordinates are 32-bit names, not a bound on how far apart they are.
+    if left.object_base() != right.object_base() {
+        return None;
+    }
+    let (left, right) = pointer_difference_offsets(left, right)?;
+    // Every index can fit while the bytes between them do not.
+    let far = byte_width > 1
+        && left
+            .iter()
+            .chain(&right)
+            .try_fold(0i128, |sum, offset| {
+                Some(sum + narrow_offset_magnitude(offset)?)
+            })
+            .is_none_or(|bytes| bytes > i128::from(i64::MAX));
+    let bytes = if far {
+        let sum = |offsets: &[&AddressOffset]| {
+            offsets
+                .iter()
+                .rev()
+                .try_fold(IntegerTerm::constant_i64(0), |sum, offset| {
+                    Some(IntegerTerm::add(sum, exact_byte_offset(offset)?))
+                })
+        };
+        Some(IntegerTerm::subtract(sum(&left)?, sum(&right)?))
+    } else {
+        None
+    };
     let mut guards = Vec::new();
     let mut index = |offsets: Vec<&AddressOffset>| -> Option<SharedMachineIntegerTerm> {
         // Pointer formation folds consecutive constant advances. Check an
@@ -2406,9 +2556,91 @@ fn apply_pointer_difference(
         }
         Some(sum.unwrap_or_else(|| signed_coordinate(0)))
     };
-    let indices = pointer_difference_offsets(left, right)
-        .and_then(|(left, right)| Some((index(left)?, index(right)?)));
-    let Some((left, right)) = indices else {
+    let (left, right) = (index(left)?, index(right)?);
+    let mut range = Vec::new();
+    if let Some(bytes) = bytes {
+        for bound in crate::kernel::machine_integer::definedness::ordinary_bounds(
+            MachineIntegerType::Int64,
+            bytes,
+        ) {
+            let Proposition::ConditionIs(condition, value) = bound else {
+                unreachable!("ordinary range bound");
+            };
+            range.push(PointerFormationGuard { condition, value });
+        }
+    }
+    Some(ElementDifference {
+        left,
+        right,
+        guards,
+        range,
+    })
+}
+
+/// The most bytes an offset can span as written, when each of its indices has
+/// 32 bits. A 64-bit index has no such bound.
+fn narrow_offset_magnitude(offset: &AddressOffset) -> Option<i128> {
+    match offset.view() {
+        OffsetView::Constant(bytes) => Some(i128::from(bytes).abs()),
+        OffsetView::Int32Scaled { byte_width, .. } => {
+            Some((1i128 << 31) * i128::from(byte_width).abs())
+        }
+        OffsetView::Add(left, right) => {
+            Some(narrow_offset_magnitude(left)? + narrow_offset_magnitude(right)?)
+        }
+        OffsetView::Variable(_) | OffsetView::Int64Scaled { .. } => None,
+    }
+}
+
+/// The bytes an offset spans, over the values its indices have in their own
+/// formats.
+fn exact_byte_offset(offset: &AddressOffset) -> Option<IntegerTerm> {
+    let (index, format, byte_width) = match offset.view() {
+        OffsetView::Constant(bytes) => return Some(IntegerTerm::constant_i64(bytes)),
+        OffsetView::Variable(_) => return None,
+        OffsetView::Add(left, right) => {
+            return Some(IntegerTerm::add(
+                exact_byte_offset(left)?,
+                exact_byte_offset(right)?,
+            ));
+        }
+        OffsetView::Int32Scaled {
+            index, byte_width, ..
+        } => (index, MachineIntegerType::Int32, byte_width),
+        OffsetView::Int64Scaled {
+            index,
+            byte_width,
+            unsigned,
+        } => {
+            let format = if unsigned {
+                MachineIntegerType::UInt64
+            } else {
+                MachineIntegerType::Int64
+            };
+            (index, format, byte_width)
+        }
+    };
+    Some(IntegerTerm::multiply(
+        index.operand_view().observe(format)?,
+        IntegerTerm::constant_i64(byte_width),
+    ))
+}
+
+fn apply_pointer_difference(
+    left: &Address,
+    right: &Address,
+    byte_width: u32,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let Some(ElementDifference {
+        left,
+        right,
+        mut guards,
+        range,
+    }) = element_difference(left, right, byte_width)
+    else {
         // The operands are built on different terms, such as two reads of
         // one field across a store. Their distance is the difference of
         // their addresses in elements, whatever the facts say; the proof
@@ -2447,6 +2679,9 @@ fn apply_pointer_difference(
             },
         );
     };
+    if !range.is_empty() && !indices_known_near([&left, &right], byte_width, &facts, assumptions) {
+        guards.extend(range);
+    }
     // Check the signed readings in construction order, before subtracting
     // and checking the range of the ptrdiff_t result.
     let conditions = guards
@@ -2943,14 +3178,262 @@ pub(in crate::kernel) fn pointer_object_is_null_condition(
     pointer_is_null_condition(pointer.object_base())
 }
 
+/// Whether `defined(left - right)` is stated for equal pointers or follows
+/// from what is stated: the pair shares an allocation, and either has equal
+/// origins and explicit offsets whose difference is in range, or displaces two
+/// origins whose distance is stated in the same direction. The opposite
+/// direction is a different claim, since the opposite of a distance of
+/// `PTRDIFF_MIN` does not fit. The distance must also be a whole number of
+/// elements: by a statement at this width, by offsets that are, or by a known
+/// zero remainder.
+///
+/// Reads the two written addresses and the one spelling the equality graph
+/// retains for each address class, so at most four pairs, and looks each
+/// stated distance up by the pair's address classes.
+pub(in crate::kernel) fn pointer_distance_follows(
+    assumptions: &PureFactContext,
+    left: &Pointer,
+    right: &Pointer,
+) -> bool {
+    if !assumptions.knows_same_allocation(left, right) {
+        return false;
+    }
+    let graph = &assumptions.equality_graph;
+    let elements = distance_element_width(left);
+    if graph
+        .stated_pointer_distance(left.address(), right.address(), elements)
+        .is_some()
+    {
+        return true;
+    }
+    let whole = elements.is_none_or(|width| {
+        assumptions.decide(&whole_element_distance(
+            left.address(),
+            right.address(),
+            width,
+        )) == Some(true)
+    });
+    if whole
+        && graph
+            .stated_pointer_distance(left.address(), right.address(), None)
+            .is_some()
+    {
+        return true;
+    }
+    // Two offsets that are each a whole number of elements.
+    let whole_offsets = |a: &AddressOffset, b: &AddressOffset| {
+        whole
+            || elements.is_none_or(|width| {
+                [a, b].into_iter().all(|offset| {
+                    let mut guards = Vec::new();
+                    exact_pointer_index_i64_with_guards(offset, Some(width), &mut guards).is_some()
+                        && guards
+                            .iter()
+                            .all(|guard| assumptions.decide(&guard.condition) == Some(guard.value))
+                })
+            })
+    };
+    let holds = |guards: Vec<PointerFormationGuard>| {
+        guards
+            .iter()
+            .all(|guard| assumptions.decide(&guard.condition) == Some(guard.value))
+    };
+    let width = pointer_value_step_width(left, left.program_type().pointee_width())
+        .filter(|width| *width > 0);
+    let follows = |a: &Address, b: &Address| {
+        let (from, to) = (a.object_base(), b.object_base());
+        if from == to {
+            return pointer_difference_offsets(a, b).is_some_and(|(a, b)| {
+                (a.iter()
+                    .chain(&b)
+                    .all(|offset| whole_offsets(offset, offset)))
+                    && common_origin_distance_guards(a, b).is_some_and(&holds)
+            });
+        }
+        if graph.numeric_pointer_words_equal(&from, &to) {
+            return a
+                .offset_from_base(&from)
+                .zip(b.offset_from_base(&to))
+                .filter(|(a, b)| whole_offsets(a, b))
+                .and_then(|(a, b)| common_origin_distance_guards([&a], [&b]))
+                .is_some_and(&holds);
+        }
+        if (&from, &to) == (a, b) {
+            return false;
+        }
+        // Bounds on the origins' distance may be written over these origins or
+        // over the pointers the statement names.
+        let stated_width = if whole { None } else { elements };
+        let Some(stated) = graph.stated_pointer_distance(&from, &to, stated_width) else {
+            return false;
+        };
+        let offsets = a.offset_from_base(&from).zip(b.offset_from_base(&to));
+        let Some((width, (a, b))) = width.zip(offsets) else {
+            return false;
+        };
+        if !whole_offsets(&a, &b) {
+            return false;
+        }
+        let fits = |from: &Address, to: &Address| {
+            displaced_distance_guards([from, to], [&a, &b], width).is_some_and(&holds)
+        };
+        fits(&from, &to) || (stated != (from, to) && fits(&stated.0, &stated.1))
+    };
+    let (a, b) = (left.address(), right.address());
+    if follows(a, b) {
+        return true;
+    }
+    let (x, y) = graph.numeric_address_spellings(a, b);
+    [(&x, b), (a, &y), (&x, &y)]
+        .into_iter()
+        .filter(|pair| *pair != (a, b))
+        .any(|(a, b)| follows(a, b))
+}
+
+/// The bounds that keep the byte distance of two addresses of one origin in
+/// `ptrdiff_t`, given their offsets from it: each offset is an exact signed
+/// index, and so is every partial sum of `left`'s offsets less `right`'s.
+/// Offsets that fit separately can be farther apart than `ptrdiff_t` holds.
+fn common_origin_distance_guards<'a>(
+    left: impl IntoIterator<Item = &'a AddressOffset>,
+    right: impl IntoIterator<Item = &'a AddressOffset>,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::machine_integer::Operation;
+    let mut guards = Vec::new();
+    let mut distance: Option<SharedMachineIntegerTerm> = None;
+    let signed = left
+        .into_iter()
+        .map(|offset| (offset, false))
+        .chain(right.into_iter().map(|offset| (offset, true)));
+    for (offset, negated) in signed {
+        let index = exact_pointer_index_i64_with_guards(offset, Some(1), &mut guards)?;
+        let index = if negated {
+            exact_offset_operation(
+                Operation::Multiply,
+                index.operand_view(),
+                MachineOperandView::Shared(&int64_literal(-1)),
+                &mut guards,
+            )
+        } else {
+            index
+        };
+        distance = Some(match distance {
+            Some(distance) => exact_offset_operation(
+                Operation::Add,
+                distance.operand_view(),
+                index.operand_view(),
+                &mut guards,
+            ),
+            None => index,
+        });
+    }
+    Some(guards)
+}
+
+/// Whether C's subtraction precondition for this pair is the retained fact
+/// `defined(left - right)`. Two pointers of one origin state it through their
+/// explicit offsets instead, when those are whole elements as written.
+fn has_opaque_distance(left: &Pointer, right: &Pointer, byte_width: u32) -> bool {
+    !left.is_null()
+        && !right.is_null()
+        && element_difference(left.address(), right.address(), byte_width).is_none()
+}
+
+/// Owes `defined(left - right)` as one fact, which also gives the common
+/// allocation and that neither pointer is null.
+fn apply_pointer_distance_guard(
+    left: &Pointer,
+    right: &Pointer,
+    mut facts: ExecutionFacts,
+    mut obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
+) -> Vec<ExpressionPath> {
+    let fact = pointer_distance_proposition(left, right);
+    let written = retains_written_statement_domains(assumptions);
+    // Consequences of the fact, not further conditions of the subtraction.
+    let whole = distance_element_width(left)
+        .map(|width| whole_element_distance(left.address(), right.address(), width));
+    // A pair known to break the precondition has no defined distance. Keeping
+    // the consequences would make its path impossible instead of undefined.
+    let refuted = |condition: &StoredConditionTerm, value: bool| {
+        decide_stored_with_facts(assumptions, &facts, condition) == Some(value)
+    };
+    if [left, right]
+        .iter()
+        .any(|pointer| refuted(&pointer_object_is_null_condition(pointer.address()), true))
+        || whole.as_ref().is_some_and(|whole| refuted(whole, false))
+    {
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
+            facts,
+            obligations,
+        }];
+    }
+    let keep_consequences = |facts: &mut ExecutionFacts| {
+        if let Some(whole) = &whole {
+            facts.push(ExecutionPureFact::certified(Proposition::condition_is(
+                whole.clone(),
+                true,
+            )));
+        }
+        for pointer in [left, right] {
+            facts.push(ExecutionPureFact::certified(Proposition::condition_is(
+                pointer_object_is_null_condition(pointer.address()),
+                false,
+            )));
+        }
+    };
+    if !written && (assumptions.contains_known(&fact) || facts.contains_proposition(&fact)) {
+        keep_consequences(&mut facts);
+        return apply(facts, obligations);
+    }
+    obligations.push(
+        ProofObligation::verification_condition(fact.clone())
+            .with_context(
+                "pointer subtraction requires both pointers in one object, at a distance that fits ptrdiff_t (C11 6.5.6p9)",
+            )
+            .with_statement_entry_required(written),
+    );
+    if add_path_fact(&mut facts, assumptions, fact).is_none() {
+        return Vec::new();
+    }
+    keep_consequences(&mut facts);
+    apply(facts, obligations)
+}
+
+/// The element width a retained distance speaks about, when it is over one
+/// byte. A pointee without a width, such as a structure, states no
+/// divisibility, and its subtraction owes the remainder on its own.
+fn distance_element_width(pointer: &Pointer) -> Option<u32> {
+    pointer
+        .program_type()
+        .pointee_width()
+        .filter(|width| *width > 1)
+}
+
+/// The retained fact `defined(left - right)` of two pointers whose origins
+/// differ: one allocation, and a byte distance that fits `ptrdiff_t` and is a
+/// whole number of elements of the pointers' type.
+pub(in crate::kernel) fn pointer_distance_proposition(
+    left: &Pointer,
+    right: &Pointer,
+) -> Proposition {
+    pointer_pair_proposition(crate::kernel::POINTER_DISTANCE_PREDICATE_NAME, left, right)
+}
+
 /// The kernel fact `same_allocation(left, right)`: one predicate, which
 /// raises to itself (`design/pointer-model.md`).
 pub(in crate::kernel) fn same_allocation_proposition(
     left: &Pointer,
     right: &Pointer,
 ) -> Proposition {
+    pointer_pair_proposition(crate::kernel::SAME_ALLOCATION_PREDICATE_NAME, left, right)
+}
+
+fn pointer_pair_proposition(name: &str, left: &Pointer, right: &Pointer) -> Proposition {
     Proposition::Predicate {
-        name: crate::kernel::SAME_ALLOCATION_PREDICATE_NAME.to_string(),
+        name: name.to_string(),
         arguments: vec![
             Term::ExecutionState(Box::new(ExecutionState::new())),
             Term::ProgramValue(ProgramValue::Pointer(left.clone()).into()),
@@ -3366,6 +3849,36 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
                 SameArray::When(conditions) => Some(conditions),
             };
+            if has_opaque_distance(&left, &right, byte_width)
+                && !left.address().blocks_proven_distinct(right.address())
+            {
+                let (from, to) = (left.address().clone(), right.address().clone());
+                return apply_pointer_distance_guard(
+                    &left,
+                    &right,
+                    facts,
+                    obligations,
+                    assumptions,
+                    move |facts, obligations| {
+                        apply_pointer_provenance_guards(
+                            same_array.unwrap_or_default(),
+                            facts,
+                            obligations,
+                            assumptions,
+                            |facts, obligations| {
+                                apply_pointer_difference(
+                                    &from,
+                                    &to,
+                                    byte_width,
+                                    facts,
+                                    obligations,
+                                    assumptions,
+                                )
+                            },
+                        )
+                    },
+                );
+            }
             apply_same_allocation_pointer_operation(
                 state,
                 left,
@@ -6335,10 +6848,15 @@ pub(super) fn apply_program_equality(
         let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
             return Vec::new();
         };
-        let condition = StoredConditionTerm::word64_equal_views([
-            MachineOperandView::Shared(&left),
-            MachineOperandView::Shared(&right),
-        ]);
+        let views = [&left, &right].map(MachineOperandView::Shared);
+        let mut facts = facts;
+        if let [Some(left), Some(right)] = views.map(|view| view.integer_address())
+            && let (Ok(left), Ok(right)) = (left.written(), right.written())
+            && live_objects_differ(state, left, right, true, assumptions)
+        {
+            facts.push(live_addresses_differ_fact(left, right));
+        }
+        let condition = StoredConditionTerm::word64_equal_views(views);
         return condition_as_program_int32_paths_valued(
             condition,
             facts,
@@ -6354,6 +6872,12 @@ pub(super) fn apply_program_equality(
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
                 let mut facts = facts;
+                // The adjacency guard below does not examine a block that may
+                // be empty, so such a pair needs a byte at each pointer.
+                let may_be_empty = [&left, &right]
+                    .iter()
+                    .any(|pointer| pointer.base.is_possibly_empty_heap());
+                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions);
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -6365,6 +6889,7 @@ pub(super) fn apply_program_equality(
                     // for the shared address-class lookup, not for all owners.
                     facts.push(ExecutionPureFact::new(separation));
                 }
+                let unmerged = literal_and_writable_object(state, &left, &right);
                 let (compared_left, compared_right) = (left.clone(), right.clone());
                 apply_pointer_adjacency_guard(
                     state,
@@ -6373,7 +6898,12 @@ pub(super) fn apply_program_equality(
                     facts,
                     obligations,
                     assumptions,
-                    move |facts, obligations| {
+                    move |mut facts, obligations| {
+                        // The guard has excluded the one placement in which
+                        // two live objects' addresses coincide.
+                        if distinct || unmerged {
+                            facts.push(live_addresses_differ_fact(&left, &right));
+                        }
                         condition_as_program_int32_paths_valued(
                             program_pointer_comparison_condition(left, right),
                             facts,
@@ -6666,8 +7196,8 @@ pub(super) fn evaluate_program_logical_paths(
 /// keeps the facts it had. A written proof keeps the placement condition
 /// even when the facts decide it.
 ///
-/// Only a pair whose blocks are proven distinct is examined; any other pair
-/// is already an undecided condition. Null comparisons and same-block
+/// Only a pair whose blocks are proven distinct is examined, or a literal and
+/// a writable object; any other pair is already an undecided condition. Null comparisons and same-block
 /// comparisons are unaffected. A pointer at its object's start is never
 /// taken for its one-past end, so two objects' starts stay decided; the
 /// kernel's objects are nonempty.
@@ -6680,7 +7210,9 @@ fn apply_pointer_adjacency_guard(
     assumptions: &PureFactContext,
     apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    if !left.addresses_proven_distinct(right) || left.is_in_null_block() || right.is_in_null_block()
+    if !left.addresses_proven_distinct(right) && !literal_and_writable_object(state, left, right)
+        || left.is_in_null_block()
+        || right.is_in_null_block()
     {
         return apply(facts, obligations);
     }
@@ -6745,6 +7277,21 @@ fn apply_pointer_adjacency_guard(
     };
     paths.extend(apply(facts, obligations));
     paths
+}
+
+/// Whether one pointer is into a string literal and the other into an object
+/// with external linkage that the state records as writable. A compiler can
+/// store a literal and a constant once, but never a literal and an object the
+/// program may write. Their names alone do not tell the two apart.
+fn literal_and_writable_object(state: &ExecutionState, left: &Address, right: &Address) -> bool {
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(literal, object)| {
+            matches!(literal.base, AddressBase::StringLiteral { .. })
+                && matches!(&object.base, AddressBase::Concrete(name) if AddressBase::is_global_name(name))
+                && state.memory().has_block(&object.base)
+                && !state.memory().is_read_only_block(&object.base)
+        })
 }
 
 /// The pointer's displacement from its object's base: its offset for a block
@@ -6833,6 +7380,10 @@ pub(in crate::kernel) fn pointer_equality_condition(
 /// pointer equality, and grants no permission from one pointer to the other
 /// (`design/pointer-subobject-bounds.md`, Phase B). Equal pointers still
 /// decide it true. A null operand is a null test, which C makes exact.
+/// The condition is the same whatever the facts and resources say. Distinct
+/// blocks alone do not decide it: an ended object's storage may be reused.
+/// [`apply_program_equality`] adds [`live_addresses_differ_fact`] beside it
+/// when both objects are live.
 pub(in crate::kernel) fn program_pointer_comparison_condition(
     left: Address,
     right: Address,
@@ -6841,6 +7392,112 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
         return pointer_equality_condition(left, right);
     }
     StoredConditionTerm::numeric_pointer_address_equal(&left, &right)
+}
+
+/// Bytes of two objects live at once have different addresses. The addresses
+/// are values, so the fact stays true after either object ends.
+fn live_addresses_differ_fact(left: &Address, right: &Address) -> ExecutionPureFact {
+    ExecutionPureFact::new(Proposition::condition_is(
+        StoredConditionTerm::numeric_pointer_address_equal(left, right),
+        false,
+    ))
+}
+
+/// Whether the object `pointer` was formed in is shown to be live: a function,
+/// static storage, a local or allocation that has not ended, or an object with
+/// a byte at `pointer` the held resources let the function read. A block known
+/// only by a pointer value is never live by its name, nor is a temporary, which
+/// ends with its full expression. Each question is one keyed lookup, the last
+/// the one a load asks.
+fn object_is_live(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let visible = match &pointer.base {
+        AddressBase::Function(_) | AddressBase::StringLiteral { .. } => true,
+        AddressBase::StaticObject { .. }
+        | AddressBase::Concrete(_)
+        | AddressBase::AutomaticLocal { .. }
+        | AddressBase::Heap(_) => {
+            let memory = state.memory();
+            // A block a call returns under `allocates` may have no cells, but
+            // its allocation is recorded until it is freed.
+            let start = || Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            (memory.block_allocation_size(&pointer.base).is_some()
+                || memory.live_heap_block_size(&start()).is_some())
+                && !memory.is_ended_local_address(pointer)
+                && !memory.is_deallocated_heap_address(pointer, assumptions)
+        }
+        _ => false,
+    };
+    visible
+        || state
+            .resources()
+            .permits_memory_read(pointer, 1, assumptions)
+}
+
+/// Whether `left` and `right` lie in different objects that are both shown to
+/// be live, and, when `at_bytes`, each addresses a byte of its object. Facts
+/// only establish that a byte exists; they do not choose the compared term.
+fn live_objects_differ(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    at_bytes: bool,
+    assumptions: &PureFactContext,
+) -> bool {
+    left.blocks_proven_distinct(right)
+        && [left, right].into_iter().all(|pointer| {
+            object_is_live(state, pointer, assumptions)
+                && (!at_bytes || holds_byte_at(state, pointer, assumptions))
+        })
+}
+
+/// Whether the live object of `pointer` has a byte there: a readable one, one
+/// its terms place inside a nonempty object, or the first byte of a block whose
+/// recorded size is shown positive.
+fn holds_byte_at(state: &ExecutionState, pointer: &Address, assumptions: &PureFactContext) -> bool {
+    let named = if pointer.base.is_possibly_empty_heap() {
+        state
+            .memory()
+            .live_heap_block_size(pointer)
+            .is_some_and(|size| {
+                let (format, zero) = match size.kind() {
+                    AllocationSizeKind::Int32 => (MachineIntegerType::Int32, int32_literal(0)),
+                    AllocationSizeKind::UInt64 => (MachineIntegerType::UInt64, uint64_literal(0)),
+                };
+                crate::kernel::quantity_comparison_holds_views(
+                    assumptions,
+                    format,
+                    CompareRelation::GreaterThan,
+                    [size.byte_operand(), MachineOperandView::Shared(&zero)],
+                )
+            })
+    } else {
+        is_object_byte(state, pointer)
+    };
+    named
+        || state
+            .resources()
+            .permits_memory_read(pointer, 1, assumptions)
+}
+
+/// Whether `pointer` is known, from its terms alone, to address a byte of its
+/// block rather than its end or an address outside it, which integer
+/// arithmetic can form. The kernel's objects are nonempty.
+fn is_object_byte(state: &ExecutionState, pointer: &Address) -> bool {
+    let Some(offset) = pointer_object_displacement(pointer).and_then(|offset| offset.as_const())
+    else {
+        return false;
+    };
+    offset == 0
+        || state
+            .memory()
+            .block_allocation_size(&pointer.base)
+            .and_then(AllocationSize::int32_byte_operand)
+            .and_then(|size| size.word32_constant())
+            .is_some_and(|size| (0..i64::from(size)).contains(&offset))
 }
 
 pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredConditionTerm {
@@ -7638,6 +8295,12 @@ mod held_range_scaling_tests {
              (size, work, compositions surveyed): {samples:?}"
         );
     }
+}
+
+#[cfg(test)]
+mod live_address_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/live_addresses.rs");
 }
 
 #[cfg(test)]

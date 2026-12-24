@@ -2099,6 +2099,18 @@ fn integer_type_bits(interface_type: InterfaceType) -> Option<u32> {
     }
 }
 
+/// The value of GCC's `long __builtin_expect(long value, long hint)`.
+fn expected_value(value: CExpression) -> CExpression {
+    CExpression::Cast {
+        expression: Box::new(value),
+        interface_type: InterfaceType::Int64(LongRank::Long),
+        struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
 /// C's null pointer constant: the integer constant `0`, or that constant
 /// cast to `void *`.
 fn is_null_pointer_constant(expression: &CExpression) -> bool {
@@ -2432,10 +2444,13 @@ pub enum CStatement {
         /// Where the source statement was written; see [`CSite`].
         site: CSite,
     },
-    /// The byte accessed and the storage of a simultaneously updated cursor.
+    /// The storage accessed through `left` and the storage of the object at
+    /// `right`, updated without a sequence point between the two.
     AssertSeparate {
         left: CExpression,
         right: CExpression,
+        /// The types accessed at the two addresses.
+        access_types: [InterfaceType; 2],
         label: String,
         site: CSite,
     },
@@ -3684,6 +3699,7 @@ impl CUnionLayout {
             fields_by_offset: Vec::new(),
             aggregate_fields: Vec::new(),
             aggregate_unions: vec![self.aggregate_member(tag, 0)],
+            rust_drop_glue: false,
             size: crate::kernel::LayoutSize::Bytes(self.size_bytes),
             alignment_bytes: self.alignment_bytes,
             bit_field_bytes: None,
@@ -4111,14 +4127,15 @@ impl CStatement {
                 crate::kernel::program_heap_free(pointer.to_kernel_expression())
             }
             Self::AssertSeparate {
-                left, right, label, ..
+                left,
+                right,
+                access_types,
+                label,
+                ..
             } => crate::kernel::ProgramStatement::AssertSeparate {
                 left: left.to_kernel_expression(),
                 right: right.to_kernel_expression(),
-                access_types: [
-                    InterfaceType::UInt8.to_kernel_type(),
-                    InterfaceType::UInt8.ptr().to_kernel_type(),
-                ],
+                access_types: access_types.map(|ty| ty.to_kernel_type()),
                 label: label.clone(),
             },
             Self::Assert {
@@ -4827,16 +4844,34 @@ pub fn parse_translation_unit_for_import_target(
     parser.parse_translation_unit()
 }
 
-/// Whether a compiler import accepts the function attributes and qualifiers
-/// that GCC's optimizer trusts as programmer promises. Click checks none of
-/// those promises. Without optimization GCC does not act on them, so they
-/// are accepted and ignored; under an option profile that accepts `-O2` they
-/// are refused. The GCC 13 measurements behind the list are in
-/// `docs/reference/cli/capture.md`.
+/// Whether a compiler import accepts a declaration that carries a function
+/// attribute or qualifier compilers trust as a programmer promise. Click
+/// checks none of those promises. `Refuse`, for an option profile that accepts
+/// `-O2`, refuses every one of them where it is written. `Accept` leaves the
+/// check every C file gets, `Parser::refuse_unchecked_promise`: a function the
+/// file defines or uses may not carry `nonnull`, `const` or `noreturn`, and
+/// `restrict` may appear only in a prototype. The measurements behind the list
+/// are in `docs/reference/cli/capture.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromiseAttributes {
     Accept,
     Refuse,
+}
+
+/// The attributes no function the file defines or uses may carry, in every
+/// mode, and what compilers do with them. GCC acts on `const` and `noreturn`
+/// even at `-O0`.
+fn unchecked_promise(attribute: &str) -> Option<UncheckedPromise> {
+    let (attribute, reason) = match attribute {
+        "nonnull" | "__nonnull__" => ("nonnull", "compilers delete the parameter's null tests"),
+        "const" | "__const__" => (
+            "const",
+            "compilers merge or drop its calls and assume it touches no memory",
+        ),
+        "noreturn" | "__noreturn__" => ("noreturn", "compilers emit nothing after a call to it"),
+        _ => return None,
+    };
+    Some(UncheckedPromise { attribute, reason })
 }
 
 /// Why an otherwise accepted function attribute is refused when GCC
@@ -4865,6 +4900,13 @@ fn optimizer_promise(attribute: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// An attribute compilers act on and Click does not check.
+#[derive(Clone, Copy)]
+struct UncheckedPromise {
+    attribute: &'static str,
+    reason: &'static str,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -7143,6 +7185,19 @@ struct Parser {
     /// the attributes and qualifiers GCC's optimizer trusts as unchecked
     /// programmer promises are refused. See `PromiseAttributes`.
     refuse_promises: bool,
+    /// The unchecked promises read since the last function declaration. The
+    /// next declaration takes them.
+    pending_promises: Vec<UncheckedPromise>,
+    /// The functions a declaration gives a promise that no Click contract
+    /// implies.
+    promised_functions: BTreeMap<String, UncheckedPromise>,
+    /// The functions defined, called or named as a value so far, so that a
+    /// later declaration cannot add a promise to one.
+    used_functions: std::cell::RefCell<BTreeSet<String>>,
+    /// The refusal of the first `restrict` in the function header being
+    /// parsed, kept until it is known whether the header is a prototype,
+    /// where the qualifier has no effect.
+    header_restrict: Option<CSyntaxError>,
     /// Under `refuse_promises`, the refusal of a `noreturn` seen in a
     /// block-scope declaration, kept until the declaration shows whether it
     /// is a `compiletime_assert` error declaration, the one place it is
@@ -7599,6 +7654,10 @@ impl Parser {
             unnamed_parameters: 0,
             error_attribute: None,
             refuse_promises: false,
+            pending_promises: Vec::new(),
+            promised_functions: BTreeMap::new(),
+            used_functions: Default::default(),
+            header_restrict: None,
             pending_noreturn: None,
             block_function_declarations: Vec::new(),
             statement_call: false,
@@ -8521,6 +8580,9 @@ impl Parser {
         {
             return Ok(None);
         }
+        if let Some(message) = self.unchecked_promise_on_use(source_name) {
+            return Err(self.error_here(message));
+        }
         if self
             .function_declarations
             .get(source_name)
@@ -9256,6 +9318,7 @@ impl Parser {
             closure_captures: 0,
             trait_interface: None,
             pure_cpp_override: false,
+            pure_virtual: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
@@ -9275,6 +9338,7 @@ impl Parser {
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
             cpp_declaration: None,
+            cpp_link_symbol: None,
             cpp_source_signature: None,
             enums: self.enums.clone(),
             unions: self.unions.clone(),
@@ -9379,6 +9443,7 @@ impl Parser {
     ) -> Result<CFunctionHeader, CSyntaxError> {
         let declaration_line = self.positions[self.position].line;
         self.parsing_function_header = true;
+        self.header_restrict = None;
         self.opaque_function_signature = false;
         self.opaque_signature_types.clear();
         let prototype = self.function_alias_prototype(0).cloned();
@@ -9471,7 +9536,8 @@ impl Parser {
     /// `nothrow` adds no proof facts: C has no exception semantics, and the
     /// annotation says nothing about termination, memory effects, or safety.
     /// `leaf`, `const`, `nonnull`, `noreturn`, and `deprecated` are also accepted without using their
-    /// restrictions as proof assumptions. Calls retain their ordinary checked
+    /// restrictions as proof assumptions; `refuse_unchecked_promise` refuses
+    /// `const`, `nonnull` and `noreturn` on a function the file defines or uses. Calls retain their ordinary checked
     /// contracts, including their ordinary argument obligations. Unmodeled
     /// purity/allocation attributes retain prototypes but prohibit uses.
     fn consume_function_attributes(&mut self) -> Result<(bool, bool, bool, bool), CSyntaxError> {
@@ -9485,6 +9551,7 @@ impl Parser {
             self.expect(Token::LParen)?;
             loop {
                 let attribute = self.expect_ident("GNU function attribute")?;
+                self.pending_promises.extend(unchecked_promise(&attribute));
                 if self.refuse_promises
                     && let Some(reason) = optimizer_promise(&attribute)
                 {
@@ -9771,11 +9838,60 @@ impl Parser {
         Ok(Some(alignment))
     }
 
+    /// Marks the function used, and says why it may not be when a declaration
+    /// gives it a promise that Click does not check.
+    fn unchecked_promise_on_use(&self, name: &str) -> Option<String> {
+        self.used_functions.borrow_mut().insert(name.to_string());
+        let promise = self.promised_functions.get(name)?;
+        Some(format!(
+            "function `{name}` is declared with the GNU attribute `{}`, and this file defines or uses it: {}, and Click does not check the promise",
+            promise.attribute, promise.reason
+        ))
+    }
+
+    /// Takes the promises written on this declaration. One that the function's
+    /// library contract implies holds at every call Click accepts. Every call
+    /// to a `compiletime_assert` error declaration is proved unreachable, so
+    /// its promises hold vacuously.
+    fn refuse_unchecked_promise(
+        &mut self,
+        header: &CFunctionHeader,
+        definition: bool,
+    ) -> Result<(), CSyntaxError> {
+        let promises = std::mem::take(&mut self.pending_promises);
+        if definition && let Some(refusal) = self.header_restrict.take() {
+            return Err(refusal);
+        }
+        if header.compile_time_error {
+            return Ok(());
+        }
+        let name = &header.source_name;
+        if let Some(promise) = promises
+            .into_iter()
+            .find(|promise| !standard_library::implies(header, promise.attribute))
+        {
+            self.promised_functions.insert(name.clone(), promise);
+        }
+        if (definition || self.used_functions.borrow().contains(name))
+            && let Some(message) = self.unchecked_promise_on_use(name)
+        {
+            return Err(self.error_at_position(header.name_position.clone(), message));
+        }
+        Ok(())
+    }
+
     fn register_function_declaration(
         &mut self,
         header: &CFunctionHeader,
         definition: bool,
     ) -> Result<(), CSyntaxError> {
+        self.refuse_unchecked_promise(header, definition)?;
+        let name = header.source_name.as_str();
+        if definition && header.internal_linkage && compiler_builtins::called_implicitly(name) {
+            return Err(self.error_at_position(header.name_position.clone(), format!(
+                "`static` definition of `{name}` is not supported: GCC and Clang call `{name}` for ordinary object copies, clears and comparisons, even with `-ffreestanding` or `-fno-builtin`, and in this file those calls would run this body; rename the function"
+            )));
+        }
         if let Some((library, function)) = standard_library::declared(header) {
             let name = function.name;
             let prototype = function.declaration;
@@ -10301,13 +10417,22 @@ impl Parser {
                     // Restrict constrains aliases used by a valid C program.
                     // Click never infers ownership or separation from it,
                     // and it does not check it either, so it is refused
-                    // where GCC's optimizer relies on it.
+                    // where compilers rely on it: everywhere but on a
+                    // prototype's parameters.
                     Some("restrict" | "__restrict" | "__restrict__") if self.refuse_promises => {
                         return Err(self.error_here(
                             "`restrict` is refused under an optimizing compiler-option profile: GCC at -O2 assumes restrict pointers do not alias, and Click does not check it",
                         ));
                     }
-                    Some("restrict" | "__restrict" | "__restrict__") => {}
+                    Some("restrict" | "__restrict" | "__restrict__") => {
+                        let refusal = self.error_here(
+                            "`restrict` is supported only in a prototype: compilers assume restrict pointers do not alias, and Click does not check it",
+                        );
+                        if !self.parsing_function_header {
+                            return Err(refusal);
+                        }
+                        self.header_restrict.get_or_insert(refusal);
+                    }
                     _ => break,
                 }
                 self.position += 1;
@@ -14275,7 +14400,9 @@ impl Parser {
                 prior_result,
             } => {
                 let expression = self.convert_struct_array_decay(&name, expression);
-                let (prefix, expression) = self.lower_expression_calls(expression)?;
+                let checks = self.reject_unsequenced_target_update(&name, &expression)?;
+                let (mut prefix, expression) = self.lower_expression_calls(expression)?;
+                prefix.extend(checks);
                 Ok(prepend_statements(
                     prefix,
                     CStatement::Assign {
@@ -14384,7 +14511,12 @@ impl Parser {
                 pointee_constant,
                 site,
             } => {
-                let (prefix, pointer, value) = self.lower_store_operands(pointer, value)?;
+                let stored_type = value_type.or_else(|| {
+                    self.source_expression_type(&pointer)
+                        .and_then(InterfaceType::pointee)
+                });
+                let (prefix, pointer, value) =
+                    self.lower_store_operands(pointer, value, stored_type)?;
                 Ok(prepend_statements(
                     prefix,
                     CStatement::Store {
@@ -14841,13 +14973,32 @@ impl Parser {
         &mut self,
         destination: CExpression,
         value: CExpression,
+        stored_type: Option<InterfaceType>,
     ) -> Result<(Vec<CStatement>, CExpression, CExpression), CSyntaxError> {
         if self.independent_member_assignment(&destination, &value) {
             let (prefix, value) = self.lower_expression_calls(value)?;
             return Ok((prefix, destination, value));
         }
         let Some(mut checks) = self.postfix_byte_copy_checks(&destination, &value) else {
-            return self.lower_expression_pair(destination, value);
+            let updated = self.stored_object_updates(&destination, &value);
+            let address = address_before_updates(&destination);
+            let (mut prefix, destination, value) =
+                self.lower_expression_pair(destination, value)?;
+            if !updated.is_empty() {
+                let Some(stored_type) = stored_type else {
+                    return Err(self.error_here(
+                        "a store with an unsequenced update requires a known stored type",
+                    ));
+                };
+                self.add_stored_object_checks(
+                    &mut prefix,
+                    updated,
+                    address,
+                    &destination,
+                    stored_type,
+                );
+            }
+            return Ok((prefix, destination, value));
         };
         let (destination_prefix, destination) = self.lower_expression_calls(destination)?;
         let (source_prefix, value) = match value {
@@ -14943,6 +15094,7 @@ impl Parser {
                 checks.push(CStatement::AssertSeparate {
                     left: accessed_address.clone(),
                     right: address.clone(),
+                    access_types: [InterfaceType::UInt8, InterfaceType::UInt8.ptr()],
                     label: format!(
                         "byte accessed through `{access}` must be separate from the unsequenced update of `{cursor}`"
                     ),
@@ -15357,6 +15509,104 @@ impl Parser {
         self.name_may_be_pointed_to(name) || self.variable_has_static_storage(name)
     }
 
+    /// C leaves an assignment's store unsequenced relative to every other
+    /// side effect of the same expression, so an update of the assigned
+    /// object there is undefined (C11 6.5p2). Returns the checks that every
+    /// member the expression also stores is separate from the target, to run
+    /// before the assignment.
+    fn reject_unsequenced_target_update(
+        &self,
+        target: &BindingName,
+        value: &CExpression,
+    ) -> Result<Vec<CStatement>, CSyntaxError> {
+        let Some(position) = first_assignment_position(value) else {
+            return Ok(Vec::new());
+        };
+        let mut updated = Vec::new();
+        let mut members = Vec::new();
+        unsequenced_updates(value, &mut updated, &mut members);
+        if !members.is_empty() && !self.name_is_addressable(target) {
+            members.clear();
+        }
+        if updated.contains(target)
+            || members
+                .iter()
+                .any(|(pointer, _)| !self.reads_only_locals_other_than(pointer, &updated))
+        {
+            let target = match target {
+                BindingName::Static(target) => target.spelling().to_owned(),
+                target => target.to_string(),
+            };
+            return Err(self.error_at_position(
+                Some(position),
+                format!("`{target}` is assigned and updated in one expression without a sequence point between them"),
+            ));
+        }
+        Ok(members
+            .into_iter()
+            .flat_map(|(pointer, stored_type)| {
+                self.stored_object_checks(vec![target.clone()], pointer, stored_type)
+            })
+            .collect())
+    }
+
+    /// The same rule for a store through a pointer: the names returned must
+    /// be separate from the stored object. A name no pointer can reach is.
+    fn stored_object_updates(
+        &self,
+        pointer: &CExpression,
+        value: &CExpression,
+    ) -> Vec<BindingName> {
+        let mut updated = Vec::new();
+        for operand in [pointer, value] {
+            if first_assignment_position(operand).is_some() {
+                unsequenced_updates(operand, &mut updated, &mut Vec::new());
+            }
+        }
+        updated.retain(|name| self.name_is_addressable(name));
+        updated
+    }
+
+    /// Puts the checks before the updates when `address` gives the stored
+    /// address there, so that a proof names it by the variables' values before
+    /// the statement. Otherwise they follow `prefix`, which computes `pointer`.
+    fn add_stored_object_checks(
+        &self,
+        prefix: &mut Vec<CStatement>,
+        updated: Vec<BindingName>,
+        address: Option<CExpression>,
+        pointer: &CExpression,
+        stored_type: InterfaceType,
+    ) {
+        if let Some(address) = address {
+            let mut checks = self.stored_object_checks(updated, &address, stored_type);
+            checks.append(prefix);
+            *prefix = checks;
+        } else {
+            prefix.extend(self.stored_object_checks(updated, pointer, stored_type));
+        }
+    }
+
+    fn stored_object_checks(
+        &self,
+        updated: Vec<BindingName>,
+        pointer: &CExpression,
+        stored_type: InterfaceType,
+    ) -> Vec<CStatement> {
+        updated
+            .into_iter()
+            .map(|name| CStatement::AssertSeparate {
+                left: pointer.clone(),
+                access_types: [stored_type, self.variable_types[&name]],
+                label: format!(
+                    "the object stored through the pointer must be separate from `{name}`, updated without a sequence point between them"
+                ),
+                right: CExpression::AddressOf(Box::new(CExpression::Variable(name))),
+                site: CSite::NONE,
+            })
+            .collect()
+    }
+
     fn reject_unsequenced_updated_memory_read(
         &self,
         expression: &CExpression,
@@ -15442,7 +15692,9 @@ impl Parser {
                 ..
             } => {
                 let value = self.convert_struct_array_decay(&name, *value);
+                let checks = self.reject_unsequenced_target_update(&name, &value)?;
                 let (mut prefix, value) = self.lower_expression_calls(value)?;
+                prefix.extend(checks);
                 // The assignment is a step of its own; the expression's value
                 // is the target's value after it, which C gives the
                 // assignment (C11 6.5.16p3). A volatile target is read again,
@@ -15466,7 +15718,8 @@ impl Parser {
                 pointee_constant,
                 ..
             } => {
-                let (mut prefix, pointer, value) = self.lower_store_operands(*pointer, *value)?;
+                let (mut prefix, pointer, value) =
+                    self.lower_store_operands(*pointer, *value, Some(interface_type))?;
                 // Retain the converted value for both the store and the
                 // enclosing expression. Reading the member again would
                 // introduce an extra access.
@@ -16386,6 +16639,11 @@ impl Parser {
                 .contains_key(&self.resolve_name(source_name))
             && let Some(header) = self.function_declarations.get(source_name)
         {
+            if !header.compile_time_error
+                && let Some(message) = self.unchecked_promise_on_use(source_name)
+            {
+                return Err(self.error_at_previous(message));
+            }
             if header.opaque_attributes {
                 return Err(self.error_at_previous(format!("function `{source_name}` uses declaration-only compiler attributes; calls require modeled semantics")));
             }
@@ -17359,13 +17617,24 @@ impl Parser {
                     return Err(wrong_arity(1));
                 };
                 self.validate_kernel_condition(condition, source_name, position.clone())?;
-                Ok(Some(condition.clone()))
+                // `__builtin_expect(!!(x), 1)`.
+                let truth = CExpression::Not(Box::new(CExpression::Not(Box::new(condition.clone()))));
+                Ok(Some(expected_value(truth)))
             }
             "__builtin_expect" => {
                 let [condition, expected] = arguments else {
                     return Err(wrong_arity(2));
                 };
                 self.validate_kernel_condition(condition, source_name, position.clone())?;
+                if self
+                    .source_expression_type(condition)
+                    .is_none_or(|ty| !ty.is_c_arithmetic())
+                {
+                    return Err(self.error_at_position(
+                        position,
+                        "`__builtin_expect` takes a `long` value, and a pointer does not convert to one",
+                    ));
+                }
                 let Some(expected_type) = self.source_expression_type(expected) else {
                     return Err(self.error_at_position(
                         position.clone(),
@@ -17390,7 +17659,7 @@ impl Parser {
                         "`__builtin_expect` requires an integer constant prediction",
                     ));
                 }
-                Ok(Some(condition.clone()))
+                Ok(Some(expected_value(condition.clone())))
             }
             "rcu_assign_pointer" => Err(self.error_at_position(
                 position,
@@ -20102,6 +20371,97 @@ fn updated_names(expression: &CExpression, names: &mut Vec<BindingName>) -> bool
         }
     }
     only_names
+}
+
+/// The address `pointer` computes, in terms of the values its variables hold
+/// before its updates. `None` if it calls a function or has an effect other
+/// than postfix updates.
+fn address_before_updates(pointer: &CExpression) -> Option<CExpression> {
+    if first_assignment_position(pointer).is_none() {
+        return first_embedded_call_position(pointer)
+            .is_none()
+            .then(|| pointer.clone());
+    }
+    let boxed = |child: &CExpression| address_before_updates(child).map(Box::new);
+    match pointer {
+        CExpression::ScalarUpdate {
+            name,
+            prefix: false,
+            volatile_access: false,
+            ..
+        } => Some(CExpression::Variable(name.clone())),
+        CExpression::Add(base, index) => Some(CExpression::Add(boxed(base)?, boxed(index)?)),
+        CExpression::Cast {
+            expression,
+            interface_type,
+            struct_size,
+            pointee_volatile,
+            pointee_constant,
+            explicit_qualification,
+        } => Some(CExpression::Cast {
+            expression: boxed(expression)?,
+            interface_type: *interface_type,
+            struct_size: *struct_size,
+            pointee_volatile: *pointee_volatile,
+            pointee_constant: *pointee_constant,
+            explicit_qualification: *explicit_qualification,
+        }),
+        _ => None,
+    }
+}
+
+/// Collects the names, and the address and type of each member, that
+/// `expression` assigns with no sequence point between the assignment and the
+/// value of the whole expression. A call, a logical operator, a conditional
+/// and a statement expression each complete some operand's side effects first
+/// (C11 6.5.2.2p10, 6.5.13p4, 6.5.14p4, 6.5.15p4).
+fn unsequenced_updates<'a>(
+    expression: &'a CExpression,
+    names: &mut Vec<BindingName>,
+    members: &mut Vec<(&'a CExpression, InterfaceType)>,
+) {
+    let mut expressions = vec![expression];
+    let mut statements = Vec::new();
+    while let Some(expression) = expressions.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match expression {
+            CExpression::ScalarUpdate { name, .. } => names.push(name.clone()),
+            CExpression::Assignment {
+                target,
+                interface_type,
+                ..
+            } => match target {
+                CAssignmentTarget::Variable(name) => names.push(name.clone()),
+                CAssignmentTarget::Field { pointer, .. } => {
+                    members.push((pointer, *interface_type));
+                }
+            },
+            CExpression::Call { .. }
+            | CExpression::IndirectCall { .. }
+            | CExpression::StatementExpression {
+                aggregate_lvalue: false,
+                ..
+            } => continue,
+            CExpression::And(_, right) | CExpression::Or(_, right) => {
+                expressions.push(right);
+                continue;
+            }
+            CExpression::Ternary {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                expressions.extend([&**then_branch, &**else_branch]);
+                continue;
+            }
+            _ => {}
+        }
+        super::address_taken::child_expressions(expression, &mut expressions, &mut statements);
+        // What remains is a compound literal, whose body stores its initializers.
+        while let Some(statement) = statements.pop() {
+            super::address_taken::child_statements(statement, &mut expressions, &mut statements);
+        }
+    }
 }
 
 /// Whether a statement expression's lowered body can change memory, and the

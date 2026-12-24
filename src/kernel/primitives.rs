@@ -197,6 +197,9 @@ pub const REPRESENTATION_FUNCTION_NAME: &str = "representation";
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+/// The byte distance between two pointers of different origins fits in
+/// `ptrdiff_t`: what `defined(q - p)` states beyond `same_allocation(q, p)`.
+pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
@@ -210,6 +213,7 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
+        POINTER_DISTANCE_PREDICATE_NAME => Some("defined"),
         _ => FunctionContract::surface_name_from_predicate(name)
             .or_else(|| (!name.starts_with("__click_")).then_some(name)),
     }
@@ -584,6 +588,8 @@ pub enum Producer {
     ResourceWitness,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
+    /// The unknown address a `return` of the function's own local leaves.
+    EndedLocalAddress,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -2973,9 +2979,11 @@ impl AddressBase {
                 && matches!(right, Self::ExternalArgument | Self::ExternalObject(_))
         };
         // A literal can overlap another literal (including a suffix)
-        // but is never a declared object or a function.
+        // but is never a function or a declared object, except that clang
+        // merges one into a constant object with external linkage.
         let literal_versus_declared = |left: &Self, right: &Self| {
             matches!(left, Self::StringLiteral { .. })
+                && !matches!(right, Self::Concrete(name) if Self::is_global_name(name))
                 && matches!(
                     right,
                     Self::AggregateReturn { .. }
@@ -5218,6 +5226,10 @@ pub enum SpecPredicateArgument {
     ArrayRef {
         point: SpecPoint,
         pointer: SpecExpression,
+        /// The predicate's body reads memory outside its arguments' own
+        /// blocks, so the argument stands at the whole state rather than at
+        /// the version of its block.
+        whole_state: bool,
     },
 }
 
@@ -8209,6 +8221,9 @@ pub enum ReturnedBorrowReason {
     NestedView,
     /// The output's `views` are under an `if` the caller has not decided.
     UndecidedView,
+    /// The output has a `views` and is counted: more than one unit, or one
+    /// of a family the call observes a count of.
+    CountedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
@@ -8381,6 +8396,11 @@ pub enum RuntimeError {
         alignment: u32,
     },
     UnsupportedMutexStorageRetirement,
+    /// A local's lifetime ends while a resource or another party still owns
+    /// some of its storage.
+    AutomaticStorageOwnerMissing {
+        local: String,
+    },
     /// The automatic object cannot expire while initialized mutex storage
     /// is known (or may be constrained) to lie in it.
     MutexStorageScopeEnd {
@@ -8477,6 +8497,8 @@ pub enum ExecutionLimit {
     BoolOrdered,
     /// Arithmetic on a `Bool`, an implicit promotion included.
     BoolArithmetic,
+    /// An exact conversion of a closed Integer outside the target range.
+    IntegerConversionOutOfRange(MachineIntegerType),
     /// A conditional with an `int32` arm and a `Bool` arm.
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
@@ -8594,6 +8616,11 @@ impl ExecutionLimit {
             Self::BoolComparedWithInteger => "a `Bool` compared with an integer".to_string(),
             Self::BoolOrdered => "an order on `Bool`".to_string(),
             Self::BoolArithmetic => "arithmetic on a `Bool`".to_string(),
+            Self::IntegerConversionOutOfRange(ty) => {
+                let (lower, upper) = ty.bounds();
+                let prefix = if ty.is_signed() { "int" } else { "uint" };
+                format!("exact conversion to `{prefix}{}` requires an Integer from {lower} through {upper}", ty.bits())
+            }
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
@@ -9863,8 +9890,8 @@ impl AllocationSize {
     }
 
     /// The block's complete byte range, `base[0..bytes]`.
-    /// Automatic storage uses Int32 byte indices even for a symbolic
-    /// layout query. Match the range installed when the local was declared.
+    /// For operations on Int32 byte slices. A symbolic aggregate's
+    /// owner uses the allocation's own index width (see `byte_range`).
     pub(in crate::kernel) fn local_storage_range(&self, base: Address) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,
@@ -10401,6 +10428,24 @@ impl MemoryStateIdentity {
         Self {
             shallow: MemoryShallowIdentity::of(memory),
         }
+    }
+
+    /// Whether both identities name one interned state. Building a state
+    /// again from the same inputs gives the same interned state, but on its
+    /// own storage when a cell keeps its written producer, as a 64-bit
+    /// parameter's does; `==` separates those two. Two arena lookups: an
+    /// interned state's storage stays pinned, so its address names nothing
+    /// else.
+    pub fn names_same_interned_state(self, other: Self) -> bool {
+        self == other
+            || C_MEMORY_ARENA.with(|arena| {
+                let arena = arena.borrow();
+                let interned = &arena.1.shallow_identities;
+                interned
+                    .get(&self.shallow)
+                    .zip(interned.get(&other.shallow))
+                    .is_some_and(|((left, _), (right, _))| left == right)
+            })
     }
 }
 
@@ -11764,6 +11809,9 @@ pub struct ExecutionState {
     /// nothing — the outermost one — has nothing to collide with and keeps
     /// the plain spelling.
     pub(super) enclosing_frame_holds_locals: bool,
+    /// Whether this frame's function returns a record by value, which a
+    /// `return` carries as the record's address.
+    pub(super) returns_record: bool,
     /// The results of the calls a statement makes inside its expressions,
     /// by the call's number in its function, while that statement runs: the
     /// call step sets one, the rest of the statement reads it, and the
@@ -11851,6 +11899,7 @@ impl ExecutionState {
             next_local_frame,
             next_local_lifetime,
             enclosing_frame_holds_locals,
+            returns_record,
             step_results,
             aggregate_step_objects,
             literal_values,
@@ -11886,6 +11935,7 @@ impl ExecutionState {
                 next_local_frame,
                 next_local_lifetime,
                 enclosing_frame_holds_locals,
+                returns_record,
                 step_results,
                 aggregate_step_objects,
                 literal_values,

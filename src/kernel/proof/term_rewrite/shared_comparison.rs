@@ -160,7 +160,7 @@ impl TermRewrite<'_> {
                         .flatten()
                 })
         };
-        let mut sources = HashMap::<MachineIntegerType, KernelTerm>::new();
+        let mut sources = HashMap::new();
         let mut replacements = HashMap::<MachineIntegerType, KernelTerm>::new();
         let mut guards = HashMap::<u64, (Option<bool>, KernelTerm, bool)>::new();
         let mut pending = vec![(root.clone(), false)];
@@ -201,9 +201,14 @@ impl TermRewrite<'_> {
                     .variable()
                     .is_some_and(|variable| self.scope.program_values.contains_key(variable))
             {
+                let native = self
+                    .written_words
+                    .and_then(|words| words.source_for(&term, format));
                 let source = sources
-                    .entry(format)
-                    .or_insert_with(|| from.with_machine_observation_type(format));
+                    .entry((format, native.is_some()))
+                    .or_insert_with(|| {
+                        native.unwrap_or(from).with_machine_observation_type(format)
+                    });
                 let mut matches = *source == term;
                 let through_conversion = || {
                     root.has_machine_conversions()
@@ -224,7 +229,7 @@ impl TermRewrite<'_> {
                     let Some(found) = self
                         .bitvector_matcher
                         .get_or_insert_with(|| Box::new(MachineSourceMatcher::new(source_view)))
-                        .matches(format, &term)
+                        .matches_roots(source, &term)
                     else {
                         self.integer_work_exhausted = true;
                         return None;
@@ -559,14 +564,21 @@ impl TermRewrite<'_> {
                     operator,
                     operand,
                 } => {
-                    let operand = get(operand).expect("visited operand");
+                    let rewritten = get(operand).expect("visited operand");
+                    // A substitution can expose a literal under a complement.
+                    // Use the same word as direct evaluation, including when
+                    // this operand is observed under an Integer conversion.
+                    let fold = *format == MachineIntegerType::UInt128
+                        || (!format.is_signed()
+                            && &rewritten != operand
+                            && matches!(rewritten.node(), KernelTermNode::MachineLiteral(_)));
                     let operand = if self.comparison_arithmetic
                         && matches!(
                             format,
                             MachineIntegerType::Int32 | MachineIntegerType::UInt32
                         )
                         && let Some((spelling, bits)) =
-                            MachineOperandView::Shared(&operand).written_literal_bits()
+                            MachineOperandView::Shared(&rewritten).written_literal_bits()
                     {
                         // The comparison spelling of an unsigned 32-bit
                         // constant under a unary operator is the signed word.
@@ -578,9 +590,17 @@ impl TermRewrite<'_> {
                         KernelTerm::written_machine_literal(written, bits)
                             .with_machine_observation_type(*format)
                     } else {
-                        operand
+                        rewritten
                     };
-                    KernelTerm::machine_unary_shared(*format, *operator, operand)
+                    if fold {
+                        KernelTerm::machine_unary_folded(
+                            *format,
+                            *operator,
+                            MachineOperandView::Shared(&operand),
+                        )
+                    } else {
+                        KernelTerm::machine_unary_shared(*format, *operator, operand)
+                    }
                 }
                 KernelTermNode::MachineCast {
                     encoding,
@@ -2032,6 +2052,30 @@ mod tests {
                     guards,
                     carrier.with_machine_observation_type(T::Int32),
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn unsigned_complement_folds_after_substitution() {
+        use MachineIntegerType::{UInt8, UInt16, UInt32, UInt64, UInt128};
+        let _session = VerificationSession::enter();
+        for format in [UInt8, UInt16, UInt32, UInt64, UInt128] {
+            let x = terms::machine_variable(format, Variable(992414));
+            let complement = KernelTerm::machine_unary_shared(
+                format,
+                crate::kernel::MachineUnaryOp::BitwiseNot,
+                x.clone(),
+            );
+            for bits in [0, 1 << (format.bits() - 1), format.mask()] {
+                let to = KernelTerm::machine_word(format, bits);
+                let mut rewrite = TermRewrite::for_bits_checked(&x, &to);
+                assert_eq!(
+                    rewrite.shared_machine_operand(&complement),
+                    Some(KernelTerm::machine_word(format, !bits & format.mask())),
+                    "{format:?} {bits}",
+                );
+                assert!(rewrite.replaced_anything());
             }
         }
     }

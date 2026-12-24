@@ -2196,6 +2196,25 @@ impl ProgramFunction {
         self
     }
 
+    /// A typed allocation returns a fresh object of the declared class.
+    /// A pointer declaration or a cast alone supplies no such evidence.
+    pub fn with_allocated_object_class(
+        mut self,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+    ) -> Self {
+        if let Some(class) = class
+            && self.contract_interface.fresh_result_allocation()
+            && self
+                .contract_interface
+                .fresh_result_allocation_guards()
+                .next()
+                .is_none()
+        {
+            Arc::make_mut(&mut self.contract_interface).return_object_type_guarantee = Some(class);
+        }
+        self
+    }
+
     pub fn with_return_aggregate_layout(mut self, layout: AggregateLayout) -> Self {
         Arc::make_mut(&mut self.contract_interface).return_aggregate_layout = Some(layout);
         Arc::make_mut(&mut self.contract_interface).aggregate_return_mode =
@@ -3293,6 +3312,15 @@ impl MemoryRange {
         super::TypeParameterName::of_size_operand(end)
     }
 
+    /// A complete symbolic field that can be named as `memory(p.field)`.
+    /// The field's span alone cannot express a partially opened resource.
+    pub fn whole_symbolic_field(&self) -> Option<(Address, super::SymbolicLayoutName, u32)> {
+        if self.has_holes() {
+            return None;
+        }
+        self.symbolic_field()
+    }
+
     /// The object and field this range is exactly, when it is all the bytes
     /// of one field of a symbolic layout: at `object + offsetof(L, f)`,
     /// spanning `f`'s extent, in bytes or in whole elements.
@@ -3747,6 +3775,17 @@ impl MemoryRange {
             base,
             ..self.clone()
         }
+    }
+
+    /// Whether both name the same bytes by the same terms, whatever pointer
+    /// each was formed from.
+    pub(in crate::kernel) fn names_same_bytes(&self, other: &Self) -> bool {
+        self.base == other.base
+            && self.element_width == other.element_width
+            && self.kind == other.kind
+            && self.start_bound == other.start_bound
+            && self.end_bound == other.end_bound
+            && self.holes == other.holes
     }
 
     /// The machine format both bounds are stored at.

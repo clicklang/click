@@ -108,10 +108,8 @@ impl Elaborator<'_> {
     pub(super) fn point_inputs(&self) -> PointInputs<'_> {
         PointInputs {
             entry_values: &self.declarations.entry_values,
-            entry_point: self
-                .declarations
-                .entry_state
-                .map(|entry_state| entry_state.program_point()),
+            entry_state: self.declarations.entry_state,
+            current_state: self.declarations.local_type_state,
             retained_states: self.retained_states,
             capture_referenced_names: self.capture_referenced_names.as_deref(),
         }
@@ -213,7 +211,7 @@ impl Elaborator<'_> {
         }
 
         match expression {
-            SyntaxTerm::MachineContext(ty, _) => Some(ClickType::Program(*ty)),
+            SyntaxTerm::MachineContext(ty, _) => Some(machine_context::rigid_type(*ty)),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
             // The destination of an explicit pointer cast survives a
             // lexical binding and a change of observation point.
@@ -535,8 +533,14 @@ impl Elaborator<'_> {
             SyntaxTerm::MemoryLoad {
                 value_type: ProgramType::Parameter(ty),
                 ..
+            }
+            | SyntaxTerm::Field {
+                field_type: Some(InterfaceType::Parameter(ty)),
+                ..
             } if crate::surface::holds_spec_value(*ty) => Some(*ty),
-            SyntaxTerm::Old(inner) => self.enum_program_value_type(inner, typing),
+            SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
+                self.enum_program_value_type(inner, typing)
+            }
             // The enum value a call returned.
             SyntaxTerm::RegionResult(region) => {
                 match self
@@ -585,6 +589,13 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
+        // An Integer theorem parameter can shadow a pointer in the caller's
+        // program bindings. Only an explicit program:: name sees past it.
+        if let SyntaxTerm::Binding(name) = expression
+            && typing.is_integer_binding(name)
+        {
+            return None;
+        }
         if let Some(ty) = self.arithmetic_name_type(expression, typing) {
             return ty.to_kernel_type().subscript_type();
         }
@@ -1288,7 +1299,7 @@ impl Elaborator<'_> {
             typing,
         )?;
         self.definitions
-            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
+            .check_type_arguments(&definition.type_bounds, &substitution)?;
         Ok(substitution)
     }
 
@@ -1312,7 +1323,7 @@ impl Elaborator<'_> {
             typing,
         )?;
         self.definitions
-            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
+            .check_type_arguments(&definition.type_bounds, &substitution)?;
         generics::instantiate_predicate(definition, &substitution)
     }
 
@@ -1772,20 +1783,24 @@ impl Elaborator<'_> {
             }
         };
         Some(match syntax {
+            // A binder hygiene renamed keeps its written spelling.
             SyntaxProposition::ForAll {
                 click_type,
                 name,
+                written_name,
                 body,
-                ..
-            } => quantified(Quantifier::All, name, name.kernel_name(), click_type, body),
-            // An `exists` binder hygiene renamed keeps its written spelling.
-            SyntaxProposition::Exists {
+            }
+            | SyntaxProposition::Exists {
                 click_type,
                 name,
                 written_name,
                 body,
             } => quantified(
-                Quantifier::Some,
+                if matches!(syntax, SyntaxProposition::ForAll { .. }) {
+                    Quantifier::All
+                } else {
+                    Quantifier::Some
+                },
                 name,
                 written_name
                     .as_ref()

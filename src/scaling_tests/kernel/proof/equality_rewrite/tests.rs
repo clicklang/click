@@ -6,6 +6,58 @@ use super::*;
 use crate::kernel::CompareRelation;
 
 #[test]
+fn native_equality_rewrites_only_matching_predicate_arguments_in_linear_work() {
+    let samples = [4usize, 16, 64, 256].map(|size| {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let x = roots::machine_variable(format, Variable(991_871));
+        let bits = 0x8000_0013;
+        let y = KernelTerm::machine_word(format, u128::from(bits));
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [
+                    x.clone(),
+                    KernelTerm::comparison_uint32_literal(format, bits),
+                ],
+            ))
+            .unwrap(),
+            true,
+        );
+        let predicate = |word: &KernelTerm| Proposition::Predicate {
+            name: "marked".into(),
+            arguments: (0..size)
+                .map(|i| {
+                    let value = if i % 2 == 0 {
+                        word.clone()
+                    } else {
+                        KernelTerm::machine_word(MachineIntegerType::UInt64, i as u128)
+                    };
+                    Term::ProgramValue(ExecutionValue::Shared(value).into())
+                })
+                .collect(),
+        };
+        let facts = PureFactStore::from_ordered(std::slice::from_ref(&equality));
+        let goal = predicate(&x);
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.check_equality_rewrite(&goal, &equality).unwrap()
+        });
+        assert_eq!(result.proposition(), &predicate(&y));
+        assert!(
+            facts
+                .check_equality_rewrite(&predicate(&y), &equality)
+                .is_err()
+        );
+        work
+    });
+    assert!(samples[0] > 0);
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 4 + 64, "{samples:?}");
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
@@ -1234,40 +1286,49 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
 
 #[test]
 fn modular_integer_rewrite_work_tracks_the_cited_expression() {
-    let mut samples = Vec::new();
-    for depth in [2u64, 4, 8, 16] {
-        let _session = VerificationSession::enter();
-        let ty = MachineIntegerType::UInt64;
-        let n = roots::uint64_var(Variable(250_000));
-        let target = roots::uint64_var(Variable(250_001));
-        let observe = |word: crate::kernel::MachineOperandView<'_>| {
-            IntegerTerm::from_machine(ty, word).unwrap()
-        };
-        let mut exact = observe(MachineOperandView::Shared(&n));
-        let mut word = n.clone();
-        for index in 0..depth {
-            let operand = roots::uint64_var(Variable(251_000 + index));
-            exact = IntegerTerm::subtract(exact, observe(MachineOperandView::Shared(&operand)));
-            word = roots::binary_root!(UInt64, Subtract, word, operand);
+    use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+    for ty in [Int32, UInt32, Int64, UInt64] {
+        let mut samples = Vec::new();
+        for depth in [2u64, 4, 8, 16] {
+            let _session = VerificationSession::enter();
+            let variable = |id| roots::machine_variable(ty, Variable(id));
+            let n = variable(250_000);
+            let target = variable(250_001);
+            let observe = |word: &KernelTerm| {
+                IntegerTerm::from_machine(ty, MachineOperandView::Shared(word)).unwrap()
+            };
+            let mut exact = observe(&n);
+            let mut word = n.clone();
+            for index in 0..depth {
+                let operand = variable(251_000 + index);
+                exact = IntegerTerm::subtract(exact, observe(&operand));
+                word = KernelTerm::machine_binary_shared(
+                    ty,
+                    MachineBinaryOp::Subtract,
+                    [word, operand],
+                );
+            }
+            let cited = integer_equality(exact, observe(&target));
+            let facts = PureFactStore::default().with_fact(cited.clone());
+            let goal = |left| {
+                Proposition::condition_is(
+                    roots::conditions::compare(ty, CompareRelation::LessThan, &left, &n),
+                    true,
+                )
+            };
+            let original = goal(word);
+            let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
+                facts.check_equality_rewrite(&original, &cited)
+            });
+            assert_eq!(checked.unwrap().proposition(), &goal(target), "{ty:?}");
+            samples.push(work);
         }
-        let cited = integer_equality(exact, observe(MachineOperandView::Shared(&target)));
-        let facts = PureFactStore::default().with_fact(cited.clone());
-        let goal =
-            Proposition::condition_is(roots::conditions::uint64_less_than(word, n.clone()), true);
-        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.check_equality_rewrite(&goal, &cited)
-        });
-        assert_eq!(
-            checked.unwrap().proposition(),
-            &Proposition::condition_is(roots::conditions::uint64_less_than(target, n), true,)
-        );
-        samples.push(work);
-    }
-    for pair in samples.windows(2) {
-        assert!(
-            pair[1] <= pair[0] * 3 + 64,
-            "rewrite grew superlinearly: {samples:?}"
-        );
+        for pair in samples.windows(2) {
+            assert!(
+                pair[1] <= pair[0] * 3 + 64,
+                "{ty:?} rewrite grew superlinearly: {samples:?}"
+            );
+        }
     }
 }
 

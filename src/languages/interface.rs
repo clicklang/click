@@ -99,6 +99,8 @@ pub struct ImportedFunction {
     pub(super) trait_interface: Option<String>,
     /// Whether this is a C++ pure virtual method that overrides another.
     pub(super) pure_cpp_override: bool,
+    /// Whether this is a C++ pure virtual method.
+    pub(super) pure_virtual: bool,
     /// The generic function this declaration is an instance of, verified
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
@@ -129,6 +131,9 @@ pub struct ImportedFunction {
     /// Clang's identity for the C++ function, which names the source file of
     /// one with internal linkage.
     pub(super) cpp_declaration: Option<std::sync::Arc<str>>,
+    /// The linker symbol of an externally visible C++ project function, which
+    /// its declaration identity does not always determine.
+    pub(super) cpp_link_symbol: Option<std::sync::Arc<str>>,
     pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
@@ -274,6 +279,9 @@ pub struct CallbackInterface {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordLayout {
+    /// A Rust record whose compiler-generated destructor has its own
+    /// resource contract (for example a recursive linked list).
+    pub(super) rust_drop_glue: bool,
     /// A definition is attached to its declaration, so recursive fields
     /// and addresses of materialized copies retain the same identity.
     pub(super) record: Option<InterfaceType>,
@@ -310,17 +318,9 @@ pub struct RecordField {
     /// The field's width; 0 for a value of an abstract type, whose extent is
     /// `sizeof(T)` ([`RecordField::extent`]).
     pub(super) byte_width: u32,
-    /// A Rust box field, `Box<R>`, or an option of one, `Option<Box<R>>`,
-    /// stored as the box's address: what its type resource is.
-    pub(super) boxed: Option<BoxedField>,
-}
-
-/// A Rust field holding a box of the struct `record`, as its address, or an
-/// option of one, null for `None`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BoxedField {
-    pub optional: bool,
-    pub record: String,
+    /// Rust source type when the direct program value alone does not
+    /// determine ownership, for example a box carried as a pointer.
+    pub(super) rust_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -454,6 +454,22 @@ impl CallbackInterface {
 }
 
 impl InterfaceType {
+    /// A logical field with a nominal record pointer retains its class.
+    /// Use the same type for a program constructor and its specification.
+    pub fn pointer_object_class(self) -> Option<crate::kernel::effective_type::CAccessClass> {
+        let pointee = self.pointee()?;
+        pointee.base_type().struct_name()?;
+        pointee.access_class()
+    }
+
+    pub fn algebraic_value_type(self) -> crate::kernel::AlgebraicValueType {
+        use crate::kernel::AlgebraicValueType;
+        match self.pointer_object_class() {
+            Some(class) => AlgebraicValueType::ObjectPointer(self.to_kernel_type(), class),
+            None => AlgebraicValueType::Program(self.to_kernel_type()),
+        }
+    }
+
     /// The type as C spells it, `unsigned long *` or `char [8]`, for a
     /// diagnostic about a C or C++ declaration. `long` and `long long` keep
     /// their rank, which can be what differs. A type C has no spelling for,
@@ -962,6 +978,16 @@ impl ImportedFunction {
         self.pure_cpp_override
     }
 
+    pub(crate) fn with_pure_virtual(mut self, pure: bool) -> Self {
+        self.pure_virtual = pure;
+        self
+    }
+
+    /// Whether this is a C++ pure virtual method, which has no body.
+    pub fn is_pure_virtual(&self) -> bool {
+        self.pure_virtual
+    }
+
     /// The interface function this function implements, when it is a crate
     /// trait method's implementation.
     pub fn trait_interface(&self) -> Option<&str> {
@@ -1115,6 +1141,7 @@ impl ImportedFunction {
             closure_captures: 0,
             trait_interface: None,
             pure_cpp_override: false,
+            pure_virtual: false,
             generic_instance: None,
             rust_destructor: None,
             cpp_virtual: false,
@@ -1132,6 +1159,7 @@ impl ImportedFunction {
             prepared_record_layouts: std::sync::Arc::default(),
             cpp_overload_paths: None,
             cpp_declaration: None,
+            cpp_link_symbol: None,
             cpp_source_signature: None,
             enums: DeclarationMap::new(),
             unions: DeclarationMap::new(),
@@ -1234,7 +1262,10 @@ impl ImportedFunction {
         other.cpp_virtual = self.cpp_virtual;
         other.cpp_overload_paths = self.cpp_overload_paths.clone();
         other.cpp_declaration = self.cpp_declaration.clone();
+        other.cpp_link_symbol = self.cpp_link_symbol.clone();
         other.cpp_source_signature = self.cpp_source_signature.clone();
+        // Every record of its source; the linker compares each by name.
+        other.prepared_record_layouts = self.prepared_record_layouts.clone();
         *self == other
     }
 
@@ -1242,7 +1273,19 @@ impl ImportedFunction {
     /// function with internal linkage is its own source's, whatever another
     /// source declares under its name.
     pub(crate) fn declares_same_cpp_function(&self, other: &Self) -> bool {
+        self.shares_cpp_declaration(other) && self.cpp_link_symbol == other.cpp_link_symbol
+    }
+
+    /// Whether Clang identifies both by one declaration, which two functions
+    /// the linker keeps apart can share.
+    pub(crate) fn shares_cpp_declaration(&self, other: &Self) -> bool {
         self.cpp_declaration == other.cpp_declaration
+    }
+
+    /// The linker symbol of an externally visible C++ project function, when
+    /// its capture records it.
+    pub(crate) fn cpp_link_symbol(&self) -> Option<&std::sync::Arc<str>> {
+        self.cpp_link_symbol.as_ref()
     }
 
     /// Whether `self` and `other` declare the same interface: what a call
@@ -1611,7 +1654,7 @@ impl RecordLayout {
                 enum_name: None,
                 offset,
                 byte_width: extent.bytes().unwrap_or(0),
-                boxed: None,
+                rust_type: None,
             };
             if named_fields.insert(field.clone(), record_field).is_some() {
                 return Err(format!("duplicate symbolic struct field `{field}`"));
@@ -1628,6 +1671,7 @@ impl RecordLayout {
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
+            rust_drop_glue: false,
             bit_field_bytes: None,
             size: crate::kernel::LayoutSize::Of(layout),
             alignment_bytes,
@@ -1709,7 +1753,7 @@ impl RecordLayout {
                 byte_width: crate::kernel::AccessExtent::of_type(interface_type.to_kernel_type())
                     .bytes()
                     .unwrap_or(0),
-                boxed: None,
+                rust_type: None,
             };
             if layout.fields.insert(field.clone(), record_field).is_some() {
                 return Err(format!("duplicate symbolic struct field `{field}`"));
@@ -1816,7 +1860,7 @@ impl RecordLayout {
                         enum_name: None,
                         offset: offset_bytes.into(),
                         byte_width,
-                        boxed: None,
+                        rust_type: None,
                     },
                 )
                 .is_some()
@@ -1857,6 +1901,7 @@ impl RecordLayout {
             fields: named_fields,
             aggregate_fields,
             aggregate_unions: Vec::new(),
+            rust_drop_glue: false,
             bit_field_bytes: None,
             size: size_bytes.into(),
             alignment_bytes,
@@ -1871,11 +1916,13 @@ impl RecordLayout {
         self.fields_from_byte_offset(0).collect()
     }
 
-    /// The layout with Rust field `field` marked as holding a box, or an
-    /// option of one ([`RecordField::boxed`]).
-    pub(crate) fn with_boxed_field(mut self, field: &str, boxed: BoxedField) -> Self {
+    pub fn has_rust_drop_glue(&self) -> bool {
+        self.rust_drop_glue
+    }
+
+    pub(crate) fn with_rust_field_type(mut self, field: &str, ty: String) -> Self {
         if let Some(record_field) = self.fields.get_mut(field) {
-            record_field.boxed = Some(boxed);
+            record_field.rust_type = Some(ty);
         }
         self
     }
@@ -2033,9 +2080,8 @@ impl RecordLayout {
 }
 
 impl RecordField {
-    /// The box this Rust field holds, or the option of one.
-    pub fn boxed(&self) -> Option<&BoxedField> {
-        self.boxed.as_ref()
+    pub fn rust_type(&self) -> Option<&str> {
+        self.rust_type.as_deref()
     }
 
     pub fn is_long_double(&self) -> bool {
@@ -2557,8 +2603,8 @@ impl RecordLayout {
         Self::from_explicit_fields_with_structs(fields, size_bytes, alignment_bytes, structs)
     }
 
-    pub fn with_test_boxed_field(self, field: &str, boxed: BoxedField) -> Self {
-        self.with_boxed_field(field, boxed)
+    pub fn with_test_rust_field_type(self, field: &str, ty: String) -> Self {
+        self.with_rust_field_type(field, ty)
     }
 }
 

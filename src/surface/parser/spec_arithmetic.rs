@@ -329,6 +329,7 @@ impl Parser {
     ) -> Result<SyntaxTerm, ClickError> {
         match ty {
             ClickType::Integer => Ok(SyntaxTerm::IntegerContext(Box::new(expression))),
+            ClickType::Parameter(name) => machine_context::annotate_parameter(&name, expression),
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
                 machine_context::annotate_in_scope(ty, expression, &|term| {
                     self.machine_operand_type(term)
@@ -1132,17 +1133,18 @@ impl Parser {
     pub(super) fn observe_integer_arguments(
         &self,
         name: &str,
-        types: &[ClickType],
+        types: Box<[ClickType]>,
         mut arguments: Vec<SyntaxTerm>,
-    ) -> Result<Vec<SyntaxTerm>, ClickError> {
+    ) -> Result<CallArguments, ClickError> {
         let positions = self.integer_parameters_of(name);
         let exact = if crate::surface::integer_truncation::is_integer_truncation(name) {
             &[0, 1][..]
         } else if let Some(positions) = positions {
             positions.exact.as_slice()
         } else {
-            return Ok(arguments);
+            return Ok(CallArguments::typed(types, arguments));
         };
+        let mut inferred = Vec::new();
         for &position in exact {
             if let Some(argument) = arguments.get_mut(position)
                 && integer_inference::contextual(argument)
@@ -1151,6 +1153,7 @@ impl Parser {
                 // have been resolved, just as for an explicit Integer let.
                 let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
                 *argument = self.integer_type_context(written, ClickType::Integer)?;
+                inferred.push(position);
             }
         }
         // Declaration expansion reports arity before any argument can
@@ -1179,10 +1182,14 @@ impl Parser {
                 {
                     let written = std::mem::replace(argument, SyntaxTerm::ResourceWildcard);
                     *argument = self.integer_type_context(written, ty.clone())?;
+                    if ty == &ClickType::Integer {
+                        inferred.push(position);
+                    }
                 }
             }
         }
-        Ok(arguments)
+        inferred.sort_unstable();
+        Ok(CallArguments::typed(types, arguments).with_integer_positions(inferred))
     }
 
     /// The arguments of a datatype constructor, each one for an `Integer`

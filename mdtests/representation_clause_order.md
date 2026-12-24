@@ -19,6 +19,8 @@ int example(void) {
 ```click
 verifying "order.c";
 void transfer(uint8* d, const uint8* s, uint64 n, uint64 k) {
+    requires n == 0u64 implies d != 0;
+    requires n == 0u64 implies s != 0;
     requires k == n;
     views uninitialized(s[0..n]);
     owns uninitialized(d[0..n]);

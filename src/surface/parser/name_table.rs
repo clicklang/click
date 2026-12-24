@@ -320,13 +320,16 @@ pub(super) enum NameKind {
     TheoremParameter,
     /// A C++ or Rust reference parameter, which names what it refers to.
     ReferenceParameter,
+    /// `result`, where the function returns a C++ reference: it names what
+    /// the reference refers to.
+    ReferenceResult,
     /// A declaration's type parameter.
     TypeParameter,
     /// A local callable introduced by `let name = induct(parameter)`.
     InductionHypothesis,
 }
 
-const KINDS: usize = 8;
+const KINDS: usize = 9;
 
 impl NameKind {
     /// The kinds that bind a value a proposition can read by name, which a
@@ -360,6 +363,7 @@ impl NameKind {
             NameKind::ReferenceParameter => 5,
             NameKind::TypeParameter => 6,
             NameKind::InductionHypothesis => 7,
+            NameKind::ReferenceResult => 8,
         }
     }
 }
@@ -593,7 +597,7 @@ impl NameTable {
 
     /// Hides what a specification binder of `name` shadows until the open
     /// scope ends: the enclosing resource's bare field, and the enclosing
-    /// declaration's datatype or reference parameter. A bare name reads those
+    /// declaration's datatype or reference parameter or reference result. A bare name reads those
     /// from their own maps, so a binder that left them there would not bind
     /// its uses.
     pub(super) fn shadow_outer_value(&mut self, name: &(impl binders::BinderKey + ?Sized)) {
@@ -612,8 +616,10 @@ impl NameTable {
                 parameter,
             });
         }
-        if self.contains(NameKind::ReferenceParameter, name) {
-            self.set_scoped(NameKind::ReferenceParameter, name, false);
+        for kind in [NameKind::ReferenceParameter, NameKind::ReferenceResult] {
+            if self.contains(kind, name) {
+                self.set_scoped(kind, name, false);
+            }
         }
     }
 

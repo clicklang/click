@@ -723,6 +723,7 @@ fn old_collect_spec_proposition_bound_identities(
                     SpecPredicateArgument::ArrayRef {
                         point: memory,
                         pointer,
+                        whole_state: _,
                     } => {
                         old_collect_spec_memory_bound_identities(memory, variables, integer_seen);
                         old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);

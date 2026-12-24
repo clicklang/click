@@ -1142,12 +1142,7 @@ impl TermClasses {
                             point: memory,
                             pointer,
                         } => {
-                            let address = self.numeric_address(pointer);
-                            values.push(self.intern_read(
-                                memory.congruence_read_key(),
-                                ReadResult::Algebraic(ty),
-                                address,
-                            ));
+                            values.push(self.intern_algebraic_read(memory, pointer, ty));
                             continue;
                         }
                         N::Match { .. } => {
@@ -1547,22 +1542,16 @@ impl TermClasses {
                                 ResultSort::Algebraic(call.algebraic_type.clone()),
                             ));
                         }
-                        // TODO(M5): a numeric address class read from the
-                        // shared address; this exports the address alone.
+                        // TODO(M5): an address class read from the shared
+                        // address; this exports the address alone.
                         K::AlgebraicRead(read) => {
                             let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
                                 unreachable!("algebraic read")
                             };
                             let ty = ty.clone();
                             let (point, address) = read.parts();
-                            let address = self.numeric_address(
-                                &address.export().expect("algebraic read address"),
-                            );
-                            let node = self.intern_read(
-                                point.congruence_read_key(),
-                                ReadResult::Algebraic(ty),
-                                address,
-                            );
+                            let cell = address.export().expect("algebraic read address");
+                            let node = self.intern_algebraic_read(point, &cell, ty);
                             self.remember_algebraic_root(key, node);
                             values.push(node);
                         }

@@ -234,6 +234,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z3useR7DerivedR3Logi",
       "name": "use",
       "parameter_type_spellings": [
         "Derived &",
@@ -365,6 +366,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z5applyR4BaseR3Logi",
       "name": "apply",
       "parameter_type_spellings": [
         "Base &",
@@ -536,6 +538,7 @@
         "record_declaration_id": "c:@S@Derived",
         "record_name": "Derived"
       },
+      "link_symbol": "_ZN7Derived3putER3Logi",
       "name": "Derived_put",
       "parameter_type_spellings": [
         "Log &",
@@ -647,6 +650,7 @@
         "record_declaration_id": "c:@S@Base",
         "record_name": "Base"
       },
+      "link_symbol": "_ZN4Base3putER3Logi",
       "name": "Base_put",
       "parameter_type_spellings": [
         "Log &",
@@ -756,6 +760,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4noteR3Logi",
       "name": "note",
       "parameter_type_spellings": [
         "Log &",

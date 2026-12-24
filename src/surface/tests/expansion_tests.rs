@@ -103,6 +103,29 @@ fn an_exact_increment_after_a_byte_sum_replays_without_search() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.2s to expand, audit and replay both unsigned claims locally"]
+fn unsigned_rewrites_keep_the_operand_width_when_replayed() {
+    let (source, _) = mdtest_sources("mdtests/uintn_rewrite.md");
+    let records = crate::surface::proof::capture_raise_lower_audit(|| {
+        for goal in ["ensures y == (236 : uint8)", "ensures y == (76 : uint8)"] {
+            let claim = crate::surface::claim_labels::claim(&source, &[], goal);
+            let expanded = expand_c_claim_source_by_label(&source, &[], &claim).unwrap();
+            replay_expanded_theorem(&source, &expanded, &claim)
+                .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+        }
+    });
+    let rewrites = records
+        .iter()
+        .filter(|record| record.contains("\trewrite\t"))
+        .collect::<Vec<_>>();
+    assert!(!rewrites.is_empty(), "{records:#?}");
+    for record in rewrites {
+        assert!(record.starts_with("same\t"), "{record}");
+    }
+}
+
+#[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
         "exit.c",
@@ -1665,8 +1688,8 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
         mdtest_sources("mdtests/preserve_apply_names_its_missing_viewable.md");
     check_ranked_search_without_transport(&source, &c_sources);
 
-    // The pointer and length are unchanged. Either observation can
-    // establish viewability for the saved pointer.
+    // The premise is owed at `iter`, where the saved array is read. The
+    // observation at the start of the body establishes it there.
     let without_saved = source.replace("observe(at(iter, visited)[0..n]);", "");
     assert_ne!(without_saved, source);
     let without_observation = without_saved.replace("observe(visited[0..n]);", "");
@@ -1680,8 +1703,9 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
     let report = error.report();
     assert!(
         report.contains("theorem `unmarked_point_update` has an unproved obligation")
-            && report
-                .contains("viewable(memory(at(statement(1).statement(0).entry, visited)[0..n]))"),
+            && report.contains(
+                "(let x = n; prop { at(statement(1).statement(0).entry, viewable(memory(visited[0..x]))) })"
+            ),
         "{report}"
     );
 }
@@ -2188,8 +2212,6 @@ int caller(int *p, int *q) {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: two verifications of an 8s fixture"]
 fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
     let (source, sources) =
         mdtest_sources("mdtests/an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md");
@@ -2201,7 +2223,8 @@ fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
         .split_once("pending goal: ")
         .and_then(|(_, rest)| rest.lines().next())
         .unwrap_or_else(|| panic!("the refusal names its pending goal:\n{error}"));
-    let unstated = "    // The ownership boundary of the callback's view is not stated here.\n";
+    let unstated =
+        "    // The boundary between the lent range and what `f` keeps is not stated here.\n";
     assert!(source.contains(unstated), "{source}");
     let pasted = source.replace(unstated, &format!("    have {goal} by close();\n"));
     verify_c_sources(&pasted, &sources)
@@ -18755,15 +18778,15 @@ fn outcome_solve_materializes_selected_composite_separation_on_the_checked_proof
         }
     "#;
     let click_source = r#"
-        resource backing_buffer(owner: struct owner*) {
-            owns owner->data[0..owner->cap];
+        resource backing_buffer(data: int32*, cap: int32) {
+            owns data[0..cap];
         }
 
         resource nested_owned_buffer(owner: struct owner*) {
             owns owner->len;
             owns owner->cap;
             owns owner->data;
-            owns backing_buffer(owner);
+            owns backing_buffer(owner->data, owner->cap);
             fact 0 <= owner->len;
             fact owner->len <= owner->cap;
         }
@@ -18777,7 +18800,7 @@ fn outcome_solve_materializes_selected_composite_separation_on_the_checked_proof
                 memory(owner->data[0..owner->cap])
             ) by {
                 observe(nested_owned_buffer(owner));
-                observe(backing_buffer(owner));
+                observe(backing_buffer(owner->data, owner->cap));
                 step_until(function.exit);
                 close();
             }
@@ -25403,6 +25426,45 @@ fn returned_struct_pointer_lemmas_survive_expansion_and_retained_verification() 
 }
 
 #[test]
+fn a_rewritten_proof_may_not_change_which_locals_are_protected() {
+    // `f` relies on `i`, whose address nothing writes. No rewrite may write
+    // it, in `f` or in a theorem, or drop it again. `a` is an array, which is
+    // never protected, so its address changes nothing.
+    let file = |theorem: &str, f: &str| {
+        format!(
+            "verifying \"f.c\";\n\ntheorem t() {{\n    ensures 1 == 1 by {{ {theorem} close(); }}\n}}\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {f} step_until(function.exit); close(); }}\n"
+        )
+    };
+    let kept = "have forall (p: int32*) { at(before, p[0]) == p[0] } by { intro() { close(); } }";
+    let sources = [(
+        "f.c",
+        "int f(void) { int i; i = 1; i = 2; int a[2]; a[0] = 0; return i; }\n",
+    )];
+    let own = "have &i == &i by { close(); }";
+    let stored =
+        "have f.local(0).storage(implicit) == f.local(0).storage(implicit) by { close(); }";
+    let check = |baseline: &str, rewritten: &str, claim: &str| {
+        let (session, _) = ProgramVerificationSession::new(baseline, &sources).unwrap();
+        let at = expansion::position_at_offset(rewritten, rewritten.find(claim).unwrap());
+        session.verify_at(rewritten, at.line, at.column)
+    };
+    let (theorem, function) = ("ensures 1 == 1", "ensures result == 2");
+    let baseline = file("", kept);
+    check(&baseline, &baseline, function).unwrap();
+    for (before, after, claim) in [
+        (&baseline, file("", &format!("{own} {kept}")), function),
+        (&baseline, file(stored, kept), theorem),
+        (&file("", own), file("", ""), function),
+        (&file(stored, ""), file("", ""), theorem),
+    ] {
+        let error = check(before, &after, claim).unwrap_err().to_string();
+        assert!(error.contains("outside the selected proof unit"), "{error}");
+    }
+    let array = "step(); have &a == &a by { close(); }";
+    check(&baseline, &file("", &format!("{kept} {array}")), function).unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn claim_expansion_that_cites_a_library_theorem_by_path_rechecks_in_its_session() {
@@ -27053,6 +27115,89 @@ int32 distinct(int32* q, int32 j) {
     );
 }
 
+/// memcpy's non-null requirement names its arguments as byte pointers.
+/// Lowering refuses `&p as (uint8 *)` where `p` is itself a pointer, so the
+/// expansion goes through `void *`. A variable count keeps the requirement
+/// from being decided without a proof.
+#[test]
+fn a_non_null_requirement_on_a_pointer_to_a_pointer_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+int32 parameter(struct node *p, struct node *next, uint64 n) {
+    requires n <= 8;
+    views next->key;
+    ensures result == next->key;
+}
+
+int32 local(struct node *next, uint64 n) {
+    requires n <= 8;
+    views next->key;
+    ensures next->key == result;
+}
+
+int32 element(struct node *next, uint64 n) {
+    requires n <= 8;
+    views next->key;
+    ensures result <= next->key;
+}
+
+int32 member(struct holder *h, struct node *p) {
+    owns h->n;
+    ensures result == 1;
+}
+"#;
+    let sources = [(
+        "a.c",
+        r#"#include <string.h>
+struct node { long stamp; int key; };
+struct holder { long k; struct node *n; };
+int parameter(struct node *p, struct node *next, unsigned long n) {
+    memcpy(&p, &next, n);
+    return next->key;
+}
+int local(struct node *next, unsigned long n) {
+    struct node *c;
+    memcpy(&c, &next, n);
+    return next->key;
+}
+int element(struct node *next, unsigned long n) {
+    struct node *c;
+    struct node **d;
+    d = &c;
+    memcpy(d, &next, n);
+    return next->key;
+}
+int member(struct holder *h, struct node *p) {
+    memcpy(&h->n, &p, sizeof(p));
+    return 1;
+}
+"#,
+    )];
+    for (claim, requirement) in [
+        (
+            "ensures result == next->key",
+            Some("n == 0u64 implies ((&p as (void *)) as (uint8 *)) != 0"),
+        ),
+        (
+            "ensures next->key == result",
+            Some("n == 0u64 implies ((&c as (void *)) as (uint8 *)) != 0"),
+        ),
+        (
+            "ensures result <= next->key",
+            Some("n == 0u64 implies ((d as (void *)) as (uint8 *)) != 0"),
+        ),
+        ("ensures result == 1", None),
+    ] {
+        let claim = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+        if let Some(requirement) = requirement {
+            assert!(expanded.contains(requirement), "{expanded}");
+        }
+        crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+            .unwrap();
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: element address disequality variants expand and cold replay"]
@@ -27070,11 +27215,11 @@ fn element_address_disequality_variants_expand_and_replay() {
             &[
                 (
                     "words",
-                    "    requires 1u64 <= j;\n    ensures result == 0;\n} ‸by",
+                    "    requires 1u64 <= j and j <= 1000u64;\n    ensures result == 0;\n} ‸by",
                 ),
                 (
                     "longs",
-                    "    requires j < 0;\n    ensures result == 0;\n} ‸by",
+                    "    requires -1000 <= j and j < 0;\n    ensures result == 0;\n} ‸by",
                 ),
                 (
                     "last64",
@@ -28534,6 +28679,47 @@ fn returned_branch_closers_replay_from_retained_decisions() {
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));
     }
+}
+
+/// A parameter's `Integer` type is not a written annotation. Expansion
+/// prints an argument as the proof wrote it, so a second expansion gives the
+/// same text.
+#[test]
+fn expansion_keeps_the_spelling_of_integer_arguments() {
+    let source = r#"
+function twice(n: Integer) -> Integer { n + n }
+theorem grow(n: Integer, m: Integer) {
+    requires n >= 0;
+    ensures n + m >= m by { close(); }
+}
+theorem bare() {
+    ensures twice(3 + 4) == 14 by {
+        apply(grow(1, 2 + 3));
+        reveal(twice(3 + 4));
+        close();
+    }
+}
+theorem written() {
+    ensures true by { apply(grow((1 : Integer), 2)); close(); }
+}
+"#;
+    let expand = |source: &str| {
+        ["ensures twice(3 + 4) == 14 by {", "ensures true by {"]
+            .into_iter()
+            .fold(source.to_owned(), |source, label| {
+                crate::surface::claim_labels::expand_claim(&source, &[], label)
+            })
+    };
+    let expanded = expand(source);
+    for application in [
+        "apply(grow(1, (2 + 3)));",
+        "reveal(twice((3 + 4)));",
+        "apply(grow((1 : Integer), 2));",
+    ] {
+        assert!(expanded.contains(application), "{application}\n{expanded}");
+    }
+    verify_c_sources(&expanded, &[]).expect("the expansion checks independently");
+    assert_eq!(expand(&expanded), expanded);
 }
 
 #[test]

@@ -1038,6 +1038,28 @@ pub(in crate::surface) fn proof_unit_erased_click_file(
     file
 }
 
+/// Whether the addresses two versions of a sidecar write leave different
+/// locals unaddressed. Every proof in the file relies on that set, whichever
+/// proof writes the address. An array or a record is never in it.
+fn protected_locals_changed(
+    baseline: &ClickFile,
+    rewritten: &ClickFile,
+    sources: &ProgramSourceContext<'_>,
+) -> Result<bool, ClickError> {
+    if baseline.addressed_names == rewritten.addressed_names {
+        return Ok(false);
+    }
+    let parsed = parse_verified_sources_context(rewritten, sources)?;
+    let protected = |names| {
+        let mut summary = crate::languages::c::address_taken::summarize_address_taken(
+            parsed.values().map(|(_, function)| function),
+        );
+        summary.take_written(names);
+        summary.never_taken()
+    };
+    Ok(protected(&baseline.addressed_names) != protected(&rewritten.addressed_names))
+}
+
 /// Whether `rewritten` differs from `baseline` outside the proof of
 /// `target`. Expansion also adds the `import click::...;` lines its written
 /// citations need; a library import only lets a proof cite that module's
@@ -1048,6 +1070,10 @@ fn changed_outside_proof_unit(
     target: &VerificationTarget,
 ) -> bool {
     let mut rewritten = proof_unit_erased_click_file(rewritten, target);
+    // Compared by the locals they leave protected, `protected_locals_changed`.
+    rewritten
+        .addressed_names
+        .clone_from(&baseline.addressed_names);
     // Import locations are diagnostic metadata. Expansion may prepend a
     // library import, moving an unchanged file import to another line.
     // Preserve the ordered paths as part of the semantic boundary.
@@ -1526,25 +1552,73 @@ pub fn c_incremental_selection(
     // function block that names one is byte-identical when only the
     // declaration changes, so nothing else would pull it back in: a weakened
     // `contract` would leave every caller reused and the run green while a
-    // full verification of the same tree fails.
-    let shared_environment_changed = current_file.predicate_definitions()
-        != baseline_file.predicate_definitions()
-        || current_file.click_function_definitions() != baseline_file.click_function_definitions()
-        || current_file.resource_definitions() != baseline_file.resource_definitions()
-        || current_file.theorem_definitions() != baseline_file.theorem_definitions()
-        || current_file.contract_definitions() != baseline_file.contract_definitions()
-        || current_file.override_contracts != baseline_file.override_contracts
-        || current_file.tactic_definitions() != baseline_file.tactic_definitions()
-        || current_file.termination_proof != baseline_file.termination_proof
-        || current_file.selected_thread_runtime() != baseline_file.selected_thread_runtime()
-        || current_file.library_imports != baseline_file.library_imports
-        || current_file.algebraic_type_definitions() != baseline_file.algebraic_type_definitions();
+    // full verification of the same tree fails. The pattern names every
+    // field, so a new one does not compile until it is compared or ignored
+    // here.
+    let ClickFile {
+        // `s + 1` in a theorem steps by the size the C sources give the
+        // struct. Its parsed text does not change with that size.
+        record_sizes,
+        program_function_names,
+        library_imports,
+        verify_interfaces,
+        c_library_values,
+        c_target,
+        thread_runtime,
+        algebraic_type_definitions,
+        predicate_definitions,
+        click_function_definitions,
+        resource_definitions,
+        theorem_definitions,
+        contract_definitions,
+        cpp_virtual_interfaces,
+        override_contracts,
+        binding_contracts,
+        termination_proof,
+        tactic_definitions,
+        addressed_names,
+        // Compared by function below, with the parsed C bodies.
+        function_blocks: _,
+        verifying_sources: _,
+        // Resolved into the declarations above.
+        imports: _,
+        declaration_owners: _,
+        entry_module: _,
+        // Positions only.
+        termination_span: _,
+        source_spans: _,
+    } = &current_file;
+    let renamed_function = program_function_names.iter().any(|(name, executing)| {
+        baseline_file
+            .program_function_names
+            .get(name)
+            .is_some_and(|baseline| baseline != executing)
+    });
+    let shared_environment_changed = renamed_function
+        || *record_sizes != baseline_file.record_sizes
+        || *library_imports != baseline_file.library_imports
+        || *verify_interfaces != baseline_file.verify_interfaces
+        || *c_library_values != baseline_file.c_library_values
+        || *c_target != baseline_file.c_target
+        || *thread_runtime != baseline_file.thread_runtime
+        || *algebraic_type_definitions != baseline_file.algebraic_type_definitions
+        || *predicate_definitions != baseline_file.predicate_definitions
+        || *click_function_definitions != baseline_file.click_function_definitions
+        || *resource_definitions != baseline_file.resource_definitions
+        || *theorem_definitions != baseline_file.theorem_definitions
+        || *contract_definitions != baseline_file.contract_definitions
+        || *cpp_virtual_interfaces != baseline_file.cpp_virtual_interfaces
+        || *override_contracts != baseline_file.override_contracts
+        || *binding_contracts != baseline_file.binding_contracts
+        || *termination_proof != baseline_file.termination_proof
+        || *tactic_definitions != baseline_file.tactic_definitions
+        || *addressed_names != baseline_file.addressed_names;
     if shared_environment_changed {
         return Ok(IncrementalSelection {
             selected_functions: current_names.iter().cloned().collect(),
             reused_functions: Vec::new(),
             reasons: vec![
-                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the thread runtime, or library imports changed"
+                "shared predicate, pure function, resource, theorem, tactic, contract, or algebraic type definitions, the termination proof, the C target, the thread runtime, library imports or values, struct sizes, or the locals whose address a proof writes changed"
                     .to_string(),
             ],
             full_rebuild: true,
@@ -2023,7 +2097,9 @@ impl ProgramVerificationSession {
                 "rewritten source location resolves to a proof unit absent from the baseline",
             ));
         }
-        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target) {
+        if changed_outside_proof_unit(&self.baseline_file, rewritten_file.clone(), &target)
+            || protected_locals_changed(&self.baseline_file, &rewritten_file, sources)?
+        {
             return Err(ClickError::new(
                 "rewritten sidecar changed source outside the selected proof unit",
             ));
@@ -2213,7 +2289,7 @@ fn verify_program_in_context(
         super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
         let (file, parsed_sources) =
             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
-        record_never_address_taken_locals(&parsed_sources, session_is_fresh);
+        record_never_address_taken_locals(&parsed_sources, &file.addressed_names, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
         }
@@ -2296,6 +2372,8 @@ fn verify_program_in_context(
             .with_execution_names(&termination_kernel_names)
             .with_reference_bindings(&file.binding_contracts.written),
     );
+    refuse_diverging_cpp_functions(&file)?;
+    let cpp = file.source_language() == crate::languages::SourceLanguage::Cpp;
     let (termination_plans, requested_termination) = program_function_termination_plans(
         &file,
         selected_functions.as_ref(),
@@ -3081,7 +3159,9 @@ fn verify_program_in_context(
             diverging_contracts: &diverging_contracts,
             has_unselected_functions: !unselected_executing_names.is_empty(),
         })
-        .map_err(|failure| program_contract_failure(failure, &declared_diverging, &tactic_names))?;
+        .map_err(|failure| {
+            program_contract_failure(failure, &declared_diverging, &tactic_names, cpp)
+        })?;
     let termination_source_names = Arc::new(
         super::proof::program_termination::TerminationSourceNames::new(
             parsed_sources.values().map(|(_, function)| function),
@@ -3353,6 +3433,9 @@ struct AssumptionWalk<'a> {
     /// Every `extern` function, by name.
     externals: &'a BTreeMap<String, ModelFamily>,
     virtual_methods: &'a mut BTreeSet<String>,
+    /// The C++ overrides no verified source defines, by the method each
+    /// overrides: a call of that method may run them.
+    assumed_overrides: &'a BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 /// A contract whose function no verified source defines. A body-less
@@ -3452,6 +3535,11 @@ fn required_functions(
             continue;
         };
         pending.extend(c_statement_calls_recording(parsed, report.operations));
+        let assumed_overrides = |method: &str| {
+            let overrides = report.assumed_overrides.get(method).into_iter().flatten();
+            overrides.map(|name| name.to_string()).collect::<Vec<_>>()
+        };
+        pending.extend(assumed_overrides(&name));
         if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
@@ -3466,6 +3554,7 @@ fn required_functions(
                         }
                     }
                     crate::kernel::CallDependency::CppVirtual(method) => {
+                        pending.extend(assumed_overrides(&method));
                         report
                             .virtual_methods
                             .insert(parsed.cpp_call_path(&method).unwrap_or(method));
@@ -3871,6 +3960,20 @@ fn program_assumptions_parsed(
             (name.to_string(), family)
         })
         .collect::<BTreeMap<_, _>>();
+    let mut assumed_overrides = BTreeMap::<_, Vec<_>>::new();
+    if file.source_language() == crate::languages::SourceLanguage::Cpp {
+        for (name, (_, function)) in parsed_sources {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(interface) = function.trait_interface()
+                && external_families.contains_key(function.source_name())
+            {
+                assumed_overrides
+                    .entry(interface)
+                    .or_default()
+                    .push(name.as_str());
+            }
+        }
+    }
     let mut assumptions = BTreeMap::new();
     for function in file
         .function_blocks()
@@ -3888,6 +3991,7 @@ fn program_assumptions_parsed(
                 operations: &mut operations,
                 externals: &external_families,
                 virtual_methods: &mut virtual_methods,
+                assumed_overrides: &assumed_overrides,
             }),
         )?;
         let mut assumed = required
@@ -4584,6 +4688,7 @@ fn termination_refusal_report(
     declared_diverging: &BTreeSet<String>,
     unsuitable_callback: Option<&UnsuitableCallback>,
     tactics: &BTreeSet<String>,
+    cpp: bool,
 ) -> (String, TerminationRefusalKind) {
     use TerminationRefusalKind as Kind;
 
@@ -4608,6 +4713,10 @@ fn termination_refusal_report(
                         "{shown}; rank tactic `{owner}` with an expression `decreases` over its \
                          parameters or its binders' models, since a tactic may not diverge"
                     ));
+                } else if cpp {
+                    report.push_str(&format!(
+                        "{shown}; rank it with function-level `decreases` clauses"
+                    ));
                 } else {
                     report.push_str(&format!(
                         "{shown}; rank it with function-level `decreases` clauses, or declare `{owner}` `diverges`"
@@ -4616,22 +4725,34 @@ fn termination_refusal_report(
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::UnrankedLoop { .. } => {
-                report.push_str(&format!(
-                    "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
-                ));
+                report.push_str(&if cpp {
+                    format!("{current}; give it one")
+                } else {
+                    format!(
+                        "{current}; give it one, or mark it `loop diverges` and declare `{owner}` `diverges`"
+                    )
+                });
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::RecursiveDispatch { callee } => {
                 let shown = TerminationRefusal::RecursiveDispatch {
                     callee: spelling(callee),
                 };
-                report.push_str(&format!("{shown}; declare `{owner}` `diverges`"));
+                report.push_str(&if cpp {
+                    format!("{shown}; `{owner}` must return, so it cannot make this call")
+                } else {
+                    format!("{shown}; declare `{owner}` `diverges`")
+                });
                 return (report, Kind::IncompleteProof);
             }
             TerminationRefusal::DivergingContract { .. } => {
-                report.push_str(&format!(
-                    "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
-                ));
+                report.push_str(&if cpp {
+                    format!("{current}; require a contract without the marker")
+                } else {
+                    format!(
+                        "{current}; declare `{owner}` `diverges` too, or require a contract without the marker"
+                    )
+                });
                 return (report, Kind::Contract);
             }
             TerminationRefusal::IndirectCall { .. } => {
@@ -4655,9 +4776,11 @@ fn termination_refusal_report(
         };
         report.push_str(&shown.to_string());
         if declared_diverging.contains(callee) {
-            report.push_str(&format!(
-                ": it is declared `diverges`; declare `{owner}` `diverges` too"
-            ));
+            report.push_str(&if cpp {
+                ": it is declared `diverges`, so no verified C++ function may call it".to_string()
+            } else {
+                format!(": it is declared `diverges`; declare `{owner}` `diverges` too")
+            });
             return (report, Kind::Contract);
         }
         let Some(next) = refusals.get(callee).filter(|_| visited.insert(callee)) else {
@@ -4886,6 +5009,34 @@ pub(in crate::surface) fn function_recursion_resource_requirement(
         )).with_proof_refusal(ProofRefusal::Contract)
     })?;
     Ok(Some(index))
+}
+
+/// Refuses a verified C++ function declared `diverges`.
+///
+/// C++ lets a compiler assume that an execution makes progress, so an endless
+/// loop or recursion without I/O, volatile access or synchronization is
+/// undefined behavior, and an optimizing build may return from it. What
+/// partial correctness proves about the return state is then false. An
+/// `extern` contract keeps the marker: its body is not verified here.
+fn refuse_diverging_cpp_functions(file: &ClickFile) -> Result<(), ClickError> {
+    if file.source_language() != crate::languages::SourceLanguage::Cpp {
+        return Ok(());
+    }
+    match file
+        .function_blocks()
+        .iter()
+        .find(|function| !function.is_external() && function.signature().diverges())
+    {
+        Some(function) => {
+            let name = function.signature().name();
+            Err(ClickError::new(format!(
+                "C++ function `{name}` requires a terminating contract: C++ makes an endless loop or recursion undefined behavior, and an optimizing compiler may return from one, so remove `diverges` and rank its loops with `decreases`"
+            ))
+            .at_declaration(name)
+            .with_proof_refusal(crate::surface::ProofRefusal::Contract))
+        }
+        None => Ok(()),
+    }
 }
 
 pub(in crate::surface) fn program_function_termination_plans(
@@ -5146,6 +5297,12 @@ impl parser::ProgramLayouts {
     fn of_execution(execution: &crate::languages::PreparedExecution, cpp: bool) -> Self {
         let mut tables = parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
+            rust_enum_types: execution
+                .rust_enums
+                .iter()
+                .map(|(name, instance)| (name.clone(), instance.value_type))
+                .collect(),
+            rust_enums: execution.rust_enums.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),
@@ -5239,7 +5396,7 @@ impl parser::ProgramLayouts {
                 // An enum or a `Vec` a parameter or result holds or refers to.
                 if let InterfaceType::Parameter(enum_type) =
                     interface_type.pointee().unwrap_or(interface_type)
-                    && (enum_type.is_enum() || enum_type.primitive_instance().is_some())
+                    && enum_type.primitive_instance().is_some()
                 {
                     tables
                         .rust_enum_types
@@ -5343,6 +5500,11 @@ pub(in crate::surface) fn parse_verified_sources(
 /// So a name that survives the pass cannot be addressed by anything that runs
 /// here.
 ///
+/// A proof is not limited to the pointers the program computes: it can
+/// instantiate a quantified pointer at `&i`, so what is proved of every
+/// pointer must allow for `i`. A name whose address the proofs write counts
+/// as one the program addresses.
+///
 /// A verification that joins an enclosing session (it continues from an
 /// earlier one's environment) must not raise the answer, because the memo
 /// tables may already hold one. It can only lower it, by withdrawing a name
@@ -5351,11 +5513,13 @@ pub(in crate::surface) fn parse_verified_sources(
 /// joins a session today, so this is a lock rather than a code path in use.
 fn record_never_address_taken_locals(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    addressed_names: &BTreeSet<crate::kernel::BindingName>,
     session_is_fresh: bool,
 ) {
-    let summary = crate::languages::c::address_taken::summarize_address_taken(
+    let mut summary = crate::languages::c::address_taken::summarize_address_taken(
         parsed_sources.values().map(|(_, function)| function),
     );
+    summary.take_written(addressed_names);
     if session_is_fresh {
         crate::kernel::set_never_address_taken_locals(summary.never_taken());
         return;
@@ -6049,6 +6213,9 @@ pub(in crate::surface) fn build_function_environment(
                         contract_claims,
                         opaque_supported,
                     )
+                    .with_allocated_object_class(
+                        function_block.signature().allocated_object_class(),
+                    )
                     .with_contract_requirement_sources(contract_requirement_sources);
                 // The peers travel with the measure: they are what the anchor
                 // ranks calls to, and a function without an expression measure ranks
@@ -6460,14 +6627,26 @@ fn dispatch_through_cpp_objects(
             .or_default()
             .extend(reached.map(objects));
     }
-    for name in externals.filter(|name| !interfaces.contains_key(name.as_str())) {
-        if let Some(function) = functions.get(name.as_str()) {
+    let externals = externals.collect::<BTreeSet<_>>();
+    for name in &externals {
+        let Some(function) = functions.get(name.as_str()) else {
+            continue;
+        };
+        let generic = function
+            .generic_instance()
+            .and_then(|generic| functions.get(generic).copied())
+            .unwrap_or(function);
+        // A call to a pure virtual method runs an override, which `dispatch`
+        // names: the exporter refuses the qualified call that would run a
+        // definition of the method's own. A class template's method at one
+        // type runs the template's, which may be proved here.
+        if !generic.is_pure_virtual() && externals.contains(generic.name()) {
             let reached = function
                 .parameters()
                 .iter()
                 .filter_map(|parameter| parameter.struct_name());
             let reached = reached.map(objects).collect::<Vec<_>>();
-            dispatch.entry(name).or_default().extend(reached);
+            dispatch.entry(name.clone()).or_default().extend(reached);
         }
     }
 }
@@ -6653,10 +6832,13 @@ fn check_trait_method_implementations(
         };
         // An implementation without its own contract is never verified, so
         // no interface may stand for it.
-        if !function_blocks
-            .iter()
-            .any(|block| !block.is_external() && block.signature().name() == function.source_name())
-        {
+        // A C++ override another source defines, which no source here
+        // verifies, is assumed by its `extern` contract as any function is.
+        let declared_only = !rust && function.prelowered_kernel_function().is_none();
+        if !function_blocks.iter().any(|block| {
+            (declared_only || !block.is_external())
+                && block.signature().name() == function.source_name()
+        }) {
             return Err(ClickError::new(if rust {
                 format!(
                     "`{}` implements the trait method interface `{interface}` but has no \
@@ -9815,6 +9997,7 @@ pub(in crate::surface) fn program_contract_failure(
     failure: crate::kernel::ProgramContractFailure,
     declared_diverging: &BTreeSet<String>,
     tactic_names: &BTreeSet<String>,
+    cpp: bool,
 ) -> ClickError {
     use crate::kernel::{ProgramContractFailure, ProgramContractGoal};
     use crate::surface::ProofRefusal;
@@ -9860,6 +10043,7 @@ pub(in crate::surface) fn program_contract_failure(
                                 declared_diverging,
                                 None,
                                 tactic_names,
+                                cpp,
                             )
                         },
                     );
@@ -9887,6 +10071,7 @@ pub(in crate::surface) fn program_contract_failure(
                         declared_diverging,
                         verdicts.unsuitable_callbacks.first(),
                         tactic_names,
+                        cpp,
                     );
                     cause.classify(
                         ClickError::new(format!(
