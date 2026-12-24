@@ -137,6 +137,12 @@ pub(crate) enum SurfaceTerm {
         enum_type: crate::kernel::TypeParameterName,
         value: Box<SurfaceTerm>,
     },
+    /// A typed calculation or observation at a rigid unsigned parameter.
+    Unsigned {
+        parameter: crate::kernel::TypeParameterName,
+        op: crate::kernel::machine_integer::uintn::Operator,
+        operands: Vec<SurfaceTerm>,
+    },
     /// The algebraic application of a Click function, at the definition
     /// elaboration instantiated for this call: an Integer parameter's
     /// argument is typed, any other's stays as written.
@@ -1678,6 +1684,20 @@ fn refines_term<'a>(
     let mut pair =
         |stored: &'a SurfaceTerm, context: &'a SurfaceTerm| terms.push((stored, context));
     match (stored, context) {
+        (
+            T::Unsigned {
+                parameter,
+                op,
+                operands,
+            },
+            T::Unsigned {
+                parameter: p,
+                op: other,
+                operands: values,
+            },
+        ) if parameter == p && op == other && operands.len() == values.len() => {
+            terms.extend(operands.iter().zip(values));
+        }
         // A reference to a generated binder follows the binders' pairing.
         (
             T::Program {

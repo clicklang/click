@@ -1531,7 +1531,12 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::CloseByFact => {
             line(output, &prefix, CLOSE_CALL)
         }
-        ProofTactic::ArithmeticUsing(premises) => write_deduce(output, premises, indent),
+        ProofTactic::CheckUintn(premises) => {
+            write_citations(output, "check_uintn", premises, indent)
+        }
+        ProofTactic::ArithmeticUsing(premises) => {
+            write_citations(output, "deduce", premises, indent)
+        }
         ProofTactic::IntroBlock { binder, body } => {
             let name = binder.as_ref().map(ToString::to_string).unwrap_or_default();
             line(output, &prefix, &format!("intro({name}) {{"));
@@ -1542,7 +1547,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::IntroAs(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::IntroBinder(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::Enumerate => line(output, &prefix, "enumerate();"),
-        ProofTactic::Deduce(deduce) => write_deduce(output, &deduce.premises, indent),
+        ProofTactic::Deduce(deduce) => write_citations(output, "deduce", &deduce.premises, indent),
 
         ProofTactic::CloseInvariants => line(output, &prefix, "close_invariants();"),
         ProofTactic::CloseInvariantsBy(body) => {
@@ -1616,7 +1621,7 @@ fn write_proof(output: &mut String, proof: &SourceProof, indent: usize) {
     output.push('}');
 }
 
-fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usize) {
+fn write_citations(output: &mut String, name: &str, premises: &[SyntaxProposition], indent: usize) {
     let arguments = premises
         .iter()
         .map(source_click_proposition)
@@ -1625,7 +1630,7 @@ fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usi
     wrapped_line(
         output,
         &"    ".repeat(indent),
-        &format!("deduce({arguments});"),
+        &format!("{name}({arguments});"),
     );
 }
 

@@ -2470,6 +2470,21 @@ fn set_tree_writable(root: &Path, writable: bool) {
 }
 
 #[cfg(not(feature = "fast-gate"))]
+/// The hashes in the foreign-layout lock that name one build of the compiler:
+/// the driver, `cc1`, and the two identities derived from them.
+fn compiler_build_hashes(manifest: &str) -> [String; 4] {
+    let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    let lock = &manifest["units"]["ringq"]["lock"];
+    [
+        &lock["c"]["toolchain"]["driver_sha256"],
+        &lock["c"]["toolchain"]["cc1_sha256"],
+        &lock["frontend"]["identity"],
+        &lock["sources"]["Source/RingQ_Core.c"]["identity"],
+    ]
+    .map(|hash| hash.as_str().unwrap().to_owned())
+}
+
+#[cfg(not(feature = "fast-gate"))]
 /// The foreign-layout example reads an upstream tree whose paths and names
 /// Click did not choose, with its generated configuration header in an
 /// out-of-tree build directory in the project. Locking and verifying a copy
@@ -2487,7 +2502,7 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
     );
     let project = example.join("project");
     let upstream = example.join("upstream/RingQ-1.2");
-    let committed = fs::read(project.join(".click/captures/manifest.json")).unwrap();
+    let committed = fs::read_to_string(project.join(".click/captures/manifest.json")).unwrap();
     fs::remove_file(project.join(".click/captures/manifest.json")).unwrap();
     fs::remove_dir_all(project.join(".click")).unwrap();
     let before = tree_inventory(&upstream);
@@ -2517,9 +2532,17 @@ fn foreign_layout_tree_is_read_in_place_and_never_written() {
         before, after,
         "locking and verifying changed the upstream tree"
     );
+    // The compiler's own hashes, and the identities derived from them, change
+    // with each distribution build of the same GCC. Everything else is exact.
+    let mut fresh = fs::read_to_string(project.join(".click/captures/manifest.json")).unwrap();
+    for (fresh_hash, committed_hash) in compiler_build_hashes(&fresh)
+        .iter()
+        .zip(compiler_build_hashes(&committed))
+    {
+        fresh = fresh.replace(fresh_hash, &committed_hash);
+    }
     assert_eq!(
-        fs::read(project.join(".click/captures/manifest.json")).unwrap(),
-        committed,
+        fresh, committed,
         "a fresh lock of the copy differs from the committed one"
     );
     let header = upstream.join("inc/ringq/RingQ.h");

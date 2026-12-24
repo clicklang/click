@@ -779,6 +779,11 @@ pub(super) fn syntactic_expression_type(
     program: Option<&ProgramValueBindings>,
     definitions: Option<SpecDefinitions<'_>>,
 ) -> Option<ClickType> {
+    // A proof or reveal sees the rigid instantiation. Give a calculated
+    // argument the same identity as a variable of the parameter type.
+    if let SyntaxTerm::MachineContext(ty, _) = expression {
+        return Some(machine_context::rigid_type(*ty));
+    }
     integer_inference::infer::<std::convert::Infallible>(
         expression,
         integer_inference::Context::Value,
@@ -1390,6 +1395,12 @@ fn instantiate_proof_tactic(
                 .map(proposition)
                 .collect::<Result<Vec<_>, _>>()?,
         },
+        ProofTactic::CheckUintn(premises) => ProofTactic::CheckUintn(
+            premises
+                .iter()
+                .map(proposition)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         ProofTactic::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(
             premises
                 .iter()
@@ -1516,6 +1527,33 @@ fn instantiate_expression(
                 _ => form.clone(),
             };
             form.apply(recurse(operand)?)
+        }
+        SyntaxTerm::MachineContext(InterfaceType::Parameter(p), inner) => {
+            let argument =
+                instantiate_click_type(&ClickType::Parameter(p.name().to_owned()), substitution)?;
+            let value = recurse(inner)?;
+            match argument {
+                ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
+                    machine_context::annotate(ty, value)
+                        .map_err(|e| e.diagnostic(&describe_interface_type(ty)).0)?
+                }
+                ClickType::Parameter(name)
+                | ClickType::Algebraic(AlgebraicTypeApplication {
+                    rigid: true, name, ..
+                }) => SyntaxTerm::MachineContext(
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(&name)),
+                    Box::new(value),
+                ),
+                ClickType::Program(ty @ InterfaceType::Parameter(_)) => {
+                    SyntaxTerm::MachineContext(ty, Box::new(value))
+                }
+                _ => {
+                    return Err(format!(
+                        "arithmetic requires the bound `{}: uintn`",
+                        p.name()
+                    ));
+                }
+            }
         }
         SyntaxTerm::MachineContext(ty, inner) => {
             SyntaxTerm::MachineContext(*ty, Box::new(recurse(inner)?))

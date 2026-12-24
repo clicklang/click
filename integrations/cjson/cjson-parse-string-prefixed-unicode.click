@@ -39,7 +39,7 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     ensures result == 0 implies item->type == old(item->type);
     ensures result == 0 implies item->valuestring == old(item->valuestring);
     ensures result == 1 implies (item->valuestring as (uint8 *))[0] == old(input_buffer->content[1]);
-    ensures result == 1 implies item->valuestring[2] == 0;
+    ensures result == 1 implies to_integer((item->valuestring as (uint8 *))[1]) == escape_code(old(input_buffer->content[4]), old(input_buffer->content[5]), old(input_buffer->content[6]), old(input_buffer->content[7])) and item->valuestring[2] == 0;
 } by {
     have viewable(memory(input_buffer->content[0u64..9u64])) by { observe(input_buffer->content[0u64..9u64]); }
     apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, 9u64, 1u64));
@@ -190,4 +190,12 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have (item->valuestring as (uint8 *))[0] == old(input_buffer->content[1]) by { close(); }
     have item->valuestring[2] == 0 by { close(); }
     step_until(function.exit);
+    have result == 1 implies (item->valuestring as (uint8 *))[0] == old(input_buffer->content[1]) by { close(); }
+    have to_integer((item->valuestring as (uint8 *))[1]) == escape_code(old(input_buffer->content[4]), old(input_buffer->content[5]), old(input_buffer->content[6]), old(input_buffer->content[7])) by { close(); }
+    have result == 1 by { close(); }
+    have at(statement(12).exit, item->valuestring) == item->valuestring by { close(); }
+    have at(statement(12).exit, (item->valuestring as (uint8 *))[1]) == (item->valuestring as (uint8 *))[1] by { close(); }
+    have to_integer(at(statement(12).exit, (item->valuestring as (uint8 *))[1])) == escape_code(old(input_buffer->content[4]), old(input_buffer->content[5]), old(input_buffer->content[6]), old(input_buffer->content[7])) by { close(); }
+    have item->valuestring[2] == 0 by { close(); }
+    have result == 1 implies to_integer((item->valuestring as (uint8 *))[1]) == escape_code(old(input_buffer->content[4]), old(input_buffer->content[5]), old(input_buffer->content[6]), old(input_buffer->content[7])) and item->valuestring[2] == 0 by { intro() { rewrite(at(statement(12).exit, item->valuestring), item->valuestring); close(); } }
 }
