@@ -133,6 +133,8 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                 continue;
             }
             for op in [
+                MachineBinaryOp::Add,
+                MachineBinaryOp::Subtract,
                 MachineBinaryOp::Multiply,
                 MachineBinaryOp::Divide,
                 MachineBinaryOp::Remainder,
@@ -240,12 +242,20 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
             MachineBinaryOp::ShiftLeft,
             MachineBinaryOp::ShiftRight,
         ] {
-            assert!(apply_values(Some(op), &value, &value, &budget).is_none());
+            let supported = format == MachineIntegerType::UInt128
+                && matches!(op, MachineBinaryOp::Add | MachineBinaryOp::Subtract);
+            assert_eq!(
+                apply_values(Some(op), &value, &value, &budget).is_some(),
+                supported,
+                "{format:?} {op:?}"
+            );
         }
         assert!(bitwise_not(&value, None).is_none());
+        // A wide quotient uses an exact Integer result and its domain,
+        // never an unchecked machine Divide node.
         let invalid = KernelTerm::machine_binary_shared(
             format,
-            MachineBinaryOp::Add,
+            MachineBinaryOp::Divide,
             [
                 root(format, &roots::int32_var(Variable(995713))),
                 root(format, &roots::int32_var(Variable(995714))),

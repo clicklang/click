@@ -1221,9 +1221,11 @@ See `mdtests/machine_context_boundaries.md`,
 requiring that the sum fit. Evaluating the sum, including with `pack`,
 requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
-(`mdtests/machine_context_signed.md`). A 128-bit annotation can name a
-value or literal. Click refuses the four arithmetic operations above at
-that width (`mdtests/machine_context_unsupported.md`).
+(`mdtests/machine_context_signed.md`). At `uint128`, addition,
+subtraction, multiplication and negation wrap at 128 bits, including at
+intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
+annotation can name a value or literal. It still refuses those four
+operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
 zero divisor leaves the kernel's opaque quotient or remainder: a fixed value

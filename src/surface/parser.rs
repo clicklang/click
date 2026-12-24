@@ -4064,6 +4064,12 @@ impl Parser {
         // A `-> Integer` body is read where its result is used.
         let body = if return_type == ClickType::Integer {
             self.at_integer_position(body)
+        } else if return_type == ClickType::Program(InterfaceType::UInt128)
+            && integer_inference::contextual(&body)
+        {
+            // Unsuffixed operands need the full result width. There is
+            // no C promotion from an int literal to a Click uint128 sum.
+            self.integer_type_context(body, return_type.clone())?
         } else {
             body
         };

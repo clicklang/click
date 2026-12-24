@@ -27,10 +27,10 @@ const COMPARISON_GAPS: &[Ty] = &[];
 /// reasoning decides 128-bit comparisons as Integers
 /// (`representation::spells_comparison_natively`).
 const INTEGER_SPELLED_COMPARISONS: &[Ty] = &[Ty::Int128, Ty::UInt128];
-/// No 128-bit operator exists (Stage 3 adds `Binary`).
-const OPERATION_GAPS: &[Ty] = &[Ty::Int128, Ty::UInt128];
+/// Signed 128-bit multiplication uses an exact product with range debts.
+const OPERATION_GAPS: &[Ty] = &[Ty::Int128];
 /// A narrow quotient is computed on promoted `int` words and so is never a
-/// narrow observation; there are no 128-bit operators (Stage 3).
+/// narrow observation. At 128 bits division uses the exact quotient.
 const DIVISION_GAPS: &[Ty] = &[
     Ty::Int8,
     Ty::UInt8,
@@ -674,29 +674,40 @@ fn modular_equality_reduces_at_every_width() {
             .find(|candidate| candidate.bits() == ty.bits() && !candidate.is_signed())
             .unwrap();
         let wrapped = modular::wrapped_equality_at(modulus, condition.producer_view(), true);
-        // 128 bits has no ring operations. A narrow format's are native
-        // operations of its own width, which reduce modulo it.
-        if in_gaps(OPERATION_GAPS, ty) {
+        // The residue uses the unsigned operator, even on observations
+        // of signed operands.
+        if in_gaps(OPERATION_GAPS, modulus) {
             assert_eq!(wrapped, None, "{ty:?}");
             continue;
         }
-        let expected = compare_words(
-            modulus,
-            Relation::Equal,
-            terms::machine_binary(
-                if modulus == Ty::UInt32 {
-                    Ty::Int32
-                } else {
-                    modulus
-                },
-                MachineBinaryOp::Subtract,
-                a.with_machine_observation_type(modulus),
-                b.with_machine_observation_type(modulus),
-            )
-            .with_machine_observation_type(modulus),
-            constant(modulus, &BigInt::zero()),
+        let difference = terms::machine_binary(
+            if modulus == Ty::UInt32 {
+                Ty::Int32
+            } else {
+                modulus
+            },
+            MachineBinaryOp::Subtract,
+            a.with_machine_observation_type(modulus),
+            b.with_machine_observation_type(modulus),
         )
-        .0;
+        .with_machine_observation_type(modulus);
+        // The comparison of wide words retains its exact Integer spelling
+        // for the order checker. Its operand is still a modular difference.
+        let expected = if representation::spells_comparison_natively(modulus) {
+            compare_words(
+                modulus,
+                Relation::Equal,
+                difference,
+                constant(modulus, &BigInt::zero()),
+            )
+            .0
+        } else {
+            integer_condition(
+                Relation::Equal,
+                observe(modulus, difference),
+                IntegerTerm::constant(BigInt::zero()),
+            )
+        };
         assert_eq!(wrapped.map(native_spelling), Some(expected), "{ty:?}");
         // On constants, reduction modulo 2^w respects each operation.
         let modulo = BigInt::one() << ty.bits();
