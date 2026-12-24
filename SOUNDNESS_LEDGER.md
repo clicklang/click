@@ -1942,3 +1942,4 @@ generated in resource bodies. Speed not measured.
 - 17:49 (real): MERGED 7876, 7878, 7879. 7885 conflicts only on the version line; its turn after 7866.
 - 17:55 (real): MERGED 7880. .result.values prototype pushed: claude/soundness-22-returned-struct-arrays (91 src lines, no kernel), on the expansion branch; draft PR after its gate. Its two notes: failed goal shows ((char*)..+4); older 'internal error' for .result.right through a returned struct pointer.
 - 17:55 (real): row 244 = PR #7886 (05a60a41, v112, cost unchanged +783/-79, approved); waits cJSON, json-c, Rust.
+- 17:56 (real): MERGED 7881. PR #7886 row 244. Row 305 ready: 055e6503 (v113, +37/-6, gate+rbtree ok) after #7827. #7869 also added 2 raise-lower failures (arena_cells 2369, explicit_preserve_failure_is_prompt 69) -> lane 15. Row 306 at lane 19.
