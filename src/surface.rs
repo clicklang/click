@@ -350,6 +350,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "type",
     "type_of",
     "uint8",
+    "uintn",
     "unfold",
     "unpack",
     "uninitialized",
@@ -1397,10 +1398,20 @@ pub struct AlgebraicMatchArm {
     body: SyntaxTerm,
 }
 
+/// Formation rules on lexical type parameters. Each bound implies
+/// Packable. Bounds never participate in the identity of an instance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TypeBound {
+    Packable,
+    Uintn,
+}
+
+type TypeBounds = BTreeMap<String, TypeBound>;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PredicateDefinition {
     name: String,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     body: SyntaxProposition,
@@ -1409,7 +1420,7 @@ pub struct PredicateDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFunctionDefinition {
     name: String,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     return_type: ClickType,
@@ -1531,7 +1542,7 @@ pub struct TheoremDefinition {
     /// Where the parser read this theorem's clauses.
     body: parser::DeclarationBody,
     name: String,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     executes: Option<TheoremExecution>,
@@ -1898,7 +1909,7 @@ impl std::fmt::Display for ContractApplication {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionType {
     value_parameter: bool,
-    packable_parameters: BTreeSet<String>,
+    type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<ClickFunctionParameterType>,
     return_type: ClickType,
@@ -3125,7 +3136,7 @@ impl Clone for TheoremDefinition {
             generic_pointer_parameters: self.generic_pointer_parameters.clone(),
             body: self.body.clone(),
             name: self.name.clone(),
-            packable_parameters: self.packable_parameters.clone(),
+            type_bounds: self.type_bounds.clone(),
             type_parameters: self.type_parameters.clone(),
             parameters: self.parameters.clone(),
             executes: self.executes.clone(),
@@ -10530,7 +10541,7 @@ fn binding_pointer_type(
 struct SpecDefinitions<'a> {
     /// Lexical type parameters in the proof currently checked at rigid types.
     /// These bounds do not participate in type identity.
-    packable_parameters: &'a BTreeSet<String>,
+    type_bounds: &'a TypeBounds,
     /// The type parameters whose pointers step by the stand-in width: those a
     /// generic theorem being checked has a `T*` parameter for. The theorem's
     /// uses at another width of these are restricted
@@ -10548,23 +10559,25 @@ struct SpecDefinitions<'a> {
 
 /// The struct sizes of a context that declares no C structs.
 static NO_RECORD_SIZES: BTreeMap<ProgramType, u32> = BTreeMap::new();
-static NO_PACKABLE_PARAMETERS: BTreeSet<String> = BTreeSet::new();
+static NO_TYPE_BOUNDS: TypeBounds = TypeBounds::new();
 static NO_STAND_IN_ELEMENTS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
     /// Check the domain before instantiating an explicit or inferred call.
-    fn check_packable_arguments(
+    fn check_type_arguments(
         self,
-        bounds: &BTreeSet<String>,
+        bounds: &TypeBounds,
         substitution: &generics::TypeSubstitution,
     ) -> Result<(), String> {
-        for parameter in bounds {
-            let ty = substitution
-                .get(parameter)
-                .ok_or_else(|| format!("unresolved type parameter `{parameter}`"))?;
-            generics::check_packable(ty, self.functions.datatypes()?, self.packable_parameters)?;
+        if bounds.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        generics::check_bounds(
+            bounds,
+            substitution,
+            self.functions.datatypes()?,
+            self.type_bounds,
+        )
     }
 
     /// Definitions for a file whose C structs have `record_sizes`. Every
@@ -10577,7 +10590,7 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
-            packable_parameters: &NO_PACKABLE_PARAMETERS,
+            type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
@@ -10601,7 +10614,7 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
-            packable_parameters: &NO_PACKABLE_PARAMETERS,
+            type_bounds: &NO_TYPE_BOUNDS,
             stand_in_elements: &NO_STAND_IN_ELEMENTS,
             predicates,
             functions,
