@@ -85,6 +85,35 @@ pub(in crate::kernel) fn read_may_meet_unwritten_object(
     })
 }
 
+/// The same for a range of unknown length lent to a call, by the clause that
+/// covers all of it.
+pub(super) fn input_may_meet_unwritten_object(
+    memory: &SymbolicMemory,
+    range: &MemoryRange,
+    caller: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    let start = range.start_pointer();
+    let mut lent = None;
+    memory.any_unwritten_object_meets(&start, 1, |object, size, by_spelling| {
+        // An object of unknown length has no range to show separate.
+        if i32::try_from(size).is_err() {
+            return by_spelling;
+        }
+        let (bases, authority) = lent.get_or_insert_with(|| {
+            (
+                base_spellings(range.base(), assumptions),
+                caller.designated_input(range, assumptions),
+            )
+        });
+        if authority.is_apart_from(object, size, assumptions) {
+            return false;
+        }
+        // Spellings are equal, so one of them past the object settles it.
+        !same_root(bases, object).any(|base| proven_apart(base, range, object, size, assumptions))
+    })
+}
+
 /// Whether the clauses held together, or a stated separation, keep the whole
 /// object apart from the whole read.
 fn separate_from_object(

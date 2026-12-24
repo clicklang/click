@@ -165,8 +165,16 @@ fn check_range_initialization(
     // A call's input is apart from unwritten bytes as a read of it would be:
     // by the caller's clause that supplies it.
     let meets_unwritten = || {
-        let (Some(bytes @ 1..), Some(resources)) = (bytes, caller) else {
-            return memory.may_read_uninitialized_object(&start, tracked_width);
+        let (Some(bytes), Some(resources)) = (bytes, caller) else {
+            return match caller {
+                Some(caller) => super::unwritten_overlap::input_may_meet_unwritten_object(
+                    memory,
+                    range,
+                    caller,
+                    assumptions,
+                ),
+                None => memory.may_read_uninitialized_object(&start, tracked_width),
+            };
         };
         let meets = |&(offset, length): &(u32, u32)| {
             let at = start.offset_by_bytes(offset);
@@ -180,7 +188,8 @@ fn check_range_initialization(
             )
         };
         // The fields are asked one by one only when the whole may meet some.
-        memory.has_unwritten_objects()
+        bytes != 0
+            && memory.has_unwritten_objects()
             && meets(&(0, bytes))
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };

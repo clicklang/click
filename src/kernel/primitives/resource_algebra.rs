@@ -8311,6 +8311,29 @@ impl ResourceContext {
         }
     }
 
+    /// The held entry that covers all of a range lent to a call, whatever its
+    /// length. Only the entries the indexes nominate are checked.
+    pub(in crate::kernel) fn designated_input(
+        &self,
+        range: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> ReadAuthority<'_> {
+        let lent = ResourceFact::view_memory(range.clone());
+        let candidates = self.memory_fact_candidates(range, false, assumptions);
+        let supplier = candidates.entries.iter().find(|entry| {
+            crate::instrumentation::record_deterministic_work(1);
+            candidates
+                .requirement(*entry, &lent)
+                .is_some_and(|aligned| {
+                    resource_fact_entails(self.fact(*entry), &aligned, assumptions)
+                })
+        });
+        ReadAuthority {
+            supplier: supplier.map(|entry| (self, entry)),
+            ..true.into()
+        }
+    }
+
     /// Records what the enclosing frame keeps while a loop body runs.
     pub(in crate::kernel) fn with_withheld(mut self, withheld: Self) -> Self {
         self.withheld = Some(std::sync::Arc::new(withheld));
