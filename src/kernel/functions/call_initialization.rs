@@ -266,6 +266,58 @@ fn elements_are_initialized(
     })
 }
 
+/// Whether a copy of the whole object at `source` reads a value nothing wrote,
+/// where only the facts show it: they state another pointer equal to `source`,
+/// or place it in an unwritten range. The copy's own check asks about the
+/// address as written. Padding holds no value, and a union needs one member.
+pub(super) fn aggregate_copy_meets_unwritten_storage(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    source: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> bool {
+    use super::unwritten_overlap::{base_spellings, read_may_meet_unwritten_object};
+    let aliases = base_spellings(source, assumptions);
+    let tracked = |offset: LayoutOffset, bytes: u32| {
+        aliases.iter().skip(1).any(|alias| {
+            memory.written_storage_may_be_uninitialized(&alias.offset_by_layout(offset), bytes)
+        }) || read_may_meet_unwritten_object(
+            memory,
+            &source.offset_by_layout(offset),
+            bytes,
+            assumptions,
+        )
+    };
+    // One question for the whole object settles nearly every copy.
+    if let LayoutSize::Bytes(size) = layout.size()
+        && !tracked(LayoutOffset::Bytes(0), size)
+    {
+        return false;
+    }
+    let unwritten = |offset: LayoutOffset, value_type: ProgramType| {
+        let (element, count) = value_type.flat_array_parts().unwrap_or((value_type, 1));
+        let (start, width) = (source.offset_by_layout(offset), element.byte_width());
+        element.is_value()
+            && !bytes_are_initialized(memory, point, &start, width * count, width, assumptions)
+            && !(count == 1
+                && assumptions.has_memory_read_defined_evidence(memory, point, &start, element))
+            // Asked last: it walks the unwritten objects.
+            && tracked(offset, width * count)
+    };
+    layout
+        .fields()
+        .iter()
+        .any(|field| unwritten(field.offset(), field.program_type()))
+        || layout.unions().iter().any(|union| {
+            !union.fields().is_empty()
+                && union.fields().iter().all(|field| {
+                    let offset = union.offset_bytes() + field.offset_bytes();
+                    unwritten(LayoutOffset::Bytes(offset), field.program_type())
+                })
+        })
+}
+
 /// The scalar types a `defined(p[k])` fact of this element width may name.
 fn element_types_of_width(width: u32) -> &'static [ProgramType] {
     match width {
