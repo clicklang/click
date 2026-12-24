@@ -1263,6 +1263,7 @@ impl ProofStep {
                     .as_ref()
                     .map(|proof| proof.to_source_proof()),
                 scope: BinderMap::new(),
+                algebraic_scope: Default::default(),
             })),
         }
     }

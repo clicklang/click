@@ -2216,6 +2216,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     retained_states: &RecordedStates,
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
@@ -2259,7 +2260,13 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     // The fact was elaborated with the C names in scope where the arms
     // rejoin, so its C locals are typed from those.
     lowerer
-        .lower_elaborated_proof_clause(elaborated, &SpecElaborationContext::default())
+        .lower_elaborated_proof_clause(
+            elaborated,
+            &SpecElaborationContext {
+                integer_values: integer_values.clone(),
+                ..Default::default()
+            },
+        )
         .map_err(ClickError::new)
 }
 
@@ -4051,12 +4058,10 @@ fn elaborate_loop_invariants(
                 layout.site(head)?.source_bindings()
             });
         let context = SpecElaborationContext::for_loop_invariant(loop_index);
-        for (item_index, item) in clauses
-            .for_loop(loop_index)
-            .into_iter()
-            .flat_map(StructuralClause::items)
-            .enumerate()
-        {
+        let Some(clause) = clauses.for_loop(loop_index) else {
+            continue;
+        };
+        for (item_index, item) in clause.items().iter().enumerate() {
             elaborated.insert(
                 (loop_index, item_index),
                 elaborate_proof_clause(
@@ -4064,7 +4069,7 @@ fn elaborate_loop_invariants(
                     parsed_function,
                     bindings,
                     &context.integer_values,
-                    &Default::default(),
+                    &clause.algebraic_scope,
                     &Default::default(),
                     false,
                     None,
@@ -5424,13 +5429,16 @@ impl AnnotationLowerer<'_> {
         &mut self,
         loop_index: usize,
     ) -> Result<Vec<LoopInvariantCheck>, ClickError> {
-        self.structural_clauses
-            .for_loop(loop_index)
-            .into_iter()
-            .flat_map(StructuralClause::items)
+        let Some(structural) = self.structural_clauses.for_loop(loop_index) else {
+            return Ok(Vec::new());
+        };
+        let mut context = SpecElaborationContext::for_loop_invariant(loop_index);
+        context.algebraic_values = structural.algebraic_scope.clone();
+        structural
+            .items()
+            .iter()
             .enumerate()
             .map(|(item_index, item)| {
-                let context = SpecElaborationContext::for_loop_invariant(loop_index);
                 // Every invariant was elaborated where it is written before
                 // the function was lowered (`elaborate_loop_invariants`).
                 let clause = self

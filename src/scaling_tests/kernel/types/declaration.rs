@@ -15,6 +15,7 @@ fn substitution_is_per_operation_and_environment() {
         let names: Vec<_> = (0..size).map(|i| format!("Extra{i:03}")).collect();
         let inners = [Field::Name("T")];
         let mut inputs = vec![
+            DatatypeDeclaration::primitive("Payload", &parameters),
             DatatypeDeclaration::model("Outer", &parameters, vec![("Wide", &fields)]),
             DatatypeDeclaration::model("Inner", &parameters, vec![("Item", &inners)]),
         ];
@@ -53,13 +54,25 @@ fn substitution_is_per_operation_and_environment() {
         let (_, lookup) = measure_deterministic_work(|| {
             environment.instantiate("Inner", &[Value::Integer]).unwrap()
         });
+        let leaf = environment
+            .instantiate("Payload", &[Value::Integer])
+            .unwrap();
+        let key = leaf.value_type();
+        let (selected, opaque) = measure_deterministic_work(|| {
+            let wrapper = environment
+                .instantiate("Inner", std::slice::from_ref(&key))
+                .unwrap();
+            wrapper.resolve_nested_type(&key)
+        });
+        assert_eq!(selected, Some(leaf));
+        assert!(opaque > 0);
         assert!(compiled >= size && wide >= size && substitution > 0 && lookup > 0);
-        samples.push((compiled, wide, substitution, lookup, repeated));
+        samples.push((compiled, wide, substitution, lookup, repeated, opaque));
     }
     assert!(
         samples.windows(2).all(|pair| {
             let [a, b] = pair else { unreachable!() };
-            b.0 <= 5 * a.0 && b.1 <= 5 * a.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4
+            b.0 <= 5 * a.0 && b.1 <= 5 * a.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
         }),
         "{samples:?}"
     );

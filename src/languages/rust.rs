@@ -30,12 +30,20 @@ pub struct EnumInstance {
 
 pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 
+/// The exact Rust instances in scope, keyed by their importer names.
+/// A primitive has a carrier but no public constructor declaration.
+#[derive(Clone, Debug, Default)]
+pub struct ValueTypes {
+    pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
+    pub enums: EnumInstances,
+}
+
 /// Prepare the same contract-facing execution package as the other typed frontend.
 pub(crate) fn prepare_execution(
     import: &PreparedRustImport,
 ) -> Result<std::sync::Arc<crate::languages::PreparedExecution>, String> {
-    let ((mut functions, layouts), rust_enums) =
-        lowering::lower_with_enums(import.export(), Some(import.identity()))?;
+    let ((mut functions, layouts), rust_types) =
+        lowering::lower_with_types(import.export(), Some(import.identity()))?;
     for function in &mut functions {
         function.interface_only = import.assumes(function.source_name());
     }
@@ -49,7 +57,7 @@ pub(crate) fn prepare_execution(
         cpp_virtual_methods: Default::default(),
         cpp_record_paths: Default::default(),
         overload_paths: Default::default(),
-        rust_enums,
+        rust_types,
         // An instance's block is written out from its generic function's.
         rust_copy_parameters: import
             .export()

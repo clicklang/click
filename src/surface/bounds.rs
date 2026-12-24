@@ -3,22 +3,56 @@
 use super::*;
 use crate::kernel::AlgebraicValueType;
 
+mod laws;
+pub(super) use laws::{check_proofs, validate_laws};
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Bound {
     pub parameter: String,
     pub parents: TypeBound,
+    pub functions: BTreeSet<String>,
+    pub laws: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Instance {
     pub ty: ClickType,
-    pub at: Option<SourcePosition>,
+    pub functions: BTreeMap<String, String>,
+    pub laws: BTreeMap<String, String>,
+    /// The last local proof obligation in declaration order.
+    pub sealed_after: Option<usize>,
+    pub at: InstanceSite,
+}
+
+// A conflict names both declaration sites. Expanding a proof above an
+// instance can move it without changing any binding or proof dependency.
+// Retained replay also compares debug forms when renumbering fresh binders.
+#[derive(Clone, Default)]
+pub(super) struct InstanceSite(pub Option<SourcePosition>);
+
+impl PartialEq for InstanceSite {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for InstanceSite {}
+
+impl std::fmt::Debug for InstanceSite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InstanceSite")
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Catalog {
+    proof_order: BTreeMap<String, usize>,
     pub declarations: BTreeMap<String, Bound>,
     pub instances: BTreeMap<String, BTreeMap<AlgebraicValueType, Instance>>,
+}
+
+/// A malformed bound or instance declaration is a type error in the source.
+fn declaration_error(message: impl Into<String>) -> ClickError {
+    ClickError::new(message).with_kind(ClickErrorKind::Type)
 }
 
 fn builtin(name: &str) -> bool {
@@ -32,12 +66,12 @@ impl Catalog {
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
         if builtin(&name) {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "cannot redefine built-in bound `{name}`"
             )));
         }
         if self.declarations.insert(name.clone(), bound).is_some() {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "duplicate bound declaration `{name}`"
             )));
         }
@@ -46,13 +80,13 @@ impl Catalog {
 
     pub fn insert(&mut self, name: String, mut instance: Instance) -> Result<(), ClickError> {
         if builtin(&name) {
-            return Err(ClickError::new(format!(
+            return Err(declaration_error(format!(
                 "cannot declare an instance of built-in bound `{name}`"
             )));
         }
         generics::normalize_argument(&mut instance.ty);
-        let key =
-            lowering::click_type_to_algebraic_value_type(&instance.ty).map_err(ClickError::new)?;
+        let key = lowering::click_type_to_algebraic_value_type(&instance.ty)
+            .map_err(declaration_error)?;
         instrumentation::record_deterministic_work(1);
         let table = self.instances.entry(name.clone()).or_default();
         match table.entry(key) {
@@ -61,11 +95,11 @@ impl Catalog {
                 Ok(())
             }
             std::collections::btree_map::Entry::Occupied(previous) => {
-                let locations = match (&previous.get().at, &instance.at) {
+                let locations = match (&previous.get().at.0, &instance.at.0) {
                     (Some(first), Some(second)) => format!(" at {first} and {second}"),
                     _ => String::new(),
                 };
-                Err(ClickError::new(format!(
+                Err(declaration_error(format!(
                     "conflicting instances of `{name}<{}>`{locations}",
                     validation::describe_click_type(&instance.ty)
                 )))
@@ -77,9 +111,18 @@ impl Catalog {
         for (name, bound) in &source.declarations {
             self.declare(name.clone(), bound.clone())?;
         }
+        let offset = self.proof_order.len();
+        self.proof_order.extend(
+            source
+                .proof_order
+                .iter()
+                .map(|(name, rank)| (name.clone(), rank + offset)),
+        );
         for (name, table) in &source.instances {
             for instance in table.values() {
-                self.insert(name.clone(), instance.clone())?;
+                let mut instance = instance.clone();
+                instance.sealed_after = instance.sealed_after.map(|rank| rank + offset);
+                self.insert(name.clone(), instance)?;
             }
         }
         Ok(())
@@ -103,17 +146,18 @@ impl Catalog {
 /// Resolve parents once at the declaration. A call forwards the selected
 /// slot directly, regardless of the number of other bounds on its caller.
 pub(super) fn resolve(file: &mut ClickFile, imports: Option<&ClickFile>) -> Result<(), ClickError> {
+    laws::prepare(file);
     let visible = |name: &str| {
         file.bounds
             .declarations
             .get(name)
             .or_else(|| imports?.bounds.declarations.get(name))
-            .ok_or_else(|| ClickError::new(format!("unknown bound `{name}`")))
+            .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))
     };
     for (name, declaration) in &file.bounds.declarations {
         for parent in &declaration.parents {
             if !builtin(parent) && !visible(parent)?.parents.is_empty() {
-                return Err(ClickError::new(format!(
+                return Err(declaration_error(format!(
                     "bound `{name}` cannot extend `{parent}`: cyclic or nested parents"
                 )));
             }
@@ -164,13 +208,13 @@ pub(super) fn check_parents(
             .bounds
             .declarations
             .get(name)
-            .ok_or_else(|| ClickError::new(format!("unknown bound `{name}`")))?;
+            .ok_or_else(|| declaration_error(format!("unknown bound `{name}`")))?;
         for instance in table.values() {
             let ty = &instance.ty;
             if !local.bounds.declarations.contains_key(name)
                 && !matches!(ty, ClickType::Algebraic(app) if owned_types.contains(app.name.as_str()))
             {
-                return Err(ClickError::new(format!(
+                return Err(declaration_error(format!(
                     "an instance of `{name}` must be declared by the owner of the bound or the type"
                 )));
             }
@@ -181,7 +225,170 @@ pub(super) fn check_parents(
                 &file.bounds,
                 &NO_TYPE_BOUNDS,
             )
-            .map_err(ClickError::new)?;
+            .map_err(declaration_error)?;
+        }
+    }
+    Ok(())
+}
+
+// Dispatch the operation before building the kernel call. The lexical
+// signature and the chosen definition have already been checked together.
+// A rigid argument keeps the qualified, opaque generic operation.
+pub(super) fn select_function(
+    env: &ClickFunctionEnvironment,
+    member: &ClickFunctionDefinition,
+    substitution: &generics::TypeSubstitution,
+) -> Result<ClickFunctionDefinition, String> {
+    if let Some((owner, slot)) = member.name().split_once("::")
+        && let Some(bound) = env.bounds.declarations.get(owner)
+        && bound.functions.contains(slot)
+    {
+        let ty = substitution
+            .get(&bound.parameter)
+            .ok_or_else(|| format!("missing type argument for `{owner}::{slot}`"))?;
+        if generics::forwarded_parameter(ty).is_none() {
+            let instance = env.bounds.instance(owner, ty)?;
+            let name = instance
+                .functions
+                .get(slot)
+                .ok_or_else(|| format!("missing operation `{owner}::{slot}`"))?;
+            return env
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("unknown operation `{name}`"));
+        }
+    }
+    generics::instantiate_function(member, substitution)
+}
+
+pub(super) fn validate_functions(
+    file: &ClickFile,
+    local: &ClickFile,
+    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
+    independent: &BTreeSet<String>,
+) -> Result<(), ClickError> {
+    for (name, table) in &local.bounds.instances {
+        let class = &file.bounds.declarations[name];
+        for instance in table.values() {
+            let ty = &instance.ty;
+            let args = generics::TypeSubstitution::from([(class.parameter.clone(), ty.clone())]);
+            for slot in instance.functions.keys() {
+                if !class.functions.contains(slot) {
+                    return Err(ClickError::new(format!(
+                        "unknown operation `{name}::{slot}`"
+                    )));
+                }
+            }
+            for slot in &class.functions {
+                let qualified = format!("{name}::{slot}");
+                let actual = instance.functions.get(slot).ok_or_else(|| {
+                    ClickError::new(format!(
+                        "missing operation `{qualified}` for `{}`",
+                        validation::describe_click_type(ty)
+                    ))
+                })?;
+                let implementation = definitions.get(actual.as_str()).ok_or_else(|| {
+                    ClickError::new(format!(
+                        "unknown implementation `{actual}` for `{qualified}`"
+                    ))
+                })?;
+                let expected =
+                    generics::instantiate_function(definitions[qualified.as_str()], &args)
+                        .map_err(ClickError::new)?;
+                let simple = |f: &ClickFunctionDefinition| {
+                    let mut types = f
+                        .parameters()
+                        .iter()
+                        .map(|p| p.click_type().clone())
+                        .chain([f.return_type().clone()])
+                        .collect::<Vec<_>>();
+                    types.iter_mut().for_each(generics::normalize_argument);
+                    types
+                };
+                if implementation.body().is_none()
+                    || !implementation.type_parameters().is_empty()
+                    || simple(implementation) != simple(&expected)
+                {
+                    return Err(ClickError::new(format!(
+                        "`{actual}` must define the signature of `{qualified}` at `{}`",
+                        validation::describe_click_type(ty)
+                    )));
+                }
+                if !independent.contains(actual) {
+                    return Err(ClickError::new(format!(
+                        "`{qualified}` must be independent of memory, but `{actual}` can read it"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// A checked operation cannot acquire recursion by selecting an implementation.
+// Include imported helpers reachable from each operation. Ordinary recursive
+// functions continue to use the existing decreasing-argument check.
+pub(super) fn check_implementation_cycles(
+    catalog: &Catalog,
+    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
+) -> Result<(), ClickError> {
+    let mut slots = BTreeMap::<&str, usize>::new();
+    let mut names = Vec::new();
+    let mut edges = Vec::<Vec<usize>>::new();
+    let mut operations = BTreeSet::new();
+    fn slot<'a>(
+        name: &'a str,
+        slots: &mut BTreeMap<&'a str, usize>,
+        names: &mut Vec<&'a str>,
+        edges: &mut Vec<Vec<usize>>,
+    ) -> usize {
+        *slots.entry(name).or_insert_with(|| {
+            let index = names.len();
+            names.push(name);
+            edges.push(Vec::new());
+            index
+        })
+    }
+    for (owner, instances) in &catalog.instances {
+        for instance in instances.values() {
+            for (member, implementation) in &instance.functions {
+                let key = format!("{owner}::{member}");
+                let source = definitions[key.as_str()].name();
+                let from = slot(source, &mut slots, &mut names, &mut edges);
+                let to = slot(implementation, &mut slots, &mut names, &mut edges);
+                edges[from].push(to);
+                operations.insert(from);
+            }
+        }
+    }
+    let mut index = 0;
+    while index < names.len() {
+        if let Some(body) = definitions[names[index]].body() {
+            let mut calls = BTreeSet::new();
+            validation::collect_click_function_calls(body, &mut calls);
+            for call in calls {
+                if let Some(callee) = definitions.get(call.as_str()) {
+                    let to = slot(callee.name(), &mut slots, &mut names, &mut edges);
+                    edges[index].push(to);
+                }
+            }
+        }
+        index += 1;
+    }
+    instrumentation::record_deterministic_work(
+        edges.len() + edges.iter().map(Vec::len).sum::<usize>(),
+    );
+    for component in crate::kernel::strongly_connected_components(&edges) {
+        if component.len() > 1 && component.iter().any(|id| operations.contains(id)) {
+            let mut cycle = component
+                .into_iter()
+                .map(|id| names[id])
+                .collect::<Vec<_>>();
+            cycle.sort();
+            return Err(ClickError::new(format!(
+                "circular operation definitions: {}",
+                cycle.join(", ")
+            )));
         }
     }
     Ok(())
@@ -212,6 +419,23 @@ mod tests {
     }
 
     #[test]
+    fn replay_ignores_a_moved_instance_but_keeps_its_type() {
+        let source = "bound Marker<T> {}\n\
+            theorem identity(x: Integer) { ensures x == x; }\n\
+            instance Marker<uint8> {}";
+        let (session, _) = ProgramVerificationSession::new(source, &[]).unwrap();
+        let expanded = source.replace("x == x;", "x == x by {\n close();\n }");
+        let column = expanded.lines().nth(1).unwrap().find("ensures").unwrap() + 1;
+        session.verify_at(&expanded, 2, column).unwrap();
+        let changed = expanded.replace("Marker<uint8>", "Marker<uint16>");
+        let error = session.verify_at(&changed, 2, column).unwrap_err();
+        assert!(
+            error.message().contains("outside the selected proof unit"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn imported_binder_accepts_an_instance_owned_by_the_client_type() {
         project(
             "bound Tag<T> {} function marked<T: Tag>(x: T) -> T { x }",
@@ -228,6 +452,126 @@ mod tests {
             error.message().contains("owner of the bound or the type"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn imported_operation_is_selected_in_the_client() {
+        project(
+            "bound Label<T> { function read(x: T) -> Integer; }",
+            "spec enum Local { A, B } function zero(x: Local) -> Integer { 0 }
+             instance Label<Local> { function read = zero; }
+             function client(x: Local) -> Integer { Label::read(x) }",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn client_qualifies_a_member_of_an_imported_bound() {
+        project(
+            "bound Label<T> { function read(x: T) -> Integer; }",
+            "spec enum Local { Unmarked, Marked }
+             function local_label(x: Local) -> Integer { 3 }
+             instance Label<Local> { function read = local_label; }
+             function f(x: Local) -> Integer { Label::read(x) }
+             function g<T: Label>(x: T) -> Integer { Label::read<T>(x) }",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn every_binding_is_checked_even_if_nobody_calls_it() {
+        let prefix = "bound Label<T> { function read(x: T) -> Integer; }
+                     function ok(x: int32) -> Integer { 0 }
+                     function wrong(x: int32) -> int32 { x }
+                     function generic<T>(x: T) -> T { x }";
+        for (body, message) in [
+            ("", "missing operation"),
+            ("function read = absent;", "unknown implementation"),
+            ("function read = wrong;", "must define the signature"),
+            ("function read = generic;", "must define the signature"),
+            ("function write = ok;", "unknown operation"),
+            (
+                "function read = ok; function read = ok;",
+                "duplicate binding",
+            ),
+        ] {
+            let src = format!("{prefix} instance Label<int32> {{ {body} }}");
+            let error = parser::parse(&src).unwrap_err();
+            assert!(error.message().contains(message), "{src}: {error}");
+        }
+        for (src, message) in [
+            (
+                "bound B<T> { function f(x: T) -> T; function f(y: T) -> T; }",
+                "duplicate operation",
+            ),
+            ("bound B<T> { function f(x: T) -> T { x } }", "signature"),
+        ] {
+            let error = parser::parse(src).unwrap_err();
+            assert!(error.message().contains(message), "{src}: {error}");
+        }
+    }
+
+    #[test]
+    fn law_declarations_add_no_global_theorems() {
+        let source = "bound Void<T> { law impossible() { ensures 0 == 1; } }";
+        let file = parser::parse(source).unwrap();
+        let law = &file.theorem_definitions()[0];
+        assert!(law.is_bound_law());
+        assert!(!law.is_axiom() && !law.is_interface_export());
+        assert!(!file.theorem_is_selected(law));
+        assert!(
+            verification::verify_click_theorems(source)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn incomplete_or_malformed_law_tables_are_rejected() {
+        for (source, expected) in [
+            (
+                "bound B<T> { law f() { ensures 0 == 0; } } instance B<int32> {}",
+                "missing proof of law",
+            ),
+            (
+                "bound B<T> { law f() { ensures 0 == 0; } } instance B<int32> { law f = absent; }",
+                "unknown theorem",
+            ),
+            (
+                "bound B<T> {} instance B<int32> { law bad = absent; }",
+                "unknown law",
+            ),
+            (
+                "bound B<T> { law f() { ensures 0 == 0; } law f() { ensures 0 == 0; } }",
+                "duplicate member",
+            ),
+            (
+                "bound B<T> { function f() -> Integer; law f() { ensures 0 == 0; } }",
+                "duplicate member",
+            ),
+            (
+                "bound B<T> { law f() { ensures 0 == 0 by { close(); } } }",
+                "without a proof",
+            ),
+            (
+                "bound B<T> { law f(x: T) { ensures x == x; } } instance B<int32> { law f = one; law f = two; }",
+                "duplicate binding",
+            ),
+        ] {
+            let error = parser::parse(source).unwrap_err();
+            assert!(error.message().contains(expected), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn imported_laws_are_proved_in_the_type_owners_module() {
+        project(
+            "bound Tag<T> { function id(x:T) -> T; law same(x:T) { ensures id(x) == x; } }",
+            "spec enum Local { A, B } function same(x:Local) -> Local { x }
+             theorem proof(x:Local) { ensures same(x) == x by { reveal(same(x)); close(); } }
+             instance Tag<Local> { function id = same; law same = proof; }",
+        )
+        .unwrap();
     }
 
     #[test]

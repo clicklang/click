@@ -1,8 +1,6 @@
-//! Rust `Vec<T>` of a scalar: the value of the library's primitive type
-//! `Vec<T>`. `Vec::new()`, `Vec::with_capacity(n)`, `v.push(x)`, `v.len()`
-//! and `v[i]` each call an external function the importer declares once per
-//! method and element type, whose contract states the call with the
-//! library's `vec::len`, `vec::get` and `vec::push`.
+//! Each method names an instance of the library contract at the
+//! compiler's element type. The contract supplies its ownership and
+//! sequence effects.
 //!
 //! The compiler reads `v[i]` through a reference, `r = <Vec<T> as
 //! Index<usize>>::index(&v, i); x = copy *r`. A vector's elements are
@@ -11,14 +9,22 @@
 //! (`vec_index_body`).
 use super::*;
 
-/// The `Vec` methods the library specifies.
-const METHODS: &[&str] = &["new", "with_capacity", "push", "len", "index"];
+/// Bind the source method to its library parameter names. The ordinary
+/// contract signature check compares the instantiated input and result types.
+const METHODS: &[(&str, &[&str])] = &[
+    ("new", &[]),
+    ("with_capacity", &["capacity"]),
+    ("push", &["v", "x"]),
+    ("pop", &["v"]),
+    ("len", &["v"]),
+    ("index", &["v", "i"]),
+];
 
 impl Adapter<'_> {
     /// The `Vec` method a call of `callee` is, when it is one the library
     /// specifies: an inherent method of `alloc::vec::Vec`, or `index` of its
     /// `core::ops::Index` implementation.
-    fn vec_method(&self, callee: &a::FunDecl) -> Option<&'static str> {
+    fn vec_method(&self, callee: &a::FunDecl) -> Option<(&'static str, &'static [&'static str])> {
         if callee.item_meta.is_local {
             return None;
         }
@@ -34,16 +40,16 @@ impl Adapter<'_> {
         if alloc != "alloc" || vec != "vec" || *d != a::Disambiguator::ZERO {
             return None;
         }
-        let method = *METHODS.iter().find(|known| **known == method)?;
+        let &(method, parameters) = METHODS.iter().find(|(known, _)| *known == method)?;
         match (implementation, &callee.src) {
             (a::ImplElem::Ty(receiver), a::FunSource::Normal) => (method != "index"
                 && self.vec_element(&receiver.skip_binder).is_some())
-            .then_some(method),
+            .then_some((method, parameters)),
             (_, a::FunSource::TraitImpl { trait_ref, .. }) if method == "index" => {
                 let index = &self.krate.trait_decls[trait_ref.id];
                 (!index.item_meta.is_local
                     && protocol::path(&index.item_meta.name, &["core", "ops", "index", "Index"]))
-                .then_some(method)
+                .then_some((method, parameters))
             }
             _ => None,
         }
@@ -58,12 +64,12 @@ impl Adapter<'_> {
         pointer: &a::FnPtr,
         call: &a::Call,
     ) -> Result<Option<String>, String> {
-        let Some(method) = self.vec_method(callee) else {
+        let Some((method, names)) = self.vec_method(callee) else {
             return Ok(None);
         };
         let refused = || unsupported(&format!("`Vec::{method}` signature"));
-        if callee.signature.is_unsafe
-            || call.safety == a::CallSafety::Unsafe
+        if !protocol::safe_rust_call(callee, call)
+            || names.len() != call.args.len()
             || !pointer.generics.const_generics.is_empty()
         {
             return Err(refused());
@@ -74,74 +80,45 @@ impl Adapter<'_> {
             .map(|argument| self.ty(argument.ty()))
             .collect::<Result<Vec<_>, _>>()?;
         let destination = self.ty(&call.dest.ty)?;
-        let vector = |reference: &Type, mutable: bool| match reference {
-            Type::Reference {
-                mutable: written,
-                pointee,
-            } if *written == mutable => match pointee.as_ref() {
-                Type::Vec { element } => Some((**element).clone()),
-                _ => None,
-            },
-            _ => None,
+        let element = if method == "index" {
+            // The index adapter changes one shared reference into a
+            // copied scalar. It cannot manufacture a by-value owner.
+            let [
+                Type::Reference {
+                    mutable: false,
+                    pointee,
+                },
+                Type::Usize,
+            ] = arguments.as_slice()
+            else {
+                return Err(refused());
+            };
+            let Type::Vec { element } = pointee.as_ref() else {
+                return Err(refused());
+            };
+            if !element.is_scalar() || destination != **element {
+                return Err(unsupported("a vector index that does not copy a scalar"));
+            }
+            destination.clone()
+        } else {
+            // The inherent impl binds its element first. Check both ends
+            // of the call against the compiler's instantiated declaration.
+            let ty = pointer.generics.types.iter().next().ok_or_else(refused)?;
+            let element = self.type_argument(ty)?;
+            let (inputs, output) = self.signature_types_at(callee, &[Some(element.clone())])?;
+            if inputs != arguments || output != destination {
+                return Err(refused());
+            }
+            element
         };
-        // Each method's element type, parameters and result.
-        let (element, parameters, return_type) = match (method, arguments.as_slice()) {
-            ("new", []) => {
-                let Type::Vec { element } = &destination else {
-                    return Err(refused());
-                };
-                ((**element).clone(), vec![], destination.clone())
-            }
-            ("with_capacity", [Type::Usize]) => {
-                let Type::Vec { element } = &destination else {
-                    return Err(refused());
-                };
-                (
-                    (**element).clone(),
-                    vec![("capacity", Type::Usize)],
-                    destination.clone(),
-                )
-            }
-            ("push", [receiver, value]) => {
-                let element = vector(receiver, true).ok_or_else(refused)?;
-                if *value != element || destination != Type::Unit {
-                    return Err(refused());
-                }
-                (
-                    element.clone(),
-                    vec![("v", receiver.clone()), ("x", element)],
-                    Type::Unit,
-                )
-            }
-            ("len", [receiver]) => {
-                let element = vector(receiver, false).ok_or_else(refused)?;
-                if destination != Type::Usize {
-                    return Err(refused());
-                }
-                (element, vec![("v", receiver.clone())], Type::Usize)
-            }
-            // `vec_index_body` gave the result the element's type.
-            ("index", [receiver, Type::Usize]) => {
-                let element = vector(receiver, false).ok_or_else(refused)?;
-                if destination != element {
-                    return Err(refused());
-                }
-                (
-                    element.clone(),
-                    vec![("v", receiver.clone()), ("i", Type::Usize)],
-                    element,
-                )
-            }
-            _ => return Err(refused()),
-        };
-        let element_name = element.scalar_name().ok_or_else(refused)?;
+        let element_name = element.resource_type_name().ok_or_else(refused)?;
         let mut function = super::super::names::qualified_name(["Vec", method]);
-        super::super::names::push_type_argument(&mut function, element_name);
+        super::super::names::push_type_argument(&mut function, &element_name);
         let function = self.register_core_method(
             callee,
             function,
-            return_type,
-            parameters,
+            destination,
+            names.iter().copied().zip(arguments),
             format!("{}{method}", super::super::standard_library::VEC),
         );
         Ok(Some(function))
@@ -163,7 +140,7 @@ impl Adapter<'_> {
             let Some(callee) = self.regular_callee(call) else {
                 continue;
             };
-            if self.vec_method(callee) != Some("index") {
+            if !matches!(self.vec_method(callee), Some(("index", _))) {
                 continue;
             }
             let (Some(result), a::TyKind::Ref(_, element, a::RefKind::Shared)) =
