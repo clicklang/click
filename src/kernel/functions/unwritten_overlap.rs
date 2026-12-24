@@ -26,8 +26,10 @@ pub(super) fn range_may_meet_unwritten_object(
     }
     let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
     objects.any(|(object, size)| {
-        object_may_meet(&inner.bases, range, object, size, assumptions)
-            || inner.put_unwritten(memory, range, object, size, assumptions) == Some(true)
+        // An equality that places the object settles it, as for a read.
+        inner
+            .put_unwritten(memory, range, object, size, assumptions)
+            .unwrap_or_else(|| object_may_meet(&inner.bases, range, object, size, assumptions))
     })
 }
 
@@ -353,6 +355,25 @@ pub(super) fn base_spellings(base: &Address, assumptions: &PureFactContext) -> V
         }
     }
     spellings
+}
+
+/// `base_spellings`, and the pointer as spelled from any pointer a constant
+/// away that the facts state equal to another.
+pub(super) fn spellings_on_its_line(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let mut spelled = InnerSpellings::of(base_spellings(pointer, assumptions), assumptions);
+    let through_inner = spelled.inner.iter().filter_map(|inner| {
+        let displacement = inner.base.offset_from_base(&inner.on_line)?;
+        Some(
+            inner
+                .alias
+                .with_offset(AddressOffset::add(inner.alias.offset.clone(), displacement)),
+        )
+    });
+    spelled.bases.extend(through_inner.collect::<Vec<_>>());
+    spelled.bases
 }
 
 /// Whether the facts place all of `range` before `object` or after it.
