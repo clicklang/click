@@ -1,17 +1,14 @@
 # A containment does not outlive a loop that changes a local length
 
 The C never takes the address of `i`, but the proof folds its cell into
-`vec(&i, d)`. The loop sets `i` to 0 by name, so `vec(&i, d)` no longer covers
-`d[0]` after it.
+`vec(&i, d)`. Each pass swaps `i` and `j` by name, so after the loop
+`vec(&i, d)` need not cover `d[0]`.
 
 ```c filename=a_separation_does_not_outlive_a_loop_that_changes_a_local_length.c
 int f(int *d, int k) {
-    int i;
-    i = 1;
-    while (k > 0) {
-        i = 0;
-        k = k - 1;
-    }
+    int i; int j; int t;
+    i = 1; j = 0;
+    while (k > 0) { t = i; i = j; j = t; k = k - 1; }
     return 1;
 }
 ```
@@ -24,25 +21,24 @@ int32 f(int32* d, int32 k) {
     requires k >= 0;
     ensures result == 1;
 } by {
-    step();
-    step();
-    fold(vec(&i, d));
+    step(); step(); step(); step(); step();
+    fold(vec(&j, d)); fold(vec(&i, d));
     observe(vec(&i, d));
     have contains(vec(&i, d), memory(*d)) by close();
     loop {
+        owns vec(&i, d);
+        owns vec(&j, d);
         invariant k >= 0;
         decreases k;
-        owns vec(&i, d);
         maintain by {
-            unfold(vec(&i, d));
-            step();
-            step();
-            fold(vec(&i, d));
+            unfold(vec(&i, d)); unfold(vec(&j, d));
+            step(); step(); step(); step();
+            fold(vec(&i, d)); fold(vec(&j, d));
             close();
         }
     }
     have contains(vec(&i, d), memory(*d)) by close();
-    unfold(vec(&i, d));
+    unfold(vec(&i, d)); unfold(vec(&j, d));
     step();
     close();
 }
