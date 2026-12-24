@@ -1477,7 +1477,9 @@ pub(super) fn matching_wide_integer_operands(
         return None;
     }
     let observe = |operand: MachineOperandView<'_>| match operand {
-        MachineOperandView::Shared(_) if format.accepts_wide_operand(operand) => {
+        MachineOperandView::Shared(_)
+            if operand.declared_call_at(format) || format.accepts_wide_operand(operand) =>
+        {
             operand.observe(format)
         }
         MachineOperandView::Shared(_) => None,
