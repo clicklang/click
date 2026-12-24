@@ -4461,23 +4461,24 @@ fn execute_verified_function_applications_with_suspension(
         {
             post_state.stage_memory(claimed);
         }
-        // Binding a reference runs no program code: it only moves ownership
-        // between the object's forms.
-        let (memory, produced_effects) = if reference_binding.is_some() {
-            (post_state.memory().clone(), Vec::new())
-        } else {
-            forget_produced_memory(
-                &post_state,
-                caller_state,
-                &entry_contract_state,
-                interface,
-                &transfer,
-                result_identity,
-                &effective_assumptions,
-                &mut variables,
-                budget,
-            )?
-        };
+        // Binding a reference or applying a tactic runs no program code: it
+        // only moves ownership between resources, so memory keeps its values.
+        let (memory, produced_effects) =
+            if reference_binding.is_some() || application.statement_free {
+                (post_state.memory().clone(), Vec::new())
+            } else {
+                forget_produced_memory(
+                    &post_state,
+                    caller_state,
+                    &entry_contract_state,
+                    interface,
+                    &transfer,
+                    result_identity,
+                    &effective_assumptions,
+                    &mut variables,
+                    budget,
+                )?
+            };
         if !produced_effects.is_empty() {
             post_state.stage_memory(memory);
             worker_effects.extend(produced_effects.iter().cloned());

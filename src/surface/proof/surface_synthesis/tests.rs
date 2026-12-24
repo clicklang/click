@@ -3427,6 +3427,79 @@ fn a_current_pointer_read_through_an_old_address_round_trips_its_cast() {
     assert_eq!(lower(reparsed), lower(&fact), "{text}");
 }
 
+/// The parser refuses a pointer cast of an operand that reads another point,
+/// so the raise binds the pointer, or the address of a masked word, first.
+#[test]
+fn a_pointer_cast_of_a_mixed_point_operand_round_trips() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let name = |s: &str| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(s.into()));
+    let old = |s: &str| Box::new(SyntaxTerm::Old(Box::new(name(s))));
+    let element = synthesize_observation_operand(
+        SyntaxTerm::Add(Box::new(name("words")), old("i")),
+        ProgramType::Int32.ptr(),
+    )
+    .unwrap();
+    let word = SyntaxTerm::MemoryLoad {
+        pointer: old("words"),
+        value_type: ProgramType::UInt64,
+        volatile: false,
+        pointee_constant: false,
+    };
+    let mask =
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::uint64_literal(!3)));
+    let whole =
+        synthesize_integer_pointer_cast(word.clone(), ProgramType::Opaque.ptr(), None, None, false)
+            .unwrap();
+    let masked = synthesize_integer_pointer_cast(
+        SyntaxTerm::BitwiseAnd(Box::new(word), Box::new(mask)),
+        ProgramType::Opaque.ptr(),
+        Some(false),
+        None,
+        false,
+    )
+    .unwrap();
+    let pointer = |id, ty| ProgramValue::typed_pointer(Address::symbolic(Variable(id)), ty);
+    let entry = ExecutionState::new()
+        .with_local("words", pointer(20, ProgramType::UInt64.ptr()))
+        .with_local("target", pointer(21, ProgramType::Int32.ptr()))
+        .with_local("address", pointer(22, ProgramType::Opaque.ptr()))
+        .with_local("i", int32_value(int32_var(Variable(23))));
+    let current = entry
+        .clone()
+        .with_local("words", pointer(24, ProgramType::UInt64.ptr()))
+        .with_local("i", int32_value(int32_var(Variable(25))));
+    let lower = |written: &SyntaxProposition| {
+        relower_written_proposition_with_states(
+            written,
+            &entry,
+            &current,
+            &RecordedStates::default(),
+        )
+        .unwrap()
+    };
+    for (left, right) in [(element, "target"), (whole, "address"), (masked, "address")] {
+        let fact = SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right: name(right),
+        };
+        let text = crate::surface::printing::source_click_proposition(&fact);
+        let parsed = parser::parse(&format!(
+            "void probe(uint64* words, int32* target, void* address, int32 i) {{ ensures true; }} by {{
+                have {text} by {{ close(); }}
+            }}"
+        ))
+        .unwrap_or_else(|error| panic!("{text}: {error}"));
+        let Some(SourceProof::Script(script)) = parsed.function_blocks()[0].grouped_proof() else {
+            panic!("expected a proof script");
+        };
+        let [ProofTactic::Have(have)] = script.as_slice() else {
+            panic!("expected a pointer comparison");
+        };
+        assert_eq!(lower(&have.proposition), lower(&fact), "{text}");
+    }
+}
+
 #[test]
 fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
     let (state, requirement, variable) =

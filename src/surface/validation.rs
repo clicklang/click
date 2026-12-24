@@ -25,7 +25,8 @@ pub(super) use declaration_table::*;
 pub(super) use definition_validation::*;
 pub(super) use expression_analysis::*;
 pub(super) use function_memory::{
-    argument_names_recorded_state, clause_keeps_recorded_arguments, reads_keep_recorded_arguments,
+    argument_names_recorded_state, clause_keeps_recorded_arguments, predicates_reading_whole_state,
+    reads_keep_recorded_arguments,
 };
 pub(super) use state_sharing::arrays_read_and_addressed;
 pub(super) use type_validation::*;

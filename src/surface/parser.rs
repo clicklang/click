@@ -8340,7 +8340,7 @@ impl Parser {
         }
         let name = self.expect_reference_name("resource subject name")?;
         let values = self.parse_call_argument_list()?;
-        let arguments = self.observe_integer_arguments(&name, &[], values)?.into();
+        let arguments = self.observe_integer_arguments(&name, Box::default(), values)?;
         let whole_iterated = self.peek() == Some(&Token::LBracket);
         if whole_iterated {
             self.position += 1;
@@ -10810,8 +10810,8 @@ impl Parser {
             Box::default()
         };
         let arguments = self.parse_call_argument_list()?;
-        let values = self.observe_integer_arguments(&name, &types, arguments)?;
-        Ok((name, CallArguments { types, values }))
+        let arguments = self.observe_integer_arguments(&name, types, arguments)?;
+        Ok((name, arguments))
     }
 
     fn parse_call_argument_list(&mut self) -> Result<Vec<SyntaxTerm>, ClickError> {
