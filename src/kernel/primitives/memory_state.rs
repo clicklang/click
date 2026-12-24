@@ -5813,16 +5813,25 @@ impl SymbolicMemory {
         pointer: &Address,
         width: u32,
     ) -> bool {
+        self.written_block_may_be_uninitialized(pointer, width)
+            || self
+                .heap
+                .uninitialized_objects
+                .get(&pointer.object_base())
+                .is_some_and(|size| *size != 0)
+    }
+
+    /// The same for a local or an allocation, whatever objects are recorded.
+    pub(in crate::kernel) fn written_block_may_be_uninitialized(
+        &self,
+        pointer: &Address,
+        width: u32,
+    ) -> bool {
         if pointer.base.is_local_block() && self.has_block(&pointer.base) {
             return true;
         }
         let base = pointer.object_base();
         self.heap.uninitialized_allocations.contains(&base)
-            || self
-                .heap
-                .uninitialized_objects
-                .get(&base)
-                .is_some_and(|size| *size != 0)
             || self
                 .heap
                 .zeroed_prefix_allocations

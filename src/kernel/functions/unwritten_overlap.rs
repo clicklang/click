@@ -116,10 +116,8 @@ impl InnerSpellings {
                     }
                     _ => (0, size),
                 };
-                [object, &place].iter().all(|spelling| {
-                    let shared = spelling.offset_by_bytes(first);
-                    !bytes_are_written(memory, &shared, bytes, assumptions)
-                })
+                let shared = [object, &place].map(|spelling| spelling.offset_by_bytes(first));
+                !bytes_are_written(memory, &shared, bytes, assumptions)
             })
     }
 }
@@ -207,12 +205,13 @@ pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
     assumptions: &PureFactContext,
 ) -> bool {
     let spellings = base_spellings(pointer, assumptions);
+    // Unwritten objects of the pointer's own block are placed exactly below.
     let here = spellings.iter().skip(1).any(|alias| {
-        memory.written_storage_may_be_uninitialized(alias, width)
-            || memory.may_read_uninitialized_object(alias, width)
-    }) && !spellings
-        .iter()
-        .any(|spelling| bytes_are_written(memory, spelling, width, assumptions));
+        memory.written_block_may_be_uninitialized(alias, width)
+            || (alias.base != pointer.base
+                && (memory.written_storage_may_be_uninitialized(alias, width)
+                    || memory.may_read_uninitialized_object(alias, width)))
+    }) && !bytes_are_written(memory, &spellings, width, assumptions);
     here || (pointer.base == AddressBase::ExternalArgument && {
         let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
         let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
@@ -231,25 +230,27 @@ pub(in crate::kernel) fn bytes_are_written_through_an_alias(
     width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    base_spellings(pointer, assumptions)
-        .iter()
-        .skip(1)
-        .any(|alias| bytes_are_written(written, alias, width, assumptions))
+    let spellings = base_spellings(pointer, assumptions);
+    spellings.len() > 1 && bytes_are_written(written, &spellings, width, assumptions)
 }
 
 /// Whether the record covers the bytes, as one write or as a write of each:
-/// writes at an offset that is not constant are recorded apart.
+/// writes at an offset that is not constant are recorded apart, each under
+/// whichever of the equal `starts` the program or its owner named.
 fn bytes_are_written(
     memory: &SymbolicMemory,
-    start: &Address,
+    starts: &[Address],
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    memory.has_initialized_bytes_under(start, bytes, assumptions)
+    let written = |at: u32, width: u32| {
+        starts.iter().any(|start| {
+            memory.has_initialized_bytes_under(&start.offset_by_bytes(at), width, assumptions)
+        })
+    };
+    written(0, bytes)
         || ((2..=call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT).contains(&bytes)
-            && (0..bytes).all(|at| {
-                memory.has_initialized_bytes_under(&start.offset_by_bytes(at), 1, assumptions)
-            }))
+            && (0..bytes).all(|at| written(at, 1)))
 }
 
 /// Every spelling of `base` that a chain of exact equalities reaches, about
