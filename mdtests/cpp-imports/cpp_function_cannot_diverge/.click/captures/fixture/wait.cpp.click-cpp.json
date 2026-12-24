@@ -212,6 +212,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z13wait_for_fivej",
       "name": "wait_for_five",
       "parameter_type_spellings": [
         "unsigned int"
