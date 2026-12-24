@@ -427,14 +427,18 @@ fn substitute_click_proposition_nonlogical(
             })
         }
         SyntaxProposition::Loadable { segment } => {
-            // A saved array argument is a Surface pointer expression. Keep
-            // current-memory viewability through that saved pointer rather
-            // than forcing it back into a C-only segment spelling.
+            // A saved array argument is a Surface pointer expression. The
+            // range is viewable at the state that argument names, as the
+            // parameter's own reads are, so that state is spelled around the
+            // claim. Its ends keep the values they have here.
             match substitute_resource_subject(
                 &ResourceSubject::Memory(segment.clone()),
                 substitutions,
             )? {
                 ResourceSubject::Memory(segment) => Ok(SyntaxProposition::Loadable { segment }),
+                ResourceSubject::SavedMemory { base, start, end } => {
+                    Ok(viewable_where_base_is_read(base, start, end))
+                }
                 resource => Ok(SyntaxProposition::ResourceViewable { resource }),
             }
         }
@@ -1597,6 +1601,64 @@ fn substitute_contract_segment(
         start: substitute_program_expression_in(&segment.start, substitutions)?,
         end: substitute_program_expression_in(&segment.end, substitutions)?,
         surface,
+    })
+}
+
+/// `viewable(memory(base[start..end]))` at the state `base` names, `old(p)` or
+/// `at(point, p)`, or here if it names none. An end that is not a literal is
+/// bound outside that state, whose locals may hold other values.
+fn viewable_where_base_is_read(
+    base: SyntaxTerm,
+    start: SyntaxTerm,
+    end: Option<SyntaxTerm>,
+) -> SyntaxProposition {
+    let (selector, base) = match base {
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => (selector, *expression),
+        SyntaxTerm::Old(expression) => (
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            }),
+            *expression,
+        ),
+        base => {
+            return SyntaxProposition::ResourceViewable {
+                resource: ResourceSubject::SavedMemory { base, start, end },
+            };
+        }
+    };
+    let mut bound = Vec::new();
+    let mut here = |value: SyntaxTerm| {
+        if matches!(
+            value,
+            SyntaxTerm::IntegerLiteral(_)
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+        ) {
+            return value;
+        }
+        let name = SurfaceBinder::fresh();
+        let reference = name.reference();
+        bound.push((name, value));
+        reference
+    };
+    let start = here(start);
+    let end = end.map(&mut here);
+    let claim = SyntaxProposition::At {
+        selector,
+        proposition: Box::new(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory { base, start, end },
+        }),
+    };
+    bound.into_iter().rev().fold(claim, |claim, (name, value)| {
+        SyntaxProposition::Value(SyntaxTerm::Let {
+            name,
+            click_type: None,
+            value: Box::new(value),
+            body: Box::new(SyntaxTerm::Proposition(Box::new(claim))),
+        })
     })
 }
 

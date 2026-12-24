@@ -194,6 +194,9 @@ impl Hash for RetainedMachineVariable {
 pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+/// The byte distance between two pointers of different origins fits in
+/// `ptrdiff_t`: what `defined(q - p)` states beyond `same_allocation(q, p)`.
+pub const POINTER_DISTANCE_PREDICATE_NAME: &str = "__click_pointer_distance";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
@@ -207,6 +210,7 @@ pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
+        POINTER_DISTANCE_PREDICATE_NAME => Some("defined"),
         _ => FunctionContract::surface_name_from_predicate(name)
             .or_else(|| (!name.starts_with("__click_")).then_some(name)),
     }
@@ -581,6 +585,8 @@ pub enum Producer {
     ResourceWitness,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
+    /// The unknown address a `return` of the function's own local leaves.
+    EndedLocalAddress,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -11774,6 +11780,9 @@ pub struct ExecutionState {
     /// nothing — the outermost one — has nothing to collide with and keeps
     /// the plain spelling.
     pub(super) enclosing_frame_holds_locals: bool,
+    /// Whether this frame's function returns a record by value, which a
+    /// `return` carries as the record's address.
+    pub(super) returns_record: bool,
     /// The results of the calls a statement makes inside its expressions,
     /// by the call's number in its function, while that statement runs: the
     /// call step sets one, the rest of the statement reads it, and the
@@ -11861,6 +11870,7 @@ impl ExecutionState {
             next_local_frame,
             next_local_lifetime,
             enclosing_frame_holds_locals,
+            returns_record,
             step_results,
             aggregate_step_objects,
             literal_values,
@@ -11896,6 +11906,7 @@ impl ExecutionState {
                 next_local_frame,
                 next_local_lifetime,
                 enclosing_frame_holds_locals,
+                returns_record,
                 step_results,
                 aggregate_step_objects,
                 literal_values,

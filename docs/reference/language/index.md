@@ -1265,6 +1265,25 @@ if it lies below M. A nonzero coefficient cannot in general be cancelled
 from a word equality. See `mdtests/uintn_proofs.md`,
 `mdtests/uintn_observations.md` and `mdtests/uintn_reject_double.md`.
 
+At `T: uintn`, `&`, `|`, `^` and `~` act on exactly W bits. A shift
+`x << k` or `x >> k` uses a word count of the same type. A bare count
+can take that type. Prove `to_integer(k) < integer::bits<T>()` before
+evaluating either operation. Left shift retains the low W bits of the
+product with 2^k. Right shift rounds the quotient down. The word
+quotient and remainder agree with Euclidean division for a positive
+divisor and stay opaque at zero. These are Click specification rules.
+Source expressions keep their target language's promotions and domains.
+See `mdtests/uintn_word_operations.md`, `mdtests/uintn_reject_shift.md`
+and `mdtests/uintn_reject_division.md`.
+
+In proofs, use `integer::or_disjoint` to read a bitwise OR as a word
+sum when the AND is zero. `integer::shift_left_mul` gives the modular
+product. `integer::shift_left_exact` also needs a bound on the product
+and gives the exact observation. `integer::shift_right_div`,
+`integer::shift_right_le` and `integer::quotient_remainder` preserve the
+domain premises through substitution. For more applications, see
+`mdtests/uintn_word_laws.md`.
+
 The ordinary functions `integer::wrapping_add`, `integer::wrapping_sub`
 and `integer::wrapping_mul` take any two words of the same unsigned type.
 `integer::wrapping_add(x, 1)` takes its type from `x`. Use an explicit
@@ -1284,8 +1303,12 @@ requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
 (`mdtests/machine_context_signed.md`). At `uint128`, addition,
 subtraction, multiplication and negation wrap at 128 bits, including at
-intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
-annotation can name a value or literal. It still refuses those four
+intermediate nodes (`mdtests/uint128_calculations.md`). In a comparison
+with a `uint128`, a bare nonnegative numeral takes that width, even if it
+would fit in `int64` or `uint64`. A suffix keeps its own type
+(`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`
+and `mdtests/uintn_reject_wide_suffix.md`). An `int128` annotation can
+name a value or literal. It still refuses those four
 operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
@@ -1720,6 +1743,11 @@ theorem cell_of_a_viewed_range(v: int32[], lo: int32, hi: int32, k: int32) {
     ensures to_integer(v[k]) == to_integer(v[k]) by close();
 }
 ```
+
+An application owes the range where the array argument stands: for `at(early, p)`
+the range must be viewable at `early`, whatever holds now. State it there, with
+`observe(p[lo..hi]);` or a `have`, before stepping past that point; later steps
+keep it (`mdtests/a_view_stated_at_a_point_serves_a_later_apply.md`).
 
 Nothing is lent by writing it and nothing is returned. Like every stated range
 it carries its valid-span facts, which the theorem's proof assumes and an
@@ -2247,13 +2275,18 @@ the element's read
 
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
-one past its end, and their element distance fits in `ptrdiff_t`,
-which is `int64` on this target. The model's pointer coordinates are signed 32-bit,
-so on this target shared provenance implies the distance fits
-(`mdtests/c_pointer_distance_widens_coordinates.md`). It implies
-`same_allocation(right, left)`. A modular pointer-distance helper can use that
-single requirement; a concrete same-array caller, including one using its
-one-past endpoint, discharges it from the pointer objects and their offsets.
+one past its end, their distance in bytes fits in `ptrdiff_t`,
+which is `int64` on this target, and that distance is a whole number of
+elements
+(`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+It implies `same_allocation(right, left)`,
+but shared provenance does not imply it: a function that subtracts two
+independently supplied pointers requires `defined(right - left)`
+(`mdtests/c_pointer_distance_widens_coordinates.md`). The claim has a
+direction, since the opposite of a distance of -2^63 does not fit. A concrete
+same-array caller, including one using its one-past endpoint, discharges it
+from the pointer objects and their offsets. A pointer displaced from one of a
+stated pair needs bounds that keep the new distance in range.
 
 `same_allocation(left, right)` states that two object pointers were derived
 from the same allocation: the same variable instance, heap allocation, or
@@ -4879,7 +4912,8 @@ int32 bounded_increment(int32 x) {
 Contract-level lets are immutable lexical abbreviations. They are visible to
 later clauses in the same function block, including `requires`, `ensures`,
 `owns`, `views`, and region proof blocks. A contract-level let cannot reuse a C
-parameter name or an earlier contract-level let name. Explicit type annotations
+parameter name or an earlier contract-level let name, and cannot be named
+`result`, which the contract already binds. Explicit type annotations
 are checked when the binding is evaluated, and a value that does arithmetic on
 a machine value requires one
 ([Integer specification arithmetic](#integer-specification-arithmetic)).

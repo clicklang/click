@@ -353,9 +353,16 @@ fn nested_bitwise_evaluator_retains_values_and_unsupported_widths_decline() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(native_results(actual), evaluate(&expression, true));
     }
+    let _session = VerificationSession::enter();
     for f in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-        let x = input(f, &roots::int32_var(Variable(995621)), true);
-        assert!(bitwise_not(&x, None).is_none());
+        let top = 1_u128 << 127;
+        let x = input(f, &KernelTerm::machine_word(f, top), true);
+        assert_eq!(
+            bitwise_not(&x, None),
+            (f == MachineIntegerType::UInt128).then(|| KernelTerm::machine_word(f, top - 1))
+        );
+        // The ordinary C promotion path still declines both formats.
+        // The wide specification producer handles unsigned operations.
         for op in [
             MachineBinaryOp::BitwiseAnd,
             MachineBinaryOp::BitwiseOr,

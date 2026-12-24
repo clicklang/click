@@ -139,7 +139,14 @@ lending the requested subrange and keeping the remainder usable, from the
 caller's own view by a reborrow, from an owned composite by a composite
 lend, and from a different owned composite or the caller's owned frontier
 when the viewed composite's checked expansion is covered piecewise and its
-facts hold at the call. A quantified fact the caller states matches the
+facts hold at the call. Nobody holds the viewed composite then, so every piece
+its body writes is spent on its own, also where two name the same bytes: the
+callee may take the pieces as separate
+(`mdtests/one_cell_does_not_back_a_view_of_a_pair.md`,
+`mdtests/one_folded_cell_does_not_back_a_view_of_a_pair.md`). Pieces in locals
+or in a string literal need no owner, but have to be separate in the same way
+(`mdtests/one_local_does_not_back_a_view_of_a_pair.md`,
+`mdtests/one_string_literal_does_not_back_a_view_of_a_pair.md`). A quantified fact the caller states matches the
 body's fact up to its binder and the registered loads that binder indexes.
 
 A composite view's body facts are checked in the form lowered at the call.

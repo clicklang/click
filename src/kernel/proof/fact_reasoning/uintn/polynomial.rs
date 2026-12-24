@@ -5,12 +5,25 @@
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum ShiftCount {
+    Literal(u8),
+    Term(u64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Atom {
     /// One arbitrary unsigned format. Different parameters never share it.
     Bits,
     Modulus,
     /// The observation of a word of *this* format, in [0, M).
     Word(u64),
+    /// Quotient and remainder retain the *ordered* pair of operands.
+    /// Even the opaque zero-divisor result has the declared word type.
+    Quotient(u64, u64),
+    RightShift(u64, ShiftCount),
+    Remainder(u64, u64),
+    /// 2^k for a count whose range is checked when evaluating the shift.
+    Power(u64),
     /// An unrelated Integer with no sign or size information.
     Other(u64),
 }
@@ -102,7 +115,14 @@ impl Polynomial {
                     result = result.checked_add(n.checked_mul(if n > 0 { 8 } else { 128 })?)?
                 }
                 [Atom::Modulus] => modulus = modulus.checked_add(n)?,
-                [Atom::Word(_)] if n < 0 => {
+                [Atom::Power(_)] if n > 0 => result = result.checked_add(n)?,
+                [
+                    Atom::Word(_)
+                    | Atom::Power(_)
+                    | Atom::Quotient(_, _)
+                    | Atom::RightShift(_, _)
+                    | Atom::Remainder(_, _),
+                ] if n < 0 => {
                     modulus = modulus.checked_add(n)?;
                     result = result.checked_sub(n)?;
                 }
