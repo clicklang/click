@@ -195,6 +195,22 @@ impl<'a> Proof<'a> {
         let Ensure::Resource(resource) = claim.clause().ensure() else {
             return Err(self.step_error("resource production cannot close a proposition claim"));
         };
+        if !claim.clause().borrowed()
+            && let Some(closing) = goal.closing.as_ref()
+        {
+            closing
+                .check_returned_clauses_defined(
+                    &self.focused_outcome_state()?,
+                    self.facts().assumptions(),
+                )
+                .map_err(|error| {
+                    self.step_error(crate::surface::diagnostics::describe_runtime_error(
+                        &error,
+                        context.parameter_binding(),
+                    ))
+                    .with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof)
+                })?;
+        }
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("resource claim lost its execution"))?;

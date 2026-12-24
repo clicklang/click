@@ -5531,15 +5531,18 @@ fn charon_a_library_call_is_selected_as_a_diagnostic_prints_it() {
     let p = Project::from_fixture("design/charon-trial/box-fields");
     fs::write(p.root.join("borrow.click"), BOX_FIELD_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
-    let clauses = "        ensures self.slot.value == x;\n    }";
-    let start = BOX_FIELD_SIDECAR
-        .find(clauses)
-        .expect("put ensures clause in holder.click");
+    // `put`'s own proof, stepping to the selected call before the exit.
+    let put = BOX_FIELD_SIDECAR
+        .find("fn put(")
+        .expect("put in holder.click");
     let proof = |selector: &str| {
         format!(
-            "{}{} by {{\n        step_until(call({selector}).entry);\n    }}\n}}\n",
-            &BOX_FIELD_SIDECAR[..start],
-            clauses,
+            "{}{}",
+            &BOX_FIELD_SIDECAR[..put],
+            BOX_FIELD_SIDECAR[put..].replace(
+                "step_until(function.exit);",
+                &format!("step_until(call({selector}).entry); step_until(function.exit);"),
+            )
         )
     };
     for selector in [

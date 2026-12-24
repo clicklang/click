@@ -1021,6 +1021,18 @@ id = "language.word.uninitialized"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.bound"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.extends"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
+id = "language.word.instance"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.uintn"
 path = "reference/language/grammar.md#word-index"
 
@@ -1084,6 +1096,14 @@ path = "reference/language/index.md#file-shape"
 [[item]]
 id = "language.import"
 path = "concepts/sidecars.md#local-specification-imports"
+
+[[item]]
+id = "language.bound-declaration"
+path = "reference/language/grammar.md#declared-bounds"
+
+[[item]]
+id = "language.bound-instance"
+path = "reference/language/grammar.md#declared-bounds"
 
 [[item]]
 id = "language.algebraic-declaration"

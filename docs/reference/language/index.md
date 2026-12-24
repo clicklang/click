@@ -2273,6 +2273,34 @@ not tell. State the bounds of `i`, or `defined(p[i])` for
 the element's read
 (`mdtests/defined_of_an_address_is_not_a_theorem_about_every_pointer_rejected.md`).
 
+`defined(&q->c)` and `defined(p + i)` claim that the pointer they form stays
+in the object the operand designates: all of member `c`, or the position
+`p + i`, which may be one past the end. Converting the address, as in
+`defined((p + i) as (int32 *))`, does not change the claim
+(`mdtests/defined_of_a_converted_address_claims_the_address.md`). The claim is
+the same in every position. A requirement tells the body the bounds, so the C may form the
+pointer, and each call shows them; a postcondition is proved before the caller
+learns it. A pointer parameter alone does not show the claim. A held range of
+the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
+with `0 <= i and i <= n`, and so does a pointer to an object the state knows
+(`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
+`mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+Memory held only through a cast to another type does not bound the original
+pointer; state the requirement.
+
+A memory clause whose place selects a member, such as `views q->a[0..n]`, also
+tells whoever holds it that the member lies in `q`'s object, even where the
+range is empty. So a call, a fold and a contract refinement show that when they
+supply the clause, and so does a function that produces it, or a call or an exit
+that assembles a resource from its pieces with no written `fold`
+(`mdtests/an_empty_range_of_a_member_is_shown_at_the_call_rejected.md`,
+`mdtests/a_function_producing_an_empty_member_range_shows_the_member_rejected.md`,
+`mdtests/a_fold_shows_the_member_its_empty_range_names_rejected.md`,
+`mdtests/an_implicit_fold_shows_the_member_its_empty_range_names_rejected.md`). Any
+other clause that mentions `&q->c`, such as `&q->c != 0`, claims nothing about
+bounds
+(`mdtests/a_clause_that_mentions_a_member_does_not_bound_it_rejected.md`).
+
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
 one past its end, their distance in bytes fits in `ptrdiff_t`,
