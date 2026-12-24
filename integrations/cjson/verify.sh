@@ -10,14 +10,21 @@ fi
 integration_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work_dir=$(mktemp -d)
 trap 'rm -rf -- "$work_dir"' EXIT
-mkdir "$work_dir/source"
-git -C "$1" archive c859b25da02955fef659d658b8f324b5cde87be3 | tar -x -C "$work_dir/source"
+checkout=$1
+failed=()
 
-cmake -S "$work_dir/source" -B "$work_dir/build" \
-    -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build "$work_dir/build" --target cjson
+verify_build() {
+    local symbols=$1
+    shift
+    local root="$work_dir/$symbols"
+    mkdir -p "$root/source"
+    git -C "$checkout" archive c859b25da02955fef659d658b8f324b5cde87be3 | tar -x -C "$root/source"
 
-python3 - "$work_dir" <<'PY'
+    cmake -S "$root/source" -B "$root/build" -DENABLE_PUBLIC_SYMBOLS="$symbols" \
+        -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    cmake --build "$root/build" --target cjson
+
+    python3 - "$root" "$symbols" <<'PYTHON'
 import json
 from pathlib import Path
 import shlex
@@ -31,8 +38,19 @@ entries = json.loads((root / "build" / "compile_commands.json").read_text())
 compiler, *flags = shlex.split(entry["command"])
 forwarded = {"-std=c89", "-fPIC", "-fstack-protector-strong", "-fvisibility=hidden"}
 args = [flag for flag in flags if flag.startswith("-D") or flag in forwarded]
-if "-std=c89" not in args or "-fvisibility=hidden" not in args:
-    sys.exit("Expected the pinned cJSON C89 shared-library compile command")
+public_symbols = sys.argv[2] == "ON"
+if "-std=c89" not in args or ("-fvisibility=hidden" in args) != public_symbols:
+    sys.exit("Unexpected language mode or visibility in the cJSON compile command")
+
+if public_symbols:
+    functions = [
+        "cJSON_IsInvalid", "cJSON_IsFalse", "cJSON_IsTrue", "cJSON_IsBool",
+        "cJSON_IsNull", "cJSON_IsNumber", "cJSON_IsString", "cJSON_IsArray",
+        "cJSON_IsObject", "cJSON_IsRaw", "cJSON_GetStringValue",
+        "parse_string", "buffer_skip_whitespace", "parse_hex4", "utf16_literal_to_utf8",
+    ]
+else:
+    functions = ["cJSON_New_Item", "ensure"]
 
 search = subprocess.run(
     [compiler, *args, "-E", "-x", "c", "-v", "-"],
@@ -53,29 +71,37 @@ project = {
             "sources": {
                 "cJSON.c": {
                     "projection": "dependency-closure",
-                    "functions": ["cJSON_IsNumber", "parse_string", "buffer_skip_whitespace", "parse_hex4", "utf16_literal_to_utf8"],
+                    "functions": functions,
                 },
             },
         },
     },
 }
 (root / "source" / "click.project.json").write_text(json.dumps(project, indent=2) + "\n")
-PY
+PYTHON
 
-cp "$integration_dir"/cjson-*.click "$work_dir/source/"
-"${CLICK:-click}" capture "$work_dir/source/cjson-is-number-null.click"
-# Verify every sidecar and name each one that fails, so one failure does not
-# hide the others.
-failed=()
-for sidecar in is-number-null is-number-tag parse-string-empty parse-string-unescaped \
+    cp "$integration_dir"/cjson-*.click "$root/source/"
+    "${CLICK:-click}" capture "$root/source/cjson-$1.click"
+    # Name each failing sidecar so one failure does not hide the others.
+    local sidecar
+    for sidecar in "$@"; do
+        "${CLICK:-click}" verify --locked "$root/source/cjson-$sidecar.click" ||
+            failed+=("cjson-$sidecar.click")
+    done
+}
+
+verify_build ON types-null types-tag byte-cursors parse-string-empty parse-string-unescaped \
     parse-string-nonquote parse-string-unterminated parse-string-scan-failure \
-    parse-string-simple-escape parse-string-unicode \
+    escape-bytes parse-string-escape-run parse-string-simple-escape parse-string-prefixed-escape \
+    parse-string-unicode parse-string-unicode-truncated parse-string-prefixed-unicode \
     parse-string-unicode-{one-byte,two-byte,three-byte,pair,lone-surrogate,invalid-pair} \
     parse-string-invalid-escape parse-string-partial-cleanup parse-string-allocation-failure \
-    buffer-skip-whitespace parse-hex4 utf16-short utf16-literal-to-utf8; do
-    "${CLICK:-click}" verify --locked "$work_dir/source/cjson-$sidecar.click" ||
-        failed+=("cjson-$sidecar.click")
-done
+    buffer-skip-whitespace parse-hex4 utf16-short utf16-literal-to-utf8
+
+# The default hidden visibility requires explicitly visible libc declarations.
+# Use the upstream CMake option for ordinary visibility for these libc callers.
+verify_build OFF new-item ensure-preallocated
+
 if (( ${#failed[@]} )); then
     echo "failed: ${failed[*]}" >&2
     exit 1

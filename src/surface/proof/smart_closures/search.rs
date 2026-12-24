@@ -4175,8 +4175,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// proof searches nothing. It runs after every other strategy has missed, on a
     /// goal the kernel reads as two element addresses of one common base
     /// with indices of one width and format (`int32`, or 64-bit of one
-    /// signedness), once (it does not nest inside itself), and its one
-    /// search is the nested `close()` of the index disequality.
+    /// signedness), once (it does not nest inside itself), and it searches in
+    /// the nested `close()` of the index disequality and of the law's span
+    /// premises.
     pub(in crate::surface::proof) fn try_element_address_disequality(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -4260,11 +4261,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(proof) = attempt::candidate_outcome(closed.join())? else {
             return Ok(None);
         };
-        Ok(proof.driver().close_with_unsigned_lemma(
-            "click::separation::distinct_elements",
-            separation_index_arguments(arguments),
-            indices_differ,
-        ))
+        // The application proves what remains: that the elements lie within one
+        // 2^64-byte span, unless the index format alone says so.
+        let application = TheoremApplication {
+            name: "click::separation::distinct_elements".into(),
+            arguments: separation_index_arguments(arguments).into(),
+        };
+        let Some(applied) =
+            attempt::candidate_outcome(proof.driver().apply_theorem_application(&application))?
+        else {
+            return Ok(None);
+        };
+        Self::try_direct_logical_closure(&applied)
     }
 
     /// A goal that reads stored cells, proved over the values stored there:
@@ -13799,6 +13807,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .listed_premise_available(&premise.kernel, &[], false)
             })
             && let Ok(closed) = driver.apply_step(ProofStep::CloseByFact)
+        {
+            return Some(closed);
+        }
+        if let Some(premises) = &written
+            && premises.len() <= 4
+            && let Some(goal) = search_input.goal()
+            && (crate::kernel::proof::fact_reasoning::has_unsigned_operation(goal)
+                || premises.iter().any(|p| {
+                    crate::kernel::proof::fact_reasoning::has_unsigned_operation(&p.kernel)
+                }))
+            && let Ok(closed) = driver.apply_cited_uintn(premises)
         {
             return Some(closed);
         }

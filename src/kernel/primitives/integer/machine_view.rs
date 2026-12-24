@@ -1272,6 +1272,18 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    pub(in crate::kernel) fn unsigned_wide_operation(self, ty: MachineIntegerType) -> bool {
+        let Self::Shared(root) = self;
+        ty == MachineIntegerType::UInt128
+            && root.ty() == &KernelType::Program(ty.program_type())
+            && ((matches!(root.node(), KernelTermNode::Call { .. })
+                && root.declared_result().get() == Some(root.ty()))
+                || self.unary().is_some_and(|(format, _, _)| format == ty)
+                || self
+                    .binary()
+                    .is_some_and(|(format, op, _)| format == ty && op.is_uint128_operator()))
+    }
+
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
             if let Some((format, bits)) = self.written_literal_bits() {
@@ -1312,7 +1324,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 return true;
             }
-            return ty.bits() != 128;
+            return ty.bits() != 128 || self.unsigned_wide_operation(ty);
         }
     }
 
@@ -1711,8 +1723,9 @@ impl<'a> MachineOperandView<'a> {
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
-            // The bounded native 128-bit profile does not admit call roots.
-            if ty.bits() == 128 {
+            // Wide calls retain their declared type. Never reinterpret a
+            // narrower or signed result as the operand of a wide sum.
+            if ty.bits() == 128 && !self.unsigned_wide_operation(ty) {
                 return None;
             }
             return Some(IntegerTerm::Machine(
@@ -1768,6 +1781,7 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(term)
                 if ty.bits() == 128
+                    && !self.unsigned_wide_operation(ty)
                     && !matches!(term.node(), KernelTermNode::Variable(_))
                     && !matches!(self.read(), Some((_, _, kind))
                         if LoadKind::of_type(ty.program_type()) == Some(kind))

@@ -1067,6 +1067,7 @@ fn checks_population_member_exchange(
         || before.next_local_frame != after.next_local_frame
         || before.next_local_lifetime != after.next_local_lifetime
         || before.enclosing_frame_holds_locals != after.enclosing_frame_holds_locals
+        || before.returns_record != after.returns_record
     {
         return Err("population member rewrite changed unrelated execution state".into());
     }
@@ -1739,6 +1740,7 @@ impl CheckedResourceRewrite {
             || before_state.next_local_frame != after_state.next_local_frame
             || before_state.next_local_lifetime != after_state.next_local_lifetime
             || before_state.enclosing_frame_holds_locals != after_state.enclosing_frame_holds_locals
+            || before_state.returns_record != after_state.returns_record
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -11934,6 +11936,7 @@ impl ExecutionProofCore {
         retained_after_state.locals = before_state.locals().clone();
         retained_after_state.enclosing_frame_holds_locals =
             before_state.enclosing_frame_holds_locals;
+        retained_after_state.returns_record = before_state.returns_record;
         Arc::make_mut(&mut retained_after_state.population_effects).predicate_count_permissions =
             before_state
                 .population_effects

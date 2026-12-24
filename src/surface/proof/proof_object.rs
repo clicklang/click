@@ -4813,6 +4813,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationComponent { .. } => "check_termination_component",
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofStep::CloseByFact => "close()",
+        ProofStep::CheckUintn(_) => "check_uintn",
         ProofStep::ArithmeticUsing(_) => "deduce",
 
         ProofStep::Intro

@@ -2572,7 +2572,7 @@ impl MachineIntegerKey {
 struct MachineIntegerInterner {
     next_id: u64,
     values: crate::id_hash::U64Map<Vec<(MachineIntegerKey, Weak<SharedMachineIntegerNode>)>>,
-    cleanup_queue: VecDeque<(u64, usize)>,
+    cleanup_queue: VecDeque<(u64, Weak<SharedMachineIntegerNode>)>,
 }
 
 static MACHINE_INTEGER_INTERNER: OnceLock<Mutex<MachineIntegerInterner>> = OnceLock::new();
@@ -2595,30 +2595,19 @@ impl MachineIntegerInterner {
         fingerprint: u64,
         operand: impl FnOnce() -> MachineIntegerOperand,
     ) -> SharedMachineIntegerTerm {
-        // On a hit, stop at the first live entry as the kernel term
-        // table does. Still drain a run of dead entries at full speed.
         let existing = self.find(&key, fingerprint);
-        for _ in 0..self.cleanup_queue.len().min(8) {
-            let (fingerprint, pointer) = self.cleanup_queue.pop_front().unwrap();
-            if let Some(bucket) = self.values.get_mut(&fingerprint) {
-                if bucket
-                    .iter()
-                    .any(|(_, node)| node.as_ptr() as usize == pointer && node.strong_count() != 0)
-                {
-                    self.cleanup_queue.push_back((fingerprint, pointer));
-                    if existing.is_some() {
-                        break;
+        super::kernel_term::sweep_interner(
+            &mut self.cleanup_queue,
+            existing.is_some(),
+            |fingerprint, dead| {
+                if let Some(bucket) = self.values.get_mut(&fingerprint) {
+                    bucket.retain(|(_, node)| !node.ptr_eq(dead));
+                    if bucket.is_empty() {
+                        self.values.remove(&fingerprint);
                     }
-                    continue;
                 }
-                bucket.retain(|(_, node)| {
-                    node.as_ptr() as usize != pointer || node.strong_count() != 0
-                });
-                if bucket.is_empty() {
-                    self.values.remove(&fingerprint);
-                }
-            }
-        }
+            },
+        );
         if let Some(existing) = existing {
             return existing;
         }
@@ -2635,12 +2624,12 @@ impl MachineIntegerInterner {
             operand,
             reading: OnceLock::new(),
         });
+        let weak = Arc::downgrade(&node);
         self.values
             .entry(fingerprint)
             .or_default()
-            .push((key, Arc::downgrade(&node)));
-        self.cleanup_queue
-            .push_back((fingerprint, Arc::as_ptr(&node) as usize));
+            .push((key, weak.clone()));
+        self.cleanup_queue.push_back((fingerprint, weak));
         SharedMachineIntegerTerm(node)
     }
 }

@@ -1685,6 +1685,26 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         .then(|| self.closed_focused())
     }
 
+    /// A single unsigned comparison closed using only the focused goal
+    /// and the explicitly cited, available comparisons.
+    pub fn apply_uintn(&self, premises: &[Proposition]) -> Result<Self, &'static str> {
+        let (goal, facts) = self
+            .focused_proposition()
+            .ok_or("`check_uintn` needs a proposition goal")?;
+        if premises.len() > 4 {
+            return Err("`check_uintn` takes at most four premises");
+        }
+        for premise in premises {
+            if !facts.listed_premise_available(premise, &[], false) {
+                return Err("`check_uintn` cited an unavailable premise");
+            }
+        }
+        if !super::fact_reasoning::uintn::checks(goal.proposition(), premises) {
+            return Err("the listed comparisons do not establish this unsigned claim");
+        }
+        Ok(self.closed_focused())
+    }
+
     /// Modus ponens with an explicitly selected implication and evidence.
     /// Only the written source and premises are visited; ambient facts are
     /// queried by exact keys to establish their availability.

@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 #[derive(Default, Clone)]
 pub(super) struct Scope {
+    /// The current declaration's bounds follow its saved proof scopes.
+    type_bounds: Arc<TypeBounds>,
     names: PersistentBinderMap<Option<ClickType>>,
     // Only an intro creates an outer alias. Keep one history per shadowed
     // spelling, so another intro never has to rename older aliases.
@@ -260,9 +262,11 @@ impl ConstructorTypes {
     pub(super) fn enter_declaration(
         &self,
         parameters: impl IntoIterator<Item = (String, ClickType)>,
+        bounds: &TypeBounds,
     ) {
         self.program.take();
         self.variables.replace(Scope {
+            type_bounds: Arc::new(bounds.clone()),
             names: parameters
                 .into_iter()
                 .map(|(name, click_type)| (name, Some(click_type)))
@@ -279,6 +283,7 @@ impl ConstructorTypes {
         self.enter_declaration(
             (signature.return_type() != InterfaceType::Void)
                 .then(|| ("result".to_string(), signature.return_click_type())),
+            &NO_TYPE_BOUNDS,
         );
         self.enter_program_parameters(signature.parameters(), locals);
     }
@@ -478,7 +483,7 @@ impl ConstructorTypes {
             }
             SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
             SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
-            SyntaxTerm::MachineContext(ty, _) => Some(ClickType::Program(*ty)),
+            SyntaxTerm::MachineContext(ty, _) => Some(machine_context::lexical_type(*ty)),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
             SyntaxTerm::AlgebraicConstructor { algebraic_type, .. }
             | SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => (!self
@@ -694,6 +699,10 @@ impl ConstructorTypes {
         Ok(())
     }
 
+    pub(super) fn is_unsigned_parameter(&self, name: &str) -> bool {
+        self.variables.borrow().type_bounds.get(name) == Some(&TypeBound::Uintn)
+    }
+
     /// Give the unapplied constructors in `expression`'s own result
     /// positions the type `expected`.
     pub(super) fn push_expected(
@@ -701,6 +710,12 @@ impl ConstructorTypes {
         expression: &mut SyntaxTerm,
         expected: &ClickType,
     ) -> Result<(), ClickError> {
+        if let ClickType::Parameter(name) = expected
+            && self.is_unsigned_parameter(name)
+            && integer_inference::contextual(expression)
+        {
+            return self.check_calculation(expression, expected);
+        }
         if !self.declarations.generic_datatypes {
             return Ok(());
         }
@@ -825,7 +840,7 @@ impl ConstructorTypes {
             return Ok(());
         };
         for (parameter, argument) in signature.parameters.iter().zip(arguments.iter_mut()) {
-            if self.pending(argument)
+            if (self.pending(argument) || (explicit && calculation(argument)))
                 && let Some(expected) =
                     instantiate(parameter, &signature.type_parameters, &substitution)
             {
@@ -1020,6 +1035,61 @@ impl ConstructorTypes {
                 arguments: vec![operand].into(),
             };
         }
+    }
+
+    /// At a parameter, ordering is ordering of the mathematical readings.
+    /// Retain equality at T for congruence and substitution. A numeral in
+    /// either position takes T, so it must fit even the smallest instance.
+    pub(super) fn unsigned_comparison(
+        &self,
+        left: &mut SyntaxTerm,
+        operator: ComparisonOperator,
+        right: &mut SyntaxTerm,
+    ) -> Result<(), ClickError> {
+        // Native comparisons already convert an int32 literal to the
+        // other operand's 128-bit format. Give a larger bare numeral the
+        // same context here, before it can default to int64 or uint64.
+        // A suffix or explicit annotation keeps its own type.
+        let large = |term: &SyntaxTerm| matches!(term, SyntaxTerm::IntegerLiteral(n) if n.parse::<i32>().is_err());
+        let wide = ClickType::Program(InterfaceType::UInt128);
+        if large(left) && self.word_operand_type(right).as_ref() == Some(&wide) {
+            return self.check_calculation(left, &wide);
+        }
+        if large(right) && self.word_operand_type(left).as_ref() == Some(&wide) {
+            return self.check_calculation(right, &wide);
+        }
+        if self.variables.borrow().type_bounds.is_empty() {
+            return Ok(());
+        }
+        let bound = |value: &SyntaxTerm| match self.word_operand_type(value) {
+            Some(ClickType::Parameter(name)) if self.is_unsigned_parameter(&name) => Some(name),
+            _ => None,
+        };
+        let a = bound(left);
+        let b = bound(right);
+        match (a, b) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(name), None) if integer_inference::is_bare_numeral(right) => {
+                self.check_calculation(right, &ClickType::Parameter(name))?
+            }
+            (None, Some(name)) if integer_inference::is_bare_numeral(left) => {
+                self.check_calculation(left, &ClickType::Parameter(name))?
+            }
+            _ => return Ok(()),
+        }
+        if !matches!(
+            operator,
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual
+        ) {
+            for value in [left, right] {
+                let word = std::mem::replace(value, SyntaxTerm::ResourceWildcard);
+                *value = SyntaxTerm::Call {
+                    name: "to_integer".to_owned(),
+                    arguments: vec![word].into(),
+                };
+            }
+        }
+        Ok(())
     }
 
     /// An unapplied side of a comparison takes the other side's type.

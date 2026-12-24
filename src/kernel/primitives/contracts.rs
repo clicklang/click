@@ -3656,6 +3656,17 @@ impl MemoryRange {
         }
     }
 
+    /// Whether both name the same bytes by the same terms, whatever pointer
+    /// each was formed from.
+    pub(in crate::kernel) fn names_same_bytes(&self, other: &Self) -> bool {
+        self.base == other.base
+            && self.element_width == other.element_width
+            && self.kind == other.kind
+            && self.start_bound == other.start_bound
+            && self.end_bound == other.end_bound
+            && self.holes == other.holes
+    }
+
     /// The machine format both bounds are stored at.
     pub(crate) fn bound_format(&self) -> MachineIntegerType {
         self.kind.machine_format()

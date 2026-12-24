@@ -51,7 +51,15 @@ pub(super) enum Part<'a> {
     Binary(&'a T),
 }
 
-pub(super) fn calculation(expression: &T, narrow: bool) -> impl Iterator<Item = Part<'_>> {
+pub(super) fn calculation(
+    expression: &T,
+    context: Option<InterfaceType>,
+) -> impl Iterator<Item = Part<'_>> {
+    let word = matches!(
+        context,
+        Some(InterfaceType::Parameter(_) | InterfaceType::UInt128)
+    );
+    let bitwise = word || context.is_some_and(machine_context::is_narrow);
     let mut pending = vec![Part::Operand(expression)];
     std::iter::from_fn(move || {
         loop {
@@ -62,8 +70,13 @@ pub(super) fn calculation(expression: &T, narrow: bool) -> impl Iterator<Item = 
             instrumentation::record_deterministic_work(1);
             let (a, b) = match term {
                 T::Add(a, b) | T::Subtract(a, b) | T::Multiply(a, b) => (a, b),
-                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if narrow => (a, b),
-                T::BitwiseNot(a) if narrow => {
+                T::Divide(a, b) | T::Remainder(a, b) | T::ShiftLeft(a, b) | T::ShiftRight(a, b)
+                    if word =>
+                {
+                    (a, b)
+                }
+                T::BitwiseAnd(a, b) | T::BitwiseOr(a, b) | T::BitwiseXor(a, b) if bitwise => (a, b),
+                T::BitwiseNot(a) if bitwise => {
                     pending.push(Part::Operand(a));
                     continue;
                 }
@@ -107,7 +120,12 @@ impl Evidence {
 
     /// Only integer operators need a choice. A pointer offset or distance
     /// is a native operation even if its index contains a calculation.
-    pub(super) fn operation(self, expression: &T, other: Self) -> Self {
+    pub(super) fn operation(
+        self,
+        expression: &T,
+        other: Self,
+        is_unsigned: impl Fn(&str) -> bool,
+    ) -> Self {
         use Evidence::*;
         if matches!((&self, &other), (Literals, Literals)) {
             return Literals;
@@ -125,6 +143,19 @@ impl Evidence {
         }
         if matches!(self, Known(ClickType::Integer)) || matches!(other, Known(ClickType::Integer)) {
             return Known(ClickType::Integer);
+        }
+        // Preserve an arbitrary unsigned parameter for a useful annotation
+        // in the diagnostic. It gives no independent evidence of a domain.
+        for operand in [&self, &other] {
+            match operand {
+                Known(ClickType::Parameter(name)) if is_unsigned(name) => {
+                    return Choice(Some(InterfaceType::Parameter(
+                        crate::kernel::TypeParameterName::intern(name),
+                    )));
+                }
+                Choice(Some(ty @ InterfaceType::Parameter(_))) => return Choice(Some(*ty)),
+                _ => {}
+            }
         }
         // The promoted format is useful in a migration diagnostic only.
         // Never feed it back into the substitution.
@@ -313,7 +344,7 @@ pub(super) fn infer<E>(
         };
     }
     match expression {
-        SyntaxTerm::MachineContext(ty, _) => return Ok(Some(ClickType::Program(*ty))),
+        SyntaxTerm::MachineContext(ty, _) => return Ok(Some(machine_context::lexical_type(*ty))),
         SyntaxTerm::IntegerContext(_) => return Ok(Some(ClickType::Integer)),
         _ => {}
     }

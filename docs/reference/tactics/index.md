@@ -465,9 +465,10 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
-Pointer subtraction and relational pointer comparison require their operands to
-belong to the same object. A written step can prove
-`same_allocation(left, right)` at the operation even when it is already known.
+Relational pointer comparison requires its operands to belong to the same
+object, and pointer subtraction also requires their distance to fit in
+`ptrdiff_t`. A written step can prove `same_allocation(left, right)` or
+`defined(left - right)` at the operation even when it is already known.
 A bare step can discharge a decided check inline. An emitted definedness
 requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
@@ -1295,6 +1296,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
+| `check_uintn(P, ...)` | simple | Expansion output | Check a comparison at a rigid unsigned parameter using up to four available comparisons. | [Reference](#unsigned-comparisons) |
 | `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises), [Arithmetic](#arithmetic-with-selected-premises) |
 | `deduce()` | smart | Specialized | Close a goal without citing facts. | [Reference](#arithmetic-search) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
@@ -1691,6 +1693,30 @@ chosen operations; expansion prints its proof steps, and profiling reports
 search plus leaves.
 
 **Checked examples:** [`solve_postconditions.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_postconditions.md)
+
+### Unsigned comparisons
+
+For `T: uintn`, `deduce(P, ...)` can expand to `check_uintn(P, ...)`.
+This simple step requires each listed comparison to be available in the
+focused branch. Only those comparisons and the goal participate in the
+arithmetic. For example, `check_uintn(y <= x)` can justify
+`to_integer((x - y : T)) == to_integer(x) - to_integer(y)`. Omitting
+the premise permits a borrow.
+
+The check handles at most four citations. It uses the unsigned range,
+the uniqueness of representatives, modular polynomial identities, and
+at most one carry or borrow split. It can decline larger calculations.
+Split such proofs with `have`. For an exact conversion the expression
+itself still needs a proof of both bounds. See
+`mdtests/uintn_observations.md` and `mdtests/uintn_reject_uncited.md`.
+
+Bitwise equality can use up to six independent word inputs. For
+example, `check_uintn((a & b : T) == 0)` proves that `(a | b : T)`
+equals `(a + b : T)`. A word disequality alone cannot tell which bit
+differs. A shift requires a count below the bit width. A quotient or
+remainder law requires a positive divisor and refers to the same dividend
+and divisor in that order. [Unsigned word laws](https://github.com/clicklang/click/blob/master/mdtests/uintn_word_laws.md)
+show the library forms.
 
 ### Simplification with selected premises
 
@@ -2267,7 +2293,10 @@ base, `&q[j] != &q[0]`, whose indices have one width and format (`int32`, or
 `have j != 0` (written from the index words, as the store search writes its
 fact: `((m - 1) as int32) != 0`, `j != 0u64`) and proves it by `close()`.
 Then `apply(click::separation::distinct_elements(q, j, 0))` adds the address
-disequality as a fact, and `close()` discharges the goal from it.
+disequality as a fact, and `close()` discharges the goal from it. The law also
+needs both elements within one 2^64-byte span: `int32` indices and one-byte
+elements always are, and for other 64-bit indices `close()` proves it from their
+bounds, or misses.
 Expansion writes the `have`, the `apply`, and the final `close()`. Where the
 indices may be equal, the nested `close()` misses and the goal's ordinary
 refusal stands
@@ -2565,11 +2594,12 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   `x < n` give `y < n`. It substitutes exact occurrences inside products,
   sums, negations, differences, truncating quotient/remainder terms and
   pure-function arguments; an exact whole-fold occurrence is replaced.
-- A mathematical equality over observations of one 32- or 64-bit width and
+- A mathematical equality over observations of one 32-, 64- or 128-bit width and
   `+`, `-`, `*`, or negation also rewrites the corresponding machine terms:
   equality implies equality modulo that width. This direction requires no
   range premise and does not turn a machine equality into an Integer one.
-  The conversion is bounded to 64 nodes in the cited equality.
+  The conversion is bounded to 64 nodes in the cited equality. At 128 bits
+  the modular operators are unsigned (`mdtests/uint128_calculations.md`).
   For `i: uint32*`, `rewrite((i[0] - 1u32), 0u32)` rewrites
   `i + (i[0] - 1u32)` to `i`. The same rule applies to `int64*` offsets
   with `1i64` and `0i64`. The goal still requires proof that the signed
