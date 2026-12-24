@@ -2114,3 +2114,4 @@ generated in resource bodies. Speed not measured.
 - 21:32 (real): USER YES to all four: #7710 at 1,516 + ~50 rule; 139 with extra refusals; 314+315 with two-level loss (draft PR #7903), follow-up if small; opaque messages PR (lane 20 pushes, I open).
 - 21:32 (real): #7710 new shape 87e77d06c4 (lane 14 branch): total +1,590/-235, rule +77/-5; also loses viewable(...) by arguments, named instances still work; gate running. #7903 = 314/315 draft.
 - 21:33 (real): 310 head 7b09d3a225 clean (17 Rust failures = master), PR text coming, open with auto-merge. 281+311: +860/-145, 21 layouts attacked, none false; repr(packed) generics refused (loss to tell).
+- 21:33 (real): #7902 text: memcpy loss widened (plain memcpy through pointer params of a call-unwritten partly rewritten range). OPEN: lane 26 has ONE false program 65335b23 refused and a9274537 accepts (old master too): lane 21 finds cause; HOLD #7902 until answered.
