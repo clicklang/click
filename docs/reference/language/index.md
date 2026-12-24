@@ -1721,6 +1721,11 @@ theorem cell_of_a_viewed_range(v: int32[], lo: int32, hi: int32, k: int32) {
 }
 ```
 
+An application owes the range where the array argument stands: for `at(early, p)`
+the range must be viewable at `early`, whatever holds now. State it there, with
+`observe(p[lo..hi]);` or a `have`, before stepping past that point; later steps
+keep it (`mdtests/a_view_stated_at_a_point_serves_a_later_apply.md`).
+
 Nothing is lent by writing it and nothing is returned. Like every stated range
 it carries its valid-span facts, which the theorem's proof assumes and an
 application owes; see [Viewable ranges](../../concepts/viewability.md). The
@@ -4868,7 +4873,8 @@ int32 bounded_increment(int32 x) {
 Contract-level lets are immutable lexical abbreviations. They are visible to
 later clauses in the same function block, including `requires`, `ensures`,
 `owns`, `views`, and region proof blocks. A contract-level let cannot reuse a C
-parameter name or an earlier contract-level let name. Explicit type annotations
+parameter name or an earlier contract-level let name, and cannot be named
+`result`, which the contract already binds. Explicit type annotations
 are checked when the binding is evaluated, and a value that does arithmetic on
 a machine value requires one
 ([Integer specification arithmetic](#integer-specification-arithmetic)).
