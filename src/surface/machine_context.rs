@@ -135,6 +135,27 @@ impl Calculation<'_> {
         self.prepare_sum(expression, &mut pointer_steps)
     }
 
+    // The unsigned quotient and remainder of two nonnegative W-bit
+    // values fit in W bits for a nonzero divisor. Use the existing unsigned
+    // operation at 32 bits and retain its opaque value at zero. Conversion
+    // back has no range requirement. Each operand keeps its inner context.
+    fn narrow_quotient(&self, a: Box<T>, b: Box<T>, remainder: bool) -> T {
+        let convert = |ty, operand| T::CUnary {
+            op: CUnaryOp::Cast(CastShape::new(
+                ty,
+                crate::kernel::IntegerCastMode::CConversion,
+            )),
+            operand,
+        };
+        let widen = |x| Box::new(convert(ProgramType::UInt32, x));
+        let result = if remainder {
+            T::Remainder(widen(a), widen(b))
+        } else {
+            T::Divide(widen(a), widen(b))
+        };
+        convert(self.ty.to_kernel_type(), Box::new(result))
+    }
+
     fn pointer_operand(&self, term: &T) -> bool {
         if let T::Binding(name)
         | T::ProgramExpression(ProgramExpression::Variable(crate::kernel::BindingName::Named(
@@ -231,6 +252,21 @@ impl Calculation<'_> {
         let child = |term: Box<T>| self.prepare(*term).map(Box::new);
         let result = |term: Box<T>| self.annotate(*term).map(Box::new);
         let narrow = is_narrow(self.ty);
+        // Reuse the same boundary. A different annotation needs the
+        // outer check too, before a narrow quotient widens its operands.
+        let operand = |term: Box<T>| {
+            if matches!(term.as_ref(), T::MachineContext(ty, _) if *ty == self.ty) {
+                Ok(term)
+            } else {
+                result(term)
+            }
+        };
+        let narrow_unsigned = matches!(self.ty, InterfaceType::UInt8 | InterfaceType::UInt16);
+        let native_unsigned = matches!(self.ty, InterfaceType::UInt32 | InterfaceType::UInt64(_));
+        let word = matches!(
+            self.ty,
+            InterfaceType::Parameter(_) | InterfaceType::UInt128
+        );
         Ok(match expression {
             T::Add(a, b) => T::Add(
                 Box::new(self.prepare_sum(*a, steps)?),
@@ -242,10 +278,36 @@ impl Calculation<'_> {
             ),
             T::Multiply(a, b) => T::Multiply(child(a)?, child(b)?),
             T::Negate(a) => T::Subtract(Box::new(self.literal("0")?), child(a)?),
-            T::BitwiseAnd(a, b) if narrow => T::BitwiseAnd(child(a)?, child(b)?),
-            T::BitwiseOr(a, b) if narrow => T::BitwiseOr(child(a)?, child(b)?),
-            T::BitwiseXor(a, b) if narrow => T::BitwiseXor(child(a)?, child(b)?),
-            T::BitwiseNot(a) if narrow => T::BitwiseNot(child(a)?),
+            // A word boundary fixes each operand of these operations.
+            // Retain it at substitution, including on otherwise bare literals.
+            T::BitwiseAnd(a, b) if word => T::BitwiseAnd(operand(a)?, operand(b)?),
+            T::BitwiseOr(a, b) if word => T::BitwiseOr(operand(a)?, operand(b)?),
+            T::BitwiseXor(a, b) if word => T::BitwiseXor(operand(a)?, operand(b)?),
+            T::BitwiseNot(a) if word => T::BitwiseNot(operand(a)?),
+            T::Divide(a, b) if word => T::Divide(operand(a)?, operand(b)?),
+            T::Remainder(a, b) if word => T::Remainder(operand(a)?, operand(b)?),
+            T::ShiftLeft(a, b) if word => T::ShiftLeft(operand(a)?, operand(b)?),
+            T::ShiftRight(a, b) if word => T::ShiftRight(operand(a)?, operand(b)?),
+            // Give unsuffixed operands their written unsigned context even
+            // in `(1 << 63 : uint64)`. Native shifts have an independently
+            // typed count, e.g. a uint32 value shifted by a uint64 count.
+            T::BitwiseAnd(a, b) if narrow || native_unsigned => T::BitwiseAnd(child(a)?, child(b)?),
+            T::BitwiseOr(a, b) if narrow || native_unsigned => T::BitwiseOr(child(a)?, child(b)?),
+            T::BitwiseXor(a, b) if narrow || native_unsigned => T::BitwiseXor(child(a)?, child(b)?),
+            T::BitwiseNot(a) if narrow || native_unsigned => T::BitwiseNot(child(a)?),
+            T::Divide(a, b) if native_unsigned => T::Divide(child(a)?, child(b)?),
+            T::Remainder(a, b) if native_unsigned => T::Remainder(child(a)?, child(b)?),
+            T::ShiftLeft(a, b) if native_unsigned => T::ShiftLeft(child(a)?, b),
+            T::ShiftRight(a, b) if native_unsigned => T::ShiftRight(child(a)?, b),
+            // Reuse the count-checked shift at the original operand width.
+            T::ShiftLeft(a, b) if narrow_unsigned => T::RustShiftLeft(operand(a)?, b),
+            T::ShiftRight(a, b) if narrow_unsigned => T::RustShiftRight(operand(a)?, b),
+            T::Divide(a, b) if narrow_unsigned => {
+                self.narrow_quotient(operand(a)?, operand(b)?, false)
+            }
+            T::Remainder(a, b) if narrow_unsigned => {
+                self.narrow_quotient(operand(a)?, operand(b)?, true)
+            }
             T::Old(inner) => T::Old(result(inner)?),
             T::At {
                 selector,
@@ -296,7 +358,7 @@ pub(super) fn is_narrow(ty: InterfaceType) -> bool {
 }
 
 pub(super) fn operands(ty: InterfaceType, expression: &T) -> impl Iterator<Item = &T> {
-    calculation(expression, is_narrow(ty)).filter_map(|part| match part {
+    calculation(expression, Some(ty)).filter_map(|part| match part {
         Part::Operand(leaf) => Some(leaf),
         Part::Binary(..) => None,
     })
@@ -348,7 +410,7 @@ pub(super) fn check(
         Operand { ty, mismatch }
     };
     let mut types = Vec::new();
-    for part in calculation(expression, is_narrow(expected)) {
+    for part in calculation(expression, Some(expected)) {
         match part {
             Part::Operand(leaf) => types.push(operand(leaf, infer(leaf)?)),
             Part::Binary(term) => {

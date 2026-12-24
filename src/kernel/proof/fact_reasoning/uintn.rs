@@ -2,6 +2,7 @@
 //! compares polynomials without ever dividing a coefficient. The exact rule
 //! uses the canonical interval of each observation, optionally splitting one
 //! sum or difference at the carry. Both see only the selected terms.
+mod bits;
 mod polynomial;
 
 use crate::kernel::{
@@ -9,7 +10,7 @@ use crate::kernel::{
     KernelTermNode as Node, KernelType, Proposition, Term, machine_integer::uintn::Operator as Op,
 };
 use num_traits::ToPrimitive;
-use polynomial::{Atom, Polynomial as Poly};
+use polynomial::{Atom, Polynomial as Poly, ShiftCount};
 
 fn application(root: &KernelTerm) -> Option<(Op, &str, &[KernelTerm])> {
     let (name, operands) = match root.node() {
@@ -23,6 +24,56 @@ fn application(root: &KernelTerm) -> Option<(Op, &str, &[KernelTerm])> {
 
 fn word_at(root: &KernelTerm, name: &str) -> bool {
     matches!(root.ty(), KernelType::Algebraic(ty) if ty.is_parameter() && ty.name() == name)
+}
+
+/// A single literal at this exact parameter. A count at another
+/// parameter cannot select a factor or a shift rule.
+fn literal_value(word: &KernelTerm, parameter: &str) -> Option<u8> {
+    let (Op::Literal, name, [n]) = application(word)? else {
+        return None;
+    };
+    let Node::IntegerLiteral(value) = n.node() else {
+        return None;
+    };
+    (name == parameter).then(|| value.to_u8()).flatten()
+}
+
+fn literal(word: &KernelTerm, parameter: &str, value: u8) -> bool {
+    literal_value(word, parameter) == Some(value)
+}
+
+fn shift_count(k: &KernelTerm, parameter: &str) -> ShiftCount {
+    literal_value(k, parameter).map_or(ShiftCount::Term(k.id()), ShiftCount::Literal)
+}
+
+// A shift's own evaluation obligation guarantees k < W. Keep a power
+// symbolic if it cannot be represented by a positive i128 coefficient.
+fn scale(k: &KernelTerm, parameter: &str) -> Poly {
+    match literal_value(k, parameter) {
+        Some(count @ 0..=126) => Poly::constant(1_i128 << count),
+        _ => Poly::atom(Atom::Power(k.id())),
+    }
+}
+
+// The same quotient arises from x >> k, x / (1 << k), and x / d
+// when d is a literal equal to 2^k. Preserve the exact count otherwise.
+fn power_of_two(divisor: &KernelTerm, parameter: &str) -> Option<ShiftCount> {
+    if let Some(n) = literal_value(divisor, parameter) {
+        return n
+            .is_power_of_two()
+            .then(|| ShiftCount::Literal(n.trailing_zeros() as u8));
+    }
+    let (Op::ShiftLeft, name, [one, k]) = application(divisor)? else {
+        return None;
+    };
+    (name == parameter && literal(one, name, 1)).then(|| shift_count(k, name))
+}
+
+fn quotient(x: &KernelTerm, divisor: &KernelTerm, parameter: &str) -> Atom {
+    if let Some(count) = power_of_two(divisor, parameter) {
+        return Atom::RightShift(x.id(), count);
+    }
+    Atom::Quotient(x.id(), divisor.id())
 }
 
 struct Reading<'a> {
@@ -71,6 +122,39 @@ impl<'a> Reading<'a> {
                         return None;
                     };
                     return Some(Poly::constant(i128::from(n.to_u8()?)));
+                }
+                (Op::ShiftLeft | Op::ShiftRight, [x, k]) if literal(k, name, 0) => {
+                    return self.word(x, modular);
+                }
+                (Op::ShiftRight, [x, k]) => {
+                    if !modular && self.candidate.is_none() {
+                        self.candidate = Some(root.clone());
+                    }
+                    return Some(Poly::atom(Atom::RightShift(x.id(), shift_count(k, name))));
+                }
+                (Op::ShiftLeft, [x, k]) if modular || literal(x, name, 1) => {
+                    return self.word(x, modular)?.times(&scale(k, name));
+                }
+                (Op::Complement, [x]) if modular => {
+                    return Poly::constant(-1).minus(&self.word(x, true)?);
+                }
+                (Op::Divide, [x, y]) if power_of_two(y, name) == Some(ShiftCount::Literal(0)) => {
+                    return self.word(x, modular);
+                }
+                (Op::Remainder, [_, y])
+                    if power_of_two(y, name) == Some(ShiftCount::Literal(0)) =>
+                {
+                    return Some(Poly::default());
+                }
+                (Op::Divide | Op::Remainder, [x, y]) => {
+                    if !modular && self.candidate.is_none() {
+                        self.candidate = Some(root.clone());
+                    }
+                    return Some(Poly::atom(if op == Op::Divide {
+                        quotient(x, y, name)
+                    } else {
+                        Atom::Remainder(x.id(), y.id())
+                    }));
                 }
                 (Op::Wrap | Op::Exact, [value]) if modular => return self.integer(value, true),
                 (Op::Add | Op::Subtract | Op::Multiply, [a, b]) if modular => {
@@ -136,15 +220,18 @@ pub(super) fn modular_equality(left: &KernelTerm, right: &KernelTerm) -> bool {
     };
     let mut reading = Reading::new(parameter);
     matches!((reading.word(left, true), reading.word(right, true)), (Some(a), Some(b)) if a == b)
+        || bits::equal_at_every_position(left, right, &[], parameter) == Some(true)
 }
 
 /// Normalize to a comparison with zero. Strict inequalities use discreteness.
+#[derive(Clone, Copy)]
 enum Test {
     Nonnegative,
     Equal,
     Different,
 }
 
+#[derive(Clone)]
 struct Claim {
     test: Test,
     value: Poly,
@@ -296,6 +383,47 @@ fn transported_equality(goal: &Comparison, inputs: &[Comparison], parameter: &st
     None
 }
 
+/// On a positive divisor the truncating Integer operations have the
+/// quotient and remainder of unsigned division. Match the two ordered
+/// operands and the operator. Zero remains opaque in a specification.
+fn observes_division(
+    goal: &Comparison,
+    parameter: &str,
+    word: &KernelTerm,
+    op: Op,
+    operands: [&KernelTerm; 2],
+) -> bool {
+    if !matches!(
+        (goal.op, goal.truth),
+        (Relation::Equal, true) | (Relation::NotEqual, false)
+    ) {
+        return false;
+    }
+    let observes = |term: &KernelTerm, input: &KernelTerm| {
+        matches!(application(term), Some((Op::Observe, name, [actual]))
+            if name == parameter && actual == input)
+    };
+    let other = if observes(&goal.left, word) {
+        &goal.right
+    } else if observes(&goal.right, word) {
+        &goal.left
+    } else {
+        return false;
+    };
+    let Node::IntegerOperation {
+        operator,
+        arguments,
+    } = other.node()
+    else {
+        return false;
+    };
+    matches!(
+        (op, *operator),
+        (Op::Divide, Arithmetic::TruncatingQuotient)
+            | (Op::Remainder, Arithmetic::TruncatingRemainder)
+    ) && matches!(arguments.as_slice(),[a,b] if observes(a,operands[0]) && observes(b,operands[1]))
+}
+
 fn exact(goal: &Comparison, inputs: &[Comparison], parameter: &str) -> Option<bool> {
     let mut read = Reading::new(parameter);
     let target = goal.claim(&mut read)?;
@@ -303,7 +431,7 @@ fn exact(goal: &Comparison, inputs: &[Comparison], parameter: &str) -> Option<bo
         .iter()
         .map(|p| p.claim(&mut read))
         .collect::<Option<Vec<_>>>()?;
-    if entails(target, &premises)? {
+    if entails(target.clone(), &premises)? {
         return Some(true);
     }
     let word = read.candidate.take()?;
@@ -359,6 +487,62 @@ fn exact(goal: &Comparison, inputs: &[Comparison], parameter: &str) -> Option<bo
                 return None;
             }
             branch(&product, None)
+        }
+        (Op::Complement, [x]) => {
+            let inverted = modulus.minus(&one)?.minus(&read.word(x, false)?)?;
+            branch(&inverted, None)
+        }
+        (Op::ShiftLeft, [x, k]) => {
+            let product = read.word(x, false)?.times(&scale(k, parameter))?;
+            if !follows(&modulus.minus(&one)?.minus(&product)?, &premises) {
+                return None;
+            }
+            branch(&product, None)
+        }
+        (Op::ShiftRight, [x, k]) => {
+            // floor(X/2^k) <= X for a nonnegative X and a valid count.
+            let upper = read.word(x, false)?.minus(&Poly::atom(Atom::RightShift(
+                x.id(),
+                shift_count(k, parameter),
+            )))?;
+            let mut bounds = premises;
+            bounds.push(Claim {
+                test: Test::Nonnegative,
+                value: upper,
+            });
+            entails(target, &bounds)
+        }
+        (Op::Divide | Op::Remainder, [x, y]) => {
+            let dividend = read.word(x, false)?;
+            let divisor = read.word(y, false)?;
+            let positive = divisor.clone().minus(&one)?;
+            if !follows(&positive, &premises) {
+                return None;
+            }
+            if observes_division(goal, parameter, &word, op, [x, y]) {
+                return Some(true);
+            }
+            // X=QY+R, 0<=R<Y. Both Q and R are bounded above by X.
+            // Cite only this ordered pair. The same atoms occur whether
+            // the written observation starts with the quotient or remainder.
+            let q = Poly::atom(quotient(x, y, parameter));
+            let r = Poly::atom(Atom::Remainder(x.id(), y.id()));
+            let mut bounds = premises;
+            bounds.push(Claim {
+                test: Test::Equal,
+                value: dividend.clone().minus(&q.times(&divisor)?)?.minus(&r)?,
+            });
+            for value in [
+                positive.minus(&r)?,
+                dividend.clone().minus(&q)?,
+                dividend.minus(&r)?,
+            ] {
+                bounds.push(Claim {
+                    test: Test::Nonnegative,
+                    value,
+                });
+            }
+            entails(target, &bounds)
         }
         (Op::Wrap | Op::Exact, [n]) => {
             let value = read.integer(n, false)?;
@@ -450,7 +634,10 @@ pub(super) fn checks_polarity(
     else {
         return false;
     };
-    (!inputs.is_empty() && transported_equality(&goal, &inputs, parameter) == Some(true))
+    (goal.op == Relation::Equal
+        && goal.truth
+        && bits::equal_at_every_position(&goal.left, &goal.right, &inputs, parameter) == Some(true))
+        || (!inputs.is_empty() && transported_equality(&goal, &inputs, parameter) == Some(true))
         || exact(&goal, &inputs, parameter) == Some(true)
 }
 

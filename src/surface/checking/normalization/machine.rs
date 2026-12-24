@@ -94,7 +94,9 @@ fn checked_operator_children(root: &KernelTerm) -> Option<&[KernelTerm]> {
         }
         KernelTermNode::MachineUnary {
             format, operand, ..
-        } if format.bits() < 32 => Some(std::slice::from_ref(operand)),
+        } if format.bits() < 32 || *format == MachineIntegerType::UInt128 => {
+            Some(std::slice::from_ref(operand))
+        }
         _ => None,
     }
 }
