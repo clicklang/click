@@ -212,10 +212,12 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
-    // A scalar parameter has an entry binding rather than a local
-    // declaration. Taking its address uses the same storage as &local.
+    // The kernel gives an address-taken parameter a private stack slot.
+    // A direct datatype uses that same slot, including its initial value.
     for parameter in &f.parameters {
-        if parameter.value_type.is_scalar() && borrowed.contains(&parameter.name) {
+        if (parameter.value_type.is_scalar() || parameter.value_type.is_algebraic_value())
+            && borrowed.contains(&parameter.name)
+        {
             cx.addressable_locals.insert(parameter.name.clone());
         }
     }
@@ -375,8 +377,8 @@ pub(super) fn lower(
                     !mutable,
                 )
             }
-            t @ (Type::Enum { .. } | Type::Parameter { .. } | Type::Vec { .. })
-                if borrowed.contains(&local.name) =>
+            t if (t.is_algebraic_value() || matches!(t, Type::Parameter { .. }))
+                && borrowed.contains(&local.name) =>
             {
                 let value_type = scalar_type(t)?.to_kernel_type();
                 cx.memory_values.insert(local.name.clone(), value_type);
@@ -1373,7 +1375,17 @@ fn region(
             result = result.then(Sited::unsited(leave));
             break;
         }
-        if std::mem::replace(&mut emitted[block], true) && !flow.exit_tails[block] {
+        // Two failed tests of one pattern can share a terminal panic.
+        // Emit its assertion in each arm without copying a shared region
+        // of code that runs before the panic.
+        if std::mem::replace(&mut emitted[block], true)
+            && !flow.exit_tails[block]
+            && !(mir.blocks[block].statements.is_empty()
+                && matches!(
+                    mir.blocks[block].terminator,
+                    T::Panic { .. } | T::Unreachable
+                ))
+        {
             return Err("unstructured shared MIR region outside move/drop slice".into());
         }
         if let Some(loop_) = flow.loops.get(&block) {
