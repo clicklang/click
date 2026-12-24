@@ -2044,3 +2044,4 @@ generated in resource bodies. Speed not measured.
 - 19:55 (real): #7752 b9ff2e9d: fifth refused kind is WIDER than user approved (most Rust functions copied to a different source path refused, not only with locals; 22 of 23 designs). ASKED USER: merge as is + follow-up fix (recommended) or fix first. Lane 10 merges #7808.
 - 20:00 (real): #7892 merged. #7880: small repair fails (16 are 303); revert being readied; ASKED USER: hold the revert and wait for the combination, revert if it is not merged by tonight 6 PM Pacific. Timing 7827/303 no slowdown.
 - 20:06 (real): row 317 new (older than #7808). #7808 attack: nothing false from its own rules yet; lane 21's q = id(a) program is refused on master.
+- 20:04 (real): 181(a) = PR #7893 at f9edcbe1 v108, auto-merge ON (rbtree 13/13, json-c 8/8, cJSON ok). #7886 becomes 109 after it. 317: lane 4 checks overlap with row 139 (lane 29 8b58c05e).
