@@ -12397,6 +12397,14 @@ impl Parser {
                 return Err(self
                     .error("`loop` block must contain at least one item or a `decreases` clause"));
             }
+            // A loop that owns or views a `_Bool` keeps its byte valid, as a
+            // contract with the same clause does.
+            items.extend(
+                resources
+                    .iter()
+                    .flat_map(object_boolean_facts)
+                    .map(|claim| StructuralItem { claim, name: None }),
+            );
             self.loop_name_context = enclosing_name_context;
             self.loop_block_depth -= 1;
             if !iterations_was_bound {
