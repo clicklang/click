@@ -1560,3 +1560,4 @@ generated in resource bodies. Speed not measured.
 - 03:06: #7812 repair: json-c 8/8 pass; only cJSON (lane 1) left. Row 290 written locally (464ca232c6), 43 lines, rbtree 15/15; json-c with lane 19.
 - 03:09: count is now 287 found.
 - 03:15: row 281: a third false claim needs NO cast (`(&s.n)[-1] == old((&s.n)[-1])` after writing an `Option<u64>` field; accepted on 6c60ef04): no stopgap by refusing casts. Lane 7 told to build the real-size trial, no merge.
+- 03:16: integrations on ea90f107: json-c 8/8, rbtree 13/13, Bitcoin files 15/18 (3 can't run alone). `linux-rbtree/check-augmentation.py`: 15 of 45 fail, SAME at 8f808ba0 (before the hunt); nothing runs it automatically: tell the user tomorrow. Group 3 (#7654): lane 19's repair is partial; choice A (new rule, 1 to 3 added lines in three proofs) or B (old rule, if sound): asked lane 28. `loop_initialization...`: suspect #7771.
