@@ -4433,24 +4433,62 @@ fn interface_join_resources(
         }
         successor_interface_resources.push(fact);
     }
-    // A view already established by the common residual needs no second
-    // occurrence. Match the builder's non-consuming view route so unrelated
-    // allocation owners do not change resource ordering at this interface.
-    let additions = successor_interface_resources
+    let assumptions = successor_facts.assumptions();
+    let owners = successor_interface_resources
         .iter()
-        .filter(|fact| {
-            fact.is_own() || !common_resources.satisfies_fact(fact, successor_facts.assumptions())
-        })
+        .filter(|fact| fact.is_own())
         .cloned()
         .collect::<Vec<_>>();
-    let assumptions = successor_facts.assumptions();
     let (expected_resources, mut inserted) = common_resources
-        .install_established_partition(additions, assumptions)
+        .install_established_partition(owners, assumptions)
         .map_err(|_| "the interface resources do not form a valid successor context")?;
     // Keep the native representation of structural resource witnesses.
     // Each other published occurrence can coalesce with its indexed neighbors.
     inserted.retain(|(fact, _)| !expected_resources.protects_structural_resource(fact.resource()));
-    let expected_resources = expected_resources.normalized_delta(inserted, assumptions);
+    let mut expected_resources = expected_resources.normalized_delta(inserted, assumptions);
+    for (index, view) in successor_interface_resources.iter().enumerate() {
+        // What the successor holds already supplies the view, as an
+        // observation of its owner.
+        if view.is_own() || expected_resources.satisfies_fact(view, assumptions) {
+            continue;
+        }
+        let source = |arm: usize| {
+            interface_view_source(
+                arms[arm].reached_state(),
+                &arm_interface_resources[arm],
+                index,
+                arm_facts[arm].assumptions(),
+            )
+        };
+        const STILL_OWNED: &str = "an interface `views` clause names memory whose owner the \
+             interface does not export; the joined path could write it beside the view";
+        expected_resources = match (source(0), source(1)) {
+            (Some(InterfaceViewSource::Lent), Some(InterfaceViewSource::Lent)) => {
+                expected_resources
+                    .install_established_partition([view.clone()], assumptions)
+                    .map_err(|_| "the interface resources do not form a valid successor context")?
+                    .0
+            }
+            (
+                Some(InterfaceViewSource::Exported(left)),
+                Some(InterfaceViewSource::Exported(right)),
+            ) if left == right => {
+                let owner = &successor_interface_resources[left];
+                let (occurrence, _) = expected_resources
+                    .unique_owned_occurrence_for_fact(owner)
+                    .ok_or(STILL_OWNED)?;
+                expected_resources
+                    .unchecked_with_supported_facts_from_occurrence_with_memory_and_occurrences(
+                        occurrence,
+                        owner,
+                        [view.clone()],
+                        joined_state.memory(),
+                    )
+                    .0
+            }
+            _ => return Err(STILL_OWNED),
+        };
+    }
     Ok(InterfaceJoinResources {
         arm_interface_resources,
         arm_dropped_resources,
@@ -4458,6 +4496,43 @@ fn interface_join_resources(
         successor_interface_resource_facts,
         expected_resources,
     })
+}
+
+/// Where an arm's view of an interface resource comes from.
+enum InterfaceViewSource {
+    /// Lent to the function, so nothing it owns can write the memory.
+    Lent,
+    /// An observation of the owner this interface clause exports.
+    Exported(usize),
+}
+
+/// The source of the view clause `index` in one arm, or `None` when it
+/// observes an owner the interface does not export, or a borrow this function
+/// can end. The joined path could then write the memory beside the view, and
+/// the joined name need not say which owner to give up. Reads the view's own
+/// indexed suppliers.
+fn interface_view_source(
+    arm: &ExecutionState,
+    exports: &[ResourceFact],
+    index: usize,
+    assumptions: &PureFactContext,
+) -> Option<InterfaceViewSource> {
+    let view = &exports[index];
+    let resources = arm.resources();
+    if let Some(owner) = resources.owner_supplying_view(view, assumptions) {
+        return exports
+            .iter()
+            .position(|export| export == owner)
+            .map(InterfaceViewSource::Exported);
+    }
+    resources
+        .view_occurrences_for_fact(view, assumptions)
+        .into_iter()
+        .any(|occurrence| {
+            resources.view_occurrence_is_principal(occurrence)
+                && arm.view_is_lent_for_the_call(occurrence)
+        })
+        .then_some(InterfaceViewSource::Lent)
 }
 
 /// The owned resources of each arm that `common` does not keep. An arm's

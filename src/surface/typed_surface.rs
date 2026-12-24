@@ -837,10 +837,8 @@ pub(crate) enum SurfaceProposition {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,
     },
-    /// A user predicate with an algebraic parameter, which lowering inlines:
-    /// its definition instantiated for its arguments, each an algebraic
-    /// value, an array reference or a native value, and its body elaborated
-    /// in the scope of its parameters at their declared types.
+    /// A predicate with an Integer, algebraic or slice parameter. Lowering
+    /// binds the arguments and inlines the body elaborated in that scope.
     InlinedPredicate {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,

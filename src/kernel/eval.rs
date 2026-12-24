@@ -139,6 +139,7 @@ pub(in crate::kernel) use memory_loads::canonical_read_of_load;
 pub(crate) use memory_loads::canonical_root;
 pub(crate) use memory_loads::canonicalized_offset_index;
 pub(crate) use memory_loads::check_canonical_at_creation;
+pub(in crate::kernel) use memory_loads::complete_loaded_word;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory_loads::count_canonical_at_creation_violations;
 #[cfg(any(test, feature = "test-support"))]

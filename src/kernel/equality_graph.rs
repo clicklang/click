@@ -534,6 +534,11 @@ pub(in crate::kernel) fn next_read_definition_generation() -> u64 {
     NEXT_LOGICAL_READ_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::kernel) static ADDRESS_CLASS_REGISTRATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 thread_local! {
     // Session-local term definitions, like the kernel's load-variable
     // interner. Context reconstruction may not forget how a logical term was
@@ -703,7 +708,9 @@ struct EqualityGraphState {
     /// Compound query dependencies already registered at this metadata
     /// generation. Later producer definitions invalidate a miss lazily.
     logical_query_dependencies: crate::persistent::PersistentMap<Address, u64>,
-    typed_reads: crate::persistent::PersistentSet<AddressBase>,
+    /// Typed reads and pointer-valued calls whose argument dependencies
+    /// have been filed. Their uses follow this graph's subsequent merges.
+    registered_applications: crate::persistent::PersistentSet<AddressBase>,
     checked_read_generation: u64,
     /// The exact class-merge delta stream. A consumer with a persistent
     /// class-keyed index can update only entries in the moved class. Clones
@@ -740,6 +747,14 @@ pub(in crate::kernel) struct PointerClassMerge {
     pub(in crate::kernel) moved: AddressBase,
     pub(in crate::kernel) kept: AddressBase,
     pub(in crate::kernel) moved_from_kept: AffineOffset,
+}
+
+/// Class handles for one range in one graph. Registration of other
+/// entries can change their roots before the payloads are filed.
+pub(in crate::kernel) struct RangeClasses {
+    pub(in crate::kernel) base: Option<u64>,
+    pub(in crate::kernel) start: Option<u64>,
+    pub(in crate::kernel) footprint: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -1188,6 +1203,8 @@ impl EqualityGraph {
     /// trusted index registration, not an additional premise or a new pointer
     /// representation. Only registered addresses are propagated by merges.
     pub(in crate::kernel) fn address_class(&self, pointer: &Address) -> Option<u64> {
+        #[cfg(test)]
+        ADDRESS_CLASS_REGISTRATIONS.with(|count| count.set(count.get() + 1));
         let mut state = self.state.lock().expect("equality graph");
         // Class lookup and equality must see the same producer definitions.
         // Register only this term's retained dependencies; never recover them
@@ -1277,6 +1294,35 @@ impl EqualityGraph {
         range: &crate::kernel::MemoryRange,
     ) -> Option<u64> {
         let start = self.address_class(&range.start_pointer())?;
+        self.footprint_from_start(range, start)
+    }
+
+    /// Register each range endpoint once in this graph. A written zero
+    /// starts at the base. A symbolic footprint uses the same start as
+    /// the point index, even if registering its end merges classes.
+    pub(in crate::kernel) fn range_classes(
+        &self,
+        range: &crate::kernel::MemoryRange,
+    ) -> RangeClasses {
+        let base = self.address_class(range.base());
+        let start = if range.starts_at_base() {
+            base
+        } else {
+            self.address_class(&range.start_pointer())
+        };
+        let footprint = if range.has_symbolic_bounds() {
+            start.and_then(|id| self.footprint_from_start(range, id))
+        } else {
+            None
+        };
+        RangeClasses {
+            base,
+            start,
+            footprint,
+        }
+    }
+
+    fn footprint_from_start(&self, range: &crate::kernel::MemoryRange, start: u64) -> Option<u64> {
         let end = self.address_class(&range.end_pointer())?;
         Some(
             self.state
@@ -2492,7 +2538,14 @@ impl EqualityGraph {
     ) -> bool {
         if value {
             return match pair {
-                WrittenPointerEquality::Address([a, b]) => self.are_equal(a, b),
+                WrittenPointerEquality::Address([a, b]) => {
+                    // A raw null test observes just the LP64 address. Its
+                    // word may have become zero via intermediate equations.
+                    // Do not merge pointer values or their provenance.
+                    self.are_equal(a, b)
+                        || ((a == &Address::null() || b == &Address::null())
+                            && self.numeric_pointer_words_equal(a, b))
+                }
                 WrittenPointerEquality::Offset([a, b]) => self.are_offsets_equal(a, b),
                 WrittenPointerEquality::Pointer([a, b]) => {
                     let mut state = self.state.lock().expect("equality graph");
@@ -3249,16 +3302,16 @@ impl EqualityGraphState {
         };
         let mut pending: Vec<_> = roots.into_iter().filter(is_application).collect();
         let mut equalities = Vec::new();
-        let mut calls_seen = std::collections::BTreeSet::new();
         while let Some(block) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            if self.loads.contains_key(&block) || self.typed_reads.contains(&block) {
+            if self.loads.contains_key(&block) || self.registered_applications.contains(&block) {
                 continue;
             }
             if let AddressBase::PureFunctionApplication(application) = &block {
-                if !calls_seen.insert(application.clone()) {
-                    continue;
-                }
+                // As for a typed read below, only the first registration
+                // visits the operands. Keep the mark within this graph.
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 for pointer in EqualityGraph::expression_pointer_operands(
                     [],
                     [],
@@ -3301,7 +3354,8 @@ impl EqualityGraphState {
                 block,
                 AddressBase::Load(_) | AddressBase::FunctionSymbolic(_)
             ) {
-                self.typed_reads = self.typed_reads.with_value(block.clone());
+                self.registered_applications =
+                    self.registered_applications.with_value(block.clone());
                 let address_term = self.register_pointer_address(&address);
                 let value_term = self.register_pointer_address(&Address::new(
                     block.clone(),

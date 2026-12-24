@@ -352,16 +352,6 @@ impl PureTheoremContext {
                         witness,
                     )
                 }
-                // An untyped literal has no type of its own: the literal
-                // takes the type of each place that reads it.
-                Some(crate::surface::lowering::ContractLetKind::Native(None))
-                    if click_type.is_none() && unsuffixed_literal(value) =>
-                {
-                    context
-                        .declaration_bindings
-                        .insert(name.clone(), value.clone());
-                    continue;
-                }
                 Some(
                     crate::surface::lowering::ContractLetKind::Proposition
                     | crate::surface::lowering::ContractLetKind::Algebraic(_)
@@ -452,15 +442,6 @@ fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, Cl
             "contract `let {name}` has no type a proof can name its value at"
         ))
     })
-}
-
-/// Whether `value` is an unsuffixed integer literal, possibly negated.
-fn unsuffixed_literal(value: &SyntaxTerm) -> bool {
-    match value {
-        SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Negate(inner) => matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)),
-        _ => false,
-    }
 }
 
 /// A fresh witness naming contract `let name`'s value in a theorem's proof.
@@ -4903,55 +4884,78 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
     }
 }
 
-/// The program point at which `proposition` names `application`, when a
-/// postcondition spells it at the call's entry:
-/// `at(region(1).entry, statement(0).call(fprintf, 0).result)
-/// == at(region(1).entry, format_length(..))`. The call's array arguments
-/// are read at that point, so its value is a different term elsewhere.
-pub(super) fn application_point(
+/// Each application with every state `proposition` writes it at, `None` being
+/// the current one. A postcondition can spell a call at its entry,
+/// `at(region(1).entry, format_length(..))`, and a call that reads a slice
+/// spells the state it reads around itself, `old(prefix(bytes, 3))`. The value
+/// at that point is a different term from the value here, so only a `reveal`
+/// at the point opens it.
+pub(super) fn application_points(
     proposition: &SyntaxProposition,
-    application: &ClickFunctionApplication,
-) -> Option<ProgramPointSelector> {
-    fn in_expression(
-        term: &SyntaxTerm,
-        application: &ClickFunctionApplication,
-    ) -> Option<ProgramPointSelector> {
-        match term {
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => match expression.as_ref() {
-                SyntaxTerm::Call { name, arguments }
-                    if *name == application.name && *arguments == application.arguments =>
-                {
-                    Some(selector.clone())
-                }
-                inner => in_expression(inner, application),
-            },
-            SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments
-                .iter()
-                .find_map(|argument| in_expression(argument, application)),
-            SyntaxTerm::Call { arguments, .. } => arguments
-                .iter()
-                .find_map(|argument| in_expression(argument, application)),
-            SyntaxTerm::Proposition(proposition) => application_point(proposition, application),
-            _ => None,
+    applications: Vec<ClickFunctionApplication>,
+) -> Vec<(Option<ProgramPointSelector>, ClickFunctionApplication)> {
+    use crate::surface::validation::AnalysisInput;
+    fn collect(
+        input: AnalysisInput<'_>,
+        point: Option<&ProgramPointSelector>,
+        applications: &[ClickFunctionApplication],
+        points: &mut [Vec<Option<ProgramPointSelector>>],
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        let entry;
+        let point = match input {
+            AnalysisInput::Term(SyntaxTerm::Old(_)) => {
+                entry = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                });
+                Some(&entry)
+            }
+            AnalysisInput::Term(SyntaxTerm::At { selector, .. })
+            | AnalysisInput::Proposition(SyntaxProposition::At { selector, .. }) => Some(selector),
+            _ => point,
+        };
+        if let AnalysisInput::Term(SyntaxTerm::Call { name, arguments }) = input
+            && let Some(index) = applications.iter().position(|application| {
+                application.name == *name && application.arguments == *arguments
+            })
+            && !points[index].iter().any(|known| known.as_ref() == point)
+        {
+            points[index].push(point.cloned());
         }
+        input.for_each_child(|child| collect(child, point, applications, points));
     }
-    match proposition {
-        SyntaxProposition::Value(value) => in_expression(value, application),
-        SyntaxProposition::Comparison { left, right, .. } => {
-            in_expression(left, application).or_else(|| in_expression(right, application))
-        }
-        SyntaxProposition::And(left, right) | SyntaxProposition::Or(left, right) => {
-            application_point(left, application).or_else(|| application_point(right, application))
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::At {
-            proposition: body, ..
-        } => application_point(body, application),
-        _ => None,
-    }
+    let mut points = vec![Vec::new(); applications.len()];
+    let input = AnalysisInput::Proposition(proposition);
+    collect(input, None, &applications, &mut points);
+    applications
+        .into_iter()
+        .zip(points)
+        .flat_map(|(application, mut points)| {
+            if points.is_empty() {
+                points.push(None);
+            }
+            points
+                .into_iter()
+                .map(move |point| (point, application.clone()))
+        })
+        .collect()
+}
+
+/// The applications to open in a goal: each at the current state, then those
+/// the goal writes at a named point.
+pub(super) fn applications_to_open(
+    goal: &SyntaxProposition,
+    applications: Vec<ClickFunctionApplication>,
+) -> Vec<(Option<ProgramPointSelector>, ClickFunctionApplication)> {
+    let at_points = application_points(goal, applications.clone())
+        .into_iter()
+        .filter(|(point, _)| point.is_some());
+    applications
+        .into_iter()
+        .map(|application| (None, application))
+        .chain(at_points)
+        .collect()
 }
 
 /// The largest nonnegative constant among `application`'s arguments, such as

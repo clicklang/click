@@ -500,13 +500,9 @@ impl Elaborator<'_> {
             };
             return Some(ContractLetKind::Algebraic(declared));
         }
-        let declared = click_type.cloned().or_else(|| {
-            // A bare numeral remains flexible in a contract alias.
-            if integer_inference::is_bare_numeral(value) {
-                return None;
-            }
-            self.infer_value_type(value, typing).ok().flatten()
-        });
+        let declared = click_type
+            .cloned()
+            .or_else(|| self.infer_value_type(value, typing).ok().flatten());
         Some(ContractLetKind::Native(declared))
     }
 
@@ -838,7 +834,7 @@ impl AnnotationLowerer<'_> {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // Inlines a predicate with an algebraic or slice parameter.
+                // Inline a predicate with an Integer, algebraic or slice parameter.
                 SurfaceProposition::InlinedPredicate {
                     definition,
                     arguments,
@@ -866,7 +862,7 @@ impl AnnotationLowerer<'_> {
                     let end =
                         self.lower_program_expression_to_spec(&segment.end, &segment_environment)?;
                     lowered.push(SpecProposition::MemoryLoadable {
-                        point: segment_environment.current_point.clone(),
+                        point: segment_environment.program_read_point(&segment.base)?,
                         base,
                         start,
                         end,
@@ -927,6 +923,7 @@ impl AnnotationLowerer<'_> {
                     })
                 }
                 SurfaceProposition::ResourceViewable { resource } => {
+                    environment.refuse_unplaced_read(None)?;
                     lowered.push(SpecProposition::ResourceViewable {
                         point: environment.current_point.clone(),
                         resource: self.lower_surface_resource(resource, environment)?,
@@ -1055,7 +1052,13 @@ impl AnnotationLowerer<'_> {
                 offset_bytes,
             } => {
                 let pointer = self.lower_surface_native(base, environment)?;
-                self.program_point_field_read(pointer, read, *offset_bytes, environment)
+                self.program_point_field_read(
+                    pointer,
+                    read,
+                    *offset_bytes,
+                    environment.term_read_point(base)?,
+                    environment,
+                )
             }
             // Reads a resolved member offset or
             // subobject of its lowered operand.
@@ -1088,7 +1091,7 @@ impl AnnotationLowerer<'_> {
                 let index = self.lower_surface_native(index, environment)?;
                 Ok(super::indexed_array_read(
                     projection,
-                    environment.current_point.clone(),
+                    environment.term_read_point(base)?,
                     pointer,
                     index,
                     *element,
@@ -1126,7 +1129,7 @@ impl AnnotationLowerer<'_> {
                 }
                 let offset = offset.ok_or_else(|| "array access requires an index".to_string())?;
                 Ok(SpecExpression::MemoryLoad {
-                    point: environment.current_point.clone(),
+                    point: environment.term_read_point(base)?,
                     pointer: Box::new(SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
                         elements: Box::new(offset),
@@ -1235,7 +1238,7 @@ impl AnnotationLowerer<'_> {
                 value_type,
                 ..
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1245,7 +1248,7 @@ impl AnnotationLowerer<'_> {
                 pointer,
                 value_type,
             } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 value_type: *value_type,
                 exact: false,
@@ -1385,6 +1388,7 @@ impl AnnotationLowerer<'_> {
                     self.native_let_to_spec(
                         name,
                         click_type.as_ref(),
+                        term,
                         value,
                         environment,
                         |lowerer, body_environment| {
@@ -1395,9 +1399,7 @@ impl AnnotationLowerer<'_> {
                 crate::surface::SurfaceLetValue::Integer(value) => {
                     let value = self.lower_surface_integer(value, environment)?;
                     let mut body_environment = environment.under_lexical_binding();
-                    body_environment.values.remove(name);
-                    body_environment.algebraic_values.remove(name);
-                    body_environment.array_refs.remove(name);
+                    body_environment.shadow(name);
                     body_environment.integer_values.insert(name.clone(), value);
                     self.lower_surface_native(body, &body_environment)
                 }
@@ -1474,14 +1476,9 @@ impl AnnotationLowerer<'_> {
                 ))
             }
             // Reads a C name the program binds.
-            SurfaceTerm::ProgramBinding { name, .. } => self.lower_binding_to_spec(
-                name.into(),
-                environment,
-                environment
-                    .program_values
-                    .as_ref()
-                    .unwrap_or(&environment.values),
-            ),
+            SurfaceTerm::ProgramBinding { name, .. } => {
+                self.lower_qualified_program_binding(name, environment)
+            }
             // Reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1617,7 +1614,9 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
+        body_environment.shadow(accumulator);
+        body_environment.shadow(item);
         body_environment.integer_values.insert(
             accumulator.clone(),
             SpecIntegerExpression::Term(
@@ -2397,7 +2396,7 @@ impl AnnotationLowerer<'_> {
                 })
             }
             Form::Pointer(pointer) => Ok(SpecArrayRef {
-                point: environment.current_point.clone(),
+                point: environment.term_read_point(pointer)?,
                 pointer: self.lower_surface_native(pointer, environment)?,
                 element_type,
             }),
@@ -2635,10 +2634,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecElaborationContext, String> {
         let mut body_environment = environment.under_lexical_binding();
-        body_environment.values.remove(name);
-        body_environment.integer_values.remove(name);
-        body_environment.algebraic_values.remove(name);
-        body_environment.array_refs.remove(name);
+        body_environment.shadow(name);
         match value {
             crate::surface::SurfaceLetValue::Integer(value) => {
                 let value = self.lower_surface_integer(value, environment)?;
@@ -2655,6 +2651,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(term, environment)?,
                     click_type.as_ref(),
                 );
+                body_environment.bind_pointer_alias(name, term, environment);
                 body_environment.values.insert(name.clone(), value.into());
             }
         }
@@ -5399,11 +5396,13 @@ impl Elaborator<'_> {
         // acquire their array read points here. A deferred value-only
         // predicate would reveal those reads in an empty frame.
         if definition.parameters().iter().any(|parameter| {
-            matches!(parameter.click_type(), ClickType::Algebraic(_))
-                || parameter
-                    .click_type()
-                    .interface_type()
-                    .is_some_and(InterfaceType::is_slice_pointer)
+            matches!(
+                parameter.click_type(),
+                ClickType::Integer | ClickType::Algebraic(_)
+            ) || parameter
+                .click_type()
+                .interface_type()
+                .is_some_and(InterfaceType::is_slice_pointer)
         }) {
             return self.inlined_predicate(definition, arguments, typing);
         }
@@ -5441,11 +5440,8 @@ impl Elaborator<'_> {
         })
     }
 
-    /// A user predicate with an algebraic or slice parameter, as lowering inlines
-    /// it: each argument an algebraic value, an array reference read as
-    /// written, or a native value, and the body elaborated in the scope of
-    /// the parameters alone. A parameter lowering refuses, of any other
-    /// kind, gives `None`.
+    /// An Integer, algebraic value or slice needs the inline path. Elaborate
+    /// the arguments in the caller's scope and the body in its own scope.
     fn inlined_predicate(
         &self,
         definition: PredicateDefinition,
@@ -5457,6 +5453,9 @@ impl Elaborator<'_> {
             .iter()
             .zip(arguments)
             .map(|(parameter, argument)| match parameter.click_type() {
+                ClickType::Integer => Some(crate::surface::SurfaceArgument::Integer(
+                    self.integer_surface_term(argument.clone(), typing),
+                )),
                 ClickType::Algebraic(_) => Some(crate::surface::SurfaceArgument::Algebraic(
                     self.algebraic_surface_term(argument.clone(), typing),
                 )),
@@ -5474,9 +5473,7 @@ impl Elaborator<'_> {
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
-        let scope = predicate_scope::PredicateScope {
-            parameters: definition.parameters(),
-        };
+        let scope = predicate_scope::PredicateScope::new(definition.parameters());
         let body = self.elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
         Some(SurfaceProposition::InlinedPredicate {
             definition: Box::new(definition),
