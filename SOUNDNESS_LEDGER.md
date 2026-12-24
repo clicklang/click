@@ -1594,3 +1594,4 @@ generated in resource bodies. Speed not measured.
 - 04:22: Adler/zlib: all three causes repaired by lane 20 (#7789 deduce, #7763 a 6-line type check in Click, #7737 one proof line), +114/-7 in 6 files; 153 nightly tests and gate running. Replaces item 2 (first repair alone).
 - 04:30: row 291 OPENED as #7827 (8bdc809880), auto-merge OFF until cJSON (lane 1) and lane 5's slow reruns are in; then edit the body's last lines.
 - 04:33: all eight failing nightly unit tests traced: #7771 four (lane 22 repairs), #7654 three (lane 19, item 6), #7694 one (lane 12, test edit).
+- 04:34: lane 12 test-only repairs READY: claude/soundness-12-nightly-test-repairs cb369d00 (+30/-7, two test files). Asked the user as item 7.
