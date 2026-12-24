@@ -1891,3 +1891,4 @@ generated in resource bodies. Speed not measured.
 - 15:40 (real): row 306 added. Totals 301 found, 264 closed, 20 severe open. Row 295 otherwise clean (fact-stability 0/921,051, combined with 301/303 ok), costs true programs with 'symbolic ownership boundary'.
 - 15:42 (real): lane 19 merged all repairs on 98b485c2: all 8 nightly tests, Clippy, 5 of 10 expansion claims fixed, integrations clean (cJSON not run there). 5 claims in 4 hunt-added tests left -> lane 22, third branch. Raise-lower 85 vs 75, extras only in new tests (8 lane 1, 2 lane 2).
 - 15:44 (real): 13-branch combination on 98b485c2: cJSON 30/30, json-c 16/16; gate + clippy running (~16:30).
+- 15:45 (real): 305 e2c0e29f Rust 560/560. #7865 and #7827 needed together for the fold family (lane 11); 19 programs rerun on 2a786ca8 next.
