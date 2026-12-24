@@ -297,6 +297,7 @@ fn link(parts: &[(&str, &PreparedExecution)]) -> Result<PreparedExecution, Strin
         record_spellings,
         cpp_record_paths: Arc::new(record_paths),
         overload_paths,
+        rust_enums: Default::default(),
         rust_binding_conversions: Default::default(),
         cpp_binding_conversions,
         // Compared above, and read only from each source.
@@ -427,6 +428,7 @@ mod tests {
             record_spellings: Default::default(),
             cpp_record_paths: Default::default(),
             overload_paths: Default::default(),
+            rust_enums: Default::default(),
             rust_binding_conversions: Default::default(),
             cpp_binding_conversions: Default::default(),
             cpp_virtual_methods: BTreeMap::from([(

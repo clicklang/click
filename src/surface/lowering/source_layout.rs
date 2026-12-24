@@ -827,6 +827,21 @@ impl SourceExecutionLayout {
             pointees: BTreeMap<crate::NominalId, AggregateResultFields>,
         }
 
+        impl ResultObjects<'_> {
+            fn pointee_fields(
+                &mut self,
+                value_type: Option<crate::kernel::ProgramType>,
+            ) -> Option<&AggregateResultFields> {
+                let crate::kernel::ProgramType::Struct(tag) = value_type?.pointee()? else {
+                    return None;
+                };
+                let record = self.imported.record_layout(tag.name())?;
+                Some(self.pointees.entry(tag).or_insert_with(|| {
+                    aggregate_result_fields(&record.to_kernel_aggregate_layout())
+                }))
+            }
+        }
+
         fn visit(
             statement: &ProgramStatement,
             next_statement_index: &mut usize,
@@ -1090,6 +1105,15 @@ impl SourceExecutionLayout {
                         layout.call_numbers.insert(statement_index, *call);
                         layout.step_regions.insert(*call, statement_index);
                     }
+                    // A direct call can produce the pointer itself, without
+                    // a separate StepValue to record its field layout.
+                    if let ProgramStatement::CallResult { result_type, .. } = statement
+                        && let Some(fields) = objects.pointee_fields(*result_type)
+                    {
+                        layout
+                            .pointee_results
+                            .insert(statement_index, std::sync::Arc::clone(fields));
+                    }
                     if let ProgramStatement::CallResult { arguments, .. }
                     | ProgramStatement::Call { arguments, .. } = statement
                     {
@@ -1114,16 +1138,7 @@ impl SourceExecutionLayout {
                                 .aggregate_results
                                 .insert(statement_index, fields.clone());
                         }
-                        let fields = if let Some(crate::kernel::ProgramType::Struct(tag)) =
-                            value_type.and_then(crate::kernel::ProgramType::pointee)
-                            && let Some(record) = objects.imported.record_layout(tag.name())
-                        {
-                            Some(objects.pointees.entry(tag).or_insert_with(|| {
-                                aggregate_result_fields(&record.to_kernel_aggregate_layout())
-                            }))
-                        } else {
-                            None
-                        };
+                        let fields = objects.pointee_fields(*value_type);
                         for step in steps {
                             let region = *layout.step_regions.entry(*step).or_insert_with(|| {
                                 layout.call_numbers.entry(statement_index).or_insert(*step);

@@ -175,13 +175,15 @@ Dynamic dispatch and associated types need their own selection rules.
 2. Resolve resource applications on typed declarations. Exercise the
    same option equations in pure proofs and C and C++ sidecars. Preserve
    explicit C ownership choices and reject mismatched callback contracts.
-3. Resume the [stored enum case](abstract-types.md#plan) with
-   `Slot { value: Option<u32>, count: u32 }`. Use the imported field extent
-   and alignment independently of the logical value representation. Check
-   a write preserves the adjacent count. Then derive variant ownership
-   and drop. Replace `Type::OptionBox`, the box-field rewrite and the
-   [special take path](../src/languages/rust/charon/option_take.rs) once
-   the ordinary interface passes the two-take test.
+3. [Owned options](charon-trial/owned-options/slot.click) now use program
+   enums, variant-derived resources and drop, and the ordinary
+   [`Option::take<T>` contract](../library/rust/core.interface.click).
+   The same fixture checks that `unwrap` returns the original payload,
+   `unwrap_or` takes both arguments and explicit drop behaves like scope
+   exit. The current derivation supports one owning variant per enum.
+   The [generic stack](charon-trial/generic-stack/stack.click) stores the
+   enum beside a length. Continue the [stored enum case](abstract-types.md#plan)
+   for layouts where the compiler's alignment differs from the model width.
 4. Verify borrowing for `Vec<u8>`, then the nested owner case above.
    Exercise a bound independently with a comparator and a clone that
    allocates. Refuse a stronger precondition and a clone that gives away

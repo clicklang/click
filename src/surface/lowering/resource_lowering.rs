@@ -2556,6 +2556,33 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
             parameter_type.to_kernel_type(),
         ));
     }
+    if let SyntaxTerm::AlgebraicConstructor {
+        algebraic_type,
+        variant,
+        arguments,
+    } = argument
+        && let InterfaceType::Parameter(enum_type) = parameter_type
+        && enum_type.is_enum()
+    {
+        // The parameter supplies the program enum's instance. Its
+        // constructor checks the variant, arity and field types as it
+        // does for the same expression in the imported program.
+        if crate::surface::AlgebraicTypeApplication::of_enum_interface_type(parameter_type).as_ref()
+            != Some(algebraic_type)
+        {
+            return Err(ClickError::new(
+                "constructor does not match the resource's enum type",
+            ));
+        }
+        return Ok(ProgramExpression::EnumConstruct {
+            enum_type,
+            variant: variant.clone(),
+            fields: arguments
+                .iter()
+                .map(resource_argument_to_program_expression)
+                .collect::<Result<_, _>>()?,
+        });
+    }
     resource_argument_to_program_expression(argument)
 }
 
