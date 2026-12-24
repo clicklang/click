@@ -1969,3 +1969,4 @@ generated in resource bodies. Speed not measured.
 - 18:31 (real): row 309 (d) is 300 src lines (user was told ~250; predicate route +50), no contract changes, gate ok on 2dc79c23, charon-trial 98 ok/4 as master. TOLD USER, waiting for OK on 300 before merge. 7882 in queue.
 - 18:33 (real): row 244 rbtree 13/13, json-c 8/8, Bitcoin same: OK; only cJSON left (as 306). Lane 5's bytes-then-whole pushed: 76febbda; pair with 7710 (8fdab2fb) building at 19, result ~19:00.
 - 18:34 (real): lane 5: 7827 repair 76febbda gate running. ROW 301 WORSE on master 2411003d: a form that 52ff6477 refused now verifies (x == o[0]; o[0] == p), and a form that crashed now verifies; lane 21 finds which change. Row '115' (variable-length call) 7cb035d9 +78/-5 clean; needs USER (15 correct write-then-pass-through-other-pointer programs refused; lane 5 tries to recover).
+- 18:35 (real): USER OK: row 309 at 300 lines, merge once CI, cJSON, json-c, rbtree, Rust pass.
