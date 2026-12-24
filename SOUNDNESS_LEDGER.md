@@ -1773,3 +1773,4 @@ generated in resource bodies. Speed not measured.
 - 10:03 (real): #7816, 7 lost true claims: one cause, `close()` budget with two 64-bit indices per side and bounds past 2^52 elements; provable in smaller steps; no change.
 - 10:08 (real 09:55): CORRECTION: lane 3 never woke for the approved 7/52/75 work (my 23:16 message went unread; idle since 20:53). Resent; if no answer in ~10 min, hand to lane 8 or 27 (branch faf2eaef). Version 108. Check-in 11:53 UTC.
 - 10:02 (real): lane 3 AWAKE on 7/52/75. Raise-lower list pushed (`raise-lower-audit-2026-12-24.txt`, claude/soundness-19-floating-point 044ac97e). The one regression: #7746, #7784 or #7782; lane 8 settles and repairs.
+- 10:07 (real): two element-address nightly failures caused by #7842 (row 35), tests simply not updated; lane 22 `claude/soundness-22-element-separation-tests`, test-only, one test weakened slightly (size condition given, per-claim no-search check). Needs the user.
