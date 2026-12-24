@@ -402,6 +402,10 @@ fn check_range_initialization(
             && meets(&(0, bytes))
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };
+    let returned_by = match asked {
+        Asked::Returned(resources) => Some(resources),
+        Asked::Lent(_) | Asked::Copied => None,
+    };
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
         || match asked {
             Asked::Returned(resources) => {
@@ -415,7 +419,12 @@ fn check_range_initialization(
             Asked::Lent(_) | Asked::Copied => meets_unwritten(),
         }
         || memory.is_uninitialized_heap_address(&start, heap_width, assumptions)
-        || super::unwritten_overlap::range_may_meet_unwritten_object(memory, range, assumptions)
+        || super::unwritten_overlap::range_may_meet_unwritten_object(
+            memory,
+            range,
+            returned_by,
+            assumptions,
+        )
         || super::unwritten_overlap::base_spellings(&start, assumptions)
             .iter()
             .skip(1)

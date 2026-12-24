@@ -86,7 +86,12 @@ fn unwritten_overlap_work(elsewhere: u32, siblings: u32, chain: u32, unrelated: 
         4,
     );
     let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
-        super::unwritten_overlap::range_may_meet_unwritten_object(&memory, &range, &assumptions)
+        super::unwritten_overlap::range_may_meet_unwritten_object(
+            &memory,
+            &range,
+            None,
+            &assumptions,
+        )
     });
     assert!(!meets);
     work

@@ -12,10 +12,12 @@ use crate::kernel::primitives::{ReadAuthority, exact_shifted_range, indexed_byte
 
 /// Whether some byte of `range` may belong to an unwritten object rooted at
 /// the pointer that names the range, or at one the facts state equal to it.
-/// Objects rooted elsewhere are held by resources of their own.
+/// Objects rooted elsewhere are held by resources of their own, which a
+/// function that returns the range has to show: `returned_by` is what it holds.
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
+    returned_by: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut objects = memory
@@ -25,6 +27,7 @@ pub(super) fn range_may_meet_unwritten_object(
         return false;
     }
     let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let mut owners = None;
     objects.any(|(object, size)| {
         // An equality that places the object settles it, as for a read.
         inner
@@ -39,7 +42,20 @@ pub(super) fn range_may_meet_unwritten_object(
                 )
             })
             .unwrap_or_else(|| {
-                object_may_meet(&inner.bases, range, object, size, assumptions)
+                let meets = if same_root(&inner.bases, object).next().is_some() {
+                    object_may_meet(&inner.bases, range, object, size, assumptions)
+                } else {
+                    returned_by.is_some_and(|resources| {
+                        let owners = owners
+                            .get_or_insert_with(|| resources.owners_of_range(range, assumptions));
+                        // The owners of a length that varies are often not found.
+                        match owners {
+                            Some(owners) => !owners.are_apart_from(object, size, assumptions),
+                            None => range.constant_byte_count().is_some(),
+                        }
+                    })
+                };
+                meets
                     // One written whole since is unwritten nowhere.
                     && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
             })
