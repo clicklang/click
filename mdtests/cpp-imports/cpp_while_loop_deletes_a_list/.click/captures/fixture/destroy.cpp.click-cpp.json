@@ -254,6 +254,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z7destroyP4Node",
       "name": "destroy",
       "parameter_type_spellings": [
         "Node *"

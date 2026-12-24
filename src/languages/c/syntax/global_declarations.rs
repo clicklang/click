@@ -115,6 +115,11 @@ impl Parser {
                     super::compiler_builtins::static_advice(&name)
                 )));
             }
+            if is_file_static && super::compiler_builtins::called_implicitly(&name) {
+                return Err(self.error_at_previous(format!(
+                    "`static` global `{name}` is not supported: GCC and Clang call `{name}` for ordinary object copies, clears and comparisons, and in this file those calls would jump into this object; rename the global"
+                )));
+            }
             let kernel_name = if is_file_static {
                 self.file_static_kernel_name(&name)
             } else {

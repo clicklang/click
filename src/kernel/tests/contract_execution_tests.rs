@@ -4513,8 +4513,12 @@ fn automatic_scalar_ownership_is_exact_and_required_for_all_accesses() {
             StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
         ));
     }
-    let retired =
-        crate::kernel::eval::end_scope_automatic_lifetimes(&state, &["word".into()]).unwrap();
+    let retired = crate::kernel::eval::end_scope_automatic_lifetimes(
+        &state,
+        &["word".into()],
+        &crate::kernel::PureFactContext::default(),
+    )
+    .unwrap();
     assert!(!retired.resources().satisfies_fact(&owner, &assumptions));
     assert!(retired.memory().is_ended_local_address(&pointer));
 }

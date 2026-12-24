@@ -169,6 +169,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z6callerj",
       "name": "caller",
       "parameter_type_spellings": [
         "unsigned int"
@@ -327,6 +328,7 @@
       "function_kind": {
         "kind": "free"
       },
+      "link_symbol": "_Z4initPjj",
       "name": "init",
       "parameter_type_spellings": [
         "unsigned int *",

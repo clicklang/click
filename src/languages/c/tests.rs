@@ -3814,14 +3814,33 @@ fn c_typeof_preserves_pointer_tags_and_const_qualification() {
 }
 
 #[test]
-fn c_builtin_expect_is_an_identity_and_unknown_builtins_fail() {
+fn c_builtin_expect_returns_its_value_as_long_and_unknown_builtins_fail() {
     let functions =
-        syntax::parse_functions("int32 run(int32 value) { return __builtin_expect(value, 1); }")
-            .expect("__builtin_expect should preserve the first operand");
+        syntax::parse_functions("long run(int32 value) { return __builtin_expect(value, 1); }")
+            .expect("__builtin_expect should convert the first operand");
     assert!(matches!(
         functions[0].body(),
-        syntax::CStatement::Return(syntax::CExpression::Variable(name), _) if name.source_name() == "value"
+        syntax::CStatement::Return(
+            syntax::CExpression::Cast {
+                expression,
+                interface_type: crate::languages::interface::InterfaceType::Int64(
+                    super::target::LongRank::Long
+                ),
+                ..
+            },
+            _
+        ) if matches!(&**expression, syntax::CExpression::Variable(name) if name.source_name() == "value")
     ));
+
+    let error = syntax::parse_functions(
+        "int32 run(int32 *value) { if (__builtin_expect(value, 1)) return 1; return 0; }",
+    )
+    .expect_err("a pointer does not convert to long");
+    assert!(
+        error.message().contains("a pointer does not convert"),
+        "{}",
+        error.message()
+    );
 
     let error = syntax::parse_functions(
         "int32 helper() { return 1; } int32 run(int32 value) { return __builtin_expect(value, helper()); }",
@@ -14765,19 +14784,21 @@ fn memory_library_arguments_use_implicit_byte_views_only_for_library_declaration
             _ => None,
         }
     }
-    for (declaration, adapted) in [
+    for (name, declaration, adapted) in [
         (
+            "memcpy",
             "void *memcpy(void *d, const void *s, unsigned long n);",
             true,
         ),
         (
-            "static void *memcpy(void *d, const void *s, unsigned long n) { return d; }",
+            "my_memcpy",
+            "static void *my_memcpy(void *d, const void *s, unsigned long n) { return d; }",
             false,
         ),
     ] {
         let source = format!(
             "{declaration} unsigned int copy(unsigned int value) {{ \
-             unsigned int out; memcpy(&out, &value, sizeof(out)); return out; }}"
+             unsigned int out; {name}(&out, &value, sizeof(out)); return out; }}"
         );
         let functions = syntax::parse_functions(&source).unwrap();
         let arguments = call_arguments(functions.last().unwrap().body()).unwrap();
@@ -15353,5 +15374,36 @@ fn external_definitions_that_compilers_replace_are_refused() {
         "int abs(short x) { return 7; }",
     ] {
         parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+    }
+}
+
+/// GCC and Clang emit calls to these for statements that never name them, and
+/// a `static` definition in the file is what those calls reach.
+#[test]
+fn static_definitions_of_functions_compilers_call_implicitly_are_refused() {
+    let parse = |source: &str| {
+        parse_import_with(source, syntax::PromiseAttributes::Accept)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    for (name, tail) in [
+        ("memcpy", "(void *a, const void *b, unsigned long n)"),
+        ("memmove", "(void *a, const void *b, unsigned long n)"),
+        ("memset", "(void *a, int b, unsigned long n)"),
+        ("memcmp", "(const void *a, const void *b, unsigned long n)"),
+    ] {
+        let result = if name == "memcmp" { "int" } else { "void *" };
+        let source = format!("static {result} {name}{tail} {{ return 0; }}");
+        let error = parse(&source).expect_err(&source);
+        let expected = format!("`static` definition of `{name}` is not supported");
+        assert!(error.contains(&expected), "{source}: {error}");
+        let renamed = source.replace(name, &format!("my_{name}"));
+        parse(&renamed).unwrap_or_else(|error| panic!("{renamed}: {error}"));
+        for object in ["int @ = 3;", "int @[4];", "int first, @;"] {
+            let source = format!("static {}", object.replace('@', name));
+            let error = parse(&source).expect_err(&source);
+            let expected = format!("`static` global `{name}` is not supported");
+            assert!(error.contains(&expected), "{source}: {error}");
+        }
     }
 }

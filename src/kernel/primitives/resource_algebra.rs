@@ -4152,6 +4152,29 @@ impl ResourceContext {
         owned.next().is_none().then_some(fact)
     }
 
+    /// The flags at constant offsets inside `block` that some right here
+    /// names. The index orders flags by object, so only they are visited.
+    pub(in crate::kernel) fn publication_flags_in_block(
+        &self,
+        block: &AddressBase,
+    ) -> Vec<Address> {
+        let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));
+        let mut from = at(i64::MIN);
+        let mut flags = Vec::new();
+        while let Some(((ResourceFamily::Publication, flag), _)) = self
+            .storage
+            .index
+            .mutex_authorities
+            .get_greater_than(&(ResourceFamily::Publication, from))
+            && flag.base == *block
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            flags.push(flag.clone());
+            from = flag.clone();
+        }
+        flags
+    }
+
     /// The subscriber rights read by an acquire load whose value no C branch
     /// has decided yet, found through their own index.
     pub(crate) fn has_observed_publication_rights(&self) -> bool {
