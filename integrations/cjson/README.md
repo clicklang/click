@@ -50,6 +50,28 @@ The proofs cover these cases of the static `parse_string` function.
   after the opening quote. The byte at index `n - 2` is NUL. On failure,
   the parser advances one byte and preserves the item's type and string
   pointer.
+- The [escape sequence proof](cjson-parse-string-escape-run.click) covers a quoted
+  sequence of any number of backslash pairs at offset zero. The buffer
+  may include trailing data and must be shorter than 2,147,483,647 bytes.
+  Each selector can be any byte other than `u`, including an escaped quote
+  or backslash. For example, `"\n\t\/"` decodes to newline, tab, slash and NUL.
+  - Success sets the string tag and advances past the closing quote. For
+    `n` pairs it transfers `n + 2` bytes of storage and the allocation. The
+    proof gives the exact `n` decoded bytes and the following NUL. It makes
+    no claim about the last spare byte. The allocation may start
+    uninitialized. Click's separate `defined` property for the written
+    bytes remains open ([#7852](https://github.com/clicklang/click/issues/7852)).
+  - Failure leaves both item fields unchanged. If allocation fails the
+    offset is one. Otherwise the callback releases the entire allocation
+    and the offset points to the first unknown escape's backslash, even
+    after a valid prefix. An unknown first escape also gives offset one.
+  - [The byte mapping](cjson-escape-bytes.click) proves
+    `decode_simple(encode_simple(b)) == b` for the eight short escapes.
+    This models a choice of escape, including the optional escaped slash.
+    Verification of the C printer and a whole JSON round trip remain open.
+  - This proof and the unescaped proof use
+    [byte cursor lemmas](cjson-byte-cursors.click) to relate the C pointer
+    comparison at loop exit to the consumed length.
 - [Simple escapes](cjson-parse-string-simple-escape.click) covers a single
   quoted escape in a four-byte input starting at offset zero. For each of
   `\b`, `\f`, `\n`, `\r`, `\t`, `\"`, `\\` and `\/`, success sets the string
