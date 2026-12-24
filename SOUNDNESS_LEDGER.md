@@ -1542,3 +1542,4 @@ generated in resource bodies. Speed not measured.
 - 02:24: #7746 repair READY (lane 8, claude/soundness-08-produced-spans): pointer counts as unchanged when its field is outside what the call wrote; 7 of 8 tests back, 8th needs its expansion fixture regenerated; no proof edits; timing and scaling asked. Ask the user.
 - USER APPROVED the #7746 repair (lane 8, claude/soundness-08-produced-spans) incl. refreshed expansion file: open and merge once lane 23 finds no false claim, it is no slower, and tests pass.
 - 02:27: #7822 merged (exporter 5). Next: lane 11 template repair, then lane 21 (134/191 refresh to 5) once that merges.
+- 02:34: C++ template repair (row 288) opened as #7823, auto-merge on; lane 11 watches.
