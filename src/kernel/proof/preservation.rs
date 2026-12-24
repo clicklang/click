@@ -152,7 +152,11 @@ pub fn compares_observations(result: &Proposition) -> bool {
 fn read_type(result: &Proposition) -> Option<ReadType> {
     use crate::kernel::{IntegerComparisonOperator, KernelTermNode};
     if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = result {
-        return (left.algebraic_type() == right.algebraic_type()).then_some(ReadType::Abstract);
+        return (left.algebraic_type() == right.algebraic_type()).then(|| {
+            ReadType::Abstract(
+                crate::kernel::TypeParameterName::of(left.algebraic_type()).cell_width(),
+            )
+        });
     }
     let Proposition::ConditionIs(condition, true) = result else {
         return None;
@@ -194,7 +198,11 @@ fn read_type(result: &Proposition) -> Option<ReadType> {
         .then_some(ReadType::Integer(format));
     }
     let [left, right] = view.algebraic_equality()?;
-    (left.ty() == right.ty()).then_some(ReadType::Abstract)
+    let crate::kernel::KernelType::Algebraic(ty) = left.ty() else {
+        return None;
+    };
+    (left.ty() == right.ty())
+        .then(|| ReadType::Abstract(crate::kernel::TypeParameterName::of(&ty).cell_width()))
 }
 
 /// Interpret an explicitly bounded logical range as a physical observation.
@@ -554,7 +562,7 @@ fn goal_reads(result: &Proposition, kind: ReadType) -> Option<[GoalRead<'_>; 2]>
             let [left, right] = view.written_address_operands()?;
             Some([loaded(left)?, loaded(right)?])
         }
-        ReadType::Abstract => {
+        ReadType::Abstract(_) => {
             let [left, right] = view.written_algebraic_equality()?;
             Some([algebraic(left)?, algebraic(right)?])
         }
@@ -626,11 +634,11 @@ fn names_value_at(
         (ReadType::Integer(format), _) => format.program_type(),
         (ReadType::Pointer(ty), _) => ty,
         (ReadType::IntegerAddress, _) => return names(Some(point.pointer_read_point(cell))),
-        (ReadType::Abstract, Some(term)) => {
+        (ReadType::Abstract(_), Some(term)) => {
             ProgramType::Parameter(crate::kernel::TypeParameterName::of(&term.algebraic_type))
         }
         (ReadType::Boolean, _) => ProgramType::Bool,
-        (ReadType::Abstract, None) => return false,
+        (ReadType::Abstract(_), None) => return false,
     };
     names(point.ordinary_typed_version(cell, value_type))
         || names(point.place_read_version(cell, value_type))
@@ -724,7 +732,7 @@ fn observation_equality(
                 .map(|read| Some(crate::kernel::Load::at(read.anchor?, &read.cell?).address()));
             StoredConditionTerm::address_equal(&a?, &b?)
         }
-        ReadType::Abstract => {
+        ReadType::Abstract(_) => {
             if let Proposition::Equal(..) = result {
                 return Some(Proposition::Equal(
                     Term::Algebraic(after.algebraic?.clone().into()),

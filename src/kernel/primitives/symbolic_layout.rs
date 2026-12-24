@@ -61,7 +61,7 @@ impl AccessExtent {
         {
             Self::Object(parameter)
         } else {
-            Self::Bytes(super::ABSTRACT_VALUE_WIDTH)
+            Self::Bytes(TypeParameterName::of(algebraic_type).cell_width())
         }
     }
 

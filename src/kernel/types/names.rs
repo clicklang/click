@@ -2,7 +2,9 @@
 //! The four-byte slot is a process-local locator. No slot number participates
 //! in ordering, diagnostics, layout spellings or content fingerprints.
 use super::{AlgebraicSchemas, TypeApplication};
-use crate::kernel::{AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression};
+use crate::kernel::{
+    ABSTRACT_VALUE_WIDTH, AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression,
+};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
@@ -19,6 +21,7 @@ struct Carrier {
     // Only diagnostics and retained program spellings need this expansion.
     primitive_name: OnceLock<String>,
     instance_name: OnceLock<String>,
+    layout: OnceLock<Option<(u32, u32)>>,
 }
 
 impl Carrier {
@@ -97,6 +100,7 @@ impl Names {
             layout_name,
             primitive_name: OnceLock::new(),
             instance_name: OnceLock::new(),
+            layout: OnceLock::new(),
         })));
         TypeParameterName(slot)
     }
@@ -202,10 +206,40 @@ impl TypeParameterName {
         self.carrier().ty.primitive_instance()
     }
 
+    /// Prototype: the size and alignment rustc gives an instance here.
+    fn layout(self) -> Option<(u32, u32)> {
+        let known = |spelling: &str| {
+            Some(match spelling {
+                "Option<uint8>" => (2, 1),
+                "Option<bool>" => (1, 1),
+                "Option<uint16>" => (4, 2),
+                "Option<uint32>" | "Option<int32>" => (8, 4),
+                "Option<uint64>" | "Result<uint64, uint8>" => (16, 8),
+                _ if spelling.starts_with("Vec<") => (24, 8),
+                _ => return None,
+            })
+        };
+        let carrier = self.carrier();
+        *carrier
+            .layout
+            .get_or_init(|| match carrier.ty.application() {
+                Some(app) => known(&app.instance_spelling()),
+                None => None,
+            })
+    }
+
+    pub fn cell_width(self) -> u32 {
+        self.layout().map_or(ABSTRACT_VALUE_WIDTH, |(size, _)| size)
+    }
+
+    pub fn cell_alignment(self) -> u32 {
+        self.layout().map_or(8, |(_, align)| align)
+    }
+
     /// A symbolic layout or rigid parameter has an abstract size.
     /// Complete datatypes and opaque library instances use fixed-width cells.
     pub fn has_abstract_size(self) -> bool {
-        true
+        self.layout().is_none()
     }
 
     /// Whether this names a type parameter, not a library type or datatype.

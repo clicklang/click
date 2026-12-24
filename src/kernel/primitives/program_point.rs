@@ -3234,7 +3234,7 @@ impl ProgramPoint {
         {
             return None;
         }
-        self.indexed_version(pointer, super::ABSTRACT_VALUE_WIDTH, |store| {
+        self.indexed_version(pointer, parameter.cell_width(), |store| {
             matches!(store, MemoryDerivation::Store { value, .. }
                 if value.program_type() == ProgramType::Parameter(parameter))
         })

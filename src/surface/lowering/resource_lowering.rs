@@ -729,7 +729,7 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                         if let ProgramType::Parameter(_) = element_type {
                             return memory.with_seeded_cells_at(
                                 pointer,
-                                crate::kernel::ABSTRACT_VALUE_WIDTH,
+                                element_type.byte_width(),
                                 element_type,
                                 0,
                                 1,

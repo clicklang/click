@@ -1392,7 +1392,7 @@ fn memory_derivation_affects_footprint(
 /// The widest scalar access the kernel performs. Signed and unsigned
 /// 128-bit cells are sixteen bytes. A caller that cannot name its own access
 /// width must stand in this one to bound every byte possibly touched.
-pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 16;
+pub(in crate::kernel) const MAX_SCALAR_ACCESS_BYTES: i64 = 24;
 
 /// Whether the byte intervals `[left_start, left_start + left_bytes)` and
 /// `[right_start, right_start + right_bytes)` are disjoint.
