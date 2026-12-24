@@ -1991,3 +1991,4 @@ generated in resource bodies. Speed not measured.
 - 19:05 (real): lane 5: 76febbda full gate clean. Remaining for #7827: Rust (11) + cause of the 20 (24/26).
 - 19:08 (real): row 312 new. 309 HELD again: lane 11's drop-and-reallocate program beats old(*p); lane 20 asked for one rule for all bypasses before coding.
 - 19:08 (real): lane 26 on b99ee80f (303 alone): correct lost 52/2,582 (was 103), 81 gained; false 39 all refused with #7827. 12 false that need 301 -> 303+301 land TOGETHER as one user item; ea46b27f frozen.
+- 19:08 (real): lane 22: extern output rule NOT A HOLE; old refusal depended on spelling; recommend KEEP code + change the nightly test (user list). Expansion branch b22b5edb gate ok, nightly 580/581, audit running.
