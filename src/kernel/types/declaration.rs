@@ -160,7 +160,13 @@ enum Operation {
         parameter: usize,
         ty: ProgramType,
     },
-    Apply(String, Vec<usize>),
+    Apply {
+        name: String,
+        children: Vec<usize>,
+        // Reuse a closed application during substitution. Its dependencies
+        // still determine whether a value containing it can be packed.
+        fixed: Option<Value>,
+    },
 }
 
 struct Header {
@@ -249,13 +255,6 @@ impl<'a> Compiler<'a> {
                 if self.kind == DeclarationKind::Record && kind != DeclarationKind::Record {
                     return Err(format!("record `{owner}` cannot embed model type `{name}`"));
                 }
-                if kind == DeclarationKind::Primitive
-                    && AlgebraicType::spec_primitive_named(name).is_none()
-                {
-                    return Err(format!(
-                        "variant `{owner}::{variant}` holds the Click library primitive type `{name}`, which a `spec enum` field cannot hold yet"
-                    ));
-                }
                 if arity != arguments.len() {
                     return Err(format!(
                         "algebraic datatype `{name}` expects {arity} type argument(s), got {} in variant `{owner}::{variant}`",
@@ -277,17 +276,21 @@ impl<'a> Compiler<'a> {
                 }
                 // An application without a free slot can be shared unchanged
                 // by every instance of the declaration.
-                if let Some(fixed) = children
+                let fixed = children
                     .iter()
                     .map(|&i| match &self.nodes[i] {
-                        Operation::Fixed(ty) => Some(ty.clone()),
+                        Operation::Fixed(ty)
+                        | Operation::Apply {
+                            fixed: Some(ty), ..
+                        } => Some(ty.clone()),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()
-                {
-                    Operation::Fixed(Value::application(name.to_owned(), fixed))
-                } else {
-                    Operation::Apply(name.to_owned(), children)
+                    .map(|args| Value::application(name.to_owned(), args));
+                Operation::Apply {
+                    name: name.to_owned(),
+                    children,
+                    fixed,
                 }
             }
         };
@@ -561,6 +564,7 @@ impl DatatypeDeclarations {
 
         let mut pending = vec![root.clone()];
         let mut instances = BTreeMap::new();
+        let mut primitives = BTreeMap::new();
         let mut classes = BTreeMap::new();
         while let Some(app) = pending.pop() {
             let value = Value::Application(app.clone());
@@ -570,10 +574,12 @@ impl DatatypeDeclarations {
             }
             let declaration = &self.declarations[app.name()];
             let Some(variants) = &declaration.variants else {
-                return Err(format!(
-                    "the Click library primitive type `{}` cannot be the type of a datatype's field yet",
-                    app.name()
-                ));
+                // Substitution may put a checked opaque application in a
+                // payload slot. Retain its identity without expanding it.
+                primitives
+                    .entry(value)
+                    .or_insert_with(|| AlgebraicType::primitive(app).schemas);
+                continue;
             };
             let values = declaration.substitute(app.arguments())?;
             let constructors = variants
@@ -604,7 +610,7 @@ impl DatatypeDeclarations {
             instances.insert(value, constructors);
         }
         let key = Value::Application(root.clone());
-        AlgebraicSchemas::instantiate(instances, classes)
+        AlgebraicSchemas::instantiate(instances, classes, primitives)
             .get(&key)
             .and_then(|scope| scope.resolve(&key))
             .ok_or_else(|| {
@@ -621,7 +627,10 @@ impl Declaration {
         for node in &self.nodes {
             record_deterministic_work(1);
             let value = match node {
-                Operation::Fixed(value) => value.clone(),
+                Operation::Fixed(value)
+                | Operation::Apply {
+                    fixed: Some(value), ..
+                } => value.clone(),
                 Operation::Argument(i) => arguments[*i].clone(),
                 Operation::Declarator { parameter, ty } => {
                     let element = match &arguments[*parameter] {
@@ -643,7 +652,11 @@ impl Declaration {
                     };
                     Value::Program(ty.map_leaf(|_| element))
                 }
-                Operation::Apply(name, children) => Value::application(
+                Operation::Apply {
+                    name,
+                    children,
+                    fixed: None,
+                } => Value::application(
                     name.clone(),
                     children.iter().map(|&i| values[i].clone()).collect(),
                 ),
@@ -986,10 +999,11 @@ mod tests {
     #[test]
     fn a_selected_primitive_retains_its_checked_application() {
         let parameters = ["T".to_owned()];
-        let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration::<Field>::primitive(
-            "Opaque",
-            &parameters,
-        )])
+        let fields = [Field::Name("T")];
+        let environment = DatatypeDeclarations::new(vec![
+            DatatypeDeclaration::primitive("Opaque", &parameters),
+            DatatypeDeclaration::model("Wrapper", &parameters, vec![("Hold", &fields)]),
+        ])
         .unwrap();
         assert!(environment.instantiate("Opaque", &[]).is_err());
         let value = environment
@@ -999,6 +1013,47 @@ mod tests {
         assert_eq!(application.name(), "Opaque");
         assert_eq!(application.arguments(), [Value::Integer]);
         assert!(value.is_rigid() && value.variants().is_empty());
+        let wrapper = environment
+            .instantiate("Wrapper", &[value.value_type()])
+            .unwrap();
+        let field = &wrapper.variant("Hold").unwrap().fields[0];
+        let nested = wrapper.resolve_nested_type(field).unwrap();
+        assert_eq!(nested, value);
+        assert!(nested.is_rigid() && nested.variants().is_empty());
+        let other = Value::application("Opaque".into(), vec![Value::Program(ProgramType::UInt32)]);
+        assert!(wrapper.resolve_nested_type(&other).is_none());
+        assert_eq!(environment.packable_parameters("Wrapper", 1).unwrap(), &[0]);
+        assert!(environment.packable_parameters("Opaque", 1).is_err());
+        for name in ["Opaque", "Unknown"] {
+            assert!(
+                environment
+                    .instantiate("Wrapper", &[Value::application(name.into(), vec![])])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn closed_fields_keep_their_packability_dependencies() {
+        let parameters = ["T".to_owned()];
+        let field = [Field::Name("T")];
+        let payload = [Field::App("Opaque", vec![Field::Integer])];
+        let stored = [Field::App("Store", vec![Field::App("Batch", vec![])])];
+        let phantom = [Field::App("Ignore", payload.to_vec())];
+        let env = DatatypeDeclarations::new(vec![
+            DatatypeDeclaration::primitive("Opaque", &parameters),
+            DatatypeDeclaration::model("Batch", &[], vec![("Of", &payload)]),
+            DatatypeDeclaration::model("Store", &parameters, vec![("Hold", &field)]),
+            DatatypeDeclaration::model("Ignore", &parameters, vec![("Nothing", &[])]),
+            DatatypeDeclaration::model("Nested", &[], vec![("Stored", &stored)]),
+            DatatypeDeclaration::model("Phantom", &[], vec![("Marker", &phantom)]),
+        ])
+        .unwrap();
+        for name in ["Batch", "Nested"] {
+            assert!(env.instantiate(name, &[]).is_ok());
+            assert!(env.packable_parameters(name, 0).is_err());
+        }
+        assert!(env.packable_parameters("Phantom", 0).unwrap().is_empty());
     }
 
     mod scaling_tests {

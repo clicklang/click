@@ -191,6 +191,14 @@ Owned memory resources are linear across function calls. `owns` transfers the
 resource to the callee and returns it; `consumes` transfers it without returning
 it. The caller cannot use a consumed resource afterward.
 
+An assumed interface can use
+[`moves_in` and `moves_out`](../reference/language/index.md#read-and-write-resources)
+to transfer a declared owner with its contents intact. The checked input
+partition still spends that owner. The move excludes its memory from the
+call's writes and keeps its allocations live, even when the new owner
+hides them. An intact output grants ordinary ownership without forgetting
+the data on return. Other inputs and outputs keep their ordinary effects.
+
 This is the main difference between an owned resource fact and an ordinary
 proposition. Ordinary facts can be used repeatedly. An owned resource can be
 transferred.

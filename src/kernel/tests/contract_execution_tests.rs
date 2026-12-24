@@ -819,6 +819,30 @@ fn local_declaration_allocates_stack_object_for_address_of() {
 }
 
 #[test]
+fn only_addressed_fixed_width_datatypes_get_parameter_cells() {
+    use crate::kernel::{AlgebraicType, TypeApplication, TypeParameterName};
+    let fixed = AlgebraicType::primitive(TypeApplication::new("Container".into(), vec![]));
+    let abstract_type = AlgebraicType::parameter("T".into());
+    for (ty, stored) in [(fixed, true), (abstract_type, false)] {
+        let ty = ProgramType::Parameter(TypeParameterName::of(&ty));
+        let function = program_function(
+            ProgramType::Void,
+            "borrow",
+            vec![program_parameter("v", ty), program_parameter("other", ty)],
+            program_seq(
+                program_declare("p", ty.ptr()),
+                program_assign("p", crate::kernel::program_expression::addr_of("v")),
+            ),
+        );
+        let mut parameters = function.stored_scalar_parameters();
+        if stored {
+            assert!(parameters.next().unwrap().binding_name().is_named("v"));
+        }
+        assert!(parameters.next().is_none());
+    }
+}
+
+#[test]
 fn addressable_parameter_gets_a_fresh_callee_stack_slot() {
     let function = program_function(
         ProgramType::Int32,
