@@ -6,24 +6,28 @@
       "lock": {
         "envelope": 1,
         "frontend": {
-          "identity": "bb443f729df522d444c489e66f19ce3b88943ec780cc3a992e2ce7a40957556c",
+          "identity": "f05741721185af4fd7c0a3de38c4d1c6c289652eff909c4b7a2d8a99d0e050a8",
           "name": "charon"
         },
         "rust": {
-          "charon_driver": "645ab4b0456083642cafa05da8b1d58aca0c6d3349c2b7921b0820cbb465fb72",
-          "exporter": "c6cc5acf5bb7e4d4bb6bef5265639d1b05b0138e3072767825cc2aa62a5040e4",
-          "schema": 8,
-          "semantic_profile": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb\n923c95cdf5ba65cea505aa2ea829f578e1506ed8\nflat-record-drop-v1\nunsigned-from-v2\ncompact-uniform-scalar-array-v1\nbyte-slice-metadata-v1\nshared-byte-chunks-exact-v1\nnested-natural-while-v1\nbyte-array-unsize-v1\nunsigned-checksum-operators-v1\nborrowed-scalar-array-fields-v1\ncompact-uniform-array-regions-v1,compact-scalar-array-snapshots-v1\nshared-scalar-array-iteration-v1\nresolved-source-assignment-operators-v1\nshared-scalar-slice-length-v1\nlocal-scalar-array-reference-assignment-v1\nexternal-scalar-array-snapshot-v1\nsplit-shared-slice-while-header-v1\nshared-scalar-slice-into-iteration-v1\nshared-byte-split-at-pair-v1\nborrowed-iterator-forwarding-v1\nstable-extraction-output-metadata-v1\nrustc-checked-local-references-v1\ncompositional-pointee-types-v1",
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cb500cb9b084542e0d034cde8112f921611fad8feaac4d84490631925567d737"
+          },
+          "schema": 9,
           "source": "6cf13f1855c91a2d15b4fbcb2c30e5c80a209643f97947062d7b174bbcf82fab"
         },
         "sources": {
           "borrow.rs": {
             "artifact": {
-              "bytes": 32411,
+              "bytes": 32404,
               "path": ".click/captures/borrow/borrow.rs.ullbc",
-              "sha256": "c23a1e21ed917a0a9da46edcc337dc0863c37bdb1aff83d5d19bd5f34af25cfd"
+              "sha256": "d1ee2925f0601f36db1f54bc176c2a71e4f74f3d0224766513df85bb64a4cc4b"
             },
-            "identity": "e9258f84a6c0c06f3fbc641efce4385a8bf57c10b7e555012ed87babc31fa035",
+            "identity": "6236c114f161c2faf840d567191ef5ad4fa92cd8776576953081a66b412fe83e",
             "inputs": {
               "borrow.rs": "6cf13f1855c91a2d15b4fbcb2c30e5c80a209643f97947062d7b174bbcf82fab"
             }
