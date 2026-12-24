@@ -2124,3 +2124,4 @@ generated in resource bodies. Speed not measured.
 - 21:48 (real): #7710 with full rule = +1,664/-249 (rule +137/-16), NAMES ALSO REFUSED (I had told the user names work), viewable too; asked user again. #7906 head cdf60559.
 - 21:50 (real): check-in; next ~22:45.
 - 21:52 (real): opened draft #7907 (295) v114; lanes 11,19,1,3,24 on edc5ed91.
+- 21:52 (real): lane 11: Rust suite on a9274537 clean (555/566, 11 failures all among master 110ffca7 17; 6 now pass incl five adler2 tools_recheck -> tell lane 8). Row 319 false program + true twin in lane 11 message 21:52. #7902 remaining: lane 21 gate/rbtree/sweep, 26 count, 19 timing, 5, 24.
