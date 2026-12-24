@@ -6376,12 +6376,7 @@ fn charon_owned_option_methods_expand_and_replay() {
     let source = format!("verifying \"slot.rs\";\n{contract}\n}}\n");
     let p = Project::from_fixture("design/charon-trial/owned-options");
     fs::write(p.root.join("borrow.click"), &source).unwrap();
-    verify_and_replay_rust_contract_at(
-        &source,
-        &p.prepared().unwrap(),
-        "fn ‸owned_options::unbox_some",
-        "\n} ‸by {",
-    );
+    verify_and_replay_rust_contract_at(&source, &p.prepared().unwrap(), "};\n‸}", "\n} ‸by {");
 }
 
 #[cfg(not(feature = "fast-gate"))]
@@ -6439,8 +6434,6 @@ fn verify_and_replay_rust_contract_at(
     site: &str,
     expanded_site: &str,
 ) {
-    let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
-        .unwrap_or_else(|error| panic!("{}", error.report()));
     let claim = claims::claim_prepared(source, prepared, site);
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(source, prepared, &claim)
@@ -6453,6 +6446,10 @@ fn verify_and_replay_rust_contract_at(
     );
     let claim = claims::claim_prepared(&expanded, prepared, expanded_site);
     let (line, column) = claims::position(&expanded, expanded_site);
+    // Claim discovery and expansion use their own kernel state. Retain
+    // the original contracts only after those operations have finished.
+    let (session, _) = ProgramVerificationSession::new_program_prepared(source, prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
     click::surface::without_proof_search_for_claim(&claim, || {
         session
             .verify_at_prepared(&expanded, line, column)
