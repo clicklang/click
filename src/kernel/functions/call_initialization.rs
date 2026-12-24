@@ -254,13 +254,8 @@ fn check_range_initialization(
     }
 }
 
-/// The longest range of bounded length whose bytes are asked about one by one.
-const BOUNDED_RANGE_BYTE_LIMIT: i64 = 64;
-
 /// A length known only at the call, whose ends the facts bound: the longest
-/// range they allow passes, as a call of that constant length would, or each
-/// of its bytes does. Some bytes may be written and others held apart from the
-/// unwritten ones, which no one question covers.
+/// range they allow passes, as a call of that constant length would.
 fn bounded_range_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
@@ -272,35 +267,33 @@ fn bounded_range_is_initialized(
     let Some((first, end)) = super::unwritten_overlap::byte_bounds(range, assumptions) else {
         return false;
     };
-    let passes = |at: i64, bytes: i64| {
-        // A range's bounds are signed 32-bit indices.
-        let Some(bytes) = i32::try_from(bytes)
-            .ok()
-            .and_then(|bytes| u32::try_from(bytes).ok())
-        else {
-            return false;
-        };
-        let offset = AddressOffset::add(range.base().offset.clone(), AddressOffset::constant(at));
-        let (zero, bytes) = (
-            KernelTerm::int32_literal(0),
-            KernelTerm::int32_literal(bytes),
-        );
-        let part =
-            MemoryRange::new_with_element_width(range.base().with_offset(offset), &zero, &bytes, 1);
-        check_range_initialization(
-            memory,
-            point,
-            &part,
-            None,
-            caller,
-            assumptions,
-            check_whole_span,
-        )
-    };
     let length = end.saturating_sub(first);
-    length <= 0
-        || passes(first, length)
-        || (2..=BOUNDED_RANGE_BYTE_LIMIT).contains(&length) && (first..end).all(|at| passes(at, 1))
+    if length <= 0 {
+        return true;
+    }
+    // A range's bounds are signed 32-bit indices.
+    let Some(length) = i32::try_from(length)
+        .ok()
+        .and_then(|length| u32::try_from(length).ok())
+    else {
+        return false;
+    };
+    let offset = AddressOffset::add(range.base().offset.clone(), AddressOffset::constant(first));
+    let longest = MemoryRange::new_with_element_width(
+        range.base().with_offset(offset),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(length),
+        1,
+    );
+    check_range_initialization(
+        memory,
+        point,
+        &longest,
+        None,
+        caller,
+        assumptions,
+        check_whole_span,
+    )
 }
 
 /// The bytes written, or each `width`-byte element of them written or
