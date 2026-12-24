@@ -515,43 +515,69 @@ fn load_imported_captures(
 
 fn with_c_project_profile(project: ClickProject, sidecar: &Path) -> Result<ClickProject, String> {
     let directory = sidecar.parent().expect("a canonical sidecar has a parent");
-    let profile = match crate::project::Project::root_of(directory)? {
-        Some(project_root) => read_c_project_profile(&project_root, &project_root)?,
-        None => None,
-    };
-    Ok(match profile {
+    Ok(match c_project_profile(directory)? {
         Some(profile) => project.with_c_profile(profile),
         None => project,
     })
 }
 
+fn c_project_profile(directory: &Path) -> Result<Option<CProjectProfile>, String> {
+    match crate::project::Project::root_of(directory)? {
+        Some(project_root) => read_c_project_profile(&project_root, &project_root),
+        None => Ok(None),
+    }
+}
+
 /// Refuses an import that is proved for another target than the entry's. The
 /// target decides the sign of `char` and the size of `long`, so the same text
-/// states something else there.
+/// states something else there. Each module's text is read once: the modules
+/// of one project agree on the target, so a module verified by itself has it
+/// when any module it reaches declares it.
 fn check_imported_targets(root: &Path, project: &ClickProject) -> Result<(), String> {
-    let target = |project: &ClickProject| {
-        crate::surface::selected_project_c_target(project).map_err(|error| error.report())
-    };
-    let ours = target(project)?;
+    let ours =
+        crate::surface::selected_project_c_target(project).map_err(|error| error.report())?;
+    let mut declared = std::collections::BTreeSet::new();
+    for module in project.modules() {
+        let target = (module.declared_c_target()).map_err(|error| error.report())?;
+        if target.is_some() {
+            declared.insert(module.identity());
+        }
+    }
+    let mut importers = BTreeMap::<&str, Vec<&str>>::new();
+    for module in project.modules() {
+        for import in module.imports() {
+            (importers.entry(import).or_default()).push(module.identity());
+        }
+    }
+    let mut pending = declared.iter().copied().collect::<Vec<_>>();
+    while let Some(module) = pending.pop() {
+        for importer in importers.get(module).into_iter().flatten() {
+            crate::instrumentation::record_deterministic_work(1);
+            if declared.insert(importer) {
+                pending.push(importer);
+            }
+        }
+    }
+    let mut configured = BTreeMap::new();
     for module in project.modules() {
         if module.identity() == project.entry() {
             continue;
         }
-        // The module as the entry of its own verification.
-        let mut reached = std::collections::BTreeSet::from([module.identity()]);
-        let mut pending = vec![module];
-        while let Some(module) = pending.pop() {
-            for import in module.imports() {
-                if reached.insert(import) {
-                    pending.extend(project.modules().iter().find(|m| m.identity() == import));
-                }
+        let sidecar = root.join(module.identity());
+        let directory = sidecar.parent().expect("a module has a parent");
+        let configured = match configured.get(directory) {
+            Some(configured) => *configured,
+            None => {
+                let profile = c_project_profile(directory)?.and_then(|profile| profile.target);
+                configured.insert(directory.to_owned(), profile);
+                profile
             }
-        }
-        let modules = (project.modules().iter())
-            .filter(|module| reached.contains(module.identity()))
-            .cloned();
-        let own = ClickProject::new(module.identity(), modules);
-        let theirs = target(&with_c_project_profile(own, &root.join(module.identity()))?)?;
+        };
+        let theirs = configured.unwrap_or(if declared.contains(module.identity()) {
+            ours
+        } else {
+            crate::languages::c::target::CTarget::SUPPORTED
+        });
         if theirs != ours {
             return Err(format!(
                 "`{}` is verified for the C target `{}`, so `{}`, which is verified for `{}`, cannot import it",
@@ -582,10 +608,10 @@ fn read_imported_c_sources(
         if module.identity() == project.entry() || unit_projects.contains_key(module.identity()) {
             continue;
         }
-        for source in verifying_source_paths(module.source()).unwrap_or_default() {
+        for source in module.verifying_source_paths().unwrap_or_default() {
             roots.insert(crate::surface::project_relative_source(
                 module.identity(),
-                &source,
+                source,
             ));
         }
     }
@@ -1751,3 +1777,8 @@ pub fn looks_like_mdtest(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("scaling_tests/inputs.rs");
+}

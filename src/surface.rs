@@ -1002,8 +1002,15 @@ impl std::fmt::Display for DeclarationIdentity {
     }
 }
 
+/// What a module's text selects before any C source is read.
+#[derive(Debug)]
+struct ModuleDirectives {
+    c_target: Option<crate::languages::c::target::CTarget>,
+    verifying: Vec<String>,
+}
+
 /// One canonical source file in a resolved local specification graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ClickModuleSource {
     identity: String,
     source: String,
@@ -1012,7 +1019,31 @@ pub struct ClickModuleSource {
     /// and the lines before the ```click block body for an mdtest.
     /// Diagnostics add it so they name the line a person edits.
     line_offset: usize,
+    /// Read from `source` on first use, once for every clone.
+    directives: std::sync::Arc<std::sync::OnceLock<ModuleDirectives>>,
 }
+
+impl PartialEq for ClickModuleSource {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            identity,
+            source,
+            imports,
+            line_offset,
+            // Determined by `source`.
+            directives: _,
+        } = self;
+        (identity, source, imports, line_offset)
+            == (
+                &other.identity,
+                &other.source,
+                &other.imports,
+                &other.line_offset,
+            )
+    }
+}
+
+impl Eq for ClickModuleSource {}
 
 impl ClickModuleSource {
     pub fn new(
@@ -1025,7 +1056,28 @@ impl ClickModuleSource {
             source: source.into(),
             imports: imports.into_iter().collect(),
             line_offset: 0,
+            directives: Default::default(),
         }
+    }
+
+    fn directives(&self) -> Result<&ModuleDirectives, ClickError> {
+        if let Some(directives) = self.directives.get() {
+            return Ok(directives);
+        }
+        let directives = expansion::module_directives(&self.source)?;
+        Ok(self.directives.get_or_init(|| directives))
+    }
+
+    /// The C target the module's own text selects.
+    pub fn declared_c_target(
+        &self,
+    ) -> Result<Option<crate::languages::c::target::CTarget>, ClickError> {
+        Ok(self.directives()?.c_target)
+    }
+
+    /// The paths of the module's `verifying` clauses, as it writes them.
+    pub fn verifying_source_paths(&self) -> Result<&[String], ClickError> {
+        Ok(&self.directives()?.verifying)
     }
 
     pub fn identity(&self) -> &str {
@@ -1179,6 +1231,7 @@ impl ClickProject {
             .find(|module| module.identity == rewritten.entry)
         {
             entry.source = source;
+            entry.directives = Default::default();
         }
         rewritten
     }

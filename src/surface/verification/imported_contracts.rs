@@ -99,7 +99,7 @@ pub(super) fn check(
         if let Err(reason) = same {
             let name = crate::languages::display_source_names(name);
             return Err(ClickError::new(format!(
-                "the contract of `{name}` imported from `{}` was not proved for the definition in `{source}`: {reason}; verify `{name}` here instead of importing its contract, or define it once in a file both sources include",
+                "the contract of `{name}` imported from `{}` was not proved for the definition in `{source}`: {reason}; define `{name}` once in a file both sources include, or import a sidecar without this contract",
                 origin.module
             ))
             .with_proof_refusal(ProofRefusal::Contract));
