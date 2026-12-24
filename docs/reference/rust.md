@@ -938,7 +938,10 @@ with an abstract type, and the sidecar writes them so, `impl<T>
 generic_impls::Keep<T> for generic_impls::Echo { ... }` and `fn
 generic_impls::pick<U: Copy>(...)`. A value of `T` is passed, returned,
 held in a local and compared with `==` and `!=`; the body is proved once,
-and the implementation refines the generic block's interface. A call at
+and the implementation refines the generic block's interface. A head writes
+`T: Copy` only where the Rust source bounds `T` so: a value of a `Copy`
+parameter owns nothing, so an invented bound would drop what `T(x)` holds, and
+it is refused. A call at
 scalar types, `echo.keep(x)` with `x: i32`, calls the instance
 `<generic_impls::Echo as generic_impls::Keep<i32>>::keep`, which the import
 declares and whose contract is the generic function's at those types: a
