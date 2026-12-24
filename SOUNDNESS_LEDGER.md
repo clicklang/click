@@ -415,6 +415,7 @@ local libc++ copy, which is not included.
 | 309 | 11 | SEVERE, new with the user's #7869: `ensures forall (v: T) { v == old(v) }` is proved for a generic function and read at `T = Box<u32>` as 'no box changed'; safe Rust, no `extern`; claims 5, rustc -O returns 0; `soundness-repro/309` | an opaque payload makes `old(v)` trivial at `T`; at an owning type it includes the contents | lane 20 prototyping repairs; USER DECIDES (their feature) |
 | 310 | 7 | SEVERE a generic Rust function declared `T: ?Sized` takes `Box<T>` (and `Option<Box<T>>`) as 8 bytes, but a slice or trait-object box has 16, so `(p as (uint64 *))[1] == 1` after `p.n = 1` verifies and is false for T = [u32] | charon.rs gives every box 8 bytes; `?Sized` is accepted at import | lane 7 prototypes refusing `?Sized` |
 | 311 | 7 | SEVERE a generic Rust struct without `#[repr(C)]` is laid out in declaration order, but rustc reorders fields: `M<T> { a: u8, b: Box<T>, c: u8 }` claims byte 16 holds `c`, outside the 16-byte struct | Click computes the layout of generic structs itself | lane 7 proposes a rule |
+| 312 | 11 | SEVERE a sidecar may write `T: Copy` where the Rust has plain `T`; the function then produces `T(x)` for nothing and a caller at `Box<u32>` keeps ownership of a freed box (`owns Box<u32>(k); ensures *k == old(*k)` after k was dropped) | sidecar bounds are never compared with the imported ones | lane 28 fixes; also on master before #7869 |
 
 ## Large findings
 
@@ -1988,3 +1989,4 @@ generated in resource bodies. Speed not measured.
 - 19:03 (real): USER OK on 309's stricter rule (8f76f196): merge once lane 11 finds no bypass and CI, cJSON, json-c, rbtree, Rust pass.
 - 19:05 (real): lane 21 row 301 redraft: 261 lines on the 303 combination, unbuilt; closes lane 24's two + lane 5's; list nodes (p->next) out of scope -> separate row later; folded-return forms are 46/95.
 - 19:05 (real): lane 5: 76febbda full gate clean. Remaining for #7827: Rust (11) + cause of the 20 (24/26).
+- 19:08 (real): row 312 new. 309 HELD again: lane 11's drop-and-reallocate program beats old(*p); lane 20 asked for one rule for all bypasses before coding.
