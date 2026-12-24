@@ -1719,3 +1719,4 @@ generated in resource bodies. Speed not measured.
 - 08:13 (real): lane 28 (local 9c3b2eed, v94; gate rerunning): k6 and k4 refused only with rows 160 AND 72 together; the second to land adds k6 as a must-fail mdtest.
 - 08:15 (real): #7857 (298) 963b337f, auto-merge ON. Row 72: lane 24 attacked lane 17's 3b7ccc30 (loop fix in): all 25 false refused, true kept.
 - 08:18 (real): #7855 (#7797 repair): cJSON 27/27, json-c 8/8, GitHub green: auto-merge ON.
+- 08:21 (real): lane 26 random attack: rework 6db655fe accepts 0 of 4,430 false (2,748 reached the check; #7827 as open accepts 8) and 851 of 1,510 true (668 for #7827; 5 lost, buffer handed back in two pieces). #7827 at 8bdc8098 still has a row 300 form (`d + 2 == out[0] + 2`): NEVER merge that head. #7855 in the queue.
