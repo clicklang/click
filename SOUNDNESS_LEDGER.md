@@ -1898,3 +1898,4 @@ generated in resource bodies. Speed not measured.
 - 16:00 (real): #7827 third known loss (partly filled buffer, byte other than first; master accepted only with an unrelated pp[0..1]); fix after 301. Sixth variable-length shape: own PR v117.
 - 16:03 (real): lane 21 resolved 7827+7865 locally (its question first, lane 5 rule after), unbuilt; placeholder v118.
 - 16:07 (real): part A test commit 69894b6f local (write + touch(struct s*q){} so values are unknown); 115 pushed 578ad02e claude/soundness-05-call-variable-length, sweep+rbtree running; 117 gate queued.
+- 15:51 (real, from the clock): the note times 15:30-16:07 above were estimates and run up to 15 min fast. Lane 11: e5bfc475 closes constant mid-element cases; variable offset (k == 2, z == x + k) still accepted, as on master -> follow-up, listed as still open.
