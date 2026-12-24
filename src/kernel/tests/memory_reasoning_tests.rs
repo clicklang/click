@@ -1702,10 +1702,15 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
             ))),
         });
 
-    assert!(assumptions.ranges_directly_disjoint_from_pointer(
-        &[crate::kernel::test_terms::int32_literal_range(owner, 0, 1)],
-        &data,
-    ));
+    // The facts hold two four-byte elements at `data`, not a third.
+    let written = [crate::kernel::test_terms::int32_literal_range(owner, 0, 1)];
+    for (width, separate) in [(4, true), (8, true), (16, false)] {
+        assert_eq!(
+            assumptions.ranges_directly_disjoint_from_access(&written, &data, width),
+            separate,
+            "{width} bytes at `data`"
+        );
+    }
 }
 
 /// The two polarities of the element length an access occupies in a range's
@@ -1757,9 +1762,62 @@ fn constant_field_offset_is_disjoint_from_earlier_constant_range() {
     let first_field = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let third_field = base.offset_by_int32_root(int32_literal(2));
 
-    assert!(
-        PureFactContext::new().ranges_proven_disjoint_from_pointer(&[first_field], &third_field)
+    assert!(PureFactContext::new().ranges_proven_disjoint_from_access(
+        &[first_field],
+        &third_field,
+        4
+    ));
+}
+
+/// Byte 3 of an object lies after its address and inside its first four
+/// bytes: only an access that ends before the byte is separate from it. The
+/// position rule and a true separation of the object's other bytes both see
+/// the first byte alone, so each must place the whole access.
+#[test]
+fn a_range_after_an_address_is_separate_only_from_the_bytes_before_it() {
+    let object = Address::new(
+        AddressBase::ExternalArgument,
+        scale_int32(int32_var(Variable(101)), 4),
     );
+    let bytes = |start, end| {
+        crate::kernel::test_terms::int32_width_range(
+            object.clone(),
+            int32_literal(start),
+            int32_literal(end),
+            1,
+        )
+    };
+    let shifted = crate::kernel::test_terms::int32_width_range(
+        object.offset_by_bytes(3),
+        int32_literal(0),
+        int32_literal(1),
+        1,
+    );
+    let first_byte_apart =
+        PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(bytes(0, 1))),
+            right: Box::new(Resource::Memory(shifted.clone())),
+        });
+    for assumptions in [PureFactContext::new(), first_byte_apart] {
+        for (width, separate) in [(1, true), (4, false), (8, false)] {
+            let written = std::slice::from_ref(&shifted);
+            assert_eq!(
+                assumptions.ranges_proven_disjoint_from_access(written, &object, width),
+                separate,
+                "{width} bytes at byte 0 against byte 3"
+            );
+            assert!(
+                separate
+                    || !assumptions.ranges_directly_disjoint_from_access(written, &object, width),
+                "{width} bytes at byte 0 against byte 3, directly"
+            );
+        }
+        assert!(assumptions.ranges_proven_disjoint_from_access(
+            std::slice::from_ref(&shifted),
+            &object.offset_by_bytes(4),
+            4,
+        ));
+    }
 }
 
 #[test]
