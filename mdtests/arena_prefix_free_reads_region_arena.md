@@ -13,9 +13,9 @@ makes.
 
 The publication is read authority only. The region stays folded at entry, and
 the proof moves its cells into the state with an explicit `unfold`, exactly as
-it moves the live count's. The live count is unfolded first because it owns
-`&arena->data`, the cell the region's range `region->arena->data[start..end]`
-loads its base from. The shape is the one the arena example's `arena_free`
+it moves the live count's. The live count owns `arena->data`, so the region may
+not load that pointer itself: its field `data` holds it, and the contract states
+that the two agree. The shape is the one the arena example's `arena_free`
 needed in its earlier prefix model, and the per-cell `arena_free` names
 `arena_state(region->arena)` beside `arena_region(region)` the same way; the
 C here keeps only the live-count decrement so the fixture isolates contract
@@ -56,8 +56,9 @@ resource arena_live_count(arena: struct arena*) {
 resource arena_prefix_region(region: struct region*) {
     field start: int32;
     field end: int32;
+    field data: int32*;
     owns *region;
-    owns region->arena->data[start..end];
+    owns data[start..end];
     fact region->start == start;
     fact region->end == end;
     fact 0 <= start;
@@ -69,6 +70,7 @@ verifying "arena_prefix_free_reads_region_arena.c";
 void arena_release(struct region* region) {
     consumes freed: arena_prefix_region(region);
     consumes before: arena_live_count(region->arena);
+    requires freed.data == region->arena->data;
     requires 1 <= before.live;
     produces *region;
     produces region->arena->data[region->start..region->end];
@@ -77,7 +79,8 @@ void arena_release(struct region* region) {
     ensures after.live == old(before.live) - 1;
 } by {
     let { live: n } = unfold(before);
-    let { start: s, end: e } = unfold(freed);
+    let { start: s, end: e, data: d } = unfold(freed);
+    have region->arena->data == d;
     have separate(memory(*region), memory(region->arena->live_regions));
     have region->arena->data == old(region->arena->data);
     have defined(region->arena) by { close(); }

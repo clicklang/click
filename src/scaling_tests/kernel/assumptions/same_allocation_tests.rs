@@ -65,3 +65,48 @@ fn same_allocation_decision_through_a_chain_is_near_linear() {
         assert!(pair[1].0 <= pair[0].0 * 4 + 64, "{costs:?}");
     }
 }
+
+/// The fact names one end of a chain of equal pointers. The other end is in
+/// the same allocation whichever was stated first, at the cost of one lookup.
+#[test]
+fn an_equal_pointer_is_in_the_stated_allocation_without_a_walk() {
+    let equal = |left: u64, right: u64| {
+        let value = |variable| {
+            Term::ProgramValue(ProgramValue::Pointer(parameter_pointer(variable)).into())
+        };
+        Proposition::Equal(value(left), value(right))
+    };
+    for fact_first in [true, false] {
+        let costs = [8_u64, 32, 128, 512].map(|length| {
+            let fact = same_allocation(84_000, 85_000);
+            let mut context = PureFactContext::new();
+            if fact_first {
+                context = context.assume_proposition(fact.clone());
+            }
+            for index in 0..length {
+                context = context.assume_proposition(equal(84_001 + index, 84_000 + index));
+            }
+            let end = parameter_pointer(84_000 + length);
+            assert_eq!(
+                context.allocation_known_nonnull(end.provenance()),
+                fact_first
+            );
+            if !fact_first {
+                context = context.assume_proposition(fact);
+            }
+            let ((known, work), map_work) = crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    context.allocation_known_nonnull(end.provenance())
+                })
+            });
+            assert!(known, "length {length}, fact first: {fact_first}");
+            assert!(!context.allocation_known_nonnull(parameter_pointer(86_000).provenance()));
+            (work, map_work)
+        });
+        eprintln!("equal pointer nonnull costs: {costs:?}");
+        for pair in costs.windows(2) {
+            assert_eq!(pair[1].0, pair[0].0, "{costs:?}");
+            assert!(pair[1].1 <= pair[0].1 * 2 + 8, "{costs:?}");
+        }
+    }
+}
