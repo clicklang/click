@@ -372,11 +372,22 @@ pub fn held_range_is_written(
     if range.is_empty_under(assumptions) {
         return true;
     }
-    state
-        .resources()
-        .memory_ranges_with_base(range.base())
-        .filter_map(MemoryRange::written_part)
-        .any(|part| written_part_reaches(state, &part, range, assumptions))
+    let reached_from = |range: &MemoryRange| {
+        state
+            .resources()
+            .memory_ranges_with_base(range.base())
+            .filter_map(MemoryRange::written_part)
+            .any(|part| written_part_reaches(state, &part, range, assumptions))
+    };
+    // The clause may name the bytes through a cell holding their base. Only
+    // the one address the facts equate with it is tried.
+    reached_from(range)
+        || assumptions
+            .unique_exact_pointer_alias(range.base())
+            .is_some_and(|base| {
+                let [start, end] = range.stored_bounds();
+                reached_from(&range.with_stored_bounds(base.clone(), start.clone(), end.clone()))
+            })
 }
 
 /// Whether a fact states every element of `range` defined at this state: one

@@ -4593,6 +4593,15 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
+    /// The one address stated equal to `pointer`, by a keyed get.
+    pub(in crate::kernel) fn unique_exact_pointer_alias(
+        &self,
+        pointer: &Address,
+    ) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.unique_exact_pointer_alias(pointer)
+    }
+
     pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }
