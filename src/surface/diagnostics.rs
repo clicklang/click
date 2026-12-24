@@ -9508,9 +9508,12 @@ pub(super) fn describe_code_region_ref(region: &CodeRegionRef) -> String {
                 SourcePathStep::Loop(index) => format!("loop({index})"),
                 SourcePathStep::Region(index) => format!("region({index})"),
                 SourcePathStep::Call(function, index) => {
-                    let path = rust_spelling()
-                        .then(|| crate::languages::rust::names::rust_display_name(function))
-                        .flatten();
+                    // A path that omits part of the name reads back as another
+                    // function, so such a selector keeps the exact name.
+                    let path = (rust_spelling()
+                        && crate::languages::rust::names::call_path_is_whole(function))
+                    .then(|| crate::languages::rust::names::rust_display_name(function))
+                    .flatten();
                     format!("call({}, {index})", path.as_deref().unwrap_or(function))
                 }
                 SourcePathStep::AnyCall(index) => format!("call({index})"),

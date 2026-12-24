@@ -5315,6 +5315,7 @@ impl parser::ProgramLayouts {
                 .map(|(name, instance)| (name.clone(), instance.value_type))
                 .collect(),
             rust_enums: execution.rust_enums.clone(),
+            rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
             rust_binding_conversions: std::sync::Arc::new(
                 execution.rust_binding_conversions.clone(),

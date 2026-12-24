@@ -285,6 +285,7 @@ mod tests {
                 external: true,
                 captures: 0,
                 implements: None,
+                copy_parameters: Default::default(),
                 instance_of: None,
                 core_method: Some("click::rust::u32::checked_add".into()),
                 span,
