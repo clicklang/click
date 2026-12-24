@@ -2928,9 +2928,15 @@ fn apply_pointer_object_nonnull_guard(
     if pointer_has_object_provenance_evidence(state, pointer.address(), assumptions, &facts)
         || assumptions.allocation_known_nonnull(pointer.provenance())
     {
+        // The evidence settles the fact, so a later requirement of this
+        // operation does not owe it again.
         let mut facts = facts;
-        if add_condition_path_fact(&mut facts, assumptions, is_null, false).is_none() {
-            return Vec::new();
+        match decide_stored_with_facts(assumptions, &facts, &is_null) {
+            Some(true) => return Vec::new(),
+            Some(false) => {}
+            None => facts.push(ExecutionPureFact::certified(Proposition::condition_is(
+                is_null, false,
+            ))),
         }
         return apply(facts, obligations);
     }
