@@ -1704,3 +1704,4 @@ generated in resource bodies. Speed not measured.
 - 07:38 (real): row 62 trial merged head ca7b7a3b (master f0e9bf2e): gate and clippy pass; cJSON left. #7861 green, waits for #7842.
 - 07:40 (real): row 72 depends on row 160 (k6.click). Order: 160, then 72.
 - 07:42 (real): lane 16 head a5240108 (4dfeb2c3 + unit test; PR text adds a test line): mixed-width branch attacked, holds. Left: cJSON (building), Rust tests (lane 11), user yes.
+- 07:44 (real): #7827 rework PUSHED 6db655fe (`claude/soundness-05-apart-by-separation`): +261/-83 (6 files), 13 mdtests + scaling, no known loss, 1 kernel fixture change needs the user; attack lanes 21 + 26, cJSON, json-c queued; needs version 93, master merge, clippy, timing. Versions: 91 row 62, 92 row 302, 93 #7827.
