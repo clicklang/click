@@ -1559,3 +1559,4 @@ generated in resource bodies. Speed not measured.
 - 03:05: INVARIANT (lanes 13, 24, 5): `memcpy` from a possibly unwritten source is accepted only into a local or heap block the function itself sees, never a parameter. Callers and struct copies rely on it; any relaxation, or a `memmove` contract allowing an unwritten source, is unsound. Must-fails coming with 46/95.
 - 03:06: #7812 repair: json-c 8/8 pass; only cJSON (lane 1) left. Row 290 written locally (464ca232c6), 43 lines, rbtree 15/15; json-c with lane 19.
 - 03:09: count is now 287 found.
+- 03:15: row 281: a third false claim needs NO cast (`(&s.n)[-1] == old((&s.n)[-1])` after writing an `Option<u64>` field; accepted on 6c60ef04): no stopgap by refusing casts. Lane 7 told to build the real-size trial, no merge.
