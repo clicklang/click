@@ -1999,3 +1999,4 @@ generated in resource bodies. Speed not measured.
 - 19:16 (real): row 313 new (lane 3), on master and on row 72's branch. Row 72 still goes in as approved, naming this as open.
 - 19:15 (real): CONFIRMED by lane 26: #7880 (merged today) lets 2 previously refused + 4 previously crashing false programs through (row 301 family, already open, 69 others). Repair = 301's clearing of records, or revert 5 lines. Lane 26 tests 8ce47501+7b50bc24; then ask user.
 - 19:16 (real): #7710 8fdab2fb gate+clippy+2,321 scaling ok; audits/attacks/Rust left. It does NOT fix 313.
+- 19:16 (real): Rust OK for 76febbda + 8fdab2fb (560/568, master's 8). #7710 only lacks lane 14's audits + attacks. Lane 11 now on 58ac2076 (309) and ea46b27f (303).
