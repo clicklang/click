@@ -34,5 +34,5 @@ int32 f() {
 ```
 
 ```expect
-fail: `close()` failed for
+fail: could not establish `p != (("f.c"::f.local(0).storage(implicit) as (uint8 *)) as (int32 *))`
 ```
