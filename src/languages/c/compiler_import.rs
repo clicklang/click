@@ -198,6 +198,9 @@ struct LockedSource {
     /// the SHA-256 of the text it read.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     click_headers: BTreeMap<String, String>,
+    /// The headers `__has_include` was told do not exist.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    absent_headers: BTreeSet<String>,
 }
 
 /// A C unit's section of its project lock entry: what the envelope's common
@@ -235,6 +238,9 @@ struct SectionSource {
     unit_dependencies: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     click_headers: BTreeMap<String, String>,
+    /// The headers `__has_include` was told do not exist.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    absent_headers: BTreeSet<String>,
 }
 
 const LANGUAGE: &str = "c";
@@ -266,6 +272,7 @@ fn lock_entry(lock: Lock) -> Entry {
             local_dependencies: locked.local_dependencies,
             unit_dependencies: locked.unit_dependencies,
             click_headers: locked.click_headers,
+            absent_headers: locked.absent_headers,
         });
     }
     let section = Section {
@@ -325,6 +332,7 @@ fn entry_lock(entry: &Entry) -> Result<Lock, String> {
             local_dependencies: part.local_dependencies,
             unit_dependencies: part.unit_dependencies,
             click_headers: part.click_headers,
+            absent_headers: part.absent_headers,
         });
     }
     Ok(Lock {
@@ -357,6 +365,7 @@ struct Preprocessed {
     local_dependencies: BTreeMap<String, String>,
     unit_dependencies: BTreeMap<String, String>,
     click_headers: BTreeMap<String, String>,
+    absent_headers: BTreeSet<String>,
     source_sha256: String,
 }
 
@@ -669,6 +678,7 @@ fn build_lock(config: &Config<'_>) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), St
             local_dependencies: result.local_dependencies,
             unit_dependencies: result.unit_dependencies,
             click_headers: result.click_headers,
+            absent_headers: result.absent_headers,
         });
         artifacts.push((resolve_artifact(config, &source.artifact)?, result.artifact));
     }
@@ -824,7 +834,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         context.click_headers,
     )?;
     check_macro_tests(context, source, &args, &dep_path, &click_headers)?;
-    check_header_tests(context, source, &source_path, &dependencies, &args)?;
+    let absent_headers = check_header_tests(context, source, &source_path, &dependencies, &args)?;
     let artifact = rewrite_click_header_markers(output.stdout, context.click_headers)?;
     let source_sha256 = file_digest(&source_path)?;
     let project_root = fs::canonicalize(context.config.config_directory)
@@ -838,6 +848,7 @@ fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed
         artifact,
         dependencies,
         click_headers,
+        absent_headers,
         source_sha256,
     })
 }
@@ -904,20 +915,21 @@ fn check_macro_tests(
     Ok(())
 }
 
-/// Refuses a source that asks `__has_include` for a header the capture has
-/// nowhere: Click supplies only the C11 and POSIX ones, so the answer "no"
-/// says nothing about the program's own build. That holds for a quoted header
-/// too, which GCC seeks in the system directories last.
+/// Refuses a source that asks `__has_include` for a header neither the project
+/// nor Click has, but the compiler's own system directories do: the program's
+/// build answers yes where the capture answers no. Returns the headers those
+/// directories lack too, for the lock to record. A quoted header is no
+/// different, since GCC seeks it in the system directories last.
 fn check_header_tests(
     context: &Context<'_>,
     source: &UnitSource,
     source_path: &Path,
     dependencies: &BTreeMap<String, String>,
     args: &[String],
-) -> Result<(), String> {
+) -> Result<BTreeSet<String>, String> {
     // A kernel build has no headers beyond its own tree either.
     if context.config.unit.target == CTarget::X86_64LinuxKernel {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let refuse = |problem: String| Err(format!("preprocess {}: {problem}", source.path));
     let working_directory = Path::new(&context.config.working_directory);
@@ -962,38 +974,66 @@ fn check_header_tests(
             }
         }
     }
-    if asked.is_empty() {
-        return Ok(());
-    }
-    let mut probe = String::new();
-    for name in &asked {
-        probe.push_str(&format!(
-            "#if !__has_include(<{name}>)\n#error no <{name}>\n#endif\n"
-        ));
-    }
     let probe_path = unique_temp_path("click-import-probe", ".c")?;
     let _cleanup = RemoveFile(probe_path.clone());
-    fs::write(&probe_path, probe).map_err(|e| format!("write header probe: {e}"))?;
-    let mut args = args[..args.len() - 4].to_vec();
-    args.push(probe_path.to_string_lossy().into_owned());
-    match run_compiler(
-        &context.config.compiler,
-        &args,
-        working_directory,
-        &context.config.unit.environment,
-        limits(),
-    ) {
-        Ok(_) => Ok(()),
-        Err(error) => match asked
-            .iter()
-            .find(|name| error.contains(&format!("no <{name}>")))
-        {
-            Some(name) => refuse(format!(
-                "`__has_include` cannot test <{name}>: Click does not supply it and the project does not have it, but the program's own build may"
-            )),
-            None => refuse(error),
-        },
+    // The names GCC finds in no directory `args` gives it.
+    let absent = |names: &BTreeSet<String>, mut args: Vec<String>| {
+        let tests = names.iter().enumerate();
+        let probe: String = tests
+            .map(|(i, name)| format!("#if !__has_include(<{name}>)\nabsent {i}\n#endif\n"))
+            .collect();
+        fs::write(&probe_path, probe).map_err(|e| format!("write header probe: {e}"))?;
+        args.push(probe_path.to_string_lossy().into_owned());
+        let output = run_compiler(
+            &context.config.compiler,
+            &args,
+            working_directory,
+            &context.config.unit.environment,
+            limits(),
+        )
+        .map_err(|error| format!("preprocess {}: {error}", source.path))?;
+        let output = String::from_utf8_lossy(&output.stdout).into_owned();
+        let absent = |i: usize| output.lines().any(|line| line == format!("absent {i}"));
+        let names = names.iter().enumerate().filter(|(i, _)| absent(*i));
+        Ok::<_, String>(names.map(|(_, name)| name.clone()).collect::<BTreeSet<_>>())
+    };
+    if asked.is_empty() {
+        return Ok(asked);
     }
+    let mut args = args[..args.len() - 4].to_vec();
+    let missing = absent(&asked, args.clone())?;
+    if missing.is_empty() {
+        return Ok(missing);
+    }
+    // The same search with the compiler's own system directories. Without a C
+    // library there, their lack of a header says nothing.
+    let click_root = &context.click_headers.root_text;
+    let own = args.iter().rposition(|arg| arg == click_root);
+    let own = own.expect("the capture passes Click's headers");
+    args.drain(own - 1..=own);
+    args.retain(|arg| arg != "-nostdinc");
+    let mut sought = missing.clone();
+    sought.insert("stdio.h".into());
+    let nowhere = absent(&sought, args)?;
+    if nowhere.contains("stdio.h") {
+        return refuse(format!(
+            "`__has_include` cannot test {}: Click and the project do not have it, and the compiler has no C library headers to look among",
+            header_list(&missing)
+        ));
+    }
+    let found: BTreeSet<_> = missing.difference(&nowhere).cloned().collect();
+    if !found.is_empty() {
+        return refuse(format!(
+            "`__has_include` cannot test {}: the compiler's system directories have it, but Click does not supply it",
+            header_list(&found)
+        ));
+    }
+    Ok(missing)
+}
+
+fn header_list(names: &BTreeSet<String>) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("<{name}>")).collect();
+    names.join(", ")
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -2318,6 +2358,7 @@ pub fn external_unit_lock(
         local_dependencies: BTreeMap::new(),
         unit_dependencies,
         click_headers: BTreeMap::new(),
+        absent_headers: BTreeSet::new(),
     };
     let lock = Lock {
         schema: LOCK_SCHEMA,

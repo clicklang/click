@@ -1673,11 +1673,6 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
             "#if __has_include(\"sys/epoll.h\")\n#endif\n",
             "cannot test <sys/epoll.h>",
         ),
-        // Only a quoted search reads an `-iquote` directory.
-        (
-            "#if __has_include(<only.h>)\n#endif\n",
-            "cannot test <only.h>",
-        ),
         (
             "#if __has_include_next(<vendor.h>)\n#endif\n",
             "cannot test <vendor.h>",
@@ -1699,11 +1694,13 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
         assert!(error.contains(message), "{source}: {error}");
     }
 
-    // Click or the project has each of these.
+    // Click or the project has each of these, or the compiler's own search
+    // finds none: only a quoted one reads an `-iquote` directory.
     let imports = capture(
         "#if defined(__has_include) && __has_include(<stdio.h>) && __has_include(<limits.h>) \\\n\
          && __has_include(<vendor.h>) && __has_include(\"only.h\") \\\n\
-         && __has_include(\"vendor.h\") && __has_include(\"stdio.h\") && SUPPLIED\n\
+         && __has_include(\"vendor.h\") && __has_include(\"stdio.h\") && SUPPLIED \\\n\
+         && !__has_include(<only.h>) && !__has_include(\"click-absent.h\")\n\
          #define V 1\n#else\n#define V 2\n#endif\n\
          #include \"beside.h\"\n#if defined __has_include && NEAR\n#define W 0\n#endif\n\
          int f(void) { return V + W; }\n",
@@ -1717,6 +1714,12 @@ fn compiler_import_refuses_has_include_of_a_header_it_cannot_find() {
     };
     claim(1).expect("the compiled result");
     claim(2).expect_err("the branch no compiler takes");
+
+    let lock = fs::read(project.path().join(".click/captures/manifest.json")).unwrap();
+    assert_eq!(
+        unit_lock(&serde_json::from_slice(&lock).unwrap())["sources"][0]["absent_headers"],
+        json!(["click-absent.h", "only.h"])
+    );
 
     // A command-line macro can stand for the operator.
     let project = userspace_import(

@@ -444,11 +444,15 @@ in neither set, such as `<openssl/ssl.h>`, is missing; the compiler's
 Click supplies for the target. The kernel target supplies only its four
 freestanding headers, since a kernel build has no C library.
 
-On the user-space target, `__has_include` for a header found nowhere, such as
-`<sys/epoll.h>`, is refused by name: the program's own build may have it. A
-quoted header is no different, since GCC looks in the system directories after
-the project's, so a test for an optional project header needs that header to
-exist. The header must be written at the test, not through a macro, and
+On the user-space target, `__has_include` for a header that neither the
+project nor Click has is put to the compiler again with its own system
+directories. If they have it, as they have `<sys/epoll.h>`, the test is refused
+by name, since the program's own build takes the other branch. If they lack it,
+as they lack a project's optional `"config.h"`, the answer is no, and the lock
+lists the header in `absent_headers`. That answer describes the machine that ran
+`click capture`: prepare the unit where the packages the program is built with
+are installed. A compiler with no C library headers cannot answer, so the test
+is refused. The header must be written at the test, not through a macro, and
 `__has_include_next` can test only a header Click supplies. The operator is
 found in the text, so one built by token pasting is not noticed.
 
