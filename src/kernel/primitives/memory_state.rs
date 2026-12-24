@@ -5808,9 +5808,32 @@ impl SymbolicMemory {
         })
     }
 
+    /// Whether another pointer to `block` may name storage not yet written: a
+    /// tracked object or allocation, or a local, which no parameter names.
+    pub(in crate::kernel) fn may_hold_unwritten_storage_for(&self, block: &AddressBase) -> bool {
+        *block != AddressBase::ExternalArgument
+            || !self.heap.uninitialized_objects.is_empty()
+            || !self.heap.uninitialized_allocations.is_empty()
+            || !self.heap.zeroed_prefix_allocations.is_empty()
+    }
+
     /// Check the written storage identity for a possibly uninitialized read.
     /// The address itself chooses the allocation record.
     pub(in crate::kernel) fn written_storage_may_be_uninitialized(
+        &self,
+        pointer: &Address,
+        width: u32,
+    ) -> bool {
+        self.written_block_may_be_uninitialized(pointer, width)
+            || self
+                .heap
+                .uninitialized_objects
+                .get(&pointer.object_base())
+                .is_some_and(|size| *size != 0)
+    }
+
+    /// The same for a local or an allocation, whatever objects are recorded.
+    pub(in crate::kernel) fn written_block_may_be_uninitialized(
         &self,
         pointer: &Address,
         width: u32,
@@ -5820,11 +5843,6 @@ impl SymbolicMemory {
         }
         let base = pointer.object_base();
         self.heap.uninitialized_allocations.contains(&base)
-            || self
-                .heap
-                .uninitialized_objects
-                .get(&base)
-                .is_some_and(|size| *size != 0)
             || self
                 .heap
                 .zeroed_prefix_allocations

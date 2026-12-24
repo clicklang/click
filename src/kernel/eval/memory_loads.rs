@@ -3099,6 +3099,28 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
+/// Whether each byte a scalar read takes was written on its own. Writes at an
+/// offset that is not constant are recorded apart, so a value stored byte by
+/// byte through an equal pointer has no one record covering the whole read.
+fn each_byte_is_initialized(
+    written: &SymbolicMemory,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    width > 1
+        && (0..width).all(|at| {
+            let byte = pointer.offset_by_bytes(at);
+            written.has_initialized_bytes_under(&byte, 1, assumptions)
+                || crate::kernel::functions::bytes_are_written_through_an_alias(
+                    written,
+                    &byte,
+                    1,
+                    assumptions,
+                )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_unresolved_load(
     memory: &SymbolicMemory,
@@ -3210,6 +3232,7 @@ fn finish_unresolved_load(
             ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
+        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
     {
         owe_initialized_read(
             &mut obligations,
