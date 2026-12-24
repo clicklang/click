@@ -71,8 +71,9 @@ fn same_allocation_decision_through_a_chain_is_near_linear() {
 #[test]
 fn an_equal_pointer_is_in_the_stated_allocation_without_a_walk() {
     let equal = |left: u64, right: u64| {
-        let value =
-            |variable| Term::ProgramValue(ProgramValue::Pointer(parameter_pointer(variable)).into());
+        let value = |variable| {
+            Term::ProgramValue(ProgramValue::Pointer(parameter_pointer(variable)).into())
+        };
         Proposition::Equal(value(left), value(right))
     };
     for fact_first in [true, false] {
@@ -86,7 +87,10 @@ fn an_equal_pointer_is_in_the_stated_allocation_without_a_walk() {
                 context = context.assume_proposition(equal(84_001 + index, 84_000 + index));
             }
             let end = parameter_pointer(84_000 + length);
-            assert_eq!(context.allocation_known_nonnull(end.provenance()), fact_first);
+            assert_eq!(
+                context.allocation_known_nonnull(end.provenance()),
+                fact_first
+            );
             if !fact_first {
                 context = context.assume_proposition(fact);
             }
