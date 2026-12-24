@@ -993,27 +993,19 @@ fn refinement_transition(
 }
 
 /// The resources the source contract takes are those the target contract
-/// supplies, so an owned clause of the source is the same instance as an equal
-/// one of the target, and what it hides is the same memory. Each clause of the
-/// target supplies one of the source.
+/// supplies, so what equal resources of the two hide is the same memory. All
+/// units of a resource share one name here: the resource comparison, and not
+/// this containment, checks that the source takes no more units than there are.
 fn name_supplied_instances(target: &mut [CheckedResourceFact], source: &mut [CheckedResourceFact]) {
-    let owned_composite = |checked: &&mut CheckedResourceFact| {
-        checked.fact.is_own() && matches!(checked.fact.resource(), Resource::Composite { .. })
-    };
-    let mut supplied = BTreeMap::<ResourceFact, Vec<HeldInstance>>::new();
-    for checked in target.iter_mut().filter(owned_composite) {
+    let mut names = BTreeMap::<Resource, HeldInstance>::new();
+    for checked in target.iter_mut().chain(source) {
         crate::instrumentation::record_deterministic_work(1);
-        let instance = HeldInstance::fresh();
-        checked.fact = checked.fact.clone().with_identity(instance);
-        supplied
-            .entry(checked.fact.clone())
-            .or_default()
-            .push(instance);
-    }
-    for checked in source.iter_mut().filter(owned_composite) {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(instance) = supplied.get_mut(&checked.fact).and_then(Vec::pop) {
-            checked.fact = checked.fact.clone().with_identity(instance);
+        let resource = checked.fact.resource();
+        if checked.fact.is_own() && matches!(resource, Resource::Composite { .. }) {
+            let name = *names
+                .entry(resource.clone())
+                .or_insert_with(HeldInstance::fresh);
+            checked.fact = checked.fact.clone().with_identity(name);
         }
     }
 }

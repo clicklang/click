@@ -1,7 +1,7 @@
 # a contract refines an equal one that owns hidden memory
 
 The target supplies the resources the source takes, so both contracts write the
-same hidden cells.
+same hidden cells, however each writes the two units of `r(1)`.
 
 ```c filename=a_contract_refines_an_equal_one_that_owns_hidden_memory.c
 int32 peek(int32 *o) {
@@ -24,7 +24,8 @@ contract int32 Peek(int32* o) {
 
 int32 peek(int32* o) {
     owns r(0);
-    owns 2 of r(1);
+    owns r(1);
+    owns r(1);
     owns big(0);
 } by {
     step_until(function.exit);
