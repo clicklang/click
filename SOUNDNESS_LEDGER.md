@@ -1972,3 +1972,4 @@ generated in resource bodies. Speed not measured.
 - 18:35 (real): USER OK: row 309 at 300 lines, merge once CI, cJSON, json-c, rbtree, Rust pass.
 - 18:40 (real): MERGED 7882 (v105). Lane 20 told to push 309. Next 7866 (waits for lane 3's push).
 - 18:45 (real): row 309 = PR #7888 (848ad37a, v119, 300 lines); waits gate, cJSON, json-c/rbtree, Rust+attack.
+- 18:47 (real): #7885 (306) and #7886 (244) CLEARED on everything (cJSON 30/30 together). Order: 7866 (v106, 7341792d, CI; auto-merge after lane 3 confirms) -> 7885 (107) -> 7886 (108) -> 7827 new head -> 7888. User filed issue #7887 (cJSON crash); offered to look.
