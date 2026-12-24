@@ -2427,7 +2427,7 @@ fn instantiate_composite_resource_body_from_definition(
     // Cells are named from the state before its
     // initialization is recorded.
     let naming_point = state.program_point();
-    let (state, _) = crate::kernel::open_composite_body_initialization(
+    let state = crate::kernel::open_composite_body_initialization(
         composite,
         compiled,
         &children,
@@ -3077,7 +3077,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // Pieces held without their folded resource carry no claim of its body.
     // Set before the cells are named: a named cell counts as written.
     if !already_unfolded && !children.is_empty() {
-        let (opened, facts) = crate::kernel::open_composite_body_initialization(
+        state = crate::kernel::open_composite_body_initialization(
             abstract_resource.resource(),
             crate::surface::verification::compiled_composite_resource_definitions(
                 resource_environment,
@@ -3088,10 +3088,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             &body_assumptions,
         )
         .map_err(ClickError::new)?;
-        state = opened;
-        for fact in facts {
-            available_pure_facts.insert(fact);
-        }
     }
 
     for (contained_source, mut lowered) in contained_clauses.iter().zip(children) {

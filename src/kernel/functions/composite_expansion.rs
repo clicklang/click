@@ -452,10 +452,19 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
                 {
                     population_state.resources = population_state
                         .resources
-                        .install_established_partition([body_resource], &evaluation_assumptions)
+                        .install_established_partition(
+                            [body_resource.clone()],
+                            &evaluation_assumptions,
+                        )
                         .map_err(|_| internal("could not compose a checked population member"))?
                         .0;
                 }
+                population_state = call_initialization::with_evaluated_body_clause(
+                    population_state,
+                    contained,
+                    &body_resource,
+                    &evaluation_assumptions,
+                );
             }
         }
         let mut fact_assumptions = assumptions.clone();
@@ -628,6 +637,12 @@ fn composite_resource_relation_propositions(
             return None;
         };
         state.resources = state.resources.clone().unchecked_with_fact(child.clone());
+        state = call_initialization::with_evaluated_body_clause(
+            state,
+            contained,
+            &child,
+            &evaluation_assumptions,
+        );
         if composite.is_own()
             && let Some(owned_child) = child.owned_resource()
         {
@@ -728,6 +743,12 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
                 .resources
                 .clone()
                 .unchecked_with_fact(ResourceFact::view_memory(range.clone()));
+            state = call_initialization::with_evaluated_body_clause(
+                state,
+                resource,
+                &evaluated,
+                &evaluation_assumptions,
+            );
         }
     }
     Some(ranges)
@@ -1022,6 +1043,8 @@ pub fn lower_composite_resource_contained(
             .resources
             .clone()
             .unchecked_with_fact(resource_clause_read_supply(&child, assumptions));
+        state =
+            call_initialization::with_evaluated_body_clause(state, contained, &child, assumptions);
         children.push(child);
     }
     Ok(children)
@@ -1057,19 +1080,18 @@ pub fn composite_body_unwritten_range<'a>(
 }
 
 /// The state after opening a held `composite` into `children`, with the
-/// initialization its body claims, and the facts that state symbolic ranges'.
+/// initialization its body claims.
 pub fn open_composite_body_initialization(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     children: &[ResourceFact],
     state: ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<(ExecutionState, Vec<Proposition>), String> {
-    let (definition, names) =
+) -> Result<ExecutionState, String> {
+    let (definition, _) =
         bind_composite_resource_body(composite, definitions, &state, assumptions)?;
     Ok(call_initialization::open_body_initialization(
         state,
-        &names,
         call_initialization::child_segments(definition.contains(), memory_children(children)),
         assumptions,
     ))
@@ -1106,8 +1128,7 @@ pub fn open_instance_body_initialization(
             child.memory_range()?,
         ))
     });
-    let names = state.clone();
-    call_initialization::open_body_initialization(state, &names, segments, assumptions).0
+    call_initialization::open_body_initialization(state, segments, assumptions)
 }
 
 /// The memory children of a held instance's body that its premises decide,
@@ -1270,9 +1291,34 @@ fn evaluate_memory_children(
             .resources
             .clone()
             .unchecked_with_fact(resource_clause_read_supply(&child, assumptions));
+        evaluation =
+            call_initialization::with_evaluated_body_clause(evaluation, spec, &child, assumptions);
         children.push(Some((index, child)));
     }
     Some(children)
+}
+
+/// `state` with the bytes of a held body's plain memory clauses recorded as
+/// written, which its fold checked. `None` only when the evaluation budget is
+/// exhausted. Costs nothing where no memory is unwritten.
+pub(super) fn with_body_clauses_written(
+    state: ExecutionState,
+    contains: &[ResourceSpec],
+    assumptions: &PureFactContext,
+) -> Option<ExecutionState> {
+    if !state.holds_unwritten_objects() {
+        return Some(state);
+    }
+    let children = evaluate_memory_children(state.clone(), contains, assumptions)?;
+    let children = children.iter().flatten().filter_map(|(index, child)| {
+        let segment = contains[*index].term().memory_segment()?;
+        Some((segment, child.memory_range()?))
+    });
+    Some(call_initialization::open_body_initialization(
+        state,
+        children,
+        assumptions,
+    ))
 }
 
 /// Which written value of a contained clause an evaluation domain belongs
@@ -1482,6 +1528,10 @@ fn instantiate_composite_resource_facts_in_state(
             propositions: result,
             declared,
         });
+    }
+    // The facts may read any cell of the body.
+    if !definition.facts().is_empty() {
+        state = with_body_clauses_written(state, definition.contains(), &evaluation_assumptions)?;
     }
     let mut pending = definition.facts().iter().enumerate().collect::<Vec<_>>();
     while !pending.is_empty() {

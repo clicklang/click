@@ -13430,6 +13430,14 @@ impl ExecutionState {
             .flatten()
     }
 
+    /// Whether any memory here is recorded as unwritten. A state at no state
+    /// has no memory, so none of it is.
+    pub(in crate::kernel) fn holds_unwritten_objects(&self) -> bool {
+        self.at
+            .as_ref()
+            .is_some_and(|at| at.memory.has_unwritten_objects())
+    }
+
     /// The state this one stands at. Only a state that evaluates something
     /// memory-independent stands at none, and nothing there reads memory or
     /// asks where it stands: reaching here without one is a defect.

@@ -5445,6 +5445,24 @@ fn execute_verified_function_applications_with_suspension(
                 facts.push(ExecutionPureFact::certified(fact));
             }
         }
+        // The caller continues from a memory that marks what its returned
+        // resources hold unwritten, so the ensures quote that memory.
+        // A body may name its range through a cell another returned resource
+        // holds, which the coordinate ensures identify, so all of them are
+        // held while the bodies are read.
+        let claiming_produced = |resources: &ResourceContext| {
+            produced.iter().fold(resources.clone(), |held, range| {
+                held.with_claimed_written(range)
+            })
+        };
+        let held = post_state.resources().clone();
+        post_state = with_folded_bodies_unwritten(
+            post_state.with_resource_context(claiming_produced(&return_resources)),
+            output_resources.facts().iter(),
+            interface.composite_resource_definitions(),
+            &return_assumptions,
+        )
+        .with_resource_context(held);
         let post_contract_state =
             with_bound_contract_interface_argument_views(&post_state, interface, &argument_values);
         let returned_body_state = post_contract_state.clone();
@@ -5778,12 +5796,9 @@ fn execute_verified_function_applications_with_suspension(
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
-        let claimed = produced
-            .iter()
-            .fold(return_state.resources().clone(), |held, range| {
-                held.with_claimed_written(range)
-            });
+        let claimed = claiming_produced(return_state.resources());
         return_state = return_state.with_resource_context(claimed);
+        // Again, for a body whose condition the ensures decide.
         return_state = with_folded_bodies_unwritten(
             return_state,
             output_resources.facts().iter(),
@@ -10582,6 +10597,12 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 .resources
                 .clone()
                 .unchecked_with_fact(fact.clone());
+            evaluation = call_initialization::with_evaluated_body_clause(
+                evaluation,
+                spec,
+                &fact,
+                &self.evaluation_assumptions,
+            );
             if fact.is_own() {
                 self.pending.push(OwnedFootprintTask::Fact(fact));
             }
@@ -17693,11 +17714,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // the ambient frame or a child that has not been constructed. On fold,
     // check and consume that memory before allowing it in this scratch view.
     let mut next = state.clone();
-    let mut body_initialization = Vec::new();
     if unfold && !observe {
-        (next, body_initialization) = call_initialization::open_body_initialization(
+        next = call_initialization::open_body_initialization(
             next,
-            &evaluation,
             call_initialization::child_segments(
                 body_specs,
                 evaluated
@@ -17981,7 +18000,6 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     evaluation.resource_bindings = Some(std::sync::Arc::new(resource_bindings));
     let mut facts = body.observable_facts_assuming_valid(assumptions);
     facts.extend(opening_facts.iter().cloned());
-    facts.extend(body_initialization);
     let mut local_loadability = Vec::new();
     let mut opened_iterated = None;
     for fact in body.facts() {
@@ -18731,6 +18749,12 @@ fn construct_composite_resource_body_with_source(
             .resources
             .clone()
             .unchecked_with_fact(resource_clause_read_supply(&child, &evaluation_assumptions));
+        state = call_initialization::with_evaluated_body_clause(
+            state,
+            contained,
+            &child,
+            &evaluation_assumptions,
+        );
         child_facts.push(child);
     }
     let raw_children = if composite.is_own() {
@@ -20984,6 +21008,11 @@ fn resource_clause_memory_views(
         // These are the established clauses of the held instance.
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
+    let evaluation = &composite_expansion::with_body_clauses_written(
+        evaluation.clone(),
+        contains,
+        &evaluation_assumptions,
+    )?;
     let mut budget = ExecutionBudget::beside_live_state();
     let Ok(Ok(body_resources)) = evaluate_function_resource_context_with_normalization(
         evaluation,

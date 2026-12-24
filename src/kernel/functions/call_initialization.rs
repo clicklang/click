@@ -199,23 +199,24 @@ fn range_is_written_as_owned(
 
 /// The initialization a held body carries, set in `state` when it is opened.
 /// Every fold checked the plain clauses, so their bytes are written: a range
-/// of known size is recorded so, and one of symbolic length yields the fact
-/// that each element is defined. An `uninitialized(...)` clause marks its
-/// bytes unwritten; what this function wrote itself stays written.
+/// of known size is recorded so, and the clause of a symbolic one claims it.
+/// An `uninitialized(...)` clause marks its bytes unwritten; what this
+/// function wrote itself stays written.
 pub(in crate::kernel) fn open_body_initialization<'a>(
     mut state: ExecutionState,
-    names: &ExecutionState,
     segments: impl Iterator<Item = (&'a MemorySegment, &'a MemoryRange)>,
     assumptions: &PureFactContext,
-) -> (ExecutionState, Vec<Proposition>) {
+) -> ExecutionState {
     let (unwritten, written): (Vec<_>, Vec<_>) =
         segments.partition(|(segment, _)| segment.is_uninitialized());
     // Marked first: the marks decide which plain clauses need the record.
     state = state.with_initialization_view(unwritten.into_iter().map(|(_, range)| range), []);
-    let mut symbolic = Vec::new();
     let mut recorded = Vec::new();
     for (segment, range) in written {
-        let (runs, start) = (segment.value_runs(), range.start_pointer());
+        let Some(bytes) = range.constant_byte_count() else {
+            continue;
+        };
+        let start = range.start_pointer();
         // Bytes with no unwritten record under this address need none that
         // says they are written.
         let memory = state.memory();
@@ -227,15 +228,10 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
         {
             continue;
         }
-        let Some(bytes) = range.constant_byte_count() else {
-            let point = state.memory_point();
-            if !memory_range_is_initialized(memory, &point, range, runs, assumptions) {
-                symbolic.push((segment, range));
-            }
-            continue;
-        };
         recorded.extend(
-            runs.unwrap_or(&[(0, bytes)])
+            segment
+                .value_runs()
+                .unwrap_or(&[(0, bytes)])
                 .iter()
                 .filter(|(offset, length)| {
                     offset.checked_add(*length).is_some_and(|end| end <= bytes)
@@ -243,16 +239,23 @@ pub(in crate::kernel) fn open_body_initialization<'a>(
                 .map(|&(offset, length)| (start.offset_by_bytes(offset), length)),
         );
     }
-    state = state.with_initialization_view([], recorded);
-    let facts = symbolic
-        .into_iter()
-        .filter_map(|(segment, range)| {
-            // Stated of the point as the proof names it: opening a body
-            // changes no byte, only what this function may assume of them.
-            initialized_segment_range_fact(names, names, segment, range)
-        })
-        .collect();
-    (state, facts)
+    state.with_initialization_view([], recorded)
+}
+
+/// `state`, a scratch frame that evaluates one body's clauses in order, once
+/// `clause` gave `child`. A later clause may read its base through this one,
+/// whose bytes are written unless it says otherwise.
+pub(in crate::kernel) fn with_evaluated_body_clause(
+    state: ExecutionState,
+    clause: &ResourceSpec,
+    child: &ResourceFact,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if !state.holds_unwritten_objects() {
+        return state;
+    }
+    let segment = clause.term().memory_segment().zip(child.memory_range());
+    open_body_initialization(state, segment.into_iter(), assumptions)
 }
 
 /// `state` with the bytes its folded `owners` hold as `uninitialized(...)`

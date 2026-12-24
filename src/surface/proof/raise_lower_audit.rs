@@ -6062,6 +6062,24 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
+        // The ensure was lowered before the caller's memory marked what the
+        // returned resource holds unwritten, so it named a memory that its
+        // raised form, lowered where the caller continues, did not.
+        let lines = round_trip_records(
+            "a_call_returns_unwritten_bytes_reached_through_two_pointers.md",
+            include_str!(
+                "../../../mdtests/a_call_returns_unwritten_bytes_reached_through_two_pointers.md"
+            ),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
+    }
+
+    #[test]
     fn a_loop_head_value_stored_in_a_field_round_trips() {
         // After the loop, `out->end = i` stores the head's `i`, and the
         // fold carries it in `outcome.model`. That model names the exact
