@@ -1847,21 +1847,31 @@ pub fn program_execution_environment_with_recursion_anchor_reporting(
 ) -> Result<ExecutionEnvironment, TerminationError> {
     // The body's calls name what they produce by the function's own
     // binders; see `ExecutionEnvironment::with_function_instance_binders`.
-    let environment = environment.with_function_instance_binders(function);
-    if !function.contract_interface().has_call_ranked_recursion() {
+    let root = environment.proved_function.is_none();
+    let mut environment = environment.with_function_instance_binders(function);
+    let interface = function.contract_interface();
+    let raw_outputs = &interface.resource_transfer_rule.raw_outputs;
+    let bind_raw_outputs = root && !raw_outputs.is_empty();
+    if !bind_raw_outputs && !interface.has_call_ranked_recursion() {
         return Ok(environment);
     }
     let entry_state =
         program_function_entry_state(caller_state, function, arguments).ok_or_else(|| {
             TerminationError {
                 message: format!(
-                    "could not bind `{}`'s arguments to read its `decreases` measure at entry",
+                    "could not bind `{}`'s arguments to read its contract at entry",
                     function.name()
                 ),
                 function: Some(function.name().to_owned()),
                 kind: TerminationErrorKind::Internal,
             }
         })?;
+    if bind_raw_outputs {
+        crate::kernel::functions::bind_raw_outputs(&mut environment, interface, &entry_state);
+    }
+    if !interface.has_call_ranked_recursion() {
+        return Ok(environment);
+    }
     let anchor = crate::kernel::termination::program_function_recursion_anchor(
         function,
         &entry_state,

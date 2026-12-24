@@ -2179,7 +2179,9 @@ fn verified_output_frame_rule_expands_without_geometry_discovery() {
     replay_expanded_claim(&source, &expanded, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    // An external description cannot issue a verified frame rule.
+    // A function given only `cell(p)` cannot hand back a cell the caller
+    // still owns, so an external description's output is beside `*q` too.
+    // The description itself stays an assumption.
     let external = r#"
 resource cell(p: int32*) { owns *p; }
 verifying "external_output_frame.c";
@@ -2190,7 +2192,7 @@ extern int32* wrap(int32* p) {
 int32 caller(int32* p, int32* q) {
     consumes cell(p);
     owns *q;
-    ensures result == 0;
+    ensures result == 5;
 } by { step_until(function.exit); close(); }
 "#;
     let external_sources = [(
@@ -2198,17 +2200,44 @@ int32 caller(int32* p, int32* q) {
         r#"
 int *wrap(int *p);
 int caller(int *p, int *q) {
+    *q = 5;
     int *h = wrap(p);
-    return 0;
+    return *q;
 }
 "#,
     )];
-    let error = without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(external, &external_sources, "ensures result == 0;"),
-        || verify_c_sources(external, &external_sources).map_err(|error| error.report()),
-    )
-    .expect_err("a description cannot issue the verified frame rule");
-    assert!(error.contains("symbolic ownership boundary"), "{error}");
+    let verify =
+        |source: &str| verify_c_sources(source, &external_sources).map_err(|error| error.report());
+    verify(external).unwrap_or_else(|error| panic!("{error}"));
+    let error = verify(&external.replace("result == 5", "result == 6"))
+        .expect_err("the call does not change `*q`");
+    assert!(error.contains("`ensures result == 6` failed"), "{error}");
+
+    // An output that is the caller's own cell contradicts what it holds.
+    let own = external
+        .replace("wrap(int32* p)", "wrap(int32* p, int32* q)")
+        .replace(
+            "produces cell(result);",
+            "produces cell(result);\n    ensures result == q;",
+        );
+    let own_sources = [(
+        "external_output_frame.c",
+        r#"
+int *wrap(int *p, int *q);
+int caller(int *p, int *q) {
+    *q = 5;
+    int *h = wrap(p, q);
+    return *q;
+}
+"#,
+    )];
+    let error = verify_c_sources(&own, &own_sources)
+        .map_err(|error| error.report())
+        .expect_err("the caller still owns `*q`");
+    assert!(
+        error.contains("overlaps a resource the caller already holds"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -25423,6 +25452,45 @@ fn returned_struct_pointer_lemmas_survive_expansion_and_retained_verification() 
     session
         .verify_at_project(&expanded, claim.line, claim.column)
         .unwrap();
+}
+
+#[test]
+fn a_rewritten_proof_may_not_change_which_locals_are_protected() {
+    // `f` relies on `i`, whose address nothing writes. No rewrite may write
+    // it, in `f` or in a theorem, or drop it again. `a` is an array, which is
+    // never protected, so its address changes nothing.
+    let file = |theorem: &str, f: &str| {
+        format!(
+            "verifying \"f.c\";\n\ntheorem t() {{\n    ensures 1 == 1 by {{ {theorem} close(); }}\n}}\n\nint32 f() {{\n    ensures result == 2;\n}} by {{ step(); step(); step(); let before = statement(2).entry; {f} step_until(function.exit); close(); }}\n"
+        )
+    };
+    let kept = "have forall (p: int32*) { at(before, p[0]) == p[0] } by { intro() { close(); } }";
+    let sources = [(
+        "f.c",
+        "int f(void) { int i; i = 1; i = 2; int a[2]; a[0] = 0; return i; }\n",
+    )];
+    let own = "have &i == &i by { close(); }";
+    let stored =
+        "have f.local(0).storage(implicit) == f.local(0).storage(implicit) by { close(); }";
+    let check = |baseline: &str, rewritten: &str, claim: &str| {
+        let (session, _) = ProgramVerificationSession::new(baseline, &sources).unwrap();
+        let at = expansion::position_at_offset(rewritten, rewritten.find(claim).unwrap());
+        session.verify_at(rewritten, at.line, at.column)
+    };
+    let (theorem, function) = ("ensures 1 == 1", "ensures result == 2");
+    let baseline = file("", kept);
+    check(&baseline, &baseline, function).unwrap();
+    for (before, after, claim) in [
+        (&baseline, file("", &format!("{own} {kept}")), function),
+        (&baseline, file(stored, kept), theorem),
+        (&file("", own), file("", ""), function),
+        (&file(stored, ""), file("", ""), theorem),
+    ] {
+        let error = check(before, &after, claim).unwrap_err().to_string();
+        assert!(error.contains("outside the selected proof unit"), "{error}");
+    }
+    let array = "step(); have &a == &a by { close(); }";
+    check(&baseline, &file("", &format!("{kept} {array}")), function).unwrap();
 }
 
 #[test]
