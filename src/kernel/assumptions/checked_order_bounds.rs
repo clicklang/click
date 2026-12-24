@@ -20,6 +20,9 @@ struct EndpointBounds {
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct CheckedOrderBounds {
     signed_wide: PersistentMap<MachineAtom, EndpointBounds>,
+    // A unique index stated below a range end can name an aliased read.
+    // Distinct indices make that endpoint ambiguous.
+    unsigned_below: PersistentMap<MachineAtom, Option<crate::kernel::SharedMachineIntegerTerm>>,
     unsigned_wide_upper:
         PersistentMap<MachineAtom, PersistentSet<(u64, StoredConditionTerm, bool)>>,
     endpoints: [PersistentMap<MachineAtom, EndpointBounds>; 2],
@@ -153,6 +156,20 @@ impl CheckedOrderBounds {
             };
             let [left, right] = &view.operands;
             if view.format == MachineIntegerType::UInt64 {
+                if strict && left.operand_view().uint64_constant().is_none() {
+                    let key = MachineAtom::from_numeric_operand(view.format, right.operand_view());
+                    let index = left.operand_view().retain(view.format);
+                    crate::instrumentation::record_deterministic_work(1);
+                    match self.unsigned_below.get(&key) {
+                        None => {
+                            self.unsigned_below.insert(key, Some(index));
+                        }
+                        Some(Some(prior)) if prior != &index => {
+                            self.unsigned_below.insert(key, None);
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(upper) = right.operand_view().uint64_constant()
                     && let Some(upper) = upper.checked_sub(u64::from(strict))
                 {
@@ -258,6 +275,15 @@ impl CheckedOrderBounds {
                 .map_or(i64::MIN, |bound| bound.0),
             bounds.upper.iter().next().map_or(i64::MAX, |bound| bound.0),
         ))
+    }
+
+    pub(in crate::kernel) fn sole_unsigned_index_below(
+        &self,
+        end: MachineOperandView<'_>,
+    ) -> Option<&crate::kernel::SharedMachineIntegerTerm> {
+        let key = MachineAtom::from_numeric_operand(MachineIntegerType::UInt64, end);
+        crate::instrumentation::record_deterministic_work(1);
+        self.unsigned_below.get(&key)?.as_ref()
     }
 
     pub(super) fn unsigned_wide_upper_view(&self, term: MachineOperandView<'_>) -> Option<u64> {
