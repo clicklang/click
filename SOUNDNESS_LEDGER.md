@@ -2105,3 +2105,4 @@ generated in resource bodies. Speed not measured.
 - 21:22 (real): #7900 MERGED; #7890/#7891 closed. #7888 CI green at afaff490.
 - 21:22 (real): #7890 had 2 newer commits by the user (ba62dd2755 mdtest expectation, merge) and was in the QUEUE when I closed it; only difference to master = that expectation, not needed with #7900. Told user.
 - 21:24 (real): #7869 perf REGRESSION (lane 2): EntrySetup::Seeded in PathLink::state_memory (program_point.rs ~1586) makes entry facts quote the full setup view; +8,127 cell reads at 64 owners, quadratic. Lane 2 sizes a fix (local) -> user.
+- 21:24 (real): blunt rule is ~50 lines, not 5 (named resources; 33 written, 2 gaps left). Does not touch 313. Row 72 9829bc09: refuses 18 false claims master accepts of 1,766, no new accept; gate running. #7902 head has the clippy commit.
