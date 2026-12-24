@@ -11215,7 +11215,9 @@ fn unchanged_field_ensure(ensure: &SpecProposition) -> Option<(InstanceRef, usiz
                     projection: right, ..
                 },
             // Equal floating-point values can still differ (`0.0 == -0.0`).
-        } if !matches!(program_type, ProgramType::Float32 | ProgramType::Float64) => (left, right),
+        } if !matches!(program_type, &ProgramType::Float32 | &ProgramType::Float64) => {
+            (left, right)
+        }
         SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::ResourceField(left),
             operator: IntegerComparisonOperator::Equal,
