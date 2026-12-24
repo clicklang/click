@@ -79,6 +79,48 @@ pub(in crate::surface::validation) enum Site<'a> {
 }
 
 impl ConstructorTypes {
+    // A theorem let wraps the result positions which use it. Inspect
+    // those positions in their own scope before typing a neighboring
+    // literal. A later use cannot choose the type of the initializer.
+    pub(super) fn word_operand_type(&self, expression: &T) -> Option<ClickType> {
+        match expression {
+            T::Let { .. } | T::AlgebraicMatch { .. } => self.independent_type(expression),
+            _ => self.known_type(expression),
+        }
+    }
+
+    // These operators have a word result even with no expected type.
+    // At a bound parameter their operands determine the format locally.
+    pub(in crate::surface::validation) fn unsigned_operation(
+        &self,
+        expression: T,
+    ) -> Result<T, ClickError> {
+        let (left, right) = match &expression {
+            T::BitwiseAnd(a, b)
+            | T::BitwiseOr(a, b)
+            | T::BitwiseXor(a, b)
+            | T::Divide(a, b)
+            | T::Remainder(a, b) => (a, Some(b)),
+            T::ShiftLeft(a, _) | T::ShiftRight(a, _) | T::BitwiseNot(a) => (a, None),
+            _ => return Ok(expression),
+        };
+        let word = |value: &T| match self.word_operand_type(value)? {
+            ClickType::Parameter(name) if self.is_unsigned_parameter(&name) => {
+                Some(ClickType::Parameter(name))
+            }
+            // This format has no C promotion. The same typed producer
+            // supplies its result to a binding, a package and type_of.
+            ty @ ClickType::Program(InterfaceType::UInt128) => Some(ty),
+            _ => None,
+        };
+        let ty = word(left).or_else(|| right.and_then(|r| word(r)));
+        let mut expression = expression;
+        if let Some(ty) = ty {
+            self.check_calculation(&mut expression, &ty)?;
+        }
+        Ok(expression)
+    }
+
     /// A boundary such as a cast, quotient or typed read has a type of
     /// its own. In particular, do not descend into it with a result type.
     pub(super) fn operand_type(&self, term: &T) -> Option<ClickType> {

@@ -1265,6 +1265,25 @@ if it lies below M. A nonzero coefficient cannot in general be cancelled
 from a word equality. See `mdtests/uintn_proofs.md`,
 `mdtests/uintn_observations.md` and `mdtests/uintn_reject_double.md`.
 
+At `T: uintn`, `&`, `|`, `^` and `~` act on exactly W bits. A shift
+`x << k` or `x >> k` uses a word count of the same type. A bare count
+can take that type. Prove `to_integer(k) < integer::bits<T>()` before
+evaluating either operation. Left shift retains the low W bits of the
+product with 2^k. Right shift rounds the quotient down. The word
+quotient and remainder agree with Euclidean division for a positive
+divisor and stay opaque at zero. These are Click specification rules.
+Source expressions keep their target language's promotions and domains.
+See `mdtests/uintn_word_operations.md`, `mdtests/uintn_reject_shift.md`
+and `mdtests/uintn_reject_division.md`.
+
+In proofs, use `integer::or_disjoint` to read a bitwise OR as a word
+sum when the AND is zero. `integer::shift_left_mul` gives the modular
+product. `integer::shift_left_exact` also needs a bound on the product
+and gives the exact observation. `integer::shift_right_div`,
+`integer::shift_right_le` and `integer::quotient_remainder` preserve the
+domain premises through substitution. For more applications, see
+`mdtests/uintn_word_laws.md`.
+
 The ordinary functions `integer::wrapping_add`, `integer::wrapping_sub`
 and `integer::wrapping_mul` take any two words of the same unsigned type.
 `integer::wrapping_add(x, 1)` takes its type from `x`. Use an explicit
@@ -1284,8 +1303,12 @@ requires its range condition. Even if the result would fit,
 `((x + 1) - 1 : int32)` fails at the signed maximum
 (`mdtests/machine_context_signed.md`). At `uint128`, addition,
 subtraction, multiplication and negation wrap at 128 bits, including at
-intermediate nodes (`mdtests/uint128_calculations.md`). An `int128`
-annotation can name a value or literal. It still refuses those four
+intermediate nodes (`mdtests/uint128_calculations.md`). In a comparison
+with a `uint128`, a bare nonnegative numeral takes that width, even if it
+would fit in `int64` or `uint64`. A suffix keeps its own type
+(`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`
+and `mdtests/uintn_reject_wide_suffix.md`). An `int128` annotation can
+name a value or literal. It still refuses those four
 operations (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A

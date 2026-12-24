@@ -452,12 +452,14 @@ impl KernelTerm {
                 Some(value) => Self::machine_word(format, u128::from(!value)),
                 None => written(Self::written_machine_operand_view(format, operand)),
             },
-            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 => match operand.written_literal_bits() {
-                Some((found, bits)) if found == format => {
-                    Self::machine_word(format, !bits & format.mask())
+            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::UInt128 => {
+                match operand.written_literal_bits() {
+                    Some((found, bits)) if found == format => {
+                        Self::machine_word(format, !bits & format.mask())
+                    }
+                    _ => written(Self::written_machine_operand_view(format, operand)),
                 }
-                _ => written(Self::written_machine_operand_view(format, operand)),
-            },
+            }
             _ => panic!("no {format:?} machine unary operator yet"),
         }
     }
