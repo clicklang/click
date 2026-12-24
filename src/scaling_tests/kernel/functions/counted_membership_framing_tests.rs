@@ -390,3 +390,61 @@ fn call_frame_preparation_must_not_open_unrelated_composites() {
         );
     }
 }
+
+/// A call that hands back what many pointers name reads each again after the
+/// call. Recognizing a pointer whose cell the caller held is one indexed
+/// lookup: linear in the ranges, and flat in what else the caller holds.
+#[test]
+fn settling_loaded_ranges_is_one_lookup_per_range() {
+    let work = |ranges: u64, unrelated: u64| {
+        let _session = VerificationSession::enter();
+        let record = |index: u64| Address::symbolic(Variable(792_000 + index));
+        let residual = (0..ranges + unrelated).fold(ResourceContext::new(), |residual, index| {
+            residual.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(record(index), 0, 2),
+            ))
+        });
+        let assumptions = PureFactContext::new();
+        let before = ExecutionState::new().begin_function_entry_memory();
+        let mut after = before.clone();
+        after.set_memory(before.memory().clone().with_call_memory_havoc(
+            Variable(792_900),
+            &[crate::kernel::test_terms::int32_literal_range(record(ranges), 0, 1)],
+            &assumptions,
+            None,
+        ));
+        let read = |state: &ExecutionState| {
+            (0..ranges)
+                .map(|index| {
+                    let point = state.program_point().for_exact_read();
+                    let place = crate::kernel::Load::at(point, &record(index)).address();
+                    let range = crate::kernel::test_terms::int32_literal_range(place, 0, 1);
+                    (true, vec![range])
+                })
+                .collect::<Vec<_>>()
+        };
+        let (earlier, mut later) = (read(&before), read(&after));
+        assert_ne!(earlier, later);
+        let kept = call_kept_ownership(&residual, &[].into(), &assumptions);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            settle_loaded_ranges(&mut later, &earlier, &|cell| {
+                kept.member_holding(cell, 8, &assumptions).is_some()
+            });
+        });
+        for ((_, earlier), (_, later)) in earlier.iter().zip(&later) {
+            assert_eq!(earlier[0].base(), later[0].base());
+        }
+        work
+    };
+    let ranges = [4u64, 8, 16, 32, 64].map(|ranges| work(ranges, 0));
+    let unrelated = [0u64, 16, 64, 256].map(|unrelated| work(4, unrelated));
+    assert!(ranges[0] > 0, "the lookups are measured");
+    assert!(
+        ranges.windows(2).all(|pair| pair[1] <= pair[0] * 2 + 16),
+        "settling grows faster than its ranges: {ranges:?}"
+    );
+    assert!(
+        unrelated.iter().all(|work| *work <= unrelated[0] + 16),
+        "settling visits unrelated owners: {unrelated:?}"
+    );
+}
