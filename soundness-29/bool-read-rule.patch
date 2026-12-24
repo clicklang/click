@@ -1,0 +1,1189 @@
+From dc609282fd306d960655fe6b88ae8dceed5bd266 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 20:13:55 +0000
+Subject: [PATCH] Owe a byte of 0 or 1 at each `_Bool` read
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011RV43J2aGp7zMFe3HsHUiv
+---
+ docs/concepts/undefined-behavior.md           |  31 ++++
+ docs/internals/kernel.md                      |   2 +-
+ docs/reference/language/c.md                  |   9 +-
+ ...ell_is_not_written_through_another_type.md |   4 +-
+ ...ll_read_is_its_byte_tested_against_zero.md |   5 +-
+ ...global_reads_as_its_byte_in_annotations.md |   3 +
+ ...bool_read_after_a_byte_write_is_refused.md |  33 ++++
+ ...a_bool_read_after_a_copy_of_a_good_byte.md |  68 ++++++++
+ ..._after_a_representation_copy_is_refused.md |  41 +++++
+ .../a_bool_read_owes_a_byte_of_zero_or_one.md | 156 ++++++++++++++++++
+ ...ruct_copy_of_a_bad_bool_byte_is_refused.md |  34 ++++
+ src/kernel/eval.rs                            |   3 +-
+ src/kernel/eval/expression.rs                 |   4 +
+ src/kernel/eval/memory_loads.rs               | 108 ++++++++++++
+ .../functions/globals_and_aggregates.rs       |  23 ++-
+ src/kernel/mod.rs                             |   2 +-
+ src/kernel/primitives/term_operations.rs      |  17 ++
+ .../proof/fact_reasoning/machine_ranges.rs    |  24 ++-
+ src/languages/interface.rs                    |  20 +++
+ .../kernel/eval/memory_loads/tests.rs         |  54 ++++++
+ src/surface/parser.rs                         | 107 +++++++++++-
+ src/surface/parser/name_table.rs              |   2 +
+ .../validation/definition_validation.rs       |   4 +-
+ src/surface/verification/c_frontend.rs        |  19 +++
+ 24 files changed, 757 insertions(+), 16 deletions(-)
+ create mode 100644 mdtests/a_bool_read_after_a_byte_write_is_refused.md
+ create mode 100644 mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
+ create mode 100644 mdtests/a_bool_read_after_a_representation_copy_is_refused.md
+ create mode 100644 mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md
+ create mode 100644 mdtests/a_struct_copy_of_a_bad_bool_byte_is_refused.md
+
+diff --git a/docs/concepts/undefined-behavior.md b/docs/concepts/undefined-behavior.md
+index 76738b02..8743ab7f 100644
+--- a/docs/concepts/undefined-behavior.md
++++ b/docs/concepts/undefined-behavior.md
+@@ -183,6 +183,37 @@ Compare pointers before the free, as
+ `mdtests/byte_representation_compare_before_free.md` does, when a program needs
+ the answer.
+ 
++## A `_Bool` read owes a byte of 0 or 1
++
++A write through `unsigned char *`, `memcpy` or `memset` can leave any byte in
++a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
++6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
++store of the same function wrote it. A memory clause for a whole struct
++object, a `_Bool` field or a `_Bool` global states this of each `_Bool` it
++names: a caller proves it, and an `owns` clause returns it. In a `loop`
++block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
++members and their facts alone. Copying a struct owes nothing; reading the
++copied member does.
++
++A function that copies arbitrary bytes over a whole struct cannot return it
++under `owns *p;`. Write `owns uninitialized(*p);` when it may leave any byte
++there, or require the source's flag byte to be 0 or 1. The proof then carries
++the byte across the copy with one `instantiate`. The callee must promise
++`bytes::equal`: `representation` equality alone does not give a byte's number.
++
++Write the fact yourself for an array element, a named resource's body, or a
++loop that writes the object without declaring it:
++
++- `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
++  start of `*r`;
++- `fact ((&p->on) as (uint8*))[0] <= 1u8;` in a resource body;
++- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop.
++
++Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
++`mdtests/a_bool_read_after_a_copy_of_a_good_byte.md`,
++`mdtests/a_bool_read_after_a_byte_write_is_refused.md` and
++`mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
++
+ ## Requirements are safety facts
+ 
+ A requirement can be needed even when the mathematical postcondition looks
+diff --git a/docs/internals/kernel.md b/docs/internals/kernel.md
+index 19ad270a..5ff470ab 100644
+--- a/docs/internals/kernel.md
++++ b/docs/internals/kernel.md
+@@ -881,7 +881,7 @@ binders. Rules select the supported widths in this module
+ | `Bool` unfolding (L-Unfold) | `reveal` lowers `f(args) == body` to Boolean equality | unfolding a `-> Bool` function's application files `application == body` |
+ | `Bool` to integer (C1) | `KernelTermNode::BoolCast`, `KernelTerm::bool_cast`, `link_bool_cast`, `cast_value_truth`, `cast_disequality_truth` and `program_bool_cast_range_facts` | The cast produces 1 for true and 0 for false. A decided Boolean joins the cast to that constant. Equality or disequality with either constant decides the Boolean. Any other constant in the cast class contradicts the rule. Equal casts imply equal Booleans and unequal casts imply unequal Booleans. C1c keeps the word canonical at every format. C1b files `0 <= b as int32 <= 1` and `b as int32 == 0 or b as int32 == 1` at the introduction of a C Boolean. |
+ | Integer to `Bool` | `StoredConditionTerm::nonzero_test` and `StoredConditionTerm::negated` | An integer or pointer conversion to `bool` tests the integer for nonzero or the pointer for non-null. The integer test negates `x == 0` at the input width. Testing a supported Boolean cast `b as F` for nonzero recovers `b`. |
+-| Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`; no write of another kind and no byte view reaches a `bool` cell |
++| Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`, and a C read owes `β <= 1` unless a `Bool` store wrote it; a `uint8` store reaches a `bool` cell only while its test still shows `β` |
+ | Rust `Bool` values (D5) | `IntegerCastMode::BoolValue`, `program_expression::bool_value`; `eval::expression::ConditionValueScope` | a Rust comparison, `!`, or connective of a local or a value is the `Bool` it tests, carried as its C1 cast, with no path split; a branch or loop condition stays the comparison it tests |
+ 
+ The kernel represents a conditional with one `KernelTermNode::If`. Its
+diff --git a/docs/reference/language/c.md b/docs/reference/language/c.md
+index e8238c74..fc32d652 100644
+--- a/docs/reference/language/c.md
++++ b/docs/reference/language/c.md
+@@ -868,10 +868,11 @@ another `bool`; its integer value is written `flag as int32`.
+ 
+ Boolean objects use Click's one-byte LP64 layout. A store writes the byte
+ `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
+-Nothing else writes a `bool` object's byte: a pointer of another type to one
+-and a byte copy into one are refused
+-(`mdtests/a_bool_cell_is_not_written_through_another_type.md`,
+-`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). Pointers to boolean
++A `memcpy` straight into a `bool` object is refused
++(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
++over a struct can leave any byte in a `bool` member, so a read owes that the
++byte is 0 or 1
++([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
+ objects and boolean pointer arithmetic are not modeled.
+ 
+ ## Supported expressions and statements
+diff --git a/mdtests/a_bool_cell_is_not_written_through_another_type.md b/mdtests/a_bool_cell_is_not_written_through_another_type.md
+index c73a8cc0..8ce603f4 100644
+--- a/mdtests/a_bool_cell_is_not_written_through_another_type.md
++++ b/mdtests/a_bool_cell_is_not_written_through_another_type.md
+@@ -2,8 +2,8 @@
+ 
+ A `bool` object's byte is 1 or 0: every store of a `Bool` writes its cast
+ `b as uint8`. A write through a pointer of another type could leave any byte
+-there, so such a pointer to a `bool` object is refused rather than read
+-back as `byte != 0`.
++there, so a read of a stored 2 is refused rather than read back as
++`byte != 0`.
+ 
+ ```c filename=bool_byte_write.c
+ #include <stdbool.h>
+diff --git a/mdtests/a_bool_cell_read_is_its_byte_tested_against_zero.md b/mdtests/a_bool_cell_read_is_its_byte_tested_against_zero.md
+index 40659d6b..9fd7d357 100644
+--- a/mdtests/a_bool_cell_read_is_its_byte_tested_against_zero.md
++++ b/mdtests/a_bool_cell_read_is_its_byte_tested_against_zero.md
+@@ -3,8 +3,8 @@
+ A `bool` object is one byte. Storing a `Bool` writes its cast `b as uint8`,
+ 1 or 0, and reading the cell gives back the `Bool` `byte != 0`, so a value
+ stored and read again is the same `Bool`. A read of a cell this function did
+-not write, such as a global at entry, is `byte != 0` of a byte the type's
+-own invariant keeps at 0 or 1, and returning it as an `int` is its cast,
++not write, such as a global at entry, is `byte != 0` of a byte the read owes
++is 0 or 1; `views flag;` says so. Returning it as an `int` is its cast,
+ whose range is 0 or 1.
+ 
+ ```c filename=bool_cells.c
+@@ -33,6 +33,7 @@ Bool round_trip(int32 x) {
+ }
+ 
+ int32 read_flag() {
++    views flag;
+     ensures result == 0 or result == 1;
+ }
+ ```
+diff --git a/mdtests/a_bool_global_reads_as_its_byte_in_annotations.md b/mdtests/a_bool_global_reads_as_its_byte_in_annotations.md
+index c7da615c..103ec432 100644
+--- a/mdtests/a_bool_global_reads_as_its_byte_in_annotations.md
++++ b/mdtests/a_bool_global_reads_as_its_byte_in_annotations.md
+@@ -25,6 +25,7 @@ int read_set_flag(void) { return flag; }
+ verifying "bool_globals.c";
+ 
+ int32 read_flag() {
++    views flag;
+     ensures result == 0 or result == 1;
+     ensures (flag as int32) <= 1;
+ } by {
+@@ -33,11 +34,13 @@ int32 read_flag() {
+ }
+ 
+ Bool read_flag_bool() {
++    views flag;
+     ensures result == old(flag);
+     ensures result == exact(flag);
+ }
+ 
+ int32 read_set_flag() {
++    views flag;
+     requires flag;
+     ensures result == old(flag as int32);
+ }
+diff --git a/mdtests/a_bool_read_after_a_byte_write_is_refused.md b/mdtests/a_bool_read_after_a_byte_write_is_refused.md
+new file mode 100644
+index 00000000..bebbe016
+--- /dev/null
++++ b/mdtests/a_bool_read_after_a_byte_write_is_refused.md
+@@ -0,0 +1,33 @@
++# A `_Bool` read after a write through `unsigned char *` is refused
++
++The callee may leave any byte in the field, so the read is undefined and a
++compiled program returns 255.
++
++```c filename=byte.c
++struct flags { _Bool on; int count; };
++
++int fill(unsigned char *c) { *c = 255; return 0; }
++
++int read(struct flags *p) {
++    fill((unsigned char *)&p->on);
++    return p->on;
++}
++```
++
++```click
++verifying "byte.c";
++
++int32 fill(uint8* c) {
++    owns c[0..1];
++    ensures result == 0;
++}
++
++int32 read(struct flags* p) {
++    owns *p;
++    ensures result == 0 or result == 1;
++}
++```
++
++```expect
++fail: undefined behavior: read of a `_Bool` whose byte may not be 0 or 1
++```
+diff --git a/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md b/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
+new file mode 100644
+index 00000000..ab306bce
+--- /dev/null
++++ b/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md
+@@ -0,0 +1,68 @@
++# A `_Bool` read after a byte copy uses what the source held
++
++The copied flag byte equals the source's, which is 0 or 1: `from_bytes`
++requires it, and `views *v;` says it of a struct.
++
++```c filename=flag_copy.c
++#include <string.h>
++
++struct s { int a; _Bool b; };
++
++int from_bytes(struct s *v, const unsigned char *x) {
++    memcpy(v, x, 8);
++    return v->b;
++}
++
++int from_struct(struct s *w, const struct s *v) {
++    memcpy(w, v, 8);
++    return w->b;
++}
++
++void raw(struct s *v, const unsigned char *x) {
++    memcpy(v, x, 8);
++}
++```
++
++```click
++import click::bytes;
++verifying "flag_copy.c";
++
++int32 from_bytes(struct s* v, const uint8* x) {
++    owns *v;
++    views x[0..8];
++    requires x[4] <= 1u8;
++    ensures result <= 1;
++} by {
++    step();
++    have (0u64..8u64).all(|k| { (v as (uint8*))[0u64 + k] == old(x[0u64 + k]) }) by {
++        close();
++    }
++    instantiate((0u64..8u64).all(|k| { (v as (uint8*))[0u64 + k] == old(x[0u64 + k]) }), 4u64);
++    step();
++    close();
++}
++
++int32 from_struct(struct s* w, const struct s* v) {
++    owns *w;
++    views *v;
++    ensures result <= 1;
++} by {
++    step();
++    have (0u64..8u64).all(|k| { (w as (uint8*))[0u64 + k] == old((v as (const uint8*))[0u64 + k]) }) by {
++        close();
++    }
++    instantiate((0u64..8u64).all(|k| { (w as (uint8*))[0u64 + k] == old((v as (const uint8*))[0u64 + k]) }), 4u64);
++    step();
++    close();
++}
++
++void raw(struct s* v, const uint8* x) {
++    owns uninitialized(*v);
++    views x[0..8];
++    ensures 0 == 0;
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_bool_read_after_a_representation_copy_is_refused.md b/mdtests/a_bool_read_after_a_representation_copy_is_refused.md
+new file mode 100644
+index 00000000..74090050
+--- /dev/null
++++ b/mdtests/a_bool_read_after_a_representation_copy_is_refused.md
+@@ -0,0 +1,41 @@
++# A `_Bool` read after a representation copy owes its byte
++
++The copy may put any byte in the flag, so `v->b` need not be 0 or 1.
++GCC returns the byte 2 when `x[4]` is 2.
++
++```c filename=flag_copy.c
++#include <string.h>
++
++struct s { int a; _Bool b; };
++
++void copy(unsigned char *d, const unsigned char *s, size_t n) {
++    memcpy(d, s, n);
++}
++
++int f(struct s *v, const unsigned char *x) {
++    copy((unsigned char *)(void *)v, x, 8);
++    return v->b;
++}
++```
++
++```click
++verifying "flag_copy.c";
++
++void copy(uint8* d, const uint8* s, uint64 n) {
++    requires n == 0u64 implies d != 0;
++    requires n == 0u64 implies s != 0;
++    views uninitialized(s[0..n]);
++    owns uninitialized(d[0..n]);
++    ensures representation(d[0..n]) == old(representation(s[0..n]));
++}
++
++int32 f(struct s* v, const uint8* x) {
++    owns *v;
++    views x[0..8];
++    ensures result <= 1;
++}
++```
++
++```expect
++fail: read of a `_Bool` whose byte may not be 0 or 1
++```
+diff --git a/mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md b/mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md
+new file mode 100644
+index 00000000..dbb8cd31
+--- /dev/null
++++ b/mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md
+@@ -0,0 +1,156 @@
++# A `_Bool` read owes that its byte is 0 or 1
++
++Any other byte is no value of the type (C23 6.2.6.1p5), so a compiled read
++may use it as it stands. A clause for a whole object, a `_Bool` field or a
++`_Bool` global carries the fact: a caller proves it, and an owned object is
++returned with it. A `_Bool` this function stored needs no fact. The
++elements of an array are left to the contract, which states the fact for the
++ones its function reads. A loop that owns the object keeps the fact, and one
++that owns only another field leaves it alone.
++
++```c filename=flags.c
++struct flags { _Bool on; int count; };
++struct pair { struct flags first; struct flags rest[2]; };
++struct row { _Bool cells[4]; };
++
++_Bool ready;
++
++int fill(unsigned char *c) { *c = 255; return 0; }
++
++int read_viewed(struct flags *p) { return p->on; }
++
++int read_nested(struct pair *p) { return p->first.on + p->rest[1].on; }
++
++int read_ready(void) { return ready; }
++
++int store(struct flags *p, int n) { p->on = n; return 0; }
++
++int store_then_read(struct flags *p, int n) { store(p, n); return p->on; }
++
++int copy(struct flags *p) { struct flags q = *p; return q.on; }
++
++int copy_bytes(struct flags *p) {
++    fill((unsigned char *)&p->on);
++    struct flags q = *p;
++    p->on = 0;
++    return q.count;
++}
++
++int read_cell(struct row *r, int i) { return r->cells[i]; }
++
++int store_in_loop(struct flags *p, int n) {
++    for (int i = 0; i < n; i++) { p->on = i; }
++    return p->on;
++}
++
++int count_in_loop(struct flags *p, int n) {
++    for (int i = 0; i < n; i++) { p->count = i; }
++    return p->on;
++}
++
++int store_without_clause(struct flags *p, int n) {
++    for (int i = 0; i < n; i++) { p->on = i; }
++    return p->on;
++}
++```
++
++```click
++verifying "flags.c";
++
++int32 fill(uint8* c) {
++    owns c[0..1];
++    ensures result == 0;
++}
++
++int32 read_viewed(struct flags* p) {
++    views *p;
++    ensures result == 0 or result == 1;
++}
++
++int32 read_nested(struct pair* p) {
++    requires ((&p->rest[1].on) as (uint8*))[0] <= 1u8;
++    views *p;
++    ensures 0 <= result and result <= 2;
++}
++
++int32 read_ready() {
++    views ready;
++    ensures result == 0 or result == 1;
++}
++
++int32 store(struct flags* p, int32 n) {
++    owns *p;
++    ensures result == 0;
++}
++
++int32 store_then_read(struct flags* p, int32 n) {
++    owns *p;
++    ensures result == 0 or result == 1;
++}
++
++int32 copy(struct flags* p) {
++    views *p;
++    ensures result == 0 or result == 1;
++}
++
++int32 copy_bytes(struct flags* p) {
++    owns *p;
++    ensures result == old(p->count);
++}
++
++int32 read_cell(struct row* r, int32 i) {
++    requires 0 <= i and i < 4;
++    requires (r as (uint8*))[i] <= 1u8;
++    views *r;
++    ensures result == 0 or result == 1;
++}
++
++int32 store_in_loop(struct flags* p, int32 n) {
++    requires 0 <= n;
++    owns *p;
++    ensures result == 0 or result == 1;
++} by {
++    step_until(loop(0).entry);
++    loop {
++        owns *p;
++        invariant 0 <= i and i <= n;
++        decreases n - i;
++    }
++    step_until(function.exit);
++    close();
++}
++
++int32 count_in_loop(struct flags* p, int32 n) {
++    requires 0 <= n;
++    owns *p;
++    ensures result == 0 or result == 1;
++} by {
++    step_until(loop(0).entry);
++    loop {
++        owns p->count;
++        invariant 0 <= i and i <= n;
++        decreases n - i;
++    }
++    step_until(function.exit);
++    close();
++}
++
++int32 store_without_clause(struct flags* p, int32 n) {
++    requires 0 <= n;
++    owns *p;
++    ensures result == 0 or result == 1;
++} by {
++    step_until(loop(0).entry);
++    loop {
++        invariant 0 <= i and i <= n
++            and ((&p->on) as (uint8*))[0] <= 1u8;
++        decreases n - i;
++    }
++    step_until(function.exit);
++    close();
++}
++```
++
++```expect
++pass
++```
+diff --git a/mdtests/a_struct_copy_of_a_bad_bool_byte_is_refused.md b/mdtests/a_struct_copy_of_a_bad_bool_byte_is_refused.md
+new file mode 100644
+index 00000000..da55e224
+--- /dev/null
++++ b/mdtests/a_struct_copy_of_a_bad_bool_byte_is_refused.md
+@@ -0,0 +1,34 @@
++# A `_Bool` read from a struct copy owes the byte the copy carried
++
++The copy itself is defined whatever the member holds (C23 6.2.6.1p6) and
++carries the byte 255 across; reading the copied member is undefined.
++
++```c filename=byte.c
++struct flags { _Bool on; int count; };
++
++int fill(unsigned char *c) { *c = 255; return 0; }
++
++int copy(struct flags *p) {
++    fill((unsigned char *)&p->on);
++    struct flags q = *p;
++    return q.on;
++}
++```
++
++```click
++verifying "byte.c";
++
++int32 fill(uint8* c) {
++    owns c[0..1];
++    ensures result == 0;
++}
++
++int32 copy(struct flags* p) {
++    owns *p;
++    ensures result == 0 or result == 1;
++}
++```
++
++```expect
++fail: undefined behavior: read of a `_Bool` whose byte may not be 0 or 1
++```
+diff --git a/src/kernel/eval.rs b/src/kernel/eval.rs
+index cb02afd1..abe327ad 100644
+--- a/src/kernel/eval.rs
++++ b/src/kernel/eval.rs
+@@ -6,7 +6,8 @@ mod retained_expression;
+ pub(in crate::kernel) use retained_expression::evaluate_expression_value_paths;
+ mod memory_loads;
+ pub(in crate::kernel) use memory_loads::{
+-    ComparisonMemo, operand_mentions_a_memory_load, shared_condition_mentions_a_memory_load,
++    ComparisonMemo, copied_boolean_member, operand_mentions_a_memory_load,
++    shared_condition_mentions_a_memory_load, tested_boolean_byte,
+ };
+ mod operators;
+ pub(in crate::kernel) mod pointer_tags;
+diff --git a/src/kernel/eval/expression.rs b/src/kernel/eval/expression.rs
+index 0b9d5199..1299da27 100644
+--- a/src/kernel/eval/expression.rs
++++ b/src/kernel/eval/expression.rs
+@@ -4478,6 +4478,10 @@ fn read_retained_lvalue_paths_without_ranges(
+                         &mut path.facts,
+                     );
+                 }
++                if lvalue.value_type == ProgramType::Bool && !SpecificationAccessScope::is_active()
++                {
++                    super::memory_loads::owe_boolean_byte(&point, pointer, &mut paths, assumptions);
++                }
+                 if let Some(mask) = bit_field_mask {
+                     for path in &mut paths {
+                         if let ExpressionOutcome::Value(value) = &mut path.outcome
+diff --git a/src/kernel/eval/memory_loads.rs b/src/kernel/eval/memory_loads.rs
+index 19c11105..b96c14ae 100644
+--- a/src/kernel/eval/memory_loads.rs
++++ b/src/kernel/eval/memory_loads.rs
+@@ -1830,6 +1830,114 @@ fn owe_initialized_read(
+     );
+ }
+ 
++/// A C read of a `_Bool` owes that its byte is 0 or 1: any other byte is no
++/// value of the type (C23 6.2.6.1p5). A read answered by a `_Bool` store in
++/// this function owes nothing, since such a store writes 0 or 1. The facts
++/// only discharge the obligation; the value read is the same either way.
++pub(super) fn owe_boolean_byte(
++    point: &ProgramPoint,
++    pointer: &Address,
++    paths: &mut [ExecutionValuePath],
++    assumptions: &PureFactContext,
++) {
++    for path in paths {
++        let ExpressionOutcome::Value(value) = &path.outcome else {
++            continue;
++        };
++        if !owe_boolean_value(point, pointer, value, &mut path.obligations, assumptions) {
++            path.outcome = ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
++        }
++    }
++}
++
++/// What a struct copy stores for the `_Bool` member `value` it reads at
++/// `pointer`: the byte itself, unless a `_Bool` store wrote it. A copy is
++/// defined whatever the member holds (C23 6.2.6.1p6), so it owes nothing, and
++/// a later read of the copied member owes the byte it carried.
++pub(in crate::kernel) fn copied_boolean_member(
++    point: &ProgramPoint,
++    pointer: &Address,
++    value: ExecutionValue,
++) -> ExecutionValue {
++    unchecked_boolean_byte(point, pointer, &value)
++        .and_then(|word| crate::kernel::wrap_machine_root(MachineIntegerType::UInt8, &word))
++        .map_or(value, ExecutionValue::from)
++}
++
++/// Owe that the byte behind `value`, a `_Bool` read of `pointer` at `point`,
++/// is 0 or 1. False when the facts already show it is neither.
++fn owe_boolean_value(
++    point: &ProgramPoint,
++    pointer: &Address,
++    value: &ExecutionValue,
++    obligations: &mut Vec<ProofObligation>,
++    assumptions: &PureFactContext,
++) -> bool {
++    let Some(word) = unchecked_boolean_byte(point, pointer, value) else {
++        return true;
++    };
++    let byte = MachineIntegerType::UInt8;
++    let one = crate::kernel::KernelMachineLiteral::constant_term(
++        crate::kernel::MachineIntegerConstant::from_term_bits(byte, 1),
++    );
++    let valid = KernelTerm::boolean_comparison_raw(
++        byte,
++        crate::kernel::CompareRelation::LessEqual,
++        [word, one],
++    );
++    add_proof_obligation_with_context(
++        obligations,
++        assumptions,
++        Proposition::condition_is(
++            StoredConditionTerm::from_root(valid).expect("byte comparison"),
++            true,
++        ),
++        Some("undefined behavior: read of a `_Bool` whose byte may not be 0 or 1"),
++    )
++    .is_some()
++}
++
++/// The byte behind `value`, a `_Bool` read of `pointer` at `point`, unless a
++/// `_Bool` store of this function wrote it.
++fn unchecked_boolean_byte(
++    point: &ProgramPoint,
++    pointer: &Address,
++    value: &ExecutionValue,
++) -> Option<KernelTerm> {
++    if point
++        .indexed_typed_version(pointer, ProgramType::Bool)
++        .is_some_and(|version| version.indexed_stored_value().is_some())
++    {
++        return None;
++    }
++    let read =
++        StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), pointer.clone());
++    if value.native().as_ref() == &ProgramValue::of_stored_bool(read) {
++        let word = ExecutionValue::from(canonical_cell_value(point, pointer, ProgramType::UInt8));
++        word.machine().map(|(_, word)| word.clone())
++    } else {
++        // A value kept from an earlier point is still that point's byte test.
++        value
++            .boolean()
++            .and_then(|truth| tested_boolean_byte(&truth))
++    }
++}
++
++/// The byte `word` of a truth value written `word != 0`.
++pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<KernelTerm> {
++    let [guard, no, yes] = BooleanOperandView::Shared(truth).conditional()?;
++    if no.constant() != Some(false) || yes.constant() != Some(true) {
++        return None;
++    }
++    let (MachineIntegerType::UInt8, crate::kernel::CompareRelation::Equal, [word, _]) =
++        guard.comparison()?
++    else {
++        return None;
++    };
++    let MachineOperandView::Shared(word) = word;
++    Some(word.clone())
++}
++
+ /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
+ /// this memory decides, with the distinct case of an undecided cell left in
+ /// `distinct_case` for the caller. `written` is the memory the load was read
+diff --git a/src/kernel/functions/globals_and_aggregates.rs b/src/kernel/functions/globals_and_aggregates.rs
+index 6e3c9286..11cc18b7 100644
+--- a/src/kernel/functions/globals_and_aggregates.rs
++++ b/src/kernel/functions/globals_and_aggregates.rs
+@@ -1333,6 +1333,7 @@ pub(super) fn copy_aggregate_fields_from(
+                 .is_some_and(|value| value.byte_width() != element_type.byte_width());
+             if let Some(value) = known.filter(|_| !holds_other_width) {
+                 let value = copied_cell_value(value, source_point, &source_field);
++                let value = copied_member(element_type, value, source_point, &source_field);
+                 memory = memory.store_retained_invalidating_with_context(
+                     destination_field,
+                     value,
+@@ -1451,8 +1452,12 @@ pub(super) fn copy_aggregate_fields_from(
+                 )
+             });
+             if let Some(value) = value {
+-                memory =
+-                    memory.store_invalidating_with_context(destination_field, value, assumptions);
++                let value = copied_member(element_type, value.into(), source_point, &source_field);
++                memory = memory.store_retained_invalidating_with_context(
++                    destination_field,
++                    value,
++                    assumptions,
++                );
+             }
+         }
+     }
+@@ -1490,6 +1495,20 @@ pub(super) fn copy_aggregate_fields_from(
+     memory
+ }
+ 
++/// The value a copy stores for a `member`-typed field: a `_Bool` member may
++/// carry a byte that is no value of its type.
++fn copied_member(
++    member: ProgramType,
++    value: ExecutionValue,
++    source_point: &ProgramPoint,
++    source_field: &Address,
++) -> ExecutionValue {
++    if member != ProgramType::Bool {
++        return value;
++    }
++    crate::kernel::eval::copied_boolean_member(source_point, source_field, value)
++}
++
+ /// The cell a copy writes for a field whose source cell holds `value`. A
+ /// 64-bit word that is itself a read keeps the pointer its bytes represent, as
+ /// reading the field and storing it does.
+diff --git a/src/kernel/mod.rs b/src/kernel/mod.rs
+index 677efe30..bde94fad 100644
+--- a/src/kernel/mod.rs
++++ b/src/kernel/mod.rs
+@@ -26,7 +26,7 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
+ /// artifacts.  This is deliberately separate from source and compiler
+ /// identities: changing the authority interpretation must invalidate an old
+ /// certificate even when its inputs are byte-identical.
+-pub const RESOURCE_SEMANTICS_VERSION: u32 = 107;
++pub const RESOURCE_SEMANTICS_VERSION: u32 = 108;
+ 
+ pub mod assumptions;
+ mod difference_graph;
+diff --git a/src/kernel/primitives/term_operations.rs b/src/kernel/primitives/term_operations.rs
+index 2b04db16..0cbc1188 100644
+--- a/src/kernel/primitives/term_operations.rs
++++ b/src/kernel/primitives/term_operations.rs
+@@ -1887,6 +1887,23 @@ impl ProgramType {
+                 ));
+                 crate::kernel::wrap_machine_root(MachineIntegerType::Int64, &cast)
+             }
++            (Self::Bool, ProgramValue::UInt8(byte)) => {
++                // The read owes that the byte is 0 or 1, so its value must
++                // still show the byte, or be a byte known to be one of them.
++                let byte = byte.operand_root();
++                let view = MachineOperandView::Shared(byte);
++                let value = crate::kernel::bool_value(byte.clone());
++                let valid = view.boolean_conversion().is_some()
++                    || matches!(
++                        view.written_literal_bits(),
++                        Some((MachineIntegerType::UInt8, 0..=1))
++                    );
++                let shown = || {
++                    let truth = crate::kernel::ExecutionValue::from(value.clone()).boolean()?;
++                    crate::kernel::eval::tested_boolean_byte(&truth)
++                };
++                (valid || shown().as_ref() == Some(byte)).then_some(value)
++            }
+             _ => None,
+         }
+     }
+diff --git a/src/kernel/proof/fact_reasoning/machine_ranges.rs b/src/kernel/proof/fact_reasoning/machine_ranges.rs
+index f18fd2aa..4883baf2 100644
+--- a/src/kernel/proof/fact_reasoning/machine_ranges.rs
++++ b/src/kernel/proof/fact_reasoning/machine_ranges.rs
+@@ -4,7 +4,8 @@
+ 
+ use crate::kernel::{
+     BooleanOperandView, CompareRelation, IntegerComparisonOperator, KernelTerm, KernelTermNode,
+-    MachineBinaryOp, MachineIntegerConstant, MachineIntegerType, MachineOperandView,
++    LoadKind, MachineBinaryOp, MachineIntegerConstant, MachineIntegerType, MachineOperandView,
++    ProgramType,
+ };
+ use num_traits::ToPrimitive;
+ 
+@@ -154,6 +155,9 @@ impl Check {
+             let range = self.word(source, operand, depth)?.fits(destination)?;
+             return Self::read_at(ty, destination, range);
+         }
++        if let Some(format) = boolean_word_format(value) {
++            return Self::read_at(ty, format, Range { min: 0, max: 1 });
++        }
+         let (format, op, [a, b]) = value.binary()?;
+         if format.bits() != ty.bits() {
+             return None;
+@@ -214,6 +218,24 @@ impl Check {
+     }
+ }
+ 
++/// The format of a word that is 0 or 1 by what wrote it: a cast truth value,
++/// or a byte read whose own version is a `_Bool` store. The goal names the
++/// version, so this is one index lookup whatever the path holds.
++fn boolean_word_format(value: MachineOperandView<'_>) -> Option<MachineIntegerType> {
++    let MachineOperandView::Shared(word) = value;
++    match word.node() {
++        KernelTermNode::BoolCast { destination, .. } => Some(*destination),
++        KernelTermNode::MemoryLoad { .. } => {
++            let (point, address, kind) = word.written_read_descriptor()?;
++            let stored = (kind == LoadKind::UInt8)
++                .then(|| point.indexed_typed_version(&address, ProgramType::Bool))??;
++            stored.indexed_stored_value_for_cell(&address)?;
++            Some(MachineIntegerType::UInt8)
++        }
++        _ => None,
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/languages/interface.rs b/src/languages/interface.rs
+index 97c036ff..f40b4319 100644
+--- a/src/languages/interface.rs
++++ b/src/languages/interface.rs
+@@ -742,6 +742,14 @@ impl GlobalDeclarations {
+             })
+     }
+ 
++    /// The `_Bool` objects visible under source spellings.
++    pub fn boolean_names(&self) -> impl Iterator<Item = String> + '_ {
++        (self.0.declarations.iter()).filter_map(|(name, declaration)| {
++            let boolean = matches!(declaration, StorageDeclaration::Complete(ProgramType::Bool));
++            boolean.then(|| name.named().map(str::to_owned))?
++        })
++    }
++
+     /// Mirrors a scalar GlobalObject binding in the execution state.
+     pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
+         match *self.0.declarations.get(name)? {
+@@ -1546,6 +1554,18 @@ impl RecordLayout {
+         })
+     }
+ 
++    /// The byte offset of each `_Bool` member, embedded structs' included. An
++    /// array's elements are left out, so there are no more offsets than the
++    /// declarations have members.
++    pub fn boolean_offsets(&self) -> impl Iterator<Item = u32> + '_ {
++        self.aggregate_fields.iter().filter_map(|field| {
++            // A flattened member of an array of structs is `name[index].member`.
++            let element = field.name.contains('[');
++            (field.interface_type == InterfaceType::Bool && !element)
++                .then(|| field.offset.bytes())?
++        })
++    }
++
+     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
+         self.fields_from_byte_offset(offset)
+             .take_while(|(_, field)| field.offset().bytes() == Some(offset))
+diff --git a/src/scaling_tests/kernel/eval/memory_loads/tests.rs b/src/scaling_tests/kernel/eval/memory_loads/tests.rs
+index fdbfdf3e..531444eb 100644
+--- a/src/scaling_tests/kernel/eval/memory_loads/tests.rs
++++ b/src/scaling_tests/kernel/eval/memory_loads/tests.rs
+@@ -2395,3 +2395,57 @@ fn comparison_form_lookups_do_not_depend_on_memo_contents() {
+         "cold, beside 64 and 256 earlier entries, then memoized: {samples:?}"
+     );
+ }
++
++/// A `_Bool` read owes its byte with one version lookup and one goal, and a
++/// store it reads back is one lookup too, however many other cells the path
++/// has written. A struct copy asks the same of each `_Bool` member.
++#[test]
++fn a_boolean_byte_obligation_is_flat_in_other_stores() {
++    let mut reads = Vec::new();
++    for stores in [16_u32, 64, 256, 1024] {
++        let _session = crate::kernel::VerificationSession::enter();
++        let empty = PureFactContext::new();
++        let flags = SymbolicMemory::local_pointer("flags");
++        let written = flags.offset_by_bytes(1);
++        let start = ExecutionState::new()
++            .with_memory(SymbolicMemory::new().with_block(flags.base.clone(), 4 + stores * 4));
++        let entry = start.program_point().for_exact_read();
++        let stored = ProgramValue::of_stored_bool(StoredConditionTerm::boolean_cell_read(
++            entry,
++            Address::symbolic(Variable(993_001)),
++        ));
++        let mut state = start.clone();
++        state.set_memory(state.memory().clone().store(written.clone(), stored));
++        for index in 0..stores {
++            let cell = flags.offset_by_bytes(4 + index * 4);
++            state.set_memory(state.memory().clone().store(cell, int32(index)));
++        }
++        let point = state.program_point();
++        let read = |cell: &Address| {
++            let value: ExecutionValue =
++                ProgramValue::of_stored_bool(StoredConditionTerm::boolean_cell_read(
++                    point.clone().for_exact_read(),
++                    cell.clone(),
++                ))
++                .into();
++            crate::instrumentation::measure_deterministic_work(|| {
++                let mut owed = Vec::new();
++                assert!(owe_boolean_value(&point, cell, &value, &mut owed, &empty));
++                let copied = copied_boolean_member(&point, cell, value.clone());
++                assert_eq!(copied == value, owed.is_empty());
++                owed.len()
++            })
++        };
++        let (unwritten, unwritten_work) = read(&flags);
++        let (stored, stored_work) = read(&written);
++        assert_eq!((unwritten, stored), (1, 0));
++        reads.push((stores, unwritten_work, stored_work));
++    }
++    eprintln!("boolean byte (other stores, unwritten, stored): {reads:?}");
++    assert!(
++        reads
++            .iter()
++            .all(|sample| sample.1 <= reads[0].1 + 8 && sample.2 <= reads[0].2 + 8),
++        "{reads:?}"
++    );
++}
+diff --git a/src/surface/parser.rs b/src/surface/parser.rs
+index 5e2c764a..d75c7223 100644
+--- a/src/surface/parser.rs
++++ b/src/surface/parser.rs
+@@ -416,6 +416,8 @@ pub(in crate::surface) struct ProgramLayouts {
+     pub(in crate::surface) struct_layouts:
+         BTreeMap<String, crate::languages::interface::RecordLayout>,
+     pub(in crate::surface) union_layouts: BTreeMap<String, syntax::CUnionLayout>,
++    /// The `_Bool` globals each function's contract may name.
++    pub(in crate::surface) boolean_objects: BTreeMap<String, BTreeSet<String>>,
+     /// Declared record and array storage addressable in each function.
+     pub(in crate::surface) object_declarations:
+         BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
+@@ -1487,6 +1489,8 @@ struct Parser {
+     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
+     union_layouts: BTreeMap<String, syntax::CUnionLayout>,
+     object_declarations_by_function: BTreeMap<String, BTreeMap<String, StorageDeclaration>>,
++    /// See [`ProgramLayouts::boolean_objects`].
++    boolean_objects_by_function: BTreeMap<String, BTreeSet<String>>,
+     /// The signature takes precedence over body locals of the same name.
+     locals_by_function: BTreeMap<String, FunctionLocals>,
+     /// An unnamed introduction gets its binder from the focused goal
+@@ -2115,6 +2119,7 @@ impl Parser {
+         parser.rust_enum_types = layouts.rust_enum_types;
+         parser.rust_bodies = layouts.rust_bodies;
+         parser.recursion_peers_by_function = layouts.recursion_peers;
++        parser.boolean_objects_by_function = layouts.boolean_objects;
+         parser
+             .implied_library_modules
+             .extend(layouts.library_modules);
+@@ -2526,6 +2531,7 @@ impl Parser {
+             library_primitives,
+             symbols,
+             object_declarations_by_function,
++            boolean_objects_by_function: BTreeMap::new(),
+             locals_by_function: BTreeMap::new(),
+             implicit_intro: false,
+             current_result_interface_type: None,
+@@ -5682,6 +5688,16 @@ impl Parser {
+             .map(|(name, declaration)| (name.clone(), *declaration))
+             .collect();
+         let previous_objects = std::mem::replace(&mut self.names.object_declarations, objects);
++        let boolean_objects = table_name
++            .as_ref()
++            .and_then(|name| self.boolean_objects_by_function.get(name))
++            .into_iter()
++            .flatten()
++            .filter(|name| !parameter_names.contains(*name))
++            .cloned()
++            .collect();
++        let previous_boolean_objects =
++            std::mem::replace(&mut self.names.boolean_objects, boolean_objects);
+         let previous_reference_params = self
+             .names
+             .replace(NameKind::ReferenceParameter, reference_params);
+@@ -6387,6 +6403,7 @@ impl Parser {
+         self.names.resource_bindings = previous_resource_bindings;
+         self.names.resource_targets = previous_resource_targets;
+         self.names.object_declarations = previous_objects;
++        self.names.boolean_objects = previous_boolean_objects;
+         self.names
+             .replace(NameKind::ReferenceParameter, previous_reference_params);
+         self.names
+@@ -6429,6 +6446,22 @@ impl Parser {
+         let mut object_alignment_facts = Vec::new();
+         for requirement in &requires {
+             requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
++            if let Requirement::Resource(clause) = requirement {
++                object_alignment_facts.extend(object_boolean_facts(clause));
++            }
++        }
++        let mut ensures = ensures;
++        for index in 0..ensures.len() {
++            if let Ensure::Resource(clause @ ResourceClause::OwnMemory(_)) = &ensures[index].ensure
++            {
++                for fact in object_boolean_facts(clause) {
++                    let mut stated = ensures[index].clone();
++                    stated.ensure = Ensure::Proposition(fact);
++                    stated.borrowed = false;
++                    ensure_source_clauses.push(ensure_source_clauses[index]);
++                    ensures.push(stated);
++                }
++            }
+         }
+         let mut requires = requires;
+         requires.extend(
+@@ -12654,6 +12687,14 @@ impl Parser {
+                 return Err(self
+                     .error("`loop` block must contain at least one item or a `decreases` clause"));
+             }
++            // A loop that owns or views a `_Bool` keeps its byte valid, as a
++            // contract with the same clause does.
++            items.extend(
++                resources
++                    .iter()
++                    .flat_map(object_boolean_facts)
++                    .map(|claim| StructuralItem { claim, name: None }),
++            );
+             self.loop_name_context = enclosing_name_context;
+             self.loop_block_depth -= 1;
+             if !iterations_was_bound {
+@@ -14724,6 +14765,15 @@ impl Parser {
+                     "`{name}` alone names the variable that holds the pointer, which a contract cannot own; write `*{name}` for the object it points at"
+                 )));
+             }
++            // A `_Bool` object's clause carries the fact about its byte
++            // (`object_boolean_facts`).
++            let element_type = matches!(
++                &surface_base,
++                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
++                    crate::kernel::BindingName::Named(name),
++                )) if self.names.boolean_objects.contains(name)
++            )
++            .then_some(ProgramType::Bool);
+             let base = match base {
+                 ProgramExpression::TypedLoad { pointer, .. } => *pointer,
+                 ProgramExpression::Value(literal_value)
+@@ -14765,7 +14815,7 @@ impl Parser {
+                 _ => SyntaxTerm::ProgramExpression(address),
+             };
+             return Ok(vec![ContractSegment {
+-                element_type: None,
++                element_type,
+                 uninitialized: false,
+                 state: ContractSegmentState::Current,
+                 base,
+@@ -20464,6 +20514,61 @@ fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<S
+     }
+ }
+ 
++/// `*(base + bytes)` as a byte is at most 1: the `_Bool` there holds a value
++/// of its type.
++fn boolean_byte_fact(base: ProgramExpression, bytes: u32) -> SyntaxProposition {
++    SyntaxProposition::Comparison {
++        left: SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
++            pointer: Box::new(ProgramExpression::PointerOffsetBytes {
++                pointer: Box::new(base),
++                bytes: crate::kernel::LayoutOffset::Bytes(bytes),
++            }),
++            value_type: ProgramType::UInt8,
++            volatile: false,
++            pointee_constant: false,
++            access_class: None,
++            source: Default::default(),
++        }),
++        operator: ComparisonOperator::LessEqual,
++        right: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint8_literal(1)),
++    }
++}
++
++/// The facts a live object's clause carries about its `_Bool` members: each
++/// holds 0 or 1. A caller proves them of a required object and a function of
++/// one it returns, as each `_Bool` read owes. An array of `_Bool` carries
++/// none, which would be one fact for each element; a contract states what its
++/// function reads.
++fn object_boolean_facts(clause: &ResourceClause) -> Vec<SyntaxProposition> {
++    let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) = clause else {
++        return Vec::new();
++    };
++    if segment.uninitialized {
++        return Vec::new();
++    }
++    let layout = match &segment.surface {
++        ContractSegmentSurface::Object(layout)
++        | ContractSegmentSurface::ObjectPlace { layout, .. } => layout,
++        ContractSegmentSurface::Field {
++            ty: Some(ProgramType::Bool),
++            ..
++        } => {
++            return super::validation::constant_program_expression_i64(&segment.start)
++                .and_then(|start| u32::try_from(start).ok())
++                .map(|start| boolean_byte_fact(segment.base.clone(), start))
++                .into_iter()
++                .collect();
++        }
++        ContractSegmentSurface::Range { .. } if segment.element_type == Some(ProgramType::Bool) => {
++            return vec![boolean_byte_fact(segment.base.clone(), 0)];
++        }
++        _ => return Vec::new(),
++    };
++    (layout.layout.boolean_offsets())
++        .map(|bytes| boolean_byte_fact(segment.base.clone(), bytes))
++        .collect()
++}
++
+ #[cfg(test)]
+ thread_local! {
+     /// Tokens `looks_like_algebraic_constructor` has examined on this thread.
+diff --git a/src/surface/parser/name_table.rs b/src/surface/parser/name_table.rs
+index 435eabbe..035f744b 100644
+--- a/src/surface/parser/name_table.rs
++++ b/src/surface/parser/name_table.rs
+@@ -383,6 +383,8 @@ pub(super) struct NameTable {
+     /// The struct each `void *` parameter has been cast to so far.
+     pub(super) parameter_struct_casts: BTreeMap<String, String>,
+     pub(super) object_declarations: BTreeMap<String, StorageDeclaration>,
++    /// The visible `_Bool` globals.
++    pub(super) boolean_objects: BTreeSet<String>,
+     pub(super) algebraic_params: BTreeMap<String, (AlgebraicTypeApplication, usize)>,
+     /// The C names (parameters, locals and file-scope objects) visible to the
+     /// C function block being parsed. `true` and `false` are specification
+diff --git a/src/surface/validation/definition_validation.rs b/src/surface/validation/definition_validation.rs
+index 534a5c25..5f5abed0 100644
+--- a/src/surface/validation/definition_validation.rs
++++ b/src/surface/validation/definition_validation.rs
+@@ -3798,7 +3798,9 @@ fn constant_segment_covers_index(
+     start <= index && index < end
+ }
+ 
+-fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
++pub(in crate::surface) fn constant_program_expression_i64(
++    expression: &ProgramExpression,
++) -> Option<i64> {
+     match expression {
+         ProgramExpression::Value(value) => match value.value().written_machine()? {
+             (crate::kernel::MachineIntegerType::Int32, word) => {
+diff --git a/src/surface/verification/c_frontend.rs b/src/surface/verification/c_frontend.rs
+index 66c204da..65e55ab9 100644
+--- a/src/surface/verification/c_frontend.rs
++++ b/src/surface/verification/c_frontend.rs
+@@ -1408,6 +1408,12 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
+         .map(|object| object.name().to_string())
+         .chain(aggregates.keys().cloned())
+         .collect::<BTreeSet<_>>();
++    let booleans = unit
++        .globals
++        .values()
++        .filter(|object| !object.is_file_static() && object.interface_type() == InterfaceType::Bool)
++        .map(|object| object.name().to_string())
++        .collect::<BTreeSet<_>>();
+     let library_names = unit
+         .globals
+         .values()
+@@ -1420,6 +1426,13 @@ fn record_declaration_tables(tables: &mut parser::ProgramLayouts, unit: &syntax:
+         }
+         let names = tables.program_object_names.entry(name.clone()).or_default();
+         std::sync::Arc::make_mut(names).extend(visible.iter().cloned());
++        if !booleans.is_empty() {
++            tables
++                .boolean_objects
++                .entry(name.clone())
++                .or_default()
++                .extend(booleans.iter().cloned());
++        }
+         if !aggregates.is_empty() {
+             tables
+                 .object_declarations
+@@ -1582,6 +1595,12 @@ pub(super) fn record_function_tables(
+         .insert(function.name().to_string(), names);
+     let locals = parser::FunctionLocals::for_function(function);
+     let declarations = function.global_declarations();
++    let booleans = declarations.boolean_names().collect::<BTreeSet<_>>();
++    if !booleans.is_empty() {
++        tables
++            .boolean_objects
++            .insert(function.name().to_string(), booleans);
++    }
+     tables.object_declarations.insert(
+         function.name().to_string(),
+         declarations
+-- 
+2.43.0
+
