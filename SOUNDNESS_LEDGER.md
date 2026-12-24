@@ -1937,3 +1937,4 @@ generated in resource bodies. Speed not measured.
 - 17:36 (real): MERGED 7873. cJSON 30/30 on all fifteen (lane 1) -> auto-merge ON for 7876, 7878, 7879, 7880, 7881. 7827 cJSON ok at 3a4d4d46; final head e4621d62 cJSON next.
 - 17:43 (real): lane 7 row 281 refit fb785efd (v113, +713/-123, no fixture changes) checks running; question whether its Option<Box<T>> = 8 bytes rule breaks the library-interface rule (reuse #7869's entry or ask the user). Lane 22's ab3e dropped (already in #7869); branch b22b5edb ~34 lines. Lane 2 nightly combo: 13,385/15,169, only the known 7827 limit test fails.
 - 17:43 (real): MERGED 7884 (v102, rows 151/160). #7877 re-merged as v103, auto-merge on. Next: 7868 (104), 7882 (105), 7827, 7866.
+- 17:48 (real): row 306 = PR #7885 (bc7913c8, v116; standing approval), auto-merge waits for cJSON, json-c/rbtree, Rust.
