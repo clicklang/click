@@ -17452,8 +17452,11 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     if !unfold
         && call_initialization::unwritten_body_range(
             state,
+            &evaluation,
             body_specs,
-            evaluated.iter().filter_map(CheckedResourceFact::memory_section),
+            evaluated
+                .iter()
+                .filter_map(CheckedResourceFact::memory_section),
             assumptions,
         )
         .is_some()
@@ -17476,6 +17479,18 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // the ambient frame or a child that has not been constructed. On fold,
     // check and consume that memory before allowing it in this scratch view.
     let mut next = state.clone();
+    let mut body_initialization = Vec::new();
+    if unfold && !observe {
+        (next, body_initialization) = call_initialization::open_body_initialization(
+            next,
+            &evaluation,
+            body_specs,
+            evaluated
+                .iter()
+                .filter_map(CheckedResourceFact::memory_section),
+            assumptions,
+        );
+    }
     if !unfold {
         for fact in body.facts() {
             next.resources = next
@@ -17750,6 +17765,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     evaluation.resource_bindings = Some(std::sync::Arc::new(resource_bindings));
     let mut facts = body.observable_facts_assuming_valid(assumptions);
     facts.extend(opening_facts.iter().cloned());
+    facts.extend(body_initialization);
     let mut local_loadability = Vec::new();
     let mut opened_iterated = None;
     for fact in body.facts() {
@@ -19417,7 +19433,11 @@ pub(super) fn assembled_composite_body_facts_hold(
     else {
         return false;
     };
-    if definition.facts().is_empty() {
+    let holds_memory = definition
+        .contains()
+        .iter()
+        .any(|clause| clause.term().memory_segment().is_some());
+    if definition.facts().is_empty() && !holds_memory {
         return true;
     }
     if definition.parameters().len() != arguments.len() {
@@ -19446,6 +19466,35 @@ pub(super) fn assembled_composite_body_facts_hold(
         Some(true) => {}
         Some(false) => return true,
         None => return false,
+    }
+    if holds_memory {
+        let evaluation_assumptions = assumptions
+            .clone()
+            .allow_symbolic_contract_loads()
+            .prefer_symbolic_external_loads();
+        let Ok(Ok((_, pieces))) = evaluate_function_resource_context_with_normalization(
+            &state,
+            definition.contains(),
+            &[],
+            &evaluation_assumptions,
+            &mut budget,
+            false,
+        ) else {
+            return false;
+        };
+        if call_initialization::unwritten_body_range(
+            &state,
+            &state,
+            definition.contains(),
+            pieces
+                .iter()
+                .filter_map(CheckedResourceFact::memory_section),
+            assumptions,
+        )
+        .is_some()
+        {
+            return false;
+        }
     }
     let piece_facts = resources.observable_facts_assuming_valid(assumptions);
     let assumptions = assumptions_with_propositions(assumptions, &piece_facts);
@@ -25408,7 +25457,7 @@ mod refinement_initialization;
 mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub use call_initialization::memory_range_is_initialized;
+pub use call_initialization::{memory_range_is_initialized, with_unwritten_range};
 
 #[cfg(test)]
 mod integer_parameter_read_tests;

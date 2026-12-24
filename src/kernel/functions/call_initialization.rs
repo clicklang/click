@@ -10,6 +10,7 @@
 //! input ranges, is initialized by its own contract.
 
 use super::*;
+use crate::kernel::api::contract_certification::input_initialization::initialized_segment_range_fact;
 
 /// A range wider than this many elements is decided by its initialization
 /// record alone: per-element `defined` evidence is looked up only for ranges
@@ -17,7 +18,7 @@ use super::*;
 /// array.
 const DEFINED_EVIDENCE_ELEMENT_LIMIT: u32 = 4096;
 
-/// Check plain memory inputs, deferring symbolic byte ranges to a checked
+/// Check plain memory inputs, deferring symbolic scalar ranges to a checked
 /// proof obligation when their initialization records are insufficient.
 /// A recognized byte copy's source is exempt: the
 /// copy carries each byte's initialization across, as C allows for the
@@ -78,11 +79,9 @@ pub(super) fn call_input_initialization<'a>(
             "{clause} holds its range as initialized, but the caller has not initialized every byte of it; a callee that writes the range before reading it holds it as `uninitialized(...)`"
         );
         if can_name_symbolic_range
-            && range.has_wide_bounds()
+            && range.constant_byte_count().is_none()
             && let Some(index) = input.section_index
             && let Some(segment) = segment
-            && crate::kernel::eval::program_expression_pointee_type(state, &segment.base)
-                == Some(ProgramType::UInt8)
             && let Some(requirement) =
                 crate::kernel::api::contract_certification::input_initialization::initialized_input_range_fact(
                     state, interface, segment, range,
@@ -96,18 +95,37 @@ pub(super) fn call_input_initialization<'a>(
     Ok(unresolved)
 }
 
+/// Whether the facts state that every element of a range of symbolic length is
+/// defined: one exact lookup of the fact a contract's clause publishes.
+fn symbolic_range_is_defined(
+    state: &ExecutionState,
+    names: &ExecutionState,
+    segment: &MemorySegment,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    range.constant_byte_count().is_none()
+        && initialized_segment_range_fact(state, names, segment, range)
+            .is_some_and(|fact| assumptions.settles_exactly(&fact))
+}
+
 /// The first memory clause of a resource body that claims initialized bytes
 /// the state has not written. Folding such a body would hide them from the
 /// checks at calls and returns, which see only the folded resource. `children`
-/// pairs each evaluated range with the index of the clause that wrote it.
+/// pairs each evaluated range with the index of the clause that wrote it, and
+/// `names` binds the clauses' variables. A range of symbolic length may be
+/// shown written by the fact that every element of it is defined.
 pub(in crate::kernel) fn unwritten_body_range<'a>(
     state: &ExecutionState,
+    names: &ExecutionState,
     clauses: &[ResourceSpec],
     children: impl IntoIterator<Item = (usize, &'a MemoryRange)>,
     assumptions: &PureFactContext,
 ) -> Option<&'a MemoryRange> {
     children.into_iter().find_map(|(index, range)| {
-        let segment = clauses.get(index).and_then(|spec| spec.term().memory_segment());
+        let segment = clauses
+            .get(index)
+            .and_then(|spec| spec.term().memory_segment());
         (!segment.is_some_and(MemorySegment::is_uninitialized)
             && !memory_range_is_initialized(
                 state.memory(),
@@ -115,9 +133,78 @@ pub(in crate::kernel) fn unwritten_body_range<'a>(
                 range,
                 segment.and_then(MemorySegment::value_runs),
                 assumptions,
-            ))
+            )
+            && !segment.is_some_and(|segment| {
+                symbolic_range_is_defined(state, names, segment, range, assumptions)
+            }))
         .then_some(range)
     })
+}
+
+/// The initialization a held body carries, set in `state` when it is opened.
+/// Every fold checked the plain clauses, so their bytes are written: a range
+/// of known size is recorded so, and one of symbolic length yields the fact
+/// that each element is defined. An `uninitialized(...)` clause marks its
+/// bytes unwritten; what this function wrote itself stays written.
+pub(in crate::kernel) fn open_body_initialization<'a>(
+    mut state: ExecutionState,
+    names: &ExecutionState,
+    clauses: &'a [ResourceSpec],
+    children: impl Iterator<Item = (usize, &'a MemoryRange)> + Clone,
+    assumptions: &PureFactContext,
+) -> (ExecutionState, Vec<Proposition>) {
+    let segments = children
+        .filter_map(|(index, range)| Some((clauses.get(index)?.term().memory_segment()?, range)));
+    let (unwritten, written): (Vec<_>, Vec<_>) =
+        segments.partition(|(segment, _)| segment.is_uninitialized());
+    for (_, range) in unwritten {
+        let memory = with_unwritten_range(state.memory().clone(), range);
+        state = state.with_materialized_memory_at_current_point(memory);
+    }
+    let mut symbolic = Vec::new();
+    for (segment, range) in written {
+        let runs = segment.value_runs();
+        if memory_range_is_initialized(
+            state.memory(),
+            &state.memory_point(),
+            range,
+            runs,
+            assumptions,
+        ) {
+            continue;
+        }
+        let Some(bytes) = range.constant_byte_count() else {
+            symbolic.push((segment, range));
+            continue;
+        };
+        let start = range.start_pointer();
+        let memory = runs
+            .unwrap_or(&[(0, bytes)])
+            .iter()
+            .filter(|(offset, length)| offset.checked_add(*length).is_some_and(|end| end <= bytes))
+            .fold(state.memory().clone(), |memory, &(offset, length)| {
+                memory.with_initialized_object(&start.offset_by_bytes(offset), length)
+            });
+        state = state.with_materialized_memory_at_current_point(memory);
+    }
+    let facts = symbolic
+        .into_iter()
+        .filter_map(|(segment, range)| {
+            initialized_segment_range_fact(&state, names, segment, range)
+        })
+        .collect();
+    (state, facts)
+}
+
+/// The bytes of `range` are held with no claim that they are written.
+pub fn with_unwritten_range(memory: SymbolicMemory, range: &MemoryRange) -> SymbolicMemory {
+    match range.constant_byte_count() {
+        Some(0) => memory,
+        bytes => memory.with_uninitialized_object(
+            range.start_pointer(),
+            bytes.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN),
+        ),
+    }
 }
 
 /// The parameter a segment's address is computed from.

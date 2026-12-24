@@ -398,6 +398,7 @@ fn fold_slot(
     // that clause's coordinates instead of rediscovering its held
     // supplier through a later pointer-read spelling.
     let owned_element = iterated.element_range(index.operand_view());
+    require_written(state, &owned_element, assumptions)?;
     let resources = state
         .resources()
         .clone()
@@ -405,6 +406,25 @@ fn fold_slot(
         .ok_or_else(|| "the element is not owned here".to_string())?;
     let resources = replace_iterated(resources, current, next)?;
     Ok(state.clone().with_resource_context(resources))
+}
+
+/// The fact holds its elements as initialized memory, so forming it, or giving
+/// an element back, requires that their bytes were written.
+fn require_written(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Result<(), String> {
+    if memory_range_is_initialized(
+        state.memory(),
+        &state.memory_point(),
+        range,
+        None,
+        assumptions,
+    ) {
+        return Ok(());
+    }
+    Err("the elements are held as initialized memory, but this function has not initialized every byte of them".to_string())
 }
 
 /// Checks whether the clause or slot captured by a `with` is already held.
@@ -498,6 +518,7 @@ pub(crate) fn apply_iterated_step(
                         "the elements do not tile one range"
                             .to_string()
                     })?;
+                    require_written(state, &covering, assumptions)?;
                     let resources = state
                         .resources()
                         .clone()

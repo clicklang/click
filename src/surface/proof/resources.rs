@@ -3051,6 +3051,26 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             ))
         })?
     };
+    // Pieces held without their folded resource carry no claim of its body.
+    // Set before the cells are named: a named cell counts as written.
+    if !already_unfolded && !children.is_empty() {
+        let (opened, facts) = crate::kernel::open_composite_body_initialization(
+            abstract_resource.resource(),
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?,
+            &children,
+            state,
+            &body_assumptions,
+        )
+        .map_err(ClickError::new)?;
+        state = opened;
+        for fact in facts {
+            available_pure_facts.insert(fact);
+        }
+    }
+
     for (contained_source, mut lowered) in contained_clauses.iter().zip(children) {
         if lowered.is_own() {
             witness_children.push(lowered.clone());
@@ -4172,7 +4192,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &children,
                 &post_state,
                 pure_facts.assumptions(),
-            ) {
+            )
+            .map_err(refuse)?
+            {
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: `fold({})` holds `{}` as initialized memory, but this function has not initialized every byte of it; a body that may hold unwritten bytes holds them as `uninitialized(...)`",
                     describe_resource_clause(resource),
@@ -5122,6 +5144,10 @@ fn materialize_composite_resource_cells_from_state(
     }) else {
         return Ok(memory);
     };
+    // Bytes the body never claimed were written hold no value to name.
+    if segment.is_uninitialized() {
+        return Ok(crate::kernel::with_unwritten_range(memory, range));
+    }
     let layout = crate::surface::lowering::resource_cell_layout(segment, name_at_entry)?;
     Ok(layout.name_range(memory, naming_point, range))
 }

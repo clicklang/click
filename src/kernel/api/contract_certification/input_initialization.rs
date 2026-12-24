@@ -28,11 +28,19 @@ pub(in crate::kernel) fn initialized_input_range_fact(
             return Ok(None);
         }
     }
-    let Some(value_type) =
-        crate::kernel::eval::program_expression_pointee_type(state, &segment.base)
-    else {
-        return Ok(None);
-    };
+    Ok(initialized_segment_range_fact(state, state, segment, range))
+}
+
+/// The same promise for one plain memory clause, or `None` when its cells are
+/// not one scalar type. `names` binds the clause's variables; the fact is
+/// stated in the memory of `state`.
+pub(in crate::kernel) fn initialized_segment_range_fact(
+    state: &ExecutionState,
+    names: &ExecutionState,
+    segment: &MemorySegment,
+    range: &MemoryRange,
+) -> Option<Proposition> {
+    let value_type = crate::kernel::eval::program_expression_pointee_type(names, &segment.base)?;
     // Aggregate descriptors may include padding or several differently typed
     // fields. They do not denote an array of one complete scalar cell type.
     let scalar = value_type.is_thin_pointer() || value_type.is_bool_or_numeric();
@@ -42,11 +50,9 @@ pub(in crate::kernel) fn initialized_input_range_fact(
             .value_runs()
             .is_some_and(|runs| runs != [(0, value_type.byte_width())])
     {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(initialized_scalar_range_fact(
-        state, range, value_type,
-    )))
+    Some(initialized_scalar_range_fact(state, range, value_type))
 }
 
 /// State the initialization guaranteed by an admitted scalar memory range.

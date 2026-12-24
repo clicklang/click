@@ -30,7 +30,7 @@ int h(void) {
 
 ```click
 verifying "scalar_partial_memcpy.c";
-resource Whole(p: struct box*) { owns *p; }
+resource Whole(p: struct box*) { owns uninitialized(*p); }
 
 int h() {
     ensures result == 7 or result == -1;

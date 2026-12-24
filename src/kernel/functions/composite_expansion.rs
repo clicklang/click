@@ -1027,6 +1027,15 @@ pub fn lower_composite_resource_contained(
     Ok(children)
 }
 
+fn memory_children(
+    children: &[ResourceFact],
+) -> impl Iterator<Item = (usize, &MemoryRange)> + Clone {
+    children
+        .iter()
+        .enumerate()
+        .filter_map(|(index, child)| Some((index, child.memory_range()?)))
+}
+
 /// The first of `children`, as [`lower_composite_resource_contained`] returned
 /// them, whose clause claims initialized bytes that `state` has not written.
 pub fn composite_body_unwritten_range<'a>(
@@ -1035,22 +1044,36 @@ pub fn composite_body_unwritten_range<'a>(
     children: &'a [ResourceFact],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Option<&'a MemoryRange> {
-    let Resource::Composite { name, .. } = composite else {
-        return None;
-    };
-    let index = definitions
-        .binary_search_by(|definition| definition.name().cmp(name))
-        .ok()?;
-    call_initialization::unwritten_body_range(
+) -> Result<Option<&'a MemoryRange>, String> {
+    let (definition, names) =
+        bind_composite_resource_body(composite, definitions, state, assumptions)?;
+    Ok(call_initialization::unwritten_body_range(
         state,
-        definitions[index].contains(),
-        children
-            .iter()
-            .enumerate()
-            .filter_map(|(index, child)| Some((index, child.memory_range()?))),
+        &names,
+        definition.contains(),
+        memory_children(children),
         assumptions,
-    )
+    ))
+}
+
+/// The state after opening a held `composite` into `children`, with the
+/// initialization its body claims, and the facts that state symbolic ranges'.
+pub fn open_composite_body_initialization(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    children: &[ResourceFact],
+    state: ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<(ExecutionState, Vec<Proposition>), String> {
+    let (definition, names) =
+        bind_composite_resource_body(composite, definitions, &state, assumptions)?;
+    Ok(call_initialization::open_body_initialization(
+        state,
+        &names,
+        definition.contains(),
+        memory_children(children),
+        assumptions,
+    ))
 }
 
 /// The memory children of a held instance's body that its premises decide,

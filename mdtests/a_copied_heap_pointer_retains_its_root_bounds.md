@@ -17,7 +17,7 @@ void use_copy(struct holder* out) {
 
 ```click
 verifying "copied_allocation_size.c";
-resource cell(p: int32*) { owns p[0..1]; }
+resource cell(p: int32*) { owns uninitialized(p[0..1]); }
 void use_copy(struct holder* out) {
     owns *out;
 } by {

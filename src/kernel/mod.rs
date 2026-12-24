@@ -60,7 +60,6 @@ mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::interface_join_instance_fields;
-pub use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
@@ -69,11 +68,12 @@ pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_body_unwritten_range, composite_resource_contained_value_domains,
-    instance_body_memory_children,
-    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
-    instantiate_private_member_body_facts, lower_composite_resource_condition,
-    lower_composite_resource_contained, lower_composite_resource_required_facts,
+    instance_body_memory_children, instantiate_composite_resource_facts_at,
+    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
+    lower_composite_resource_condition, lower_composite_resource_contained,
+    lower_composite_resource_required_facts, open_composite_body_initialization,
 };
+pub use functions::{memory_range_is_initialized, with_unwritten_range};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;

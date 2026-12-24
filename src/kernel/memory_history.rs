@@ -2627,6 +2627,22 @@ fn read_cell_version(
     point.unchanged_since(pointer, bytes)?.id()
 }
 
+/// Whether the touch index gives the cell at `pointer` one version at both
+/// points: no recorded step between them may have written any of its bytes.
+pub(super) fn cell_is_unwritten_between(
+    (before, before_point): (&SymbolicMemory, &crate::kernel::program_point::PathLink),
+    (after, after_point): (&SymbolicMemory, &crate::kernel::program_point::PathLink),
+    pointer: &Address,
+    value_type: ProgramType,
+) -> bool {
+    let Some(kind) = LoadKind::of_type(value_type) else {
+        return false;
+    };
+    let version =
+        |memory, point| read_cell_version(&ProgramPoint::of_fact(memory, point), pointer, kind);
+    version(before, before_point).is_some_and(|before| version(after, after_point) == Some(before))
+}
+
 // The extended DAG bridging (crossing block-declaration and cell-forgetting
 // edges, range-certificate store hops, stored-value pinning, and the
 // order-path load matching in assumptions.rs) runs ONLY inside the loadable

@@ -58,22 +58,24 @@ resource nonempty_vector(owner: struct vector*) {
 
 resource vector_storage(owner: struct vector*) {
     owns *owner;
-    owns owner->data[0..owner->cap];
+    owns uninitialized(owner->data[0..owner->cap]);
     fact 0 <= owner->len;
     fact owner->len <= owner->cap;
     fact owner->cap <= 1073741823;
     fact separate(memory(*owner), memory(owner->data[0..owner->cap]));
+    fact forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) };
 }
 
 resource allocated_vector(owner: struct vector*) {
     owns *owner;
     owns allocation(owner->data, owner->cap * 4);
-    owns owner->data[0..owner->cap];
+    owns uninitialized(owner->data[0..owner->cap]);
     fact 0 <= owner->len;
     fact owner->len <= owner->cap;
     fact 1 <= owner->cap;
     fact owner->cap <= 536870911;
     fact separate(memory(*owner), memory(owner->data[0..owner->cap]));
+    fact forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) };
 }
 
 verifying "vector_init.c";
@@ -105,8 +107,8 @@ int32 vector_copy(
     requires (dst_capacity as uint32) <= 1073741823u32;
     requires (src_capacity as uint32) <= 1073741823u32;
     owns uninitialized(dst[0..dst_capacity]);
-    views src[0..src_capacity];
-    requires separate(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]));
+    views src[0..length];
+    requires separate(memory(dst[0..dst_capacity]), memory(src[0..length]));
     ensures result == length;
     ensures forall (k: int32) {
         0 <= k and k < length implies src[k] == old(src[k])
@@ -114,15 +116,18 @@ int32 vector_copy(
     ensures forall (k: int32) {
         0 <= k and k < length implies dst[k] == old(src[k])
     };
+    ensures forall (k: int32) {
+        0 <= k and k < length implies defined(dst[k])
+    };
 } by {
     step();
     step();
     have contains(memory(dst[0..dst_capacity]), memory(dst[0..length])) by {
         apply(separation::contains_subrange(dst, 0, dst_capacity, 0, length));
     }
-    have contains(memory(src[0..src_capacity]), memory(src[0..src_capacity])) by { apply(click::separation::contains_refl(memory(src[0..src_capacity]))); }
-    have separate(memory(dst[0..length]), memory(src[0..src_capacity])) by {
-        apply(separation::separate_restrict(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]), memory(dst[0..length]), memory(src[0..src_capacity])));
+    have contains(memory(src[0..length]), memory(src[0..length])) by { apply(click::separation::contains_refl(memory(src[0..length]))); }
+    have separate(memory(dst[0..length]), memory(src[0..length])) by {
+        apply(separation::separate_restrict(memory(dst[0..dst_capacity]), memory(src[0..length]), memory(dst[0..length]), memory(src[0..length])));
     }
     loop {
         decreases length - i;
@@ -130,6 +135,7 @@ int32 vector_copy(
         invariant 0 <= i;
         invariant i <= length;
         invariant forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) };
+        invariant forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) };
         owns dst[0..length];
         initialize by {
             have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
@@ -150,6 +156,15 @@ int32 vector_copy(
                     }
                 }
             }
+            have forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) } by {
+                intro() {
+                    intro() {
+                        have 0 <= k;
+                        have k < i;
+                        close();
+                    }
+                }
+            }
         }
         maintain by {
             have i < dst_capacity by { close(); }
@@ -157,8 +172,8 @@ int32 vector_copy(
                 apply(separation::contains_element(dst, 0, dst_capacity, i));
             }
             apply(separation::separate_restrict(
-                memory(dst[0..dst_capacity]), memory(src[0..src_capacity]),
-                memory(dst[i]), memory(src[0..src_capacity])));
+                memory(dst[0..dst_capacity]), memory(src[0..length]),
+                memory(dst[i]), memory(src[0..length])));
             step();
             // Establish the source frame before incrementing the write index.
             have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
@@ -169,11 +184,11 @@ int32 vector_copy(
                         have at(region(3).entry, src[k]) == src[k] by {
                             have k < src_capacity by { deduce(k < length, length <= src_capacity); }
                             have contains(memory(dst[i]), memory(dst[i])) by { apply(click::separation::contains_refl(memory(dst[i]))); }
-                            have contains(memory(src[0..src_capacity]), memory(src[k])) by {
-                                apply(separation::contains_element(src, 0, src_capacity, k));
+                            have contains(memory(src[0..length]), memory(src[k])) by {
+                                apply(separation::contains_element(src, 0, length, k));
                             }
                             have separate(memory(dst[i]), memory(src[k])) by {
-                                apply(separation::separate_restrict(memory(dst[i]), memory(src[0..src_capacity]), memory(dst[i]), memory(src[k])));
+                                apply(separation::separate_restrict(memory(dst[i]), memory(src[0..length]), memory(dst[i]), memory(src[k])));
                             }
                             have separate(loop(0).statement(0).footprint, memory(src[k])) by {
                                 deduce(separate(memory(dst[i]), memory(src[k])));
@@ -252,6 +267,45 @@ int32 vector_copy(
                     }
                 }
             }
+            have forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) } by {
+                intro() {
+                    intro() {
+                        have 0 <= k;
+                        have k < i;
+                        if at(region(4).entry, k) < at(region(4).entry, (i as int32)) {
+                            have at(region(4).entry, k) != at(region(4).entry, (i as int32)) by { deduce(at(region(4).entry, k) < at(region(4).entry, (i as int32))); }
+                            instantiate(at(region(3).entry, forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) }), k);
+                            have at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))) by {
+                                apply(separation::separate_elements(dst, k, at(region(3).entry, i)));
+                            }
+                            have separate(loop(0).statement(0).footprint, memory(dst[k])) by {
+                                deduce(at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))));
+                            }
+                            have at(loop(0).statement(0).exit, dst[k]) == at(loop(0).statement(0).entry, dst[k]) by {
+                                close();
+                            }
+                            have at(loop(0).statement(0).exit, defined(dst[k])) by { close(); }
+                            have separate(loop(0).statement(1).footprint, memory(dst[k])) by { deduce(); }
+                            have dst[k] == at(loop(0).statement(1).entry, dst[k]) by { close(); }
+                            close();
+                        } else {
+                            have at(region(4).entry, k) == at(region(4).entry, (i as int32)) by {
+                                have at(region(4).entry, k) <= at(region(4).entry, (i as int32)) by {
+                                    deduce( (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as
+                                            int32), (k as int32) < (i as int32), (at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as
+                                            int32), (at(function.entry, length) as int32) <= (at(function.entry,
+                                            dst_capacity) as int32), (at(function.entry, dst_capacity) as int32) <= (at(function.entry,
+                                            1073741823) as int32), (at(function.entry, i) as int32) <= (at(function.entry, length) as
+                                            int32) );
+                                }
+                                deduce(at(region(4).entry, k) <= at(region(4).entry, (i as int32)), not k < at(region(3).entry, i));
+                            }
+                            rewrite(at(region(4).entry, k), at(region(4).entry, (i as int32)));
+                            close();
+                        }
+                    }
+                }
+            }
             have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } implies 0 <= i by {
                 intro() {
                     close();
@@ -292,6 +346,10 @@ int32 vector_copy(
         }
     }
     have i == length;
+    have forall (k: int32) { 0 <= k and k < length implies defined(dst[k]) } by {
+        rewrite(length, i);
+        close();
+    }
     have forall (k: int32) { 0 <= k and k < length implies dst[k] == old(src[k]) } by {
         intro() {
             intro() {
@@ -313,6 +371,16 @@ int32 vector_copy(
     have forall (k: int32) { 0 <= k and k < length implies dst[k] == old(src[k]) } by {
         close();
     }
+    have forall (k: int32) { 0 <= k and k < length implies defined(dst[k]) } by {
+        intro() {
+            intro() {
+                instantiate(forall (k: int32) { 0 <= k and k < length implies at(loop(0).exit, defined(dst[k])) }, k);
+                have separate(statement(3).footprint, memory(dst[k])) by { deduce(); }
+                close();
+            }
+        }
+    }
+    close();
     close();
     close();
     close();
@@ -394,6 +462,14 @@ int32 vector_grow(struct vector* owner) {
         }
         step();
         step();
+        have forall (k: int32) { 0 <= k and k < owner->len implies defined(owner->data[k]) } by {
+            intro() {
+                intro() {
+                    instantiate(forall (k: int32) { 0 <= k and k < old(owner->len) implies at(function.entry, defined(owner->data[k])) }, k);
+                    close();
+                }
+            }
+        }
         step() { requires (new_capacity as uint32) <= 1073741823u32 by close(); }
         step();
         step();

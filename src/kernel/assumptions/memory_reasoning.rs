@@ -383,6 +383,30 @@ impl PureFactContext {
                     return true;
                 }
             }
+            // A cell whose recorded version is the same at both points was not
+            // written between them, so it still holds what it held.
+            if facts.keys().any(|fact| {
+                let Proposition::MemoryReadDefined {
+                    at: None,
+                    memory: before,
+                    point: before_point,
+                    pointer: source,
+                    ..
+                } = fact
+                else {
+                    return false;
+                };
+                !source.blocks_proven_distinct(pointer)
+                    && self.pointers_known_equal(source, pointer)
+                    && crate::kernel::memory_history::cell_is_unwritten_between(
+                        (before, before_point),
+                        (memory, point),
+                        source,
+                        value_type,
+                    )
+            }) {
+                return true;
+            }
             // A state bucket is not a premise list. A selected source must
             // retain its type, address, lifetime, and value-preserving edge.
             if facts.len() != 1 {

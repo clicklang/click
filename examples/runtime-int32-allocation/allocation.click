@@ -1,13 +1,13 @@
 resource allocated_int32s(data: int32*, count: int32) {
     owns allocation(data, count * 4);
-    owns data[0..count];
+    owns uninitialized(data[0..count]);
     fact data != 0;
 }
 
 resource maybe_allocated_int32s(data: int32*, count: int32) {
     if data != 0 {
         owns allocation(data, count * 4);
-        owns data[0..count];
+        owns uninitialized(data[0..count]);
     }
 }
 
