@@ -201,10 +201,12 @@ void arena_write(struct region* region, int32 index, int32 value) {
     }
     have separate(statement(2).footprint, memory(region->arena->capacity)) by { close(); }
     have region->arena->capacity == at(statement(2).entry, region->arena->capacity) by {
+        rewrite(region->arena, at(statement(2).entry, region->arena));
         close();
     }
     have separate(statement(2).footprint, memory(region->arena->live_regions)) by { close(); }
     have region->arena->live_regions == at(statement(2).entry, region->arena->live_regions) by {
+        rewrite(region->arena, at(statement(2).entry, region->arena));
         close();
     }
     have region->arena == old(region->arena) by { close(); }
