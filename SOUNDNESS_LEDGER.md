@@ -2146,3 +2146,4 @@ generated in resource bodies. Speed not measured.
 - 22:20 (real): opened #7913 (repair 3, 75 lines, 985b124f81), auto-merge ON. observe cost grows with same-shape owners since #7869 (744/792/984 at 4/16/64): with lane 2 slowdown fix.
 - 22:22 (real): row 320 cause (lane 28): range_proven_disjoint_from_pointer in assumptions/memory_reasoning.rs ignores the kept value width; present since at least 12 Dec; loops use same test. Fix <150 lines coming.
 - 22:23 (real): row 321 NEW, SEVERE, master: opaque struct pointers alias. Row 100 waits for it.
+- 22:24 (real): lane 19: 295 edc5ed91 + #7752 7caca18a together pass json-c/rbtree/Bitcoin, no slowdown. #7752 left: lane 11 Rust suite. Lane 19 next #7903.
