@@ -417,6 +417,7 @@ local libc++ copy, which is not included.
 | 311 | 7 | SEVERE a generic Rust struct without `#[repr(C)]` is laid out in declaration order, but rustc reorders fields: `M<T> { a: u8, b: Box<T>, c: u8 }` claims byte 16 holds `c`, outside the 16-byte struct | Click computes the layout of generic structs itself | lane 7 proposes a rule |
 | 312 | 11 | SEVERE a sidecar may write `T: Copy` where the Rust has plain `T`; the function then produces `T(x)` for nothing and a caller at `Box<u32>` keeps ownership of a freed box (`owns Box<u32>(k); ensures *k == old(*k)` after k was dropped) | sidecar bounds are never compared with the imported ones | lane 28 fixes; also on master before #7869 |
 | 313 | 3 | SEVERE row 72 for resources with fields: `separate(v, X)` about a named instance `v` survives `unfold(v); *n = 2; fold(v);` though `v` grew; `run()` with no preconditions is proved to return 4, gcc returns 9; `soundness-repro/313` | instance facts carry no state (`described_in` handles only `Resource::Composite`) | open; not covered by row 72's PR; lane 17 sizes an extension |
+| 314 | 3 | SEVERE two equal string literals, each folded into its own resource, are taken as separate: a `run()` comparing them is proved to return 0, gcc and clang return 1; `soundness-repro/314` | a folded resource does not remember that its bytes may be a shared literal | open |
 
 ## Large findings
 
@@ -2001,3 +2002,4 @@ generated in resource bodies. Speed not measured.
 - 19:16 (real): #7710 8fdab2fb gate+clippy+2,321 scaling ok; audits/attacks/Rust left. It does NOT fix 313.
 - 19:16 (real): Rust OK for 76febbda + 8fdab2fb (560/568, master's 8). #7710 only lacks lane 14's audits + attacks. Lane 11 now on 58ac2076 (309) and ea46b27f (303).
 - 19:16 (real): ASKED USER for five repairs: lane 22 expansion (b22b5edb, ready, text pr-expansion-claims.md, title 'Print two kinds of machine arithmetic so that expanded proofs read back'), lane 22 extern test (b48a88c1, compiling), lane 8 Rust call names (66), lane 15 raise (75), lane 11 crash (~10).
+- 19:18 (real): row 314 new (on master). ROW 72 HELD: its branch newly proves a folded literal separate from another literal (rule in proves_held_resources_separate). 313 also covers a plain resource owning a child with fields.
