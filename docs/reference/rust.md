@@ -302,9 +302,11 @@ Click compiles with its own fixed flags, not the `rustflags` in Cargo's
 configuration. Capture asks Cargo which settings that configuration makes for
 the verification target and refuses a `--cfg` that Click did not compile with,
 because it could select different source; a build script's `rustc-cfg` is
-supported instead. Capture does not see a `RUSTFLAGS` environment variable,
-other flags are ignored, and a later change to the configuration requires a new
-capture. A build whose flags select other source is not the program that was proved.
+supported instead. Other flags are ignored, including `-C target-cpu` and
+`-C target-feature`, so code under `#[cfg(target_feature = ...)]` can differ
+from what your build compiles. Capture does not see a `RUSTFLAGS` environment
+variable, and a later change to the configuration requires a new capture. A
+build whose flags select other source is not the program that was proved.
 
 Click checks the dependency calls reached from the selected roots. If a
 contract is missing, the error names the function to import from an
