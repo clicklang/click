@@ -2092,3 +2092,4 @@ generated in resource bodies. Speed not measured.
 - 21:05 (real): BLUNT RULE wins (lane 17): 5 lines on #7710, 8 proof lines deleted in 2 files, refuses all 28 attack programs; #7710 still needed for D. Closes 318 (with 72). Lane 14 assembles on 72+7710 -> USER LIST. Lane 26: revert regated 00:15-01:15; variable-length open = 26, not 27.
 - 21:06 (real): 313: 2 mdtests rescued by deleting 20+3 lines, ~150 source lines; examples/integrations/gate still to run before user list.
 - 21:07 (real): #7894 MERGED (312), master v110. Next version numbers: 111 to whichever of #7752/#7888/#295 is clean first.
+- 21:12 (real): #7888 (309) at afaff490 v111, READY, auto-merge OFF until lane 11 Rust suite + lane 1 timing; then add the Rust result to the body.
