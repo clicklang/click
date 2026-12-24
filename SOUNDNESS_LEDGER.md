@@ -1735,3 +1735,4 @@ generated in resource bodies. Speed not measured.
 - 08:49 (real): row 228 is a hole in Rust too: 9 of 38 false claims verify on master, trial 9a088fda refuses all 38 (lane 11; gaps: if joins, recursive owners, Vec, enums, Rc/Arc).
 - 08:52 (real): row 301 cause found, lane 21 turns its 65-line patch into a PR on master f0774139.
 - 08:54 (real): row 244 trial cfe309a3: +766/-78, 2 proofs edited, gate 10,965, 1,308 nightly files same, 67 false on master -> 0, one true refused more; owned-string 2.28->2.81 s to settle; audit, version 101, cJSON, json-c left. RECOMMENDED.
+- 08:55 (real): row 62 trial COMPLETE: cJSON 27/27. Head 9b81fa66 (v91). RECOMMENDED; opens as a PR on the user yes.
