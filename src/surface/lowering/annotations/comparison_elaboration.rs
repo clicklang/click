@@ -46,9 +46,13 @@ fn stated_program_type(term: &SurfaceTerm) -> Option<ProgramType> {
         SurfaceTerm::RegionResult { ty, .. }
         | SurfaceTerm::RegionParameter { ty, .. }
         | SurfaceTerm::ProgramBinding { ty, .. }
-        | SurfaceTerm::RegionResultField { value_type: ty, .. }
         | SurfaceTerm::Read { value_type: ty, .. }
         | SurfaceTerm::Dereference { value_type: ty, .. } => Some(*ty),
+        SurfaceTerm::RegionResultField { value_type, .. } => Some(
+            value_type
+                .array_parts()
+                .map_or(*value_type, |(element, _)| element.ptr()),
+        ),
         SurfaceTerm::Program {
             expression: ProgramExpression::TypedLoad { value_type, .. },
         }

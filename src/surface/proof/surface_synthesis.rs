@@ -15064,6 +15064,9 @@ fn synthesize_pointer_equality_operand(
     if let Some(member) = synthesize_binder_member_address(value, bound_variables) {
         return Some(member);
     }
+    if let Some(member) = synthesize_returned_array_member(value) {
+        return Some(member);
+    }
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
@@ -15870,6 +15873,47 @@ fn synthesize_cast_member_address(
         layout,
     };
     synthesize_member_address_in(address, width, value.program_type, || [owner])
+}
+
+/// An array member of a struct a call returned, `R.result.values`, named by
+/// the member its pointer keeps as its bounds.
+fn synthesize_returned_array_member(value: &crate::kernel::Pointer) -> Option<SyntaxTerm> {
+    let bounds = value.shared().node().array.bounds()?;
+    if bounds.start != value.shared().node().address {
+        return None;
+    }
+    let width = bounds.written_width().word32_constant()?;
+    let object = value.provenance();
+    let (OffsetView::Constant(start), OffsetView::Constant(member)) =
+        (object.offset.view(), value.address().offset.view())
+    else {
+        return None;
+    };
+    if object.base != value.address().base {
+        return None;
+    }
+    let offset = u32::try_from(member - start).ok()?;
+    let element = value.program_type().pointee()?;
+    SYNTHESIS_RECORDED_POINTS.with(|points| {
+        let points = points.borrow();
+        let points = points.as_ref()?;
+        let region = points.call_result_naming_pointer(object)?;
+        let layout = points.source_layout.as_ref()?;
+        let index = points.result_region_index(&region).ok()?;
+        let (path, field) = layout.aggregate_result_array(index, offset, width, element)?;
+        Some(
+            path.split('.')
+                .fold(SyntaxTerm::RegionResult(region), |base, name| {
+                    SyntaxTerm::Field {
+                        base: Box::new(base),
+                        field: name.to_owned(),
+                        field_type: None,
+                        lowered: crate::kernel::program_expression::int32_literal(0),
+                        offset_bytes: field.offset_bytes().into(),
+                    }
+                }),
+        )
+    })
 }
 
 /// Name a member through the proof binder whose pointer supplied its domain.

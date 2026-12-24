@@ -27197,6 +27197,49 @@ int long_word(long n, long i) { return wide(n - i); }
     }
 }
 
+/// A pointer into a returned struct's array prints as that member, and not
+/// as the member beside it.
+#[test]
+fn a_pointer_into_a_returned_struct_array_expands_and_replays() {
+    let source = r#"verifying "a.c";
+
+struct triple make_triple(int32 x) {
+    ensures result.inner.right[0] == x;
+}
+
+int32* same(int32* q) {
+    ensures result == q;
+}
+
+int32 f() {
+    ensures result == 3;
+}
+"#;
+    let sources = [(
+        "a.c",
+        "struct pair { int left[2]; int right[2]; };
+struct triple { int tag; struct pair inner; };
+struct triple make_triple(int x) {
+    struct triple made;
+    made.tag = 0;
+    made.inner.left[0] = x;
+    made.inner.left[1] = x;
+    made.inner.right[0] = x;
+    made.inner.right[1] = x;
+    return made;
+}
+int *same(int *q) { return q; }
+int f(void) { return *same(make_triple(3).inner.right); }
+",
+    )];
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result == 3");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    assert!(expanded.contains(".result.inner.right"), "{expanded}");
+    assert!(!expanded.contains(".result.inner.left"), "{expanded}");
+    crate::surface::claim_labels::replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap();
+}
+
 #[test]
 fn a_signed_product_of_a_narrowed_long_expands_and_replays() {
     let source = r#"verifying "a.c";

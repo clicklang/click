@@ -9577,7 +9577,7 @@ pub(super) fn resolve_region_result_read(
 /// The byte offset and type of the C field `accesses` select in the record
 /// the call at `index` (spelled `region`) returns, or, `through_pointer`,
 /// in the record its pointer result points at: what a read through that
-/// result loads, from the program alone.
+/// result loads, from the program alone. An array field is its pointer.
 pub(super) fn region_result_field(
     layout: &crate::surface::lowering::source_layout::SourceExecutionLayout,
     index: usize,
@@ -9644,9 +9644,6 @@ pub(super) fn region_result_field(
         }
         None => (field.offset_bytes(), field.program_type()),
     };
-    if value_type.array_parts().is_some() {
-        return Err("read an element of the aggregate result array field".into());
-    }
     Ok((offset, value_type))
 }
 
@@ -9665,11 +9662,24 @@ pub(super) fn region_result_field_load(
     let pointer = retained_states
         .region_result_value(region)?
         .into_native_compat();
+    let address = Box::new(crate::kernel::program_expression::pointer_offset_bytes(
+        ProgramExpression::value(pointer),
+        offset_bytes,
+    ));
+    // An array member is a pointer to its first element, within the member,
+    // as C converts it. Naming it reads no memory.
+    if let Some((element, _)) = value_type.array_parts() {
+        let member = ProgramExpression::Subobject {
+            pointer: address,
+            width: value_type.byte_width(),
+        };
+        return Ok((
+            crate::kernel::program_expression::cast(member, element.ptr()),
+            None,
+        ));
+    }
     let read = ProgramExpression::TypedLoad {
-        pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-            ProgramExpression::value(pointer),
-            offset_bytes,
-        )),
+        pointer: address,
         value_type,
         volatile: false,
         pointee_constant: false,

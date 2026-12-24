@@ -2164,6 +2164,30 @@ impl SourceExecutionLayout {
         self.data.aggregate_results.get(&region)?.get(field)
     }
 
+    /// The array field of the record `region` returned that starts at
+    /// `offset`, covers `width` bytes and holds `element`s.
+    pub(in crate::surface) fn aggregate_result_array(
+        &self,
+        region: usize,
+        offset: u32,
+        width: u32,
+        element: ProgramType,
+    ) -> Option<(&str, &crate::kernel::AggregateField)> {
+        let fields = self.data.aggregate_results.get(&region)?;
+        fields
+            .iter()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .find(|(_, field)| {
+                field.offset_bytes() == offset
+                    && field.program_type().byte_width() == width
+                    && field
+                        .program_type()
+                        .array_parts()
+                        .is_some_and(|(held, _)| held == element)
+            })
+            .map(|(name, field)| (name.as_str(), field))
+    }
+
     /// Field `field` of the record `region`'s pointer result points at.
     pub(in crate::surface) fn pointee_result_field(
         &self,

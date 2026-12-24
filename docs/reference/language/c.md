@@ -1548,7 +1548,8 @@ produce address-backed step results. They introduce no program local. A proof
 reads their fields as `statement(i).call(f, j).result.field` or
 `statement(i).ternary(j).result.field`; embedded fields and literal array
 indexes are supported, for example `.result.inner.value` and
-`.result.items[1]`. These reads use the producer's exit state. Pointer fields
+`.result.items[1]`. An array field on its own, `.result.items`, is a pointer to
+its first element. These reads use the producer's exit state. Pointer fields
 are shallow values: their pointees retain their own storage and permissions.
 The anonymous result's storage ends with its full expression; copying a pointer
 into that storage does not extend its lifetime. A source `statement(i).exit` includes
@@ -1556,6 +1557,7 @@ that lifetime boundary.
 
 <!-- verified-example: mdtests/aggregate_result_storage_ends_at_the_statement_exit.md -->
 <!-- verified-example: mdtests/aggregate_expression_result_field.md -->
+<!-- verified-example: mdtests/a_returned_struct_array_member_is_a_pointer_to_its_elements.md -->
 <!-- verified-example: mdtests/aggregate_expression_results_are_named_by_their_source_steps.md -->
 
 If `get_object` is declared to return `struct T *`, the direct call in
