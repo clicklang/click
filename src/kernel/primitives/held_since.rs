@@ -406,7 +406,8 @@ impl ExecutionState {
                 }
             }
         }
-        joined.see(self.resources(), &now, true);
+        // An interface join installs what this state holds later, so the next
+        // use of the record takes the changes from the arms, not this.
         joined.reached = now.place();
         self.held_since = Some(Arc::new(joined));
     }

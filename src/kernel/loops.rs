@@ -6011,9 +6011,11 @@ pub(super) fn prepare_loop_top_state(
     )?;
     let mut top_state = top_state;
     let mut body_state = body_state;
-    let left_with_frame = (!resource_specs.is_empty())
-        .then(|| kept_with_frame.as_ref())
-        .flatten();
+    let left_with_frame = if resource_specs.is_empty() {
+        None
+    } else {
+        kept_with_frame.as_ref()
+    };
     if resource_specs.is_empty() || left_with_frame.is_some() {
         ExecutionState::enter_loop_held_since(
             &entry_state,

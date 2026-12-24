@@ -107,7 +107,7 @@ fn a_write_and_a_description_visit_no_other_resource_or_earlier_write() {
 #[test]
 fn loop_entry_and_a_join_visit_only_what_changed() {
     let _session = crate::kernel::VerificationSession::enter();
-    let (mut loops, mut joins) = (Vec::new(), Vec::new());
+    let (mut loops, mut joins, mut interfaces) = (Vec::new(), Vec::new(), Vec::new());
     for size in SIZES {
         let entry = write(&holding(size), 0);
         let first = holding(size).description().moment_of(&folded(1), true);
@@ -167,10 +167,31 @@ fn loop_entry_and_a_join_visit_only_what_changed() {
                 described.moment_of(&folded(2), true).memory,
                 intern_memory_ref(joined.memory())
             );
+
+            // An interface join installs what the state holds after joining.
+            let mut interface = joined.clone().with_resource_context(ResourceContext::new());
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                interface.join_held_since(&[left, right])
+            });
+            let interface = interface.with_resource_context(left.resources().clone());
+            let mut next = write(&interface, 3);
+            let ((), step) = crate::instrumentation::measure_deterministic_work(|| {
+                next.continue_held_since(&interface)
+            });
+            interfaces.push(work + step);
+            let described = next.description();
+            assert_eq!(described.moment_of(&folded(1), true).memory, first.memory);
+            assert_eq!(
+                described.moment_of(&folded(2), true).memory,
+                intern_memory_ref(interface.memory())
+            );
         }
     }
     assert_logarithmic("a loop entry", &loops);
-    let (left, right): (Vec<_>, Vec<_>) = joins.chunks(2).map(|pair| (pair[0], pair[1])).unzip();
-    assert_logarithmic("a join", &left);
-    assert_logarithmic("a join", &right);
+    for (what, samples) in [("a join", joins), ("an interface join", interfaces)] {
+        let (left, right): (Vec<_>, Vec<_>) =
+            samples.chunks(2).map(|pair| (pair[0], pair[1])).unzip();
+        assert_logarithmic(what, &left);
+        assert_logarithmic(what, &right);
+    }
 }
