@@ -636,7 +636,7 @@ does not act on them and they are accepted and ignored.
 | `__builtin_unreachable`, `__builtin_assume`, `assume` statement attribute | Refused in every mode | Unchecked promises the frontend never accepted. |
 | `cold`, `hot`, `noinline`, `warn_unused_result`, `nonstring` | Refused in every mode | Harmless to the optimizer's semantics (layout, inlining, and diagnostics only), but not supported by the frontend. |
 | `always_inline`, `gnu_inline`, `nothrow`, `weak`, `deprecated`, `unused`, `no_instrument_function` | Accepted | Inlining choice, linkage, or diagnostics; C has no exceptions for `nothrow` to promise about. |
-| `__builtin_expect` | Accepted | A branch-probability hint; its value is its first operand. |
+| `__builtin_expect` | Accepted | A branch-probability hint; its value is its first operand, converted to `long`. |
 
 A C++ unit refuses, at an optimizing level, `nonnull` (on the function or a
 parameter), `returns_nonnull`, `const`, `pure`, `leaf`, `noreturn` (also as

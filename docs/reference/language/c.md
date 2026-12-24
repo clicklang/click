@@ -1413,7 +1413,10 @@ Supported C surface includes:
   refused (`mdtests/a_discarded_do_div_runs_its_statement_expression.md`,
   `mdtests/a_discarded_division_by_zero_is_still_undefined.md`)
 - the optimization-only GNU builtin `__builtin_expect(value, hint)`, with
-  exactly two integer operands. It evaluates and returns `value` unchanged;
+  exactly two operands. Like GCC's `long __builtin_expect(long, long)`, it
+  evaluates `value` and returns it converted to `long`, so
+  `__builtin_expect(x, 0) - 1` is -1 for an `unsigned int` zero
+  (`mdtests/c_builtin_expect_returns_long.md`); a pointer `value` is refused.
   `hint` must be an integer expression without a modeled runtime effect. Other
   `__builtin_*` calls are rejected rather than silently treated as ordinary
   functions
@@ -1965,9 +1968,10 @@ use this projection; their macros arrive already expanded.
 `WRITE_ONCE(x, value)` writes one such cell. Both evaluate their lvalue and
 value operands once; the latter is expression-valued and preserves the stored
 value. `rcu_assign_pointer(p, value)` is the statement-form pointer-cell store
-used by the sequential profile. `likely(x)`, `unlikely(x)`, and
-`__builtin_expect(x, constant)` preserve the value and effects of `x`; the
-prediction is not a proof assumption.
+used by the sequential profile. `likely(x)` and `unlikely(x)` evaluate `x`
+once and are 1 when it is nonzero and 0 otherwise, as a `long`, so `likely(5)`
+is 1 (`mdtests/c_likely_and_unlikely_are_zero_or_one.md`). The prediction is not
+a proof assumption.
 
 Each supported access emits a distinct ordered sequential access event and
 updates the checked symbolic memory state. Pointer values retain their C
